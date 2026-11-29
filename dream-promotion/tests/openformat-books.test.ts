@@ -92,8 +92,10 @@ test('a period before the books: the file is byte for byte the file of 2.123 (sh
   const docs = novemberDocs();
   assert.equal(sha(buildOpenFormat(biz, sw, docs, nov)), '20d87d82764845fdb364964c735361a99b0d8e6d3825fbddc8bf80b96d05700d');
   assert.equal(sha(buildOpenFormat(biz, sw, docs, { ...nov, booksStart: START, books: null })), '20d87d82764845fdb364964c735361a99b0d8e6d3825fbddc8bf80b96d05700d');
+  // with 1034 = 1 the file of 2.124.1 differs from 2.123's in D110 1274 only (the simulator, 29.11.2026 — mandatory on every D110;
+  // checked record by record against main 9183fb0: the 5 D110 records with no base, columns 312–318 only; 2.123's hash was 2951250b…)
   assert.equal(sha(buildOpenFormat(biz, sw, docs, { ...nov, booksStart: START, branches, codes: new Map([['u-demo-1', 'U01']]) })),
-    '2951250bbaf4328f6e2cedd7d464b05f9938680194628c0da74a49e3dbf7714d');
+    'ca4f76fa0c233a2ac194e1a29cdd8c1cbfa4fbf44e025f7e04b74dcde3bfd26b');
   const f = buildOpenFormat(biz, sw, docs, nov);
   assert.equal(col(f.ini, 185, 185), '0'); assert.equal(col(f.ini, 186, 186), '0');
   assert.ok(!recs(f.bkmv).some((l) => l.startsWith('B100')));
