@@ -117,8 +117,9 @@ test('the branch fields of a business that switched are the code of each record\
     if (kind === 'D110') {
       seen.D110++;
       assert.equal(col(r, 290, 296).trim(), expected.get(keyOf(r)), `D110 1270 of ${keyOf(r)}`);
-      // 1274: the credited invoice's branch — only for the credit
-      assert.equal(col(r, 312, 318).trim(), keyOf(r) === '330:1000001' ? '02' : '', `D110 1274 of ${keyOf(r)}`);
+      // 1274: the credited invoice's branch for the credit; every other line (no base) — its own branch, as 1270 (2.124.1: the
+      // simulator, 29.11.2026 — with 1034 = 1, 1274 is mandatory on every D110)
+      assert.equal(col(r, 312, 318).trim(), keyOf(r) === '330:1000001' ? '02' : expected.get(keyOf(r)), `D110 1274 of ${keyOf(r)}`);
     }
     if (kind === 'D120') { seen.D120++; assert.equal(col(r, 141, 147).trim(), expected.get(keyOf(r)), `D120 1320 of ${keyOf(r)}`); }
   }
@@ -147,7 +148,7 @@ test('the base document\'s branch when the base is not in the file: from the loo
     assert.equal(d110.length, 2);
     const of = (n: string) => d110.find((r) => col(r, 26, 45).trim() === n)!;
     assert.equal(col(of('01000002'), 312, 318).trim(), '03', `1274 of a base in location 03 (${label})`);
-    assert.equal(col(of('01000003'), 312, 318).trim(), '', '1274 of a base of the old series: none (it is not of a location)');
+    assert.equal(col(of('01000003'), 312, 318).trim(), '01', '1274 of a base of the old series (its branch unknown): the document\'s own (2.124.1 — mandatory with 1034 = 1)');
     assert.equal(col(of('01000002'), 53, 72).trim(), '03000005', '1257 the base\'s number with its eight digits');
     assert.equal(col(of('01000003'), 53, 72).trim(), '5', '1257 of an old-series base as before');
   }

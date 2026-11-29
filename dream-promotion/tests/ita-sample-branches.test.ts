@@ -53,7 +53,9 @@ test('the branch fields: 01 / 02 by the document\'s location (1231, 1270, 1320),
     assert.equal(col(r, 290, 296), branchOf(num(r)), `D110 ${type(r)} ${num(r)} 1270`);
     assert.match(col(r, 297, 304), /^2026\d{4}$/, '1272 stays the document date');
     const baseNo = col(r, 53, 72).trim();
-    assert.equal(col(r, 312, 318), baseNo ? branchOf(baseNo) : '       ', `D110 ${type(r)} ${num(r)} 1274`);
+    // 2.124.1 (the simulator, 29.11.2026): with 1034 = 1, 1274 on every D110 — the base's branch, else its own (= 1270)
+    assert.equal(col(r, 312, 318), baseNo ? branchOf(baseNo) : col(r, 290, 296), `D110 ${type(r)} ${num(r)} 1274`);
+    assert.notEqual(col(r, 312, 318).trim(), '', `D110 ${type(r)} ${num(r)} 1274 never empty`);
   }
   assert.equal(col(recs.find((x) => x.startsWith('D110') && type(x) === '330' && num(x) === '01000001')!, 312, 318), '02     ', "1274 — the credit's base is of 02");
   for (const r of recs.filter((x) => x.startsWith('D120'))) assert.equal(col(r, 141, 147), branchOf(num(r)), `D120 ${type(r)} ${num(r)} 1320`);
