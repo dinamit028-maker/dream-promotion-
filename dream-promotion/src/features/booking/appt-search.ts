@@ -8,9 +8,10 @@ import { phoneDigits } from '@/features/crm/crm';
  *
  * A name: any part — the first name, the full name, a piece of one ("דנ", "דנה כ"); the words in any order (up to 3 words),
  * spaces, dashes and maqaf between them ignored, ' / ׳ / " / ״ any one of them, niqqud and direction marks dropped, and a word
- * of 3 letters or more that ends in כ / מ / נ / פ / צ (typed half-way) also finds the final form (ך / ם / ן / ף / ץ).
+ * of 3 letters or more that ends in כ / מ / נ / פ / צ (typed half-way) finds that letter or its final form (ך / ם / ן / ף / ץ) —
+ * only those two.
  * A phone: only digits count (spaces, dashes, brackets ignored), 0 / 972 / +972 / 00972 at the start are the same; 3 digits
- * at least.
+ * at least after that prefix. Typed with the prefix ("050-12") — the number starts with them; without ("1234567") — anywhere in it.
  */
 export const SEARCH_MIN = 2;
 export const SEARCH_PAGE = 20;
@@ -19,10 +20,13 @@ const MAX_WORDS = 3;
 export interface ApptSearch {
   /** ilike patterns for the name (any of them matches), e.g. "%דנה%כהן%" */
   names: string[];
-  /** a POSIX regex for the phone column (`imatch`): the digits with anything but a digit between them; null — no phone search */
-  phone: string | null;
-  /** the phone's digits, as phoneDigits keeps them (for apptMatches) */
+  /** POSIX regexes for the phone column (`imatch`, any of them matches): the digits with anything but a digit between them —
+   *  anchored to the number's start (after 0 / 972 / 00972) when a prefix was typed; [] — no phone search */
+  phones: string[];
+  /** the phone's digits without the prefix (for apptMatches) */
   digits: string;
+  /** a prefix (0 / 972 / +972 / 00972) was typed: the number must start with these digits */
+  anchored: boolean;
 }
 
 const MARKS = /[֑-ֽֿ-ׇ‎‏‪-‮⁦-⁩]/g;   // niqqud / cantillation and direction marks (not the maqaf)
@@ -35,6 +39,11 @@ export function nameWords(raw: string): string[] {
     .map((w) => w.replace(/[%*,.()\\:]/g, '').replace(QUOTES, '_').replace(/^_+$/, ''))
     .filter(Boolean);
 }
+
+const FINAL: Record<string, string> = { 'כ': 'ך', 'מ': 'ם', 'נ': 'ן', 'פ': 'ף', 'צ': 'ץ' };
+/** every way to spell the words, one form of each */
+const spellings = (forms: string[][]): string[][] =>
+  forms.reduce<string[][]>((acc, f) => acc.flatMap((a) => f.map((x) => [...a, x])), [[]]);
 
 function permutations<T>(list: T[]): T[][] {
   if (list.length <= 1) return [list];
@@ -54,21 +63,30 @@ export function apptSearch(raw: string): ApptSearch | null {
   const letters = /\p{L}/u.test(text);
   if (!letters) {
     // a phone (or a piece of one)
-    const core = phoneCore(text);
-    if (text.replace(/\D/g, '').length < 3 || !core) return null;   // 3 digits typed ("050" — its core is "50")
-    return { names: [], phone: core.split('').join('[^0-9]*'), digits: core };
+    const typed = text.replace(/\D/g, '');
+    const anchored = /^(0|972)/.test(typed);
+    const core = anchored ? typed.replace(/^(00972|972|0)/, '') : typed;
+    if (core.length < 3) return null;   // 3 digits after the prefix ("050" — its core is "50": not yet; "972" alone — nothing yet)
+    const seq = core.split('').join('[^0-9]*');
+    // no brackets or "|" — PostgREST's or() would read them; one regex for each prefix instead
+    const phones = anchored ? ['0', '972', '00[^0-9]*972'].map((p) => `^[^0-9]*${p}[^0-9]*${seq}`) : [seq];
+    return { names: [], phones, digits: core, anchored };
   }
-  // a word typed half-way ends in a regular letter that has a final form ("כהנ" of "כהן") — that letter may be either
-  const words = nameWords(text).map((w) => (w.length >= 3 && /[כמנפצ]$/.test(w) ? `${w.slice(0, -1)}_` : w));
+  // a word typed half-way ends in a regular letter that has a final form ("כהנ" of "כהן"): that letter — or its final form
+  const words = nameWords(text);
   if (words.join('').replace(/_/g, '').length < SEARCH_MIN) return null;
-  const orders = words.length <= MAX_WORDS ? permutations(words) : [words];
-  const names = [...new Set(orders.map((o) => `%${o.join('%')}%`))];
-  return { names, phone: null, digits: '' };
+  const forms = words.map((w) => (w.length >= 3 && FINAL[w.slice(-1)] ? [w, w.slice(0, -1) + FINAL[w.slice(-1)]] : [w]));
+  const orders = forms.length <= MAX_WORDS ? permutations(forms) : [forms];
+  const names = [...new Set(orders.flatMap((o) => spellings(o)).map((o) => `%${o.join('%')}%`))];
+  return { names, phones: [], digits: '', anchored: false };
 }
 
 /** the same rule in TS: does this name / phone match? (the tests and the fake database) */
 export function apptMatches(s: ApptSearch, row: { name?: string | null; phone?: string | null }): boolean {
-  if (s.phone) return phoneDigits(row.phone ?? '').includes(s.digits);
+  if (s.phones.length) {
+    const d = phoneDigits(row.phone ?? '');
+    return s.anchored ? d.startsWith(`972${s.digits}`) : d.includes(s.digits);
+  }
   const name = (row.name ?? '').normalize('NFC').replace(MARKS, '');
   return s.names.some((p) => likeRegex(p).test(name));
 }
@@ -83,12 +101,12 @@ export function likeRegex(pattern: string): RegExp {
 export function apptOr(s: ApptSearch, leadIds: string[] = []): string {
   return [
     ...s.names.map((p) => `name.ilike.${p}`),
-    ...(s.phone ? [`phone.imatch.${s.phone}`] : []),
+    ...s.phones.map((r) => `phone.imatch.${r}`),
     ...(leadIds.length ? [`lead_id.in.(${leadIds.join(',')})`] : []),
   ].join(',');
 }
 
 /** the leads' or(): the same name / phone rule */
 export function leadOr(s: ApptSearch): string {
-  return [...s.names.map((p) => `name.ilike.${p}`), ...(s.phone ? [`phone.imatch.${s.phone}`] : [])].join(',');
+  return [...s.names.map((p) => `name.ilike.${p}`), ...s.phones.map((r) => `phone.imatch.${r}`)].join(',');
 }
