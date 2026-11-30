@@ -16,17 +16,21 @@ test('reminder: the owner\'s example, character for character (winter time, +02:
   assert.ok(t.includes('ב־SAGABOT'), 'a maqaf (U+05BE) after ב, not a hyphen');
 });
 
-test('reminder from the screen: only the address the business saved — none saved, no "בכתובת" line (never the brand\'s city)', () => {
+test('reminder from the screen: the booking page\'s address, else the business details\' city field, else no "בכתובת" line', () => {
   const a = { name: 'דנה כהן', serviceName: 'מיקרובליידינג', start: '2026-11-30T13:00:00.000Z' };
-  assert.equal(reminderFor(a, { title: 'SAGABOT', address: 'אמיר גלבוע 18 תל אביב' }, 'מותג'), OWNER_EXAMPLE);
-  for (const saved of [{ title: 'SAGABOT', address: '' }, { title: 'SAGABOT', address: '  ' }, { title: 'SAGABOT' }]) {
-    const t = reminderFor(a, saved, 'מותג');
-    assert.ok(!t.includes('בכתובת'), JSON.stringify(saved));
+  const brand = { name: 'מותג', city: 'אמיר גלבוע 18 תל אביב' };   // the "עיר" field holds the full address (the owner's business)
+  assert.equal(reminderFor(a, { title: 'SAGABOT', address: 'אמיר גלבוע 18 תל אביב' }, { name: 'מותג' }), OWNER_EXAMPLE, 'the booking page\'s address');
+  assert.equal(reminderFor(a, { title: 'SAGABOT', address: '' }, brand), OWNER_EXAMPLE, 'none on the booking page — the city field');
+  assert.equal(reminderFor(a, { title: 'SAGABOT' }, brand), OWNER_EXAMPLE);
+  assert.ok(reminderFor(a, { title: 'SAGABOT', address: 'רחוב א 1' }, brand).includes('\nבכתובת רחוב א 1\n'), 'the booking page\'s first');
+  for (const city of [undefined, '', '  ']) {
+    const t = reminderFor(a, { title: 'SAGABOT', address: ' ' }, { name: 'מותג', city });
+    assert.ok(!t.includes('בכתובת'), `both empty (${JSON.stringify(city)})`);
     assert.equal(t.split('\n').length, 3);
   }
-  const none = reminderFor(a, null, 'קליניקה לדוגמה');   // nothing saved yet: the brand's name, no address
+  const none = reminderFor(a, null, { name: 'קליניקה לדוגמה' });   // nothing saved yet: the brand's name, no address
   assert.ok(none.includes('ב־קליניקה לדוגמה') && !none.includes('בכתובת'));
-  assert.ok(reminderFor(a, { title: '  ', address: '' }, 'קליניקה לדוגמה').includes('ב־קליניקה לדוגמה'), 'an empty title — the brand');
+  assert.ok(reminderFor(a, { title: '  ', address: '' }, { name: 'קליניקה לדוגמה' }).includes('ב־קליניקה לדוגמה'), 'an empty title — the brand');
 });
 
 test('reminder: the last line is for both genders', () => {

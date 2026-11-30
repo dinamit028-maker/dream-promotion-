@@ -88,11 +88,13 @@ export function reminderText(p: { name: string; service: string; start: string; 
 
 /**
  * The reminder of an appointment as the screen sends it: the business's name as saved for the booking page (else the brand's),
- * and the address — only the one the business saved itself; none saved — no "בכתובת" line (never the brand's city; the owner,
- * 30.11.2026).
+ * and the address — the booking page's, else the "עיר" field of the business details (which businesses fill with the full
+ * address, e.g. "אמיר גלבוע 18 תל אביב" — the owner, 30.11.2026); both empty — no "בכתובת" line.
  */
-export const reminderFor = (a: { name: string; serviceName: string; start: string }, saved: { title?: string; address?: string } | null, brandName: string) =>
-  reminderText({ name: a.name, service: a.serviceName, start: a.start, business: saved?.title?.trim() || brandName, address: saved?.address ?? '' });
+export const reminderFor = (a: { name: string; serviceName: string; start: string }, saved: { title?: string; address?: string } | null,
+  brand: { name: string; city?: string }) =>
+  reminderText({ name: a.name, service: a.serviceName, start: a.start, business: saved?.title?.trim() || brand.name,
+    address: saved?.address?.trim() || brand.city?.trim() || '' });
 
 /** A calendar file (.ics) for the customer's own calendar. */
 export function icsFile(p: { uid: string; start: string; end: string; title: string; location?: string }) {
