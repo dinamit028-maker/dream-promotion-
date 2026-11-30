@@ -9,8 +9,9 @@ import { apptSearch, SEARCH_MIN } from './appt-search';
 import { staffColor, type CalStaff } from './calendar';
 
 type When = 'upcoming' | 'past';
-interface Part { list: Appointment[]; more: boolean; loading: boolean }
-const EMPTY: Part = { list: [], more: false, loading: false };
+/** one section's results — of the search `key` (results of another search are never shown as this one's) */
+interface Part { key: string; list: Appointment[]; more: boolean; loading: boolean }
+const EMPTY: Part = { key: '', list: [], more: false, loading: false };
 
 /**
  * 2.125.0 (the owner's request, 30.11.2026): the appointments of a customer — typed by name (any part) or phone — past and future,
@@ -23,8 +24,11 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
   useEffect(() => { const t = setTimeout(() => setTyped(text), 300); return () => clearTimeout(t); }, [text]);
   const search = apptSearch(typed);
   const key = search ? JSON.stringify([search, staffIds]) : '';
-  const [up, setUp] = useState<Part>(EMPTY);
-  const [past, setPast] = useState<Part>(EMPTY);
+  const [upState, setUp] = useState<Part>(EMPTY);
+  const [pastState, setPast] = useState<Part>(EMPTY);
+  // until the results of this search arrive — loading, never the previous search's
+  const current = (p: Part): Part => (p.key === key ? p : { ...EMPTY, key, loading: Boolean(key) });
+  const up = current(upState), past = current(pastState);
   const [error, setError] = useState<string | null>(null);
   const run = useRef({ key: '', leadIds: [] as string[], now: '' });
 
@@ -37,7 +41,7 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     try {
       const got = await BookingAPI.search(s, { when, offset, now: r.now, leadIds: r.leadIds, staffIds });
       if (run.current.key !== k) return;   // another search since
-      set((x) => ({ list: offset ? [...x.list, ...got.list.filter((a) => !x.list.some((y) => y.id === a.id))] : got.list, more: got.more, loading: false }));
+      set((x) => ({ key: k, list: offset && x.key === k ? [...x.list, ...got.list.filter((a) => !x.list.some((y) => y.id === a.id))] : got.list, more: got.more, loading: false }));
     } catch (e) {
       if (run.current.key !== k) return;
       setError(bookingError(e)); set((x) => ({ ...x, loading: false }));
@@ -49,7 +53,7 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     run.current = { key, leadIds: [], now: new Date().toISOString() };
     if (!key) return;
     const s = apptSearch(typed)!;
-    setUp({ ...EMPTY, loading: true }); setPast({ ...EMPTY, loading: true });
+    setUp({ ...EMPTY, key, loading: true }); setPast({ ...EMPTY, key, loading: true });
     void BookingAPI.searchLeads(s).then((ids) => {
       if (run.current.key !== key) return;
       run.current.leadIds = ids;
@@ -68,6 +72,8 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     /** enough typed to search */
     ready: Boolean(search),
     waiting: text !== typed,
+    /** what the results are of (after the pause in typing) */
+    query: typed,
     up, past, error, patch, find, more: (when: When) => void page(when, (when === 'upcoming' ? up : past).list.length),
   };
 }
@@ -126,7 +132,7 @@ export function AppointmentSearchResults({ s, staff, status, where, filterNote, 
     </section>
   );
   return (
-    <div className="grid gap-5" aria-live="polite">
+    <div className="grid gap-5" aria-live="polite" data-search={s.query} aria-busy={loading || s.up.loading || s.past.loading}>
       {filterNote && <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-ink-2">{filterNote}</p>}
       {s.error && <p className="rounded-2xl bg-warn/10 p-3 text-sm text-warn">{s.error}</p>}
       {loading && <div className="py-6 text-center"><Spinner /></div>}

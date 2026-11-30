@@ -128,3 +128,12 @@ test('search: the like pattern is what Postgres\'s ilike does (% any, _ one char
   assert.ok(!likeRegex('%ג_ני%').test('גני'));
   assert.ok(likeRegex('%a.b%').test('xa.by') && !likeRegex('%a.b%').test('axb'));
 });
+
+test('search by name: a word typed half-way finds the final letter too ("כהנ" → כהן), a whole word stays exact', () => {
+  assert.ok(hit('כהנ', { name: 'דנה כהן' }));
+  assert.ok(hit('כהנ', { name: 'רונית כהנא' }));
+  assert.ok(!hit('כהן', { name: 'רונית כהנא' }), 'כהן is not כהנא');
+  assert.ok(hit('אברהמ', { name: 'שרה אברהם' }));
+  assert.ok(hit('מרימ', { name: 'מרים לוי' }));
+  assert.ok(!hit('דנ', { name: 'דב לוי' }), 'a 2-letter word is not widened');
+});

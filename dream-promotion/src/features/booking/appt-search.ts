@@ -7,7 +7,8 @@ import { phoneDigits } from '@/features/crm/crm';
  * one picked in the switch, "יומן בלבד" — decides what is found, exactly as in the calendar.
  *
  * A name: any part — the first name, the full name, a piece of one ("דנ", "דנה כ"); the words in any order (up to 3 words),
- * spaces, dashes and maqaf between them ignored, ' / ׳ / " / ״ any one of them, niqqud and direction marks dropped.
+ * spaces, dashes and maqaf between them ignored, ' / ׳ / " / ״ any one of them, niqqud and direction marks dropped, and a word
+ * of 3 letters or more that ends in כ / מ / נ / פ / צ (typed half-way) also finds the final form (ך / ם / ן / ף / ץ).
  * A phone: only digits count (spaces, dashes, brackets ignored), 0 / 972 / +972 / 00972 at the start are the same; 3 digits
  * at least.
  */
@@ -54,10 +55,11 @@ export function apptSearch(raw: string): ApptSearch | null {
   if (!letters) {
     // a phone (or a piece of one)
     const core = phoneCore(text);
-    if (core.length < 3) return null;
+    if (text.replace(/\D/g, '').length < 3 || !core) return null;   // 3 digits typed ("050" — its core is "50")
     return { names: [], phone: core.split('').join('[^0-9]*'), digits: core };
   }
-  const words = nameWords(text);
+  // a word typed half-way ends in a regular letter that has a final form ("כהנ" of "כהן") — that letter may be either
+  const words = nameWords(text).map((w) => (w.length >= 3 && /[כמנפצ]$/.test(w) ? `${w.slice(0, -1)}_` : w));
   if (words.join('').replace(/_/g, '').length < SEARCH_MIN) return null;
   const orders = words.length <= MAX_WORDS ? permutations(words) : [words];
   const names = [...new Set(orders.map((o) => `%${o.join('%')}%`))];

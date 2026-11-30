@@ -323,7 +323,7 @@ export function AppointmentsScreen() {
           <>
             <div className="relative mb-3">
               <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
-                placeholder="🔍 חיפוש לקוח/ה — שם או טלפון" aria-label="חיפוש תורים לפי לקוח/ה" enterKeyHint="search" autoComplete="off" className="pe-11" />
+                placeholder="🔍 חיפוש לקוח/ה — שם או טלפון" aria-label="חיפוש תורים לפי לקוח/ה" enterKeyHint="search" autoComplete="off" dir="auto" className="pl-11 pr-4 [&::-webkit-search-cancel-button]:appearance-none" />
               {query && <button type="button" onClick={() => setQuery('')} aria-label="ניקוי החיפוש"
                 className="absolute inset-y-0 end-1 my-auto grid h-9 w-9 place-items-center rounded-lg text-muted">✕</button>}
             </div>
