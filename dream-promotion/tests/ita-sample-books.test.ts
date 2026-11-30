@@ -70,6 +70,8 @@ t('the books tie: entries balance, every key is an account (once), each account\
     const p = col(l, 263, 277); if (p.trim()) assert.ok(keys.includes(p), `1413 ${p.trim()}`);
   }
   for (const l of bk.filter((x) => x.startsWith('C100'))) assert.ok(keys.includes(col(l, 375, 389)), `1225 ${col(l, 375, 389).trim()}`);
+  // the simulator (29.11.2026, 2.124.0): with 1034 = 1, D110 1274 is mandatory — 2.124.1 fills it on every D110
+  if (col(lines(read('INI.TXT'))[0], 420, 420) === '1') for (const l of bk.filter((x) => x.startsWith('D110'))) assert.notEqual(col(l, 312, 318).trim(), '', `D110 ${Number(col(l, 5, 13))} 1274`);
   // the accountant's answer 22: the opening balances are 1414 of this period (it starts on the books' start), never a B100
   assert.ok(!bk.some((l) => l.startsWith('B100') && col(l, 46, 60).trim() === Buffer.from([0xe9, 0xfa, 0xf8, 0xe5, 0xfa, 0x20, 0xf4, 0xfa, 0xe9, 0xe7, 0xe4]).toString('latin1')), 'no B100 of the opening entry');
   const opening = bk.filter((x) => x.startsWith('B110')).map((l) => Number(col(l, 278, 292).replace('+', '')));

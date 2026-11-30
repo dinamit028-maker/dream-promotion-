@@ -132,10 +132,12 @@ export interface Doc {
  * 26.11.2026): "כאשר לעסק יש כמה סניפים … יש לעדכן את ערך מזהה זה. בנוסף לכך יש לעדכן את השדה 1034 בערך 1". The branch id,
  * X(7), "מספר הסניף/ענף כפי שמופיע ברישומי בית העסק", "חובה כאשר ערך שדה 1034 = 1":
  *   C100 1231 (positions 409–415), D110 1270 (290–296), D110 1274 "מזהה סניף/ענף למסמך בסיס" (312–318), D120 1320 (141–147),
- *   B110 1421 (336–342); B100 1374 — Dream writes no B100.
+ *   B110 1421 (336–342); B100 1374 (269–275, from 2.124 — the books).
  *   NOTE: clarification 3 lists "1231, 1270, 1320, 1374, 1421, 1272" — but in the D110 table itself 1272 is "תאריך המסמך"
- *   (297–304, 9(8)) and the base document's branch is 1274. We write the table (1274) and keep 1272 the date — an open question
- *   for the simulator / the accountant (26.11.2026).
+ *   (297–304, 9(8)) and the base document's branch is 1274. We write the table (1274) and keep 1272 the date. Resolved by the
+ *   Tax Authority's simulator (29.11.2026, input 291120261141, sample-books of 2.124.0): with 1034 = 1 it refused every D110
+ *   without 1274 ("שדה חובה, חייב להכיל ערך" — lines with no base document, 1256 = 000). So from 2.124.1, with 1034 = 1, 1274 is
+ *   always written: the base document's branch, else the document's own (= 1270); with 1034 = 0 it stays empty.
  * Dream: a business that numbers per location (document_numbering — the owner's one-way switch, migration 7000) writes 1034 = 1
  * and every document's location's branch code (business_locations.branch_code, '01'–'99'). A business that did not switch —
  * 1034 = 0 and the fields empty, exactly as before (even with several locations: an open question for the accountant, 26.11.2026).
@@ -289,7 +291,7 @@ export function D110(rec: number, b: Business, d: Doc, line: DocLine, lineNo: nu
     + N(line.kind === 2 || line.kind === 3 ? line.kind : 1, 1) + X('', 20) + X(line.name, 30) + X('', 50) + X('', 30) + X('יחידה', 20) // 1258–1263
     + AMT(line.qty, 12, 4) + AMT(line.unitPriceExVat) + AMT(-Math.abs(line.discountExVat)) + AMT(line.totalExVat) // 1264–1267
     + N(Math.round(line.vatRate * 100), 4)                             // 1268 (18% → 1800)
-    + X(branch, 7) + N(yyyymmdd(d.docDate), 8) + N(d.linkNo, 7) + X(baseBranch, 7) + X('', 21); // 1270, 1272, 1273, 1274 (base's branch), 1275 → 339
+    + X(branch, 7) + N(yyyymmdd(d.docDate), 8) + N(d.linkNo, 7) + X(baseBranch, 7) + X('', 21); // 1270, 1272, 1273, 1274 (base's branch, else its own — 2.124.1), 1275 → 339
 }
 
 /**
@@ -617,7 +619,9 @@ export function buildOpenFormat(b: Business, sw: SoftwareInfo, docs: Doc[], o: {
     }
   } else for (const a of accountsOf(inFile, br, o.booksStart ?? null)) { recs.push(B110(recs.length + 1, b, a)); counts.B110++; }   // the accounts first, then the documents
   for (const d of inFile) {
-    const branch = branchOf(br, d.locationId), baseBranch = baseBranchOf(br, d, byKey);
+    // 1274 (2.124.1 — the simulator, 29.11.2026): with 1034 = 1 every D110 must carry it — the base document's branch, else (no base,
+    // or a base whose branch is not known) the document's own branch, as 1270. 1034 = 0: both empty, as before
+    const branch = branchOf(br, d.locationId), baseBranch = baseBranchOf(br, d, byKey) || branch;
     recs.push(C100(recs.length + 1, b, d, operatorOf(d, o.codes), branch, books?.start ?? o.booksStart ?? null)); counts.C100++;
     if (!NO_D110.has(d.docType)) d.lines.forEach((l, i) => { recs.push(D110(recs.length + 1, b, d, l, i + 1, branch, baseBranch)); counts.D110++; });
     filePayments(d).forEach((p, i) => { recs.push(D120(recs.length + 1, b, d, p, i + 1, branch)); counts.D120++; });

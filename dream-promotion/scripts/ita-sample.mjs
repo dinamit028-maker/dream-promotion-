@@ -8,7 +8,10 @@
 // BKMVDATA.zip under OPENFRMT/<8 digits>.<YY>/<MMDDhhmm>/, and the two printouts from DocumentsTab (reportHtml / summaryHtml).
 // Extra for the simulator: an unzipped BKMVDATA.TXT next to them. No code is copied: only the queries and the file layout.
 // Without NEXT_PUBLIC_SOFTWARE_REG_NUMBER / NEXT_PUBLIC_SOFTWARE_VENDOR_VAT fields 1006 / 1009 are zeros, and without
-// NEXT_PUBLIC_SOFTWARE_VENDOR_NAME field 1010 is "Dream Promotion" (as in the product when they are not set).
+// NEXT_PUBLIC_SOFTWARE_VENDOR_NAME field 1010 is "Dream Promotion" (as in the product when they are not set). The samples given to the
+// simulator are made with the producer's details of the registration (docs/ita-registration/simulator/README.md):
+//   NEXT_PUBLIC_SOFTWARE_VENDOR_VAT=515778223 NEXT_PUBLIC_SOFTWARE_VENDOR_NAME='פולו מי אופנה בע"מ'
+// sample/ (1.1–25.11.2026, books not started) from a fresh demo database; sample-books/ from one after scripts/ita-sample-books.sql.
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
