@@ -8,8 +8,8 @@ import { phoneDigits } from '@/features/crm/crm';
  *
  * A name: any part — the first name, the full name, a piece of one ("דנ", "דנה כ"); the words in any order (up to 3 words),
  * spaces, dashes and maqaf between them ignored, ' / ׳ / " / ״ any one of them, niqqud and direction marks dropped, and a word
- * of 3 letters or more that ends in כ / מ / נ / פ / צ (typed half-way) finds that letter or its final form (ך / ם / ן / ף / ץ) —
- * only those two.
+ * of 3 letters or more that ends in כ / מ / נ / פ / צ — the last word, the one being typed — finds that letter or its final form
+ * (ך / ם / ן / ף / ץ), only those two.
  * A phone: only digits count (spaces, dashes, brackets ignored), 0 / 972 / +972 / 00972 at the start are the same; 3 digits
  * at least after that prefix. Typed with the prefix ("050-12") — the number starts with them; without ("1234567") — anywhere in it.
  */
@@ -84,7 +84,8 @@ export function apptSearch(raw: string): ApptSearch | null {
   // a word typed half-way ends in a regular letter that has a final form ("כהנ" of "כהן"): that letter — or its final form
   const words = nameWords(text);
   if (words.join('').replace(/_/g, '').length < SEARCH_MIN) return null;
-  const forms = words.map((w) => (w.length >= 3 && FINAL[w.slice(-1)] ? [w, w.slice(0, -1) + FINAL[w.slice(-1)]] : [w]));
+  // only the last word is the one being typed — and the patterns stay few (the address of the query has a length)
+  const forms = words.map((w, i) => (i === words.length - 1 && w.length >= 3 && FINAL[w.slice(-1)] ? [w, w.slice(0, -1) + FINAL[w.slice(-1)]] : [w]));
   const orders = forms.length <= MAX_WORDS ? permutations(forms) : [forms];
   const names = [...new Set(orders.flatMap((o) => spellings(o)).map((o) => `%${o.join('%')}%`))];
   return { names, phones: [], digits: '', anchored: false };

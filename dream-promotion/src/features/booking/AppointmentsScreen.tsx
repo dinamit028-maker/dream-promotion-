@@ -134,6 +134,9 @@ export function AppointmentsScreen() {
   const [searchDeposits, setSearchDeposits] = useState<Record<string, { amount: number; docs: DepositDoc[] }>>({});
   // 2.125: the search by customer (name / phone) — every appointment of theirs, past and future, with the practitioner filter
   const [query, setQuery] = useState('');
+  // the appointment opened from the search, as last saved — its sheet stays open when it moves out of the part loaded
+  const [searchHeld, setSearchHeld] = useState<Appointment | null>(null);
+  const holdSearched = (a: Appointment) => setSearchHeld((h) => (h?.id === a.id ? a : h));
   const searchStaff = useMemo(() => {
     if (filter === 'all') return null;
     const p = practitioners(staff);
@@ -190,7 +193,7 @@ export function AppointmentsScreen() {
 
   const depositOf = (a: Appointment) => (calendarOnly ? 0 : services.find((x) => x.id === a.serviceId)?.deposit ?? 0);
   // an appointment opened from the search that is not on the calendar's days: its deposits are read on opening (2.125)
-  const searchOpen = openId && !appts.some((a) => a.id === openId) ? found.find(openId) : null;
+  const searchOpen = openId && !appts.some((a) => a.id === openId) ? found.find(openId) ?? (searchHeld?.id === openId ? searchHeld : null) : null;
   const searchOpenId = searchOpen && depositOf(searchOpen) > 0 ? searchOpen.id : null;
   useEffect(() => {
     if (!searchOpenId || depKnown.has(searchOpenId)) return;
@@ -235,7 +238,7 @@ export function AppointmentsScreen() {
   const mine = pract.filter((x) => x.memberUserId === userId).map((x) => x.id);
   const shownStaff = filter === 'all' ? pract : filter === 'mine' ? pract.filter((x) => mine.includes(x.id)) : pract.filter((x) => x.id === filter);
   const shownAppts = filter === 'all' ? appts : appts.filter((a) => a.staffId && shownStaff.some((x) => x.id === a.staffId));
-  const openAppt = openId ? appts.find((a) => a.id === openId) ?? found.find(openId) : null;
+  const openAppt = openId ? appts.find((a) => a.id === openId) ?? found.find(openId) ?? (searchHeld?.id === openId ? searchHeld : null) : null;
   const staffName = (id: string | null | undefined) => (id ? staff.find((x) => x.id === id)?.name ?? '' : '');
   /** a new appointment: on a day and an hour of the calendar, with its column's practitioner (or the one filtered on) */
   const book = (d: string, time: string, staffId: string | null) => {
@@ -261,7 +264,7 @@ export function AppointmentsScreen() {
     try {
       await BookingAPI.setStatus(a.id, status);
       setAppts((all) => all.map((x) => (x.id === a.id ? { ...x, status } : x)));
-      found.patch({ ...a, status });
+      found.patch({ ...a, status }); holdSearched({ ...a, status });
       setVersion((v) => v + 1);
       if (a.leadId && (status === 'done' || status === 'no_show' || status === 'cancelled')) {
         addActivity(a.leadId, status === 'done' ? 'meeting' : 'note', `${STATUS[status].label}: ${a.serviceName} · ${formatIL(a.start)}`);
@@ -284,7 +287,8 @@ export function AppointmentsScreen() {
           <button type="button" className="underline" onClick={() => setContactId(a.leadId!)}>שלח עכשיו</button>
         </div>
       )}
-      {depositOf(a) > 0 && depLinks.ready && depLinks.current && depReady(a) && (() => {
+      {/* the links on hand until a new set is read — only the searched appointment waits for its own (no flicker in the calendar) */}
+      {depositOf(a) > 0 && depLinks.ready && (depLinks.current || a.id !== searchOpenId) && depReady(a) && (() => {
         const ls = linksOf(a.id), last = ls[0];
         const pill = last ? paylinkPill(last) : null;
         const canSend = (a.status === 'booked' || a.status === 'confirmed') && a.end > new Date().toISOString()
@@ -383,7 +387,7 @@ export function AppointmentsScreen() {
                 {mine.length > 0 && <Chip on={filter === 'mine'} onClick={() => setFilter('mine')} className="shrink-0 whitespace-nowrap">רק שלי</Chip>}
               </div>
             )}
-            {found.active && <AppointmentSearchResults s={found} staff={staff} status={STATUS} where={where} onOpen={(a) => setOpenId(a.id)}
+            {found.active && <AppointmentSearchResults s={found} staff={staff} status={STATUS} where={where} onOpen={(a) => { setSearchHeld(a); setOpenId(a.id); }}
               filterNote={filter === 'all' ? '' : filter === 'mine' ? 'מוצגים רק התורים שלך ("רק שלי"). לכל התורים — "הכול".' : `מוצגים רק התורים של ${staffName(filter)}. לכל התורים — "הכול".`} />}
             {!found.active && view === 'day' && <DayView date={date} columns={shownStaff} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
               nowMinute={minuteOfDay(new Date(now).toISOString())} onOpen={(a) => setOpenId(a.id)} onSlot={book} />}
@@ -529,7 +533,7 @@ export function AppointmentsScreen() {
       </Modal>
       <AppointmentSheet appt={openAppt} staff={staff} ready={ready} version={version} extras={extras} where={where}
         onClose={() => setOpenId(null)} onContact={(id) => { setOpenId(null); setContactId(id); }}
-        onSaved={(a) => { setAppts((all) => all.map((x) => (x.id === a.id ? a : x)).sort((x, y) => x.start.localeCompare(y.start))); found.patch(a); setVersion((v) => v + 1); flash('נשמר'); }} />
+        onSaved={(a) => { setAppts((all) => all.map((x) => (x.id === a.id ? a : x)).sort((x, y) => x.start.localeCompare(y.start))); found.patch(a); holdSearched(a); setVersion((v) => v + 1); flash('נשמר'); }} />
       {depositFor && (
         <SendPaylinkDialog kind="deposit" target={depositFor.id} left={depositOf(depositFor)} maxDays={depositDays(depositFor.start)}
           what={`מקדמה לתור: ${depositFor.serviceName} · ${formatIL(depositFor.start)} · ${depositFor.name}`}

@@ -39,17 +39,17 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
   const [capped, setCapped] = useState(false);
   const run = useRef({ key: '', leadIds: [] as string[], now: '' });
 
-  const page = useCallback(async (when: When, offset: number) => {
+  const page = useCallback(async (when: When, after?: { start: string; skip: string[] }) => {
     const s = apptSearch(typed);
     const r = run.current, k = r.key;
     if (!s || !k) return;
     const set = when === 'upcoming' ? setUp : setPast;
     set((x) => ({ ...x, loading: true }));
     try {
-      const got = await BookingAPI.search(s, { when, offset, now: r.now, leadIds: r.leadIds, staffIds });
+      const got = await BookingAPI.search(s, { when, after, now: r.now, leadIds: r.leadIds, staffIds });
       if (run.current.key !== k) return;   // another search since
       set((x) => {
-        const again = offset > 0 && x.key === k;
+        const again = Boolean(after) && x.key === k;
         return { key: k, list: again ? [...x.list, ...got.list.filter((a) => !x.list.some((y) => y.id === a.id))] : got.list, more: got.more, loading: false,
           total: again ? x.total : got.total };
       });
@@ -70,7 +70,7 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
       if (run.current.key !== key) return;
       run.current.leadIds = r.ids;
       setCapped(r.capped);
-      void page('upcoming', 0); void page('past', 0);
+      void page('upcoming'); void page('past');
     });
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -81,8 +81,11 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
       const rest = x.list.filter((y) => y.id !== a.id);
       if (when !== to) return had ? { ...x, list: rest, total: x.total != null ? x.total - 1 : null } : x;
       const sorted = [...rest, a].sort(order(when));
-      // past the last one loaded while there is more: its place is in a page not loaded yet ("עוד" brings it)
-      const beyond = x.more && sorted[sorted.length - 1].id === a.id;
+      // its time now past the last one loaded while there is more: its place is in a page not loaded yet ("עוד" brings it).
+      // One whose time did not change (a status, a note) stays where it is — also the last one loaded.
+      const before = x.list.find((y) => y.id === a.id);
+      const sameTime = Boolean(before) && new Date(before!.start).getTime() === new Date(a.start).getTime();
+      const beyond = !sameTime && x.more && sorted[sorted.length - 1].id === a.id;
       return { ...x, list: beyond ? rest : sorted, total: x.total != null && !had ? x.total + 1 : x.total };
     };
     setUp(fix('upcoming')); setPast(fix('past'));
@@ -98,7 +101,14 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     query: typed,
     /** more customers matched than were looked up (SEARCH_LEADS) */
     capped,
-    up, past, error, patch, find, more: (when: When) => void page(when, (when === 'upcoming' ? up : past).list.length),
+    up, past, error, patch, find,
+    /** "עוד" — after the last one shown (and the ones shown at its very start) */
+    more: (when: When) => {
+      const list = (when === 'upcoming' ? up : past).list, last = list[list.length - 1];
+      if (!last) return;
+      const at = new Date(last.start).getTime();
+      void page(when, { start: last.start, skip: list.filter((a) => new Date(a.start).getTime() === at).map((a) => a.id) });
+    },
   };
 }
 

@@ -174,5 +174,7 @@ test('search by name: a word typed half-way finds the final letter too ("כהנ"
   assert.ok(!hit('דנ', { name: 'דב לוי' }), 'a 2-letter word is not widened');
   assert.ok(!hit('כהנ', { name: 'רות כהה' }), 'only נ or ן — not any letter');
   assert.deepEqual(S('כהנ').names.sort(), ['%כהן%', '%כהנ%']);
-  assert.equal(S('אברהמ כהנ').names.length, 8, '2 words × 2 forms each × 2 orders');
+  assert.equal(S('אברהמ כהנ').names.length, 4, 'only the last word gets the 2 forms: 2 forms × 2 orders');
+  assert.ok(!S('אברהמ כהנ').names.some((p) => p.includes('אברהם')), 'not the first word');
+  assert.equal(S('א ב כהנ').names.length, 12, '3 words: 6 orders × 2 forms of the last');
 });

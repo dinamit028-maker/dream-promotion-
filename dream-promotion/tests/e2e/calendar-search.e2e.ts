@@ -57,7 +57,7 @@ const APPTS: Appt[] = [
   [3, SAGIT, '11:00', 'firm', 'רונית כהנא', '03-5551234'],
   [-1, KARIN, '14:00', 'micro', 'אלה ח.', '054-1112233', 'done'],
   // מאיה פ. — 25 past appointments: the first 20, then "עוד"
-  ...Array.from({ length: 25 }, (_, i): Appt => [-(i + 1) * 3, GAL, '18:00', 'face', 'מאיה פרץ', '058-9998877', 'done']),
+  ...Array.from({ length: 25 }, (_, i): Appt => [-(i + 1) * 3, GAL, '18:00', 'face', 'מאיה פרץ', '058-9998877', 'confirmed']),
 ];
 const apptId = (i: number) => `90000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
 const DEPOSIT_APPT = apptId(APPTS.findIndex((a) => a[4] === DANA && a[0] === 21));
@@ -341,6 +341,37 @@ async function main() {
       await phone.page.waitForFunction(`document.querySelectorAll('section[aria-label="תורים קודמים"] [data-appt]').length === 25`);
       assert.deepEqual(await found(phone.page, 'תורים קודמים'), maya);
       assert.equal(await more.count(), 0, 'no "עוד" when there is no more');
+    });
+
+    await step('(ד2) phone: a status changed on the 20th (the last loaded, with "עוד") keeps it and its sheet; moved past the part loaded — gone from the list, its sheet still open', async () => {
+      current = phone.page;
+      const maya = order((a) => a[4] === 'מאיה פרץ', false);
+      await box(phone.page).fill('');
+      await ready(phone.page);   // the calendar back: the next search starts from its first page
+      await search(phone.page, 'מאיה', 0, 20);
+      const twentieth = maya[19];
+      await phone.page.locator(`[data-appt="${twentieth}"]`).click();
+      const d = phone.page.getByRole('dialog').last();
+      await d.getByRole('button', { name: 'מאיה פרץ' }).waitFor();
+      await d.getByRole('button', { name: 'הגיע/ה', exact: true }).click();
+      await phone.page.locator(`[data-appt="${twentieth}"]`, { hasText: 'הגיע/ה' }).waitFor();
+      assert.equal(await d.isVisible(), true, 'the sheet stays open');
+      assert.deepEqual(await found(phone.page, 'תורים קודמים'), maya.slice(0, 20), 'still the 20th, in its place');
+      // moved to long before every loaded one: its place is in "עוד" — not in the list now, the sheet still open with the new day
+      const far = addDays(TODAY, -200);
+      await d.getByLabel('יום', { exact: true }).fill(far);
+      await d.getByRole('button', { name: 'שמירת השינוי' }).click();
+      await phone.page.getByText('✓ נשמר').waitFor();
+      await phone.page.waitForFunction(`!document.querySelector('[data-appt="${twentieth}"]')`);
+      assert.equal(await d.isVisible(), true, 'the sheet is still open');
+      assert.equal(await d.getByLabel('יום', { exact: true }).inputValue(), far);
+      await shot(phone.page, 'search-moved-beyond-sheet-phone-390.png');
+      await phone.page.keyboard.press('Escape');
+      await d.waitFor({ state: 'hidden' });
+      await phone.page.getByRole('button', { name: 'עוד תורים קודמים' }).click();
+      await phone.page.waitForFunction(`document.querySelectorAll('section[aria-label="תורים קודמים"] [data-appt]').length === 25`);
+      const all = await found(phone.page, 'תורים קודמים');
+      assert.equal(all[all.length - 1], twentieth, '"עוד" brings it, last (the earliest)');
     });
 
     await step('(ה) phone: too little, nothing found, and ✕ brings the calendar back', async () => {
