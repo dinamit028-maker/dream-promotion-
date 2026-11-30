@@ -128,6 +128,10 @@ export function AppointmentsScreen() {
   const [depositDocs, setDepositDocs] = useState<Record<string, DepositDoc[]>>({});
   const [depositFor, setDepositFor] = useState<Appointment | null>(null);
   const [depOpen, setDepOpen] = useState<string | null>(null);
+  // 2.125: the appointments whose deposits were read (load() for the calendar's; an appointment opened from the search — on opening).
+  // Until then neither "💳 חיוב" nor the deposit line is shown: a charge without the paid deposit would ask for it twice.
+  const [depKnown, setDepKnown] = useState<Set<string>>(new Set());
+  const [searchDeposits, setSearchDeposits] = useState<Record<string, { amount: number; docs: DepositDoc[] }>>({});
   // 2.125: the search by customer (name / phone) — every appointment of theirs, past and future, with the practitioner filter
   const [query, setQuery] = useState('');
   const searchStaff = useMemo(() => {
@@ -151,6 +155,7 @@ export function AppointmentsScreen() {
       const d = ids.length ? await loadDeposits(ids) : new Map();
       setDeposits(Object.fromEntries([...d].map(([id, x]) => [id, x.amount])));
       setDepositDocs(Object.fromEntries([...d].map(([id, x]) => [id, x.docs])));
+      setDepKnown(new Set(ids));
     } catch (e) { setError(bookingError(e)); }
     finally { setLoading(false); setLoaded(true); }
   }, [userId, showPast, brand.name, brand.city, view, date, calendarOnly]);
@@ -161,10 +166,13 @@ export function AppointmentsScreen() {
   // marked, with "שלח עכשיו". Asked again when a card closes (a declaration may have been sent or signed). Shown only to the
   // owner and the practitioners the owner marked — anyone else gets nothing back, and nothing is shown.
   const [gaps, setGaps] = useState<Record<string, { type: string | null }>>({});
+  // 2.125: with the upcoming appointments found by the search (they may be outside the calendar's days)
+  const searchUpIds = found.up.list.map((a) => a.id).join(',');
+  const gapAppts = useMemo(() => [...appts, ...found.up.list.filter((a) => !appts.some((x) => x.id === a.id))], [appts, searchUpIds]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (contactId) return;
     const today = israelParts(Date.now()).date;
-    const list = appts.filter((a) => a.leadId && (a.status === 'booked' || a.status === 'confirmed'))
+    const list = gapAppts.filter((a) => a.leadId && (a.status === 'booked' || a.status === 'confirmed'))
       .map((a) => ({ id: a.id, leadId: a.leadId!, service: a.serviceName, day: israelParts(new Date(a.start)).date }))
       .filter((a) => a.day >= today);
     if (!list.length) { setGaps({}); return; }
@@ -178,11 +186,29 @@ export function AppointmentsScreen() {
       } catch { if (live) setGaps({}); }
     })();
     return () => { live = false; };
-  }, [appts, contactId]);
+  }, [gapAppts, contactId]);
 
   const depositOf = (a: Appointment) => (calendarOnly ? 0 : services.find((x) => x.id === a.serviceId)?.deposit ?? 0);
-  const depositIds = useMemo(() => appts.filter((a) => depositOf(a) > 0).map((a) => a.id), [appts, services]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an appointment opened from the search that is not on the calendar's days: its deposits are read on opening (2.125)
+  const searchOpen = openId && !appts.some((a) => a.id === openId) ? found.find(openId) : null;
+  const searchOpenId = searchOpen && depositOf(searchOpen) > 0 ? searchOpen.id : null;
+  useEffect(() => {
+    if (!searchOpenId || depKnown.has(searchOpenId)) return;
+    let live = true;
+    loadDeposits([searchOpenId]).then((d) => {
+      if (!live) return;
+      const x = d.get(searchOpenId);
+      setSearchDeposits((m) => ({ ...m, [searchOpenId]: { amount: x?.amount ?? 0, docs: x?.docs ?? [] } }));
+      setDepKnown((k) => new Set(k).add(searchOpenId));
+    }, () => { /* unknown — "חיוב" stays hidden */ });
+    return () => { live = false; };
+  }, [searchOpenId, depKnown]);
+  const depositIds = useMemo(() => [...appts.filter((a) => depositOf(a) > 0).map((a) => a.id), ...(searchOpenId ? [searchOpenId] : [])], [appts, services, searchOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const depLinks = usePaylinks(depositIds.length ? { appointmentIds: depositIds } : null);
+  /** the deposit really paid for an appointment, its documents, and whether they are known yet */
+  const depPaid = (id: string) => deposits[id] ?? searchDeposits[id]?.amount ?? 0;
+  const depDocs = (id: string) => depositDocs[id] ?? searchDeposits[id]?.docs ?? [];
+  const depReady = (a: Appointment) => depositOf(a) === 0 || depKnown.has(a.id);
   const linksOf = (id: string) => (depLinks.links ?? []).filter((l) => l.appointmentId === id);
 
   const flash = (m: string) => { setSaved(m); setTimeout(() => setSaved(null), 2500); };
@@ -258,7 +284,7 @@ export function AppointmentsScreen() {
           <button type="button" className="underline" onClick={() => setContactId(a.leadId!)}>שלח עכשיו</button>
         </div>
       )}
-      {depositOf(a) > 0 && depLinks.ready && (() => {
+      {depositOf(a) > 0 && depLinks.ready && depLinks.current && depReady(a) && (() => {
         const ls = linksOf(a.id), last = ls[0];
         const pill = last ? paylinkPill(last) : null;
         const canSend = (a.status === 'booked' || a.status === 'confirmed') && a.end > new Date().toISOString()
@@ -277,12 +303,12 @@ export function AppointmentsScreen() {
       <div className="mt-2 flex flex-wrap gap-1.5">
         {waLink(a.phone) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
         {a.phone && <a href={telLink(a.phone)} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
-        {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && (() => {
+        {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && depReady(a) && (() => {
           const price = services.find((x) => x.id === a.serviceId)?.price;
           // a deposit that was really paid comes off the final payment (its own document is issued already)
-          const line = afterDeposit(a.serviceName || 'טיפול', price ?? 0, deposits[a.id] ?? 0, depositDocs[a.id] ?? []);
+          const line = afterDeposit(a.serviceName || 'טיפול', price ?? 0, depPaid(a.id), depDocs(a.id));
           const q = new URLSearchParams({ name: a.name, phone: a.phone, appt: a.id, item: line.name, price: String(line.price), ...(a.leadId ? { lead: a.leadId } : {}) });
-          return <a href={`/register?${q}`} className="rounded-full border border-line px-3 py-1 text-sm">💳 חיוב{deposits[a.id] ? ` (אחרי מקדמה ${ils(deposits[a.id])})` : ''}</a>;
+          return <a href={`/register?${q}`} className="rounded-full border border-line px-3 py-1 text-sm">💳 חיוב{depPaid(a.id) ? ` (אחרי מקדמה ${ils(depPaid(a.id))})` : ''}</a>;
         })()}
         {a.status === 'booked' && <Button size="sm" variant="ghost" onClick={() => setStatus(a, 'confirmed')}>אישור</Button>}
         {(a.status === 'booked' || a.status === 'confirmed') && <>
@@ -296,7 +322,7 @@ export function AppointmentsScreen() {
 
   return (
     <>
-      <PageHead title="תורים" sub={tab === 'agenda' ? viewSub : undefined}
+      <PageHead title="תורים" sub={tab === 'agenda' && !found.active ? viewSub : undefined}
         action={<div className="flex gap-2">
           <Button variant="ghost" onClick={() => setAlertsOpen(true)} aria-label="התראות בטלפון">🔔</Button>
           {/* 2.117.3 (asked by a business): on a phone with the bottom menu's big + that + is the new appointment, so this one
@@ -323,7 +349,7 @@ export function AppointmentsScreen() {
           <>
             <div className="relative mb-3">
               <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
-                placeholder="🔍 חיפוש לקוח/ה — שם או טלפון" aria-label="חיפוש תורים לפי לקוח/ה" enterKeyHint="search" autoComplete="off" dir="auto" className="pl-11 pr-4 [&::-webkit-search-cancel-button]:appearance-none" />
+                placeholder="🔍 חיפוש לקוח/ה — שם או טלפון" aria-label="חיפוש תורים לפי לקוח/ה" enterKeyHint="search" autoComplete="off" dir={query ? 'auto' : 'rtl'} className="pl-11 pr-4 [&::-webkit-search-cancel-button]:appearance-none" />
               {query && <button type="button" onClick={() => setQuery('')} aria-label="ניקוי החיפוש"
                 className="absolute inset-y-0 end-1 my-auto grid h-9 w-9 place-items-center rounded-lg text-muted">✕</button>}
             </div>

@@ -15,6 +15,14 @@ import { phoneDigits } from '@/features/crm/crm';
  */
 export const SEARCH_MIN = 2;
 export const SEARCH_PAGE = 20;
+/** the customers (leads) looked up for a search — the newest ones; more — the screen asks to type more */
+export const SEARCH_LEADS = 100;
+/** an appointment that started up to this long ago is still "upcoming" (it is on now) */
+export const UPCOMING_GRACE_MIN = 60;
+/** the moment between "upcoming" and "past" */
+export const searchSince = (now = Date.now()) => new Date(now - UPCOMING_GRACE_MIN * 60_000).toISOString();
+/** which section an appointment belongs in */
+export const searchWhen = (startIso: string, since: string): 'upcoming' | 'past' => (new Date(startIso).toISOString() >= since ? 'upcoming' : 'past');
 const MAX_WORDS = 3;
 
 export interface ApptSearch {
@@ -30,13 +38,14 @@ export interface ApptSearch {
 }
 
 const MARKS = /[֑-ֽֿ-ׇ‎‏‪-‮⁦-⁩]/g;   // niqqud / cantillation and direction marks (not the maqaf)
-const SEPARATORS = /[\s\-־‐-―]+/;                                         // space, dash, maqaf, en / em dash
+const SEPARATORS = /[\s\-\u05BE\u2010-\u2015,.:]+/;                                      // space, dash, maqaf, en / em dash, comma, period, colon
 const QUOTES = /['"`׳״‘’“”]/g;                              // ' " ׳ ״ and the curly ones
 
-/** the words of a name, cleaned: no character that means something to ilike or to PostgREST's or() (% * , . ( ) \ :) */
+/** the words of a name, cleaned: comma, period and colon split words ("דנה,לוי" — two words); no character that means
+ *  something to ilike or to PostgREST's or() is left (% * ( ) \ are dropped) */
 export function nameWords(raw: string): string[] {
   return raw.normalize('NFC').replace(MARKS, '').split(SEPARATORS)
-    .map((w) => w.replace(/[%*,.()\\:]/g, '').replace(QUOTES, '_').replace(/^_+$/, ''))
+    .map((w) => w.replace(/[%*()\\]/g, '').replace(QUOTES, '_').replace(/^_+$/, ''))
     .filter(Boolean);
 }
 

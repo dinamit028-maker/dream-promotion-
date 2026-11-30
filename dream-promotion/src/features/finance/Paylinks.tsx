@@ -54,7 +54,12 @@ export function usePaylinks(f: PaylinkFilter | null) {
   const [links, setLinks] = useState<Paylink[] | null>(null);
   const [ready, setReady] = useState(true);
   const key = JSON.stringify(f);
+  // 2.125: the filter the links on hand were read for — `current` is false while another filter's are still shown
+  const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const reload = useCallback(async () => {
+    try { await read(); } finally { setLoadedKey(key); }
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const read = async () => {
     if (!f) { setLinks([]); return; }
     let q = supabase().from('payment_requests').select(PAYLINK_COLUMNS).order('created_at', { ascending: false }).limit(f.recent ?? 50);
     if (f.documentId) q = q.eq('document_id', f.documentId);
@@ -65,9 +70,9 @@ export function usePaylinks(f: PaylinkFilter | null) {
     const { data, error } = await q;
     if (error) { setReady(false); setLinks([]); return; }
     setReady(true); setLinks(((data ?? []) as any[]).map(toPaylink));
-  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  };
   useEffect(() => { void reload(); }, [reload]);
-  return { links, ready, reload };
+  return { links, ready, reload, current: loadedKey === key };
 }
 /** what links still hold of a balance: open ones, and real payments whose receipt is not issued yet */
 export const heldBy = (links: Paylink[] | null, now = Date.now()) => Math.round((links ?? []).reduce((a, l) =>

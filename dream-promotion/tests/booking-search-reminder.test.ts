@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reminderText } from '../src/features/booking/slots';
-import { apptMatches, apptOr, apptSearch, leadOr, likeRegex, nameWords, phoneCore } from '../src/features/booking/appt-search';
+import { apptMatches, apptOr, apptSearch, leadOr, likeRegex, nameWords, phoneCore, searchSince, searchWhen } from '../src/features/booking/appt-search';
 
 // ---------- 2.125.0: the appointment reminder — the owner's wording, line for line ----------
 
@@ -68,9 +68,11 @@ const S = (q: string) => apptSearch(q)!;
 const hit = (q: string, row: { name?: string; phone?: string }) => apptMatches(S(q), row);
 
 test('search: too little typed is not a search', () => {
-  for (const q of ['', '  ', 'ד', '05', '+9', '״', '--']) assert.equal(apptSearch(q), null, q);
+  for (const q of ['', '  ', 'ד', '05', '+9', '״', '--', '050', '+972', '972 5', '00972-5', '12']) assert.equal(apptSearch(q), null, q);
   assert.ok(apptSearch('דנ'));
-  assert.ok(apptSearch('050'));
+  assert.ok(apptSearch('0501'), '3 digits after the 0');
+  assert.ok(apptSearch('+972 501'));
+  assert.ok(apptSearch('123'), 'no prefix: 3 digits');
 });
 
 test('search by name: the first name, the full name, a piece of either, any order', () => {
@@ -87,11 +89,12 @@ test('search by name: geresh and gershayim, niqqud and direction marks', () => {
   assert.ok(hit('ג׳ני', { name: "ג'ני לוי" }));
   assert.ok(hit('שִׁירָה', { name: 'שירה מ.' }), 'niqqud dropped');
   assert.ok(hit('‏דנה‎', { name: 'דנה כהן' }), 'direction marks dropped');
-  assert.ok(hit('דנה ל.', { name: 'דנה ל.' }), 'a dot typed is dropped, still found');
+  assert.ok(hit('דנה ל.', { name: 'דנה ל.' }), 'a dot typed is a separator, still found');
 });
 
 test('search: nothing typed can reach PostgREST\'s or() or the like pattern', () => {
-  assert.deepEqual(nameWords('a,b(c)d%e*f\\g:h.i'), ['abcdefghi']);
+  assert.deepEqual(nameWords('a,b(c)d%e*f\\g:h.i'), ['a', 'bcdefg', 'h', 'i']);
+  for (const q of ['a,b', 'x(y)', 'דנה.כהן', 'דנה:כהן', '%_*\\']) assert.ok(!/[(),\\*]/.test((apptSearch(q)?.names ?? []).join('').replace(/%/g, '')), q);
   const s = S('דנה,כהן)');
   assert.ok(!apptOr(s).includes(')') && apptOr(s).split(',').every((p) => p.startsWith('name.ilike.%')));
   assert.deepEqual(S('דנה כהן').names.sort(), ['%דנה%כהן%', '%כהן%דנה%']);
@@ -105,7 +108,7 @@ test('search by phone: spaces, dashes and the 0 / 972 / +972 / 00972 prefix igno
   assert.equal(phoneCore('00972501234567'), '501234567');
   assert.equal(phoneCore('972501234567'), '501234567');
   const stored = ['0501234567', '050-1234567', '050 123 4567', '+972-50-123-4567', '972501234567', '(050) 123-4567'];
-  for (const q of ['0501234567', '050-1234567', '+972501234567', '972 50 1234567', '00972-50-1234567', '1234567', '4567', '050-12']) {
+  for (const q of ['0501234567', '050-1234567', '+972501234567', '972 50 1234567', '00972-50-1234567', '1234567', '4567', '050-12', '+972 50-1']) {
     for (const phone of stored) assert.ok(hit(q, { phone }), `${q} ~ ${phone}`);
   }
   for (const q of ['0521234567', '9999', '0501234568']) assert.ok(!hit(q, { phone: '050-1234567' }), q);
@@ -115,11 +118,12 @@ test('search by phone: spaces, dashes and the 0 / 972 / +972 / 00972 prefix igno
 test('search by phone: the database\'s regex says what apptMatches says', () => {
   const stored = ['0501234567', '050-1234567', '+972 50 123 4567', '052-7654321', '', '03-5551234'];
   for (const q of ['050-1234567', '+972 50 123', '4567', '052765', '03 555']) {
-    const s = S(q), re = new RegExp(s.phone!, 'i');
-    for (const phone of stored) assert.equal(re.test(phone), apptMatches(s, { phone }), `${q} ~ "${phone}"`);
+    const s = S(q), res = s.phones.map((r) => new RegExp(r, 'i'));
+    for (const phone of stored) assert.equal(res.some((re) => re.test(phone)), apptMatches(s, { phone }), `${q} ~ "${phone}"`);
   }
   assert.ok(apptOr(S('050-1234567'), ['a', 'b']).endsWith(',lead_id.in.(a,b)'));
-  assert.equal(leadOr(S('050-1234567')), `phone.imatch.${S('050-1234567').phone}`);
+  assert.equal(leadOr(S('050-1234567')), S('050-1234567').phones.map((r) => `phone.imatch.${r}`).join(','));
+  for (const r of S('+972 50 123').phones) assert.ok(!/[(),|]/.test(r), `no character PostgREST's or() reads: ${r}`);
 });
 
 test('search: the like pattern is what Postgres\'s ilike does (% any, _ one character)', () => {
@@ -129,6 +133,38 @@ test('search: the like pattern is what Postgres\'s ilike does (% any, _ one char
   assert.ok(likeRegex('%a.b%').test('xa.by') && !likeRegex('%a.b%').test('axb'));
 });
 
+test('search by phone: a prefix typed (0 / 972 / +972 / 00972) — the number starts with it; without — anywhere', () => {
+  const stored = ['050-1234567', '+972 50 123 4567', '00972 50 1234567', '(050) 123-4567', '052-0501111', '+1 0501 222', '03-5501234'];
+  const found = (q: string) => stored.filter((phone) => hit(q, { phone }));
+  const all4 = ['050-1234567', '+972 50 123 4567', '00972 50 1234567', '(050) 123-4567'];
+  assert.deepEqual(found('0501'), all4, '"0501" — numbers starting 050-1, not 052-0501111 / 03-5501234');
+  assert.deepEqual(found('+972 501'), all4);
+  assert.deepEqual(found('972501'), all4);
+  assert.deepEqual(found('501'), [...all4, '052-0501111', '+1 0501 222', '03-5501234'], 'no prefix — anywhere');
+  for (const q of ['0501', '+972 501', '501']) {
+    const s = S(q), res = s.phones.map((r) => new RegExp(r, 'i'));
+    for (const phone of stored) assert.equal(res.some((re) => re.test(phone)), apptMatches(s, { phone }), `regex = TS: ${q} ~ "${phone}"`);
+  }
+});
+
+test('search by name: comma, period and colon split words (QA)', () => {
+  assert.deepEqual(nameWords('דנה,לוי'), ['דנה', 'לוי']);
+  assert.deepEqual(nameWords('דנה.כהן'), ['דנה', 'כהן']);
+  assert.deepEqual(nameWords('דנה: כהן'), ['דנה', 'כהן']);
+  assert.ok(hit('דנה,כהן', { name: 'דנה כהן' }) && hit('כהן.דנה', { name: 'דנה כהן' }));
+  assert.ok(!hit('דנה,לוי', { name: 'דנה כהן' }));
+});
+
+test('search: "upcoming" from an hour ago — one that is on now stays there', () => {
+  const now = Date.parse('2026-11-30T10:40:00Z');
+  const since = searchSince(now);
+  assert.equal(since, '2026-11-30T09:40:00.000Z');
+  assert.equal(searchWhen('2026-11-30T10:00:00.000Z', since), 'upcoming', 'started 40 minutes ago');
+  assert.equal(searchWhen('2026-11-30T09:40:00Z', since), 'upcoming', 'exactly an hour ago');
+  assert.equal(searchWhen('2026-11-30T09:39:00.000Z', since), 'past');
+  assert.equal(searchWhen('2026-11-30T11:40:00+02:00', since), 'upcoming', 'any ISO form');
+});
+
 test('search by name: a word typed half-way finds the final letter too ("כהנ" → כהן), a whole word stays exact', () => {
   assert.ok(hit('כהנ', { name: 'דנה כהן' }));
   assert.ok(hit('כהנ', { name: 'רונית כהנא' }));
@@ -136,4 +172,7 @@ test('search by name: a word typed half-way finds the final letter too ("כהנ"
   assert.ok(hit('אברהמ', { name: 'שרה אברהם' }));
   assert.ok(hit('מרימ', { name: 'מרים לוי' }));
   assert.ok(!hit('דנ', { name: 'דב לוי' }), 'a 2-letter word is not widened');
+  assert.ok(!hit('כהנ', { name: 'רות כהה' }), 'only נ or ן — not any letter');
+  assert.deepEqual(S('כהנ').names.sort(), ['%כהן%', '%כהנ%']);
+  assert.equal(S('אברהמ כהנ').names.length, 8, '2 words × 2 forms each × 2 orders');
 });

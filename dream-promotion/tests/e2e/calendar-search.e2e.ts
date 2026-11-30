@@ -35,7 +35,7 @@ const clock = new Date(at(TODAY, '12:40'));
 type Row = Record<string, any>;
 const SVC = {
   micro: { id: 'e0000000-0000-4000-8000-0000000000b1', name: 'מיקרובליידינג', minutes: 60, price: 1200 },
-  face: { id: 'e0000000-0000-4000-8000-0000000000b2', name: 'לייזר פנים', minutes: 30, price: 250 },
+  face: { id: 'e0000000-0000-4000-8000-0000000000b2', name: 'לייזר פנים', minutes: 30, price: 250, deposit: 100 },
   firm: { id: 'e0000000-0000-4000-8000-0000000000b3', name: 'טיפול מיצוק', minutes: 45, price: 400 },
 };
 /** [days from today, the practitioner, "HH:MM", the treatment, the customer (invented), the phone as typed, the status, the location] */
@@ -48,6 +48,7 @@ const APPTS: Appt[] = [
   [-7, KARIN, '09:30', 'micro', 'דנה כהן', '050 123 4567', 'cancelled'],
   [-2, SAGIT, '16:00', 'firm', DANA, DANA_PHONE, 'done'],
   [0, KARIN, '15:00', 'micro', DANA, DANA_PHONE, 'confirmed'],     // today, after the clock — upcoming
+  [0, GAL, '12:00', 'face', DANA, DANA_PHONE, 'confirmed'],         // started 40 minutes ago — still upcoming (on now)
   [21, GAL, '13:30', 'face', DANA, DANA_PHONE],
   [75, KARIN, '10:00', 'micro', DANA, '972501234567'],
   [9, SAGIT, '12:00', 'firm', DANA, DANA_PHONE, 'booked', OTHER_LOC], // at the other location
@@ -59,6 +60,7 @@ const APPTS: Appt[] = [
   ...Array.from({ length: 25 }, (_, i): Appt => [-(i + 1) * 3, GAL, '18:00', 'face', 'מאיה פרץ', '058-9998877', 'done']),
 ];
 const apptId = (i: number) => `90000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+const DEPOSIT_APPT = apptId(APPTS.findIndex((a) => a[4] === DANA && a[0] === 21));
 const idOf = (pred: (a: Appt) => boolean) => APPTS.map((a, i) => [a, i] as const).filter(([a]) => pred(a)).map(([, i]) => apptId(i));
 const person = (id: string, name: string, extra: Row = {}) =>
   ({ id, business_id: BIZ, name, phone: null, active: true, member_user_id: null, practitioner: true, color: '', created_at: '2026-10-18T05:00:00Z', ...extra });
@@ -80,7 +82,7 @@ function seed(): Tables {
       min_notice_minutes: 0, max_days_ahead: 30, hours: { 0: [['08:00', '20:00']], 1: [['08:00', '20:00']], 2: [['08:00', '20:00']], 3: [['08:00', '20:00']], 4: [['08:00', '20:00']] }, closed_dates: [] }],
     appointments: APPTS.map(([d, staff, time, kind, name, phone, status, loc], i) => {
       const s = SVC[kind], start = at(addDays(TODAY, d), time);
-      return { ...base, id: apptId(i), service_id: s.id, service_name: s.name, lead_id: name === DANA && i === 0 ? DANA_LEAD : null, name, phone, email: '', note: '',
+      return { ...base, id: apptId(i), service_id: s.id, service_name: s.name, lead_id: name === DANA ? DANA_LEAD : null, name, phone, email: '', note: '',
         start_at: start, end_at: new Date(Date.parse(start) + s.minutes * 60_000).toISOString(), status: status ?? 'booked', source: 'manual', staff_id: staff,
         ...(loc ? { location_id: loc } : {}) };
     }),
@@ -88,8 +90,13 @@ function seed(): Tables {
     leads: [{ ...base, id: DANA_LEAD, name: DANA, phone: DANA_PHONE, status: 'נקבע תור', source: 'תור', value: 0, tags: [], notes: '' }],
     lead_activities: [], content: [], media: [], ad_drafts: [], pronunciations: [], push_subscriptions: [], social_messages: [],
     register_settings: [], employees: [], catalog_items: [], sales: [], documents: [], payments: [], quotes: [], document_drafts: [],
-    client_packages: [], client_package_uses: [], client_sessions: [], client_treatments: [], treatment_types: [], payment_requests: [],
+    client_packages: [], client_package_uses: [], client_sessions: [], client_treatments: [], treatment_types: [],
     business_locations: [], registers: [],
+    // a deposit really paid (₪100) for her appointment 21 days ahead — outside every view the screen opens on
+    payment_requests: [{ id: 'f1000000-0000-4000-8000-0000000000b1', business_id: BIZ, user_id: OWNER, kind: 'deposit', appointment_id: DEPOSIT_APPT, lead_id: DANA_LEAD,
+      label: 'מקדמה', customer_name: DANA, customer_phone: DANA_PHONE, customer_email: '', amount: 100, is_test: false, provider: 'mock', status: 'paid',
+      expires_at: '2026-12-20T10:00:00Z', sent_via: 'link', sends: 1, paid_at: '2026-11-25T10:00:00Z', paid_amount: 100, paid_late: false, failed_at: null,
+      fail_reason: null, cancelled_at: null, receipt_status: 'pending', receipt_document_id: null, receipt_error: null, created_at: '2026-11-25T09:00:00Z' }],
   };
 }
 
@@ -116,6 +123,7 @@ async function main() {
   for (let i = 0; i < 3; i++) { const ok = await fetch(`${BASE}/appointments`).then((r) => r.ok, () => false); if (ok) break; }
   const errors: string[] = [];
   const calls: string[] = [];
+  const gapAsks: string[][] = [];
 
   async function open(viewport: { width: number; height: number }, who: { userId: string; email: string }, locations: string[] | null = null) {
     const fake = new FakeSupabase(seed(), { businessId: BIZ, userId: who.userId, email: who.email, today: TODAY, clock: () => clock.getTime() });
@@ -146,6 +154,12 @@ async function main() {
     await ctx.route(`${BASE}/api/admin/me`, (r: any) => r.fulfill({ json: { admin: false } }));
     await ctx.route(`${BASE}/api/meta/**`, (r: any) => r.fulfill({ json: { pages: [], connected: false } }));
     await ctx.route(`${BASE}/api/client-file/**`, (r: any) => r.fulfill({ status: 403, json: { code: 'no_access', message: 'אין גישה' } }));
+    // the health declarations (2.86): the appointment 21 days ahead has none for its treatment — when it is asked about
+    await ctx.route(`${BASE}/api/client-file/declarations`, (r: any) => {
+      const asked: { id: string }[] = JSON.parse(r.request().postData() ?? '{}').appointments ?? [];
+      gapAsks.push(asked.map((a) => a.id));
+      return r.fulfill({ json: { gaps: asked.some((a) => a.id === DEPOSIT_APPT) ? { [DEPOSIT_APPT]: { type: 'לייזר' } } : {} } });
+    });
     await ctx.route(`${BASE}/api/finance/**`, (r: any) => r.fulfill({ status: 403, json: { code: 'no_access', message: 'אין גישה' } }));
     await ctx.route(`${BASE}/api/leads/departments**`, (r: any) => r.fulfill({ status: 403, json: { code: 'owner_only', message: 'אין גישה' } }));
     ctx.setDefaultTimeout(30_000); ctx.setDefaultNavigationTimeout(180_000);
@@ -208,7 +222,8 @@ async function main() {
   // for a member limited to the main one)
   const dana = (a: Appt) => a[4] === DANA;
   const startOf = (a: Appt) => at(addDays(TODAY, a[0]), a[2]);
-  const order = (pred: (a: Appt) => boolean, up: boolean) => APPTS.map((a, i) => ({ a, id: apptId(i) })).filter(({ a }) => pred(a) && (startOf(a) >= clock.toISOString()) === up)
+  const since = new Date(clock.getTime() - 60 * 60_000).toISOString();   // "upcoming" — from an hour ago
+  const order = (pred: (a: Appt) => boolean, up: boolean) => APPTS.map((a, i) => ({ a, id: apptId(i) })).filter(({ a }) => pred(a) && (startOf(a) >= since) === up)
     .sort((x, y) => (up ? 1 : -1) * startOf(x.a).localeCompare(startOf(y.a))).map((x) => x.id);
   const DANA_UP = order(dana, true), DANA_PAST = order(dana, false);
 
@@ -223,10 +238,13 @@ async function main() {
       await search(phone.page, 'דנה', DANA_UP.length, DANA_PAST.length);
       assert.deepEqual(await found(phone.page, 'תורים קרובים'), DANA_UP);
       assert.deepEqual(await found(phone.page, 'תורים קודמים'), DANA_PAST);
-      assert.equal(DANA_UP.length + DANA_PAST.length, 8, 'the 8 of hers, the cancelled one and the other location\'s included');
+      assert.equal(DANA_UP.length + DANA_PAST.length, 9, 'the 9 of hers, the cancelled one and the other location\'s included');
+      assert.equal(DANA_UP[0], idOf((a) => dana(a) && a[0] === 0 && a[2] === '12:00')[0], 'the one that started 40 minutes ago — first of the upcoming');
+      assert.equal(await phone.page.getByRole('status').filter({ hasText: 'נמצאו' }).innerText(), 'נמצאו 9 תורים', 'one short line with the count');
+      assert.equal(await phone.page.getByText('תורים ביום הזה').count(), 0, 'the header\'s count of the day is hidden while searching');
       assert.equal(await phone.page.getByText('דנית לוי').count(), 0, 'another customer is not found');
       assert.equal(await phone.page.getByRole('tab', { name: 'יום' }).count(), 0, 'the calendar gives way to the results');
-      const first = phone.page.locator(`[data-appt="${DANA_UP[0]}"]`);
+      const first = phone.page.locator(`[data-appt="${DANA_UP[1]}"]`);
       const t = await first.innerText();
       for (const part of ['30.11.2026', '15:00–16:00', DANA, 'מיקרובליידינג', 'קרין בן ניזרי', 'אושר']) assert.ok(t.includes(part), `the card says "${part}": ${t}`);
       assert.ok((await phone.page.locator(`[data-appt="${idOf((a) => a[0] === -7 && dana(a))[0]}"]`).innerText()).includes('בוטל'), 'the status of a cancelled one');
@@ -267,6 +285,48 @@ async function main() {
       await phone.page.keyboard.press('Escape');
       await d.waitFor({ state: 'hidden' });
       await phone.page.locator(`[data-appt="${id}"]`, { hasText: 'אושר' }).waitFor();
+    });
+
+    await step('(ג2) phone: a paid deposit of an appointment outside the calendar, opened from the search — "💳 חיוב" after the deposit; its health-declaration warning', async () => {
+      current = phone.page;
+      await search(phone.page, 'דנה', DANA_UP.length, DANA_PAST.length);
+      await phone.page.locator(`[data-appt="${DEPOSIT_APPT}"]`).click();
+      const d = phone.page.getByRole('dialog').last();
+      await d.getByRole('button', { name: DANA }).waitFor();
+      const charge = d.getByRole('link', { name: /חיוב/ });
+      await charge.waitFor();
+      assert.match(await charge.innerText(), /אחרי מקדמה/, 'the charge says the deposit');
+      const q = new URL(`http://x${await charge.getAttribute('href')}`).searchParams;
+      assert.equal(q.get('price'), '150', 'the price after the ₪100 paid — never the full 250 (a double deposit)');
+      assert.equal(q.get('appt'), DEPOSIT_APPT);
+      await d.getByText(/^מקדמה .*:$/).first().waitFor();   // the deposit line, with its link
+      await d.getByText('⚠️ אין הצהרת בריאות בתוקף ללייזר').waitFor({ timeout: 20_000 });
+      assert.ok(gapAsks.some((ids) => ids.includes(DEPOSIT_APPT)), 'the search\'s upcoming appointments are asked about');
+      await fits(phone.page, 'the sheet with the deposit');
+      await shot(phone.page, 'search-deposit-sheet-phone-390.png');
+      await phone.page.keyboard.press('Escape');
+      await d.waitFor({ state: 'hidden' });
+    });
+
+    await step('(ג3) phone: an appointment moved to yesterday from its sheet goes to "תורים קודמים", in its place', async () => {
+      current = phone.page;
+      await search(phone.page, 'דנה', DANA_UP.length, DANA_PAST.length);
+      const id = idOf((a) => dana(a) && a[0] === 75)[0];
+      await phone.page.locator(`[data-appt="${id}"]`).click();
+      const d = phone.page.getByRole('dialog').last();
+      await d.getByRole('button', { name: DANA }).waitFor();
+      await d.getByLabel('יום', { exact: true }).fill(addDays(TODAY, -1));
+      await d.getByRole('button', { name: 'שמירת השינוי' }).click();
+      await phone.page.getByText('✓ נשמר').waitFor();
+      await phone.page.keyboard.press('Escape');
+      await d.waitFor({ state: 'hidden' });
+      assert.deepEqual(await found(phone.page, 'תורים קרובים'), DANA_UP.filter((x) => x !== id));
+      assert.deepEqual(await found(phone.page, 'תורים קודמים'), [id, ...DANA_PAST], 'yesterday — the latest of the past');
+      assert.equal(await phone.page.getByRole('status').filter({ hasText: 'נמצאו' }).innerText(), 'נמצאו 9 תורים');
+      // the database agrees: a new search finds it there too
+      await box(phone.page).fill('');
+      await search(phone.page, 'כהן דנה', DANA_UP.length - 1, DANA_PAST.length + 1);
+      assert.deepEqual(await found(phone.page, 'תורים קודמים'), [id, ...DANA_PAST]);
     });
 
     await step('(ד) phone: 25 past appointments — 20, then "עוד תורים קודמים" brings the rest, latest first', async () => {

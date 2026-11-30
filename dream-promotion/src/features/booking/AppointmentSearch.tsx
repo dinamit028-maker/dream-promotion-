@@ -5,19 +5,25 @@ import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { formatIL, israelParts } from '@/lib/il-time';
 import { BookingAPI, bookingError, type Appointment, type ApptStatus } from './booking.service';
-import { apptSearch, SEARCH_MIN } from './appt-search';
+import { apptSearch, SEARCH_LEADS, SEARCH_MIN, searchSince, searchWhen } from './appt-search';
 import { staffColor, type CalStaff } from './calendar';
 
 type When = 'upcoming' | 'past';
 /** one section's results — of the search `key` (results of another search are never shown as this one's) */
-interface Part { key: string; list: Appointment[]; more: boolean; loading: boolean }
-const EMPTY: Part = { key: '', list: [], more: false, loading: false };
+interface Part { key: string; list: Appointment[]; more: boolean; loading: boolean; total: number | null }
+const EMPTY: Part = { key: '', list: [], more: false, loading: false, total: null };
+/** upcoming: nearest first; past: latest first (the id breaks a tie, as in the database's order) */
+const order = (when: When) => (x: Appointment, y: Appointment) => {
+  const d = new Date(x.start).getTime() - new Date(y.start).getTime();
+  return d ? (when === 'upcoming' ? d : -d) : x.id.localeCompare(y.id);
+};
 
 /**
  * 2.125.0 (the owner's request, 30.11.2026): the appointments of a customer — typed by name (any part) or phone — past and future,
  * not only the days on the screen. Upcoming first (nearest first), then the past (latest first), SEARCH_PAGE at a time with "עוד".
  * The query is the database's (BookingAPI.search — the RLS of the business and the locations); the calendar's practitioner
- * filter ("רק שלי", one practitioner) applies here too. `patch` keeps a result in step after it is changed in its sheet.
+ * filter ("רק שלי", one practitioner) applies here too. `patch` keeps a result in step after it is changed in its sheet — a moved
+ * one goes to its place, in its section. "Upcoming" — from an hour ago (searchSince): one that is on now is still there.
  */
 export function useAppointmentSearch(text: string, staffIds: string[] | null) {
   const [typed, setTyped] = useState(text);
@@ -30,6 +36,7 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
   const current = (p: Part): Part => (p.key === key ? p : { ...EMPTY, key, loading: Boolean(key) });
   const up = current(upState), past = current(pastState);
   const [error, setError] = useState<string | null>(null);
+  const [capped, setCapped] = useState(false);
   const run = useRef({ key: '', leadIds: [] as string[], now: '' });
 
   const page = useCallback(async (when: When, offset: number) => {
@@ -41,7 +48,11 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     try {
       const got = await BookingAPI.search(s, { when, offset, now: r.now, leadIds: r.leadIds, staffIds });
       if (run.current.key !== k) return;   // another search since
-      set((x) => ({ key: k, list: offset && x.key === k ? [...x.list, ...got.list.filter((a) => !x.list.some((y) => y.id === a.id))] : got.list, more: got.more, loading: false }));
+      set((x) => {
+        const again = offset > 0 && x.key === k;
+        return { key: k, list: again ? [...x.list, ...got.list.filter((a) => !x.list.some((y) => y.id === a.id))] : got.list, more: got.more, loading: false,
+          total: again ? x.total : got.total };
+      });
     } catch (e) {
       if (run.current.key !== k) return;
       setError(bookingError(e)); set((x) => ({ ...x, loading: false }));
@@ -49,21 +60,32 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
   }, [typed, staffIds]);
 
   useEffect(() => {
-    setError(null); setUp(EMPTY); setPast(EMPTY);
-    run.current = { key, leadIds: [], now: new Date().toISOString() };
+    setError(null); setUp(EMPTY); setPast(EMPTY); setCapped(false);
+    run.current = { key, leadIds: [], now: searchSince() };
     if (!key) return;
     const s = apptSearch(typed)!;
     setUp({ ...EMPTY, key, loading: true }); setPast({ ...EMPTY, key, loading: true });
-    void BookingAPI.searchLeads(s).then((ids) => {
+    // a failure to find the customers is "none" — the appointments' own name and phone are still searched (never an endless spinner)
+    void BookingAPI.searchLeads(s).catch(() => ({ ids: [] as string[], capped: false })).then((r) => {
       if (run.current.key !== key) return;
-      run.current.leadIds = ids;
+      run.current.leadIds = r.ids;
+      setCapped(r.capped);
       void page('upcoming', 0); void page('past', 0);
     });
   }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const patch = useCallback((a: Appointment) => {
-    const fix = (x: Part) => ({ ...x, list: x.list.map((y) => (y.id === a.id ? a : y)) });
-    setUp(fix); setPast(fix);
+    const to = searchWhen(a.start, run.current.now);
+    const fix = (when: When) => (x: Part): Part => {
+      const had = x.list.some((y) => y.id === a.id);
+      const rest = x.list.filter((y) => y.id !== a.id);
+      if (when !== to) return had ? { ...x, list: rest, total: x.total != null ? x.total - 1 : null } : x;
+      const sorted = [...rest, a].sort(order(when));
+      // past the last one loaded while there is more: its place is in a page not loaded yet ("עוד" brings it)
+      const beyond = x.more && sorted[sorted.length - 1].id === a.id;
+      return { ...x, list: beyond ? rest : sorted, total: x.total != null && !had ? x.total + 1 : x.total };
+    };
+    setUp(fix('upcoming')); setPast(fix('past'));
   }, []);
   const find = (id: string | null) => (id ? up.list.find((a) => a.id === id) ?? past.list.find((a) => a.id === id) ?? null : null);
   return {
@@ -74,6 +96,8 @@ export function useAppointmentSearch(text: string, staffIds: string[] | null) {
     waiting: text !== typed,
     /** what the results are of (after the pause in typing) */
     query: typed,
+    /** more customers matched than were looked up (SEARCH_LEADS) */
+    capped,
     up, past, error, patch, find, more: (when: When) => void page(when, (when === 'upcoming' ? up : past).list.length),
   };
 }
@@ -94,7 +118,9 @@ export function AppointmentSearchResults({ s, staff, status, where, filterNote, 
   const staffName = (id: string | null | undefined) => (id ? staff.find((x) => x.id === id)?.name ?? '' : '');
   const hm = (iso: string) => israelParts(new Date(iso)).time;
   const loading = s.waiting || ((s.up.loading || s.past.loading) && !s.up.list.length && !s.past.list.length);
-  const none = !loading && !s.up.loading && !s.past.loading && !s.up.list.length && !s.past.list.length;
+  const busy = loading || s.up.loading || s.past.loading;
+  const none = !busy && !s.up.list.length && !s.past.list.length;
+  const total = (s.up.total ?? s.up.list.length) + (s.past.total ?? s.past.list.length);
   const section = (when: When, title: string, part: Part) => part.list.length > 0 && (
     <section aria-label={title}>
       <h3 className="mb-2 px-1 text-sm font-bold text-ink-2">{title}</h3>
@@ -132,11 +158,15 @@ export function AppointmentSearchResults({ s, staff, status, where, filterNote, 
     </section>
   );
   return (
-    <div className="grid gap-5" aria-live="polite" data-search={s.query} aria-busy={loading || s.up.loading || s.past.loading}>
+    <div className="grid gap-5" data-search={s.query} aria-busy={busy}>
+      {/* one short line for screen readers (the list itself is not read out on every change) */}
+      <p className={cx('px-1 text-sm font-semibold', none ? 'py-4 text-center text-muted' : 'text-ink-2')} role="status" aria-live="polite">
+        {busy ? '' : none ? (s.error ? '' : 'לא נמצאו תורים ללקוח/ה הזה/זו.') : total === 1 ? 'נמצא תור אחד' : `נמצאו ${total} תורים`}
+      </p>
       {filterNote && <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-ink-2">{filterNote}</p>}
+      {s.capped && !busy && <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-ink-2">נמצאו יותר מ-{SEARCH_LEADS} לקוחות מתאימים — מוצגים התורים של {SEARCH_LEADS} האחרונים שנוספו, ושל כל תור שהשם או הטלפון שבו מתאימים. כדי לצמצם, הקלידו עוד.</p>}
       {s.error && <p className="rounded-2xl bg-warn/10 p-3 text-sm text-warn">{s.error}</p>}
       {loading && <div className="py-6 text-center"><Spinner /></div>}
-      {none && !s.error && <p className="py-6 text-center text-sm text-muted">לא נמצאו תורים ללקוח/ה הזה/זו.</p>}
       {!loading && section('upcoming', 'תורים קרובים', s.up)}
       {!loading && section('past', 'תורים קודמים', s.past)}
     </div>
