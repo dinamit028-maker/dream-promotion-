@@ -348,6 +348,7 @@ async function main() {
       const maya = order((a) => a[4] === 'מאיה פרץ', false);
       await box(phone.page).fill('');
       await ready(phone.page);   // the calendar back: the next search starts from its first page
+      await phone.page.waitForTimeout(600);   // past the pause in typing (300ms): the empty search took effect
       await search(phone.page, 'מאיה', 0, 20);
       const twentieth = maya[19];
       await phone.page.locator(`[data-appt="${twentieth}"]`).click();
