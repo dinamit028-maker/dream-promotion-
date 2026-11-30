@@ -60,9 +60,31 @@ export function openDays(rules: SlotRules, now = Date.now(), limit = rules.maxDa
   return out;
 }
 
-/** "Hello Dana, a reminder: …" — a WhatsApp-ready reminder text. */
-export const reminderText = (p: { name: string; service: string; whenHe: string; business: string; address?: string }) =>
-  `היי ${p.name.split(' ')[0]}, תזכורת לתור שלך ל${p.service} ${p.whenHe} ב${p.business}.${p.address ? ` הכתובת: ${p.address}.` : ''} נתראה! אם צריך לשנות — פשוט תענו להודעה הזו.`;
+const HE_WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+
+/**
+ * The customer's appointment reminder (the WhatsApp "💬 תזכורת" — sent from the staff's own WhatsApp). The owner's wording
+ * (30.11.2026), line for line:
+ *   היי {שם פרטי} ❤️
+ *   תזכורת לתור שלך ל{טיפול} ביום {יום בשבוע}, {DD.MM}, בשעה {HH:MM} ב־{שם העסק}
+ *   בכתובת {כתובת}
+ *   אשרי בבקשה
+ * The day, date and hour — of `start` in Israel time, whatever the device's clock. No address — no "בכתובת" line; no name —
+ * "היי ❤️" (one space); no treatment — "לתור שלך ביום …"; no business name — the line ends at the hour.
+ * The only customer appointment reminder text in Dream (the server's alerts go to the staff, never to a customer).
+ */
+export function reminderText(p: { name: string; service: string; start: string; business: string; address?: string }): string {
+  const clean = (v: string | undefined) => (v ?? '').replace(/\s+/g, ' ').trim();
+  const first = clean(p.name).split(' ')[0];
+  const { date, time, weekday } = israelParts(new Date(p.start));
+  const service = clean(p.service), business = clean(p.business), address = clean(p.address);
+  return [
+    first ? `היי ${first} ❤️` : 'היי ❤️',
+    `תזכורת לתור שלך${service ? ` ל${service}` : ''} ביום ${HE_WEEKDAYS[weekday]}, ${date.slice(8, 10)}.${date.slice(5, 7)}, בשעה ${time}${business ? ` ב־${business}` : ''}`,
+    ...(address ? [`בכתובת ${address}`] : []),
+    'אשרי בבקשה',
+  ].join('\n');
+}
 
 /** A calendar file (.ics) for the customer's own calendar. */
 export function icsFile(p: { uid: string; start: string; end: string; title: string; location?: string }) {

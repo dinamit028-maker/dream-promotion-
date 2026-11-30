@@ -53,7 +53,9 @@ function cond(col: string, op: string, raw: string): (r: Row) => boolean {
     case 'lte': return (r) => val(r) != null && cmp(val(r)) <= num(v, val(r));
     case 'is': return (r) => (v === 'null' ? val(r) == null : String(val(r)) === v);
     case 'in': { const list = v.replace(/^\(|\)$/g, '').split(',').map(unq); return (r) => list.includes(String(val(r))); }
-    case 'ilike': return (r) => new RegExp(`^${v.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/[%*]/g, '.*')}$`, 'i').test(String(val(r) ?? ''));
+    case 'ilike': return (r) => new RegExp(`^${v.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/[%*]/g, '[\\s\\S]*').replace(/_/g, '[\\s\\S]')}$`, 'iu').test(String(val(r) ?? ''));
+    // 2.125: PostgREST's imatch (~*) — a POSIX regex, case-insensitive (the appointments' phone search: digits with [^0-9]* between)
+    case 'imatch': return (r) => val(r) != null && new RegExp(v, 'iu').test(String(val(r)));
     default: return () => true;
   }
 }
@@ -63,7 +65,15 @@ function filtersOf(url: URL): ((r: Row) => boolean)[] {
   for (const [k, raw] of url.searchParams) {
     if (['select', 'order', 'limit', 'offset', 'on_conflict', 'columns'].includes(k)) continue;
     if (k === 'or') {
-      const parts = raw.replace(/^\(|\)$/g, '').split(',').map((p) => { const [c, op, ...rest] = p.split('.'); return cond(c, op, rest.join('.')); });
+      // split on the commas outside brackets — "lead_id.in.(a,b)" is one condition (2.125)
+      const items: string[] = []; let depth = 0, cur = '';
+      for (const ch of raw.replace(/^\(|\)$/g, '')) {
+        if (ch === ',' && depth === 0) { items.push(cur); cur = ''; continue; }
+        if (ch === '(' || ch === '[') depth++; else if (ch === ')' || ch === ']') depth--;
+        cur += ch;
+      }
+      items.push(cur);
+      const parts = items.map((p) => { const [c, op, ...rest] = p.split('.'); return cond(c, op, rest.join('.')); });
       out.push((r) => parts.some((f) => f(r)));
       continue;
     }

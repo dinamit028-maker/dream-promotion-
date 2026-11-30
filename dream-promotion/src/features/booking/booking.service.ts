@@ -2,6 +2,7 @@
 import { supabase } from '@/lib/supabase/client';
 import type { Hours } from './slots';
 import type { ApptEvent, CalStaff } from './calendar';
+import { SEARCH_PAGE, apptOr, leadOr, type ApptSearch } from './appt-search';
 
 /** Owner side of booking. Runs with the user's own session, so RLS keeps every business separate. */
 export interface BookingSettings {
@@ -99,6 +100,31 @@ export const BookingAPI = {
       .gte('start_at', fromIso).lt('start_at', toIso).order('start_at');
     if (error) throw error;
     return (data ?? []).map(fromRow);
+  },
+  /**
+   * 2.125: the customers (leads) whose name / phone match a search — their ids only, at most 100 (the RLS decides which leads are
+   * seen; one that is not seen, or a refusal, is simply none — the appointments' own name and phone are searched anyway)
+   */
+  async searchLeads(s: ApptSearch): Promise<string[]> {
+    const or = leadOr(s);
+    if (!or) return [];
+    const { data, error } = await supabase().from('leads').select('id').or(or).limit(100);
+    return error ? [] : ((data ?? []) as { id: string }[]).map((r) => r.id);
+  },
+  /**
+   * 2.125: every appointment of the customers that match — past and future, any status, the RLS deciding what is seen (the
+   * business, the locations). `upcoming` — from now on, nearest first; `past` — before now, latest first. One page of
+   * SEARCH_PAGE, and whether there is more. `staffIds` — the practitioner filter of the calendar (null — all).
+   */
+  async search(s: ApptSearch, o: { when: 'upcoming' | 'past'; offset: number; now: string; leadIds?: string[]; staffIds?: string[] | null }): Promise<{ list: Appointment[]; more: boolean }> {
+    if (o.staffIds && !o.staffIds.length) return { list: [], more: false };
+    let q = supabase().from('appointments').select('*').or(apptOr(s, o.leadIds ?? []));
+    q = o.when === 'upcoming' ? q.gte('start_at', o.now) : q.lt('start_at', o.now);
+    if (o.staffIds) q = q.in('staff_id', o.staffIds);
+    const { data, error } = await q.order('start_at', { ascending: o.when === 'upcoming' }).order('id').range(o.offset, o.offset + SEARCH_PAGE);
+    if (error) throw error;
+    const rows = (data ?? []).map(fromRow);
+    return { list: rows.slice(0, SEARCH_PAGE), more: rows.length > SEARCH_PAGE };
   },
   /** 2.105: is migration 5700 there (a practitioner for an appointment, its history)? Asked once a session */
   /** 2.115 (migration 6600): "יומן בלבד" — the lead of this business with this phone, which they do not see (its id only), or null */
