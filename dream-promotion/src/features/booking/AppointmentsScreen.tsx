@@ -10,7 +10,7 @@ import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
 import { CalendarPlus } from '@/components/ui/Icon';
 import { telLink, waLink } from '@/features/crm/crm';
 import { ContactSheet } from '@/features/crm/ContactSheet';
-import { freeSlots, reminderText, type Hours } from './slots';
+import { freeSlots, reminderFor, type Hours } from './slots';
 import { authHeaders } from '@/lib/services/http';
 import { BookingAPI, DEFAULT_SETTINGS, bookingError, type Appointment, type ApptStatus, type BookingServiceRow, type BookingSettings } from './booking.service';
 import { PaylinkList, SendPaylinkDialog, usePaylinks } from '@/features/finance/Paylinks';
@@ -33,6 +33,7 @@ import { DurationPicker } from './DurationPicker';
 import { PhoneAlerts } from './PhoneAlerts';
 import { NEW_APPOINTMENT_EVENT } from './new-appointment-event';
 import { dayRange } from './alerts';
+import { AppointmentSearchResults, useAppointmentSearch } from './AppointmentSearch';
 
 const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const STATUS: Record<ApptStatus, { label: string; tone: string }> = {
@@ -84,6 +85,8 @@ export function AppointmentsScreen() {
   }, []);
   const pickView = (v: CalView) => setView(v);
   const [settings, setSettings] = useState<BookingSettings>(DEFAULT_SETTINGS);
+  // 2.125: the booking settings as saved (no pre-filled city) — for the reminder (reminderFor adds the city when there is no address)
+  const [savedSettings, setSavedSettings] = useState<BookingSettings | null>(null);
   const [services, setServices] = useState<BookingServiceRow[]>([]);
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -127,6 +130,21 @@ export function AppointmentsScreen() {
   const [depositDocs, setDepositDocs] = useState<Record<string, DepositDoc[]>>({});
   const [depositFor, setDepositFor] = useState<Appointment | null>(null);
   const [depOpen, setDepOpen] = useState<string | null>(null);
+  // 2.125: the appointments whose deposits were read (load() for the calendar's; an appointment opened from the search — on opening).
+  // Until then neither "💳 חיוב" nor the deposit line is shown: a charge without the paid deposit would ask for it twice.
+  const [depKnown, setDepKnown] = useState<Set<string>>(new Set());
+  const [searchDeposits, setSearchDeposits] = useState<Record<string, { amount: number; docs: DepositDoc[] }>>({});
+  // 2.125: the search by customer (name / phone) — every appointment of theirs, past and future, with the practitioner filter
+  const [query, setQuery] = useState('');
+  // the appointment opened from the search, as last saved — its sheet stays open when it moves out of the part loaded
+  const [searchHeld, setSearchHeld] = useState<Appointment | null>(null);
+  const holdSearched = (a: Appointment) => setSearchHeld((h) => (h?.id === a.id ? a : h));
+  const searchStaff = useMemo(() => {
+    if (filter === 'all') return null;
+    const p = practitioners(staff);
+    return (filter === 'mine' ? p.filter((x) => x.memberUserId === userId) : p.filter((x) => x.id === filter)).map((x) => x.id);
+  }, [filter, staff, userId]);
+  const found = useAppointmentSearch(query, searchStaff);
 
   const load = useCallback(async () => {
     if (!userId) return;
@@ -137,11 +155,13 @@ export function AppointmentsScreen() {
       setReady(ok);
       setStaff(ok ? await BookingAPI.staff() : []);
       setSettings(s.slug ? s : { ...s, title: s.title || brand.name, address: s.address || brand.city || '' });
+      setSavedSettings(s);   // as saved — the reminder takes its address, else the business details' city (reminderFor)
       setServices(sv); setAppts(ap);
       const ids = calendarOnly ? [] : ap.filter((a) => (sv.find((x) => x.id === a.serviceId)?.deposit ?? 0) > 0).map((a) => a.id);
       const d = ids.length ? await loadDeposits(ids) : new Map();
       setDeposits(Object.fromEntries([...d].map(([id, x]) => [id, x.amount])));
       setDepositDocs(Object.fromEntries([...d].map(([id, x]) => [id, x.docs])));
+      setDepKnown(new Set(ids));
     } catch (e) { setError(bookingError(e)); }
     finally { setLoading(false); setLoaded(true); }
   }, [userId, showPast, brand.name, brand.city, view, date, calendarOnly]);
@@ -152,10 +172,13 @@ export function AppointmentsScreen() {
   // marked, with "שלח עכשיו". Asked again when a card closes (a declaration may have been sent or signed). Shown only to the
   // owner and the practitioners the owner marked — anyone else gets nothing back, and nothing is shown.
   const [gaps, setGaps] = useState<Record<string, { type: string | null }>>({});
+  // 2.125: with the upcoming appointments found by the search (they may be outside the calendar's days)
+  const searchUpIds = found.up.list.map((a) => a.id).join(',');
+  const gapAppts = useMemo(() => [...appts, ...found.up.list.filter((a) => !appts.some((x) => x.id === a.id))], [appts, searchUpIds]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (contactId) return;
     const today = israelParts(Date.now()).date;
-    const list = appts.filter((a) => a.leadId && (a.status === 'booked' || a.status === 'confirmed'))
+    const list = gapAppts.filter((a) => a.leadId && (a.status === 'booked' || a.status === 'confirmed'))
       .map((a) => ({ id: a.id, leadId: a.leadId!, service: a.serviceName, day: israelParts(new Date(a.start)).date }))
       .filter((a) => a.day >= today);
     if (!list.length) { setGaps({}); return; }
@@ -169,17 +192,35 @@ export function AppointmentsScreen() {
       } catch { if (live) setGaps({}); }
     })();
     return () => { live = false; };
-  }, [appts, contactId]);
+  }, [gapAppts, contactId]);
 
   const depositOf = (a: Appointment) => (calendarOnly ? 0 : services.find((x) => x.id === a.serviceId)?.deposit ?? 0);
-  const depositIds = useMemo(() => appts.filter((a) => depositOf(a) > 0).map((a) => a.id), [appts, services]); // eslint-disable-line react-hooks/exhaustive-deps
+  // an appointment opened from the search that is not on the calendar's days: its deposits are read on opening (2.125)
+  const searchOpen = openId && !appts.some((a) => a.id === openId) ? found.find(openId) ?? (searchHeld?.id === openId ? searchHeld : null) : null;
+  const searchOpenId = searchOpen && depositOf(searchOpen) > 0 ? searchOpen.id : null;
+  useEffect(() => {
+    if (!searchOpenId || depKnown.has(searchOpenId)) return;
+    let live = true;
+    loadDeposits([searchOpenId]).then((d) => {
+      if (!live) return;
+      const x = d.get(searchOpenId);
+      setSearchDeposits((m) => ({ ...m, [searchOpenId]: { amount: x?.amount ?? 0, docs: x?.docs ?? [] } }));
+      setDepKnown((k) => new Set(k).add(searchOpenId));
+    }, () => { /* unknown — "חיוב" stays hidden */ });
+    return () => { live = false; };
+  }, [searchOpenId, depKnown]);
+  const depositIds = useMemo(() => [...appts.filter((a) => depositOf(a) > 0).map((a) => a.id), ...(searchOpenId ? [searchOpenId] : [])], [appts, services, searchOpenId]); // eslint-disable-line react-hooks/exhaustive-deps
   const depLinks = usePaylinks(depositIds.length ? { appointmentIds: depositIds } : null);
+  /** the deposit really paid for an appointment, its documents, and whether they are known yet */
+  const depPaid = (id: string) => deposits[id] ?? searchDeposits[id]?.amount ?? 0;
+  const depDocs = (id: string) => depositDocs[id] ?? searchDeposits[id]?.docs ?? [];
+  const depReady = (a: Appointment) => depositOf(a) === 0 || depKnown.has(a.id);
   const linksOf = (id: string) => (depLinks.links ?? []).filter((l) => l.appointmentId === id);
 
   const flash = (m: string) => { setSaved(m); setTimeout(() => setSaved(null), 2500); };
   async function saveSettings(next = settings) {
     if (!userId) return;
-    try { await BookingAPI.saveSettings(userId, next); setSettings(next); flash('נשמר'); setError(null); }
+    try { await BookingAPI.saveSettings(userId, next); setSettings(next); setSavedSettings(next); flash('נשמר'); setError(null); }
     catch (e) { setError(bookingError(e)); }
   }
 
@@ -200,7 +241,7 @@ export function AppointmentsScreen() {
   const mine = pract.filter((x) => x.memberUserId === userId).map((x) => x.id);
   const shownStaff = filter === 'all' ? pract : filter === 'mine' ? pract.filter((x) => mine.includes(x.id)) : pract.filter((x) => x.id === filter);
   const shownAppts = filter === 'all' ? appts : appts.filter((a) => a.staffId && shownStaff.some((x) => x.id === a.staffId));
-  const openAppt = openId ? appts.find((a) => a.id === openId) ?? null : null;
+  const openAppt = openId ? appts.find((a) => a.id === openId) ?? found.find(openId) ?? (searchHeld?.id === openId ? searchHeld : null) : null;
   const staffName = (id: string | null | undefined) => (id ? staff.find((x) => x.id === id)?.name ?? '' : '');
   /** a new appointment: on a day and an hour of the calendar, with its column's practitioner (or the one filtered on) */
   const book = (d: string, time: string, staffId: string | null) => {
@@ -226,6 +267,7 @@ export function AppointmentsScreen() {
     try {
       await BookingAPI.setStatus(a.id, status);
       setAppts((all) => all.map((x) => (x.id === a.id ? { ...x, status } : x)));
+      found.patch({ ...a, status }); holdSearched({ ...a, status });
       setVersion((v) => v + 1);
       if (a.leadId && (status === 'done' || status === 'no_show' || status === 'cancelled')) {
         addActivity(a.leadId, status === 'done' ? 'meeting' : 'note', `${STATUS[status].label}: ${a.serviceName} · ${formatIL(a.start)}`);
@@ -234,7 +276,7 @@ export function AppointmentsScreen() {
     } catch (e) { setError(bookingError(e)); }
   }
   function remind(a: Appointment) {
-    const text = reminderText({ name: a.name, service: a.serviceName || 'הטיפול', whenHe: formatIL(a.start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }), business: settings.title || brand.name, address: settings.address });
+    const text = reminderFor(a, savedSettings, { name: brand.name, city: brand.city });
     const url = waLink(a.phone, text);
     if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', 'נשלחה תזכורת לתור'); }
   }
@@ -248,7 +290,8 @@ export function AppointmentsScreen() {
           <button type="button" className="underline" onClick={() => setContactId(a.leadId!)}>שלח עכשיו</button>
         </div>
       )}
-      {depositOf(a) > 0 && depLinks.ready && (() => {
+      {/* the links on hand until a new set is read — only the searched appointment waits for its own (no flicker in the calendar) */}
+      {depositOf(a) > 0 && depLinks.ready && (depLinks.current || a.id !== searchOpenId) && depReady(a) && (() => {
         const ls = linksOf(a.id), last = ls[0];
         const pill = last ? paylinkPill(last) : null;
         const canSend = (a.status === 'booked' || a.status === 'confirmed') && a.end > new Date().toISOString()
@@ -267,12 +310,12 @@ export function AppointmentsScreen() {
       <div className="mt-2 flex flex-wrap gap-1.5">
         {waLink(a.phone) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
         {a.phone && <a href={telLink(a.phone)} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
-        {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && (() => {
+        {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && depReady(a) && (() => {
           const price = services.find((x) => x.id === a.serviceId)?.price;
           // a deposit that was really paid comes off the final payment (its own document is issued already)
-          const line = afterDeposit(a.serviceName || 'טיפול', price ?? 0, deposits[a.id] ?? 0, depositDocs[a.id] ?? []);
+          const line = afterDeposit(a.serviceName || 'טיפול', price ?? 0, depPaid(a.id), depDocs(a.id));
           const q = new URLSearchParams({ name: a.name, phone: a.phone, appt: a.id, item: line.name, price: String(line.price), ...(a.leadId ? { lead: a.leadId } : {}) });
-          return <a href={`/register?${q}`} className="rounded-full border border-line px-3 py-1 text-sm">💳 חיוב{deposits[a.id] ? ` (אחרי מקדמה ${ils(deposits[a.id])})` : ''}</a>;
+          return <a href={`/register?${q}`} className="rounded-full border border-line px-3 py-1 text-sm">💳 חיוב{depPaid(a.id) ? ` (אחרי מקדמה ${ils(depPaid(a.id))})` : ''}</a>;
         })()}
         {a.status === 'booked' && <Button size="sm" variant="ghost" onClick={() => setStatus(a, 'confirmed')}>אישור</Button>}
         {(a.status === 'booked' || a.status === 'confirmed') && <>
@@ -286,7 +329,7 @@ export function AppointmentsScreen() {
 
   return (
     <>
-      <PageHead title="תורים" sub={tab === 'agenda' ? viewSub : undefined}
+      <PageHead title="תורים" sub={tab === 'agenda' && !found.active ? viewSub : undefined}
         action={<div className="flex gap-2">
           <Button variant="ghost" onClick={() => setAlertsOpen(true)} aria-label="התראות בטלפון">🔔</Button>
           {/* 2.117.3 (asked by a business): on a phone with the bottom menu's big + that + is the new appointment, so this one
@@ -311,7 +354,13 @@ export function AppointmentsScreen() {
             action={<Button variant="primary" onClick={() => setTab('services')}>הוספת שירות</Button>} />
         ) : (
           <>
-            <div className="mb-3 flex flex-wrap items-center gap-2">
+            <div className="relative mb-3">
+              <Input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
+                placeholder="🔍 חיפוש לקוח/ה — שם או טלפון" aria-label="חיפוש תורים לפי לקוח/ה" enterKeyHint="search" autoComplete="off" dir={query ? 'auto' : 'rtl'} className="pl-11 pr-4 [&::-webkit-search-cancel-button]:appearance-none" />
+              {query && <button type="button" onClick={() => setQuery('')} aria-label="ניקוי החיפוש"
+                className="absolute inset-y-0 end-1 my-auto grid h-9 w-9 place-items-center rounded-lg text-muted">✕</button>}
+            </div>
+            {!found.active && <div className="mb-3 flex flex-wrap items-center gap-2">
               <div className="inline-flex rounded-xl bg-bg-2 p-1" role="tablist" aria-label="תצוגת היומן">
                 {CAL_VIEWS.map((v) => (
                   <button key={v.key} type="button" role="tab" aria-selected={view === v.key} onClick={() => pickView(v.key)}
@@ -329,7 +378,7 @@ export function AppointmentsScreen() {
                   {date !== todayIL && <Button size="sm" variant="ghost" onClick={() => setDate(todayIL)}>היום</Button>}
                 </div>
               )}
-            </div>
+            </div>}
             {pract.length > 0 && (
               <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1" role="group" aria-label="סינון לפי מטפל/ת">
                 <Chip on={filter === 'all'} onClick={() => setFilter('all')} className="shrink-0 whitespace-nowrap">הכול</Chip>
@@ -341,13 +390,15 @@ export function AppointmentsScreen() {
                 {mine.length > 0 && <Chip on={filter === 'mine'} onClick={() => setFilter('mine')} className="shrink-0 whitespace-nowrap">רק שלי</Chip>}
               </div>
             )}
-            {view === 'day' && <DayView date={date} columns={shownStaff} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
+            {found.active && <AppointmentSearchResults s={found} staff={staff} status={STATUS} where={where} onOpen={(a) => { setSearchHeld(a); setOpenId(a.id); }}
+              filterNote={filter === 'all' ? '' : filter === 'mine' ? 'מוצגים רק התורים שלך ("רק שלי"). לכל התורים — "הכול".' : `מוצגים רק התורים של ${staffName(filter)}. לכל התורים — "הכול".`} />}
+            {!found.active && view === 'day' && <DayView date={date} columns={shownStaff} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
               nowMinute={minuteOfDay(new Date(now).toISOString())} onOpen={(a) => setOpenId(a.id)} onSlot={book} />}
-            {view === 'week' && <WeekView date={date} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
+            {!found.active && view === 'week' && <WeekView date={date} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
               nowMinute={minuteOfDay(new Date(now).toISOString())} onOpen={(a) => setOpenId(a.id)} onSlot={book} />}
-            {view === 'month' && <MonthView date={date} onPick={setDate} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
+            {!found.active && view === 'month' && <MonthView date={date} onPick={setDate} appts={shownAppts} staff={staff} hours={settings.hours} closedDates={settings.closedDates} today={todayIL}
               nowMinute={minuteOfDay(new Date(now).toISOString())} onOpen={(a) => setOpenId(a.id)} onSlot={book} />}
-            {view === 'list' && <>
+            {!found.active && view === 'list' && <>
               {!settings.enabled && (
                 <button type="button" onClick={() => setTab('page')} className="mb-4 w-full rounded-2xl bg-primary-soft px-4 py-3 text-start text-sm">
                   <strong>דף ההזמנות עוד לא פעיל.</strong> הפעילו אותו כדי שלקוחות יקבעו לבד ←
@@ -485,7 +536,7 @@ export function AppointmentsScreen() {
       </Modal>
       <AppointmentSheet appt={openAppt} staff={staff} ready={ready} version={version} extras={extras} where={where}
         onClose={() => setOpenId(null)} onContact={(id) => { setOpenId(null); setContactId(id); }}
-        onSaved={(a) => { setAppts((all) => all.map((x) => (x.id === a.id ? a : x)).sort((x, y) => x.start.localeCompare(y.start))); setVersion((v) => v + 1); flash('נשמר'); }} />
+        onSaved={(a) => { setAppts((all) => all.map((x) => (x.id === a.id ? a : x)).sort((x, y) => x.start.localeCompare(y.start))); found.patch(a); holdSearched(a); setVersion((v) => v + 1); flash('נשמר'); }} />
       {depositFor && (
         <SendPaylinkDialog kind="deposit" target={depositFor.id} left={depositOf(depositFor)} maxDays={depositDays(depositFor.start)}
           what={`מקדמה לתור: ${depositFor.serviceName} · ${formatIL(depositFor.start)} · ${depositFor.name}`}

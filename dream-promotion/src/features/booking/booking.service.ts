@@ -2,6 +2,7 @@
 import { supabase } from '@/lib/supabase/client';
 import type { Hours } from './slots';
 import type { ApptEvent, CalStaff } from './calendar';
+import { SEARCH_LEADS, SEARCH_PAGE, apptOr, leadOr, type ApptSearch } from './appt-search';
 
 /** Owner side of booking. Runs with the user's own session, so RLS keeps every business separate. */
 export interface BookingSettings {
@@ -99,6 +100,40 @@ export const BookingAPI = {
       .gte('start_at', fromIso).lt('start_at', toIso).order('start_at');
     if (error) throw error;
     return (data ?? []).map(fromRow);
+  },
+  /**
+   * 2.125: the customers (leads) whose name / phone match a search — their ids only, the newest SEARCH_LEADS (100); `capped` — there
+   * may be more (the screen says so). The RLS decides which leads are seen; one that is not seen, or a refusal, is simply none —
+   * the appointments' own name and phone are searched anyway
+   */
+  async searchLeads(s: ApptSearch): Promise<{ ids: string[]; capped: boolean }> {
+    const or = leadOr(s);
+    if (!or) return { ids: [], capped: false };
+    const { data, error } = await supabase().from('leads').select('id').or(or).order('created_at', { ascending: false }).order('id').limit(SEARCH_LEADS);
+    const ids = error ? [] : ((data ?? []) as { id: string }[]).map((r) => r.id);
+    return { ids, capped: ids.length >= SEARCH_LEADS };
+  },
+  /**
+   * 2.125: every appointment of the customers that match — past and future, any status, the RLS deciding what is seen (the
+   * business, the locations). `upcoming` — from `now` on (searchSince: an hour ago — one that has just started is still upcoming),
+   * nearest first; `past` — before it, latest first. One page of SEARCH_PAGE, whether there is more, and how many in all (asked
+   * on the first page). `staffIds` — the practitioner filter of the calendar (null — all).
+   */
+  async search(s: ApptSearch, o: { when: 'upcoming' | 'past'; now: string; leadIds?: string[]; staffIds?: string[] | null;
+    /** "עוד": from the start of the last one shown (not an offset — a moved or changed one never shifts a page); `skip` — the ones
+     *  shown already at that very start */
+    after?: { start: string; skip: string[] } }): Promise<{ list: Appointment[]; more: boolean; total: number | null }> {
+    if (o.staffIds && !o.staffIds.length) return { list: [], more: false, total: 0 };
+    const up = o.when === 'upcoming';
+    let q = supabase().from('appointments').select('*', o.after ? undefined : { count: 'exact' }).or(apptOr(s, o.leadIds ?? []));
+    q = up ? q.gte('start_at', o.now) : q.lt('start_at', o.now);
+    if (o.after) { const at = new Date(o.after.start).toISOString(); q = up ? q.gte('start_at', at) : q.lte('start_at', at); }
+    if (o.staffIds) q = q.in('staff_id', o.staffIds);
+    const skip = new Set(o.after?.skip ?? []);
+    const { data, error, count } = await q.order('start_at', { ascending: up }).order('id').range(0, SEARCH_PAGE + skip.size);
+    if (error) throw error;
+    const rows = (data ?? []).map(fromRow).filter((a) => !skip.has(a.id));
+    return { list: rows.slice(0, SEARCH_PAGE), more: rows.length > SEARCH_PAGE, total: typeof count === 'number' ? count : null };
   },
   /** 2.105: is migration 5700 there (a practitioner for an appointment, its history)? Asked once a session */
   /** 2.115 (migration 6600): "יומן בלבד" — the lead of this business with this phone, which they do not see (its id only), or null */
