@@ -1,11 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reminderText } from '../src/features/booking/slots';
+import { reminderFor, reminderText } from '../src/features/booking/slots';
 import { apptMatches, apptOr, apptSearch, leadOr, likeRegex, nameWords, phoneCore, searchSince, searchWhen } from '../src/features/booking/appt-search';
 
 // ---------- 2.125.0: the appointment reminder — the owner's wording, line for line ----------
 
-const OWNER_EXAMPLE = 'היי דנה ❤️\nתזכורת לתור שלך למיקרובליידינג ביום שני, 30.11, בשעה 15:00 ב־SAGABOT\nבכתובת אמיר גלבוע 18 תל אביב\nאשרי בבקשה';
+// the owner's example, with the last line for both genders (the owner, 30.11.2026)
+const OWNER_EXAMPLE = 'היי דנה ❤️\nתזכורת לתור שלך למיקרובליידינג ביום שני, 30.11, בשעה 15:00 ב־SAGABOT\nבכתובת אמיר גלבוע 18 תל אביב\nאשר/י בבקשה';
 
 test('reminder: the owner\'s example, character for character (winter time, +02:00)', () => {
   const t = reminderText({ name: 'דנה כהן', service: 'מיקרובליידינג', start: '2026-11-30T13:00:00.000Z', business: 'SAGABOT', address: 'אמיר גלבוע 18 תל אביב' });
@@ -15,10 +16,28 @@ test('reminder: the owner\'s example, character for character (winter time, +02:
   assert.ok(t.includes('ב־SAGABOT'), 'a maqaf (U+05BE) after ב, not a hyphen');
 });
 
+test('reminder from the screen: only the address the business saved — none saved, no "בכתובת" line (never the brand\'s city)', () => {
+  const a = { name: 'דנה כהן', serviceName: 'מיקרובליידינג', start: '2026-11-30T13:00:00.000Z' };
+  assert.equal(reminderFor(a, { title: 'SAGABOT', address: 'אמיר גלבוע 18 תל אביב' }, 'מותג'), OWNER_EXAMPLE);
+  for (const saved of [{ title: 'SAGABOT', address: '' }, { title: 'SAGABOT', address: '  ' }, { title: 'SAGABOT' }]) {
+    const t = reminderFor(a, saved, 'מותג');
+    assert.ok(!t.includes('בכתובת'), JSON.stringify(saved));
+    assert.equal(t.split('\n').length, 3);
+  }
+  const none = reminderFor(a, null, 'קליניקה לדוגמה');   // nothing saved yet: the brand's name, no address
+  assert.ok(none.includes('ב־קליניקה לדוגמה') && !none.includes('בכתובת'));
+  assert.ok(reminderFor(a, { title: '  ', address: '' }, 'קליניקה לדוגמה').includes('ב־קליניקה לדוגמה'), 'an empty title — the brand');
+});
+
+test('reminder: the last line is for both genders', () => {
+  const t = reminderText({ name: 'דנה', service: 'x', start: '2026-11-30T13:00:00Z', business: 'b' });
+  assert.equal(t.split('\n').at(-1), 'אשר/י בבקשה');
+});
+
 test('reminder: no address — no "בכתובת" line', () => {
   for (const address of [undefined, '', '   ']) {
     const t = reminderText({ name: 'דנה', service: 'מיקרובליידינג', start: '2026-11-30T13:00:00.000Z', business: 'SAGABOT', address });
-    assert.equal(t, 'היי דנה ❤️\nתזכורת לתור שלך למיקרובליידינג ביום שני, 30.11, בשעה 15:00 ב־SAGABOT\nאשרי בבקשה');
+    assert.equal(t, 'היי דנה ❤️\nתזכורת לתור שלך למיקרובליידינג ביום שני, 30.11, בשעה 15:00 ב־SAGABOT\nאשר/י בבקשה');
     assert.ok(!t.includes('בכתובת'));
   }
 });

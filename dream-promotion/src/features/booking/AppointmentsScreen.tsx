@@ -10,7 +10,7 @@ import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
 import { CalendarPlus } from '@/components/ui/Icon';
 import { telLink, waLink } from '@/features/crm/crm';
 import { ContactSheet } from '@/features/crm/ContactSheet';
-import { freeSlots, reminderText, type Hours } from './slots';
+import { freeSlots, reminderFor, type Hours } from './slots';
 import { authHeaders } from '@/lib/services/http';
 import { BookingAPI, DEFAULT_SETTINGS, bookingError, type Appointment, type ApptStatus, type BookingServiceRow, type BookingSettings } from './booking.service';
 import { PaylinkList, SendPaylinkDialog, usePaylinks } from '@/features/finance/Paylinks';
@@ -85,6 +85,8 @@ export function AppointmentsScreen() {
   }, []);
   const pickView = (v: CalView) => setView(v);
   const [settings, setSettings] = useState<BookingSettings>(DEFAULT_SETTINGS);
+  // 2.125: the booking settings as saved (no pre-filled city) — for the reminder's address
+  const [savedSettings, setSavedSettings] = useState<BookingSettings | null>(null);
   const [services, setServices] = useState<BookingServiceRow[]>([]);
   const [appts, setAppts] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
@@ -153,6 +155,7 @@ export function AppointmentsScreen() {
       setReady(ok);
       setStaff(ok ? await BookingAPI.staff() : []);
       setSettings(s.slug ? s : { ...s, title: s.title || brand.name, address: s.address || brand.city || '' });
+      setSavedSettings(s);   // as saved — the reminder's address only from here (the form above pre-fills the city)
       setServices(sv); setAppts(ap);
       const ids = calendarOnly ? [] : ap.filter((a) => (sv.find((x) => x.id === a.serviceId)?.deposit ?? 0) > 0).map((a) => a.id);
       const d = ids.length ? await loadDeposits(ids) : new Map();
@@ -217,7 +220,7 @@ export function AppointmentsScreen() {
   const flash = (m: string) => { setSaved(m); setTimeout(() => setSaved(null), 2500); };
   async function saveSettings(next = settings) {
     if (!userId) return;
-    try { await BookingAPI.saveSettings(userId, next); setSettings(next); flash('נשמר'); setError(null); }
+    try { await BookingAPI.saveSettings(userId, next); setSettings(next); setSavedSettings(next); flash('נשמר'); setError(null); }
     catch (e) { setError(bookingError(e)); }
   }
 
@@ -273,7 +276,7 @@ export function AppointmentsScreen() {
     } catch (e) { setError(bookingError(e)); }
   }
   function remind(a: Appointment) {
-    const text = reminderText({ name: a.name, service: a.serviceName, start: a.start, business: settings.title || brand.name, address: settings.address });
+    const text = reminderFor(a, savedSettings, brand.name);
     const url = waLink(a.phone, text);
     if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', 'נשלחה תזכורת לתור'); }
   }

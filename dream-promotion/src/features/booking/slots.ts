@@ -68,7 +68,7 @@ const HE_WEEKDAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמי
  *   היי {שם פרטי} ❤️
  *   תזכורת לתור שלך ל{טיפול} ביום {יום בשבוע}, {DD.MM}, בשעה {HH:MM} ב־{שם העסק}
  *   בכתובת {כתובת}
- *   אשרי בבקשה
+ *   אשר/י בבקשה
  * The day, date and hour — of `start` in Israel time, whatever the device's clock. No address — no "בכתובת" line; no name —
  * "היי ❤️" (one space); no treatment — "לתור שלך ביום …"; no business name — the line ends at the hour.
  * The only customer appointment reminder text in Dream (the server's alerts go to the staff, never to a customer).
@@ -82,9 +82,17 @@ export function reminderText(p: { name: string; service: string; start: string; 
     first ? `היי ${first} ❤️` : 'היי ❤️',
     `תזכורת לתור שלך${service ? ` ל${service}` : ''} ביום ${HE_WEEKDAYS[weekday]}, ${date.slice(8, 10)}.${date.slice(5, 7)}, בשעה ${time}${business ? ` ב־${business}` : ''}`,
     ...(address ? [`בכתובת ${address}`] : []),
-    'אשרי בבקשה',
+    'אשר/י בבקשה',
   ].join('\n');
 }
+
+/**
+ * The reminder of an appointment as the screen sends it: the business's name as saved for the booking page (else the brand's),
+ * and the address — only the one the business saved itself; none saved — no "בכתובת" line (never the brand's city; the owner,
+ * 30.11.2026).
+ */
+export const reminderFor = (a: { name: string; serviceName: string; start: string }, saved: { title?: string; address?: string } | null, brandName: string) =>
+  reminderText({ name: a.name, service: a.serviceName, start: a.start, business: saved?.title?.trim() || brandName, address: saved?.address ?? '' });
 
 /** A calendar file (.ics) for the customer's own calendar. */
 export function icsFile(p: { uid: string; start: string; end: string; title: string; location?: string }) {

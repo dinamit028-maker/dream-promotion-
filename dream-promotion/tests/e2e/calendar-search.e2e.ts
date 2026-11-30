@@ -57,7 +57,7 @@ const APPTS: Appt[] = [
   [3, SAGIT, '11:00', 'firm', 'רונית כהנא', '03-5551234'],
   [-1, KARIN, '14:00', 'micro', 'אלה ח.', '054-1112233', 'done'],
   // מאיה פ. — 25 past appointments: the first 20, then "עוד"
-  ...Array.from({ length: 25 }, (_, i): Appt => [-(i + 1) * 3, GAL, '18:00', 'face', 'מאיה פרץ', '058-9998877', 'confirmed']),
+  ...Array.from({ length: 25 }, (_, i): Appt => [-(i + 1) * 3, GAL, '18:00', 'face', 'מאיה פרץ', '058-9998877', 'booked']),
 ];
 const apptId = (i: number) => `90000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
 const DEPOSIT_APPT = apptId(APPTS.findIndex((a) => a[4] === DANA && a[0] === 21));
@@ -278,7 +278,7 @@ async function main() {
       await d.getByRole('button', { name: '💬 תזכורת' }).click();
       const opened: string[] = await phone.page.evaluate('window.__opened');
       const text = decodeURIComponent(new URL(opened.at(-1)!).searchParams.get('text') ?? '');
-      assert.equal(text, 'היי דנה ❤️\nתזכורת לתור שלך ללייזר פנים ביום שני, 21.12, בשעה 13:30 ב־קליניקה לדוגמה\nבכתובת רחוב הדוגמה 1 תל אביב\nאשרי בבקשה');
+      assert.equal(text, 'היי דנה ❤️\nתזכורת לתור שלך ללייזר פנים ביום שני, 21.12, בשעה 13:30 ב־קליניקה לדוגמה\nבכתובת רחוב הדוגמה 1 תל אביב\nאשר/י בבקשה');
       assert.match(opened.at(-1)!, /^https:\/\/wa\.me\/972501234567\?/);
       // a change in the sheet is in the results too
       await d.getByRole('button', { name: 'אישור', exact: true }).click();
@@ -354,8 +354,8 @@ async function main() {
       await phone.page.locator(`[data-appt="${twentieth}"]`).click();
       const d = phone.page.getByRole('dialog').last();
       await d.getByRole('button', { name: 'מאיה פרץ' }).waitFor();
-      await d.getByRole('button', { name: 'הגיע/ה', exact: true }).click();
-      await phone.page.locator(`[data-appt="${twentieth}"]`, { hasText: 'הגיע/ה' }).waitFor();
+      await d.getByRole('button', { name: 'אישור', exact: true }).click();   // booked → confirmed: still movable
+      await phone.page.locator(`[data-appt="${twentieth}"]`, { hasText: 'אושר' }).waitFor();
       assert.equal(await d.isVisible(), true, 'the sheet stays open');
       assert.deepEqual(await found(phone.page, 'תורים קודמים'), maya.slice(0, 20), 'still the 20th, in its place');
       // moved to long before every loaded one: its place is in "עוד" — not in the list now, the sheet still open with the new day
