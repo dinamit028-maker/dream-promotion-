@@ -72,9 +72,12 @@ const next = (c: StepCtx) => {
   c.cursor.page = 1; c.cursor.i = 0; c.cursor.j = 0;
 };
 /** a paged list: WordPress answers 400 (rest_post_invalid_page_number) for a page past the last one — that is the end, not a problem */
-async function pageJson(c: StepCtx, url: string): Promise<{ status: number; body: unknown }> {
+export async function pageJson(c: Pick<StepCtx, 'fetcher' | 'cursor' | 'job'>, url: string): Promise<{ status: number; body: unknown }> {
   try { return await c.fetcher.json(url); } catch (e) {
-    if (e instanceof FetchProblem && e.status === 400 && c.cursor.page! > 1) return { status: 200, body: [] };
+    if (e instanceof FetchProblem && e.status === 400 && c.job.platform === 'woocommerce' && c.cursor.page! > 1) {
+      (c.cursor.findings ??= []).push({ level: 'info', text: `האתר החזיר 400 בעמוד ${c.cursor.page} של הרשימה — נחשב סוף הרשימה (כך WordPress עונה על עמוד שאחרי האחרון)` });
+      return { status: 200, body: [] };
+    }
     throw e;
   }
 }

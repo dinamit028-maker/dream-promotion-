@@ -519,3 +519,15 @@ test('R7 the "waiting" text: only for a running job whose lease has not ended', 
   assert.equal(waitingText({ status: 'scanning', lease_until: null }), null);
   assert.equal(waitingText({ status: 'scanning', lease_until: new Date(Date.now() - 1000).toISOString() }), null);
 });
+
+test('2.127.1: WordPress 400 past the last page ends a WooCommerce list (with a note); page 1, or Shopify, is still a problem', async () => {
+  const { pageJson } = await import('../src/lib/server/site-import/scan');
+  const { FetchProblem } = await import('../src/lib/server/site-import/fetch');
+  const fetcher = { json: async () => { throw new FetchProblem(400, 'האתר החזיר שגיאה 400'); } } as any;
+  const ctx = (platform: string, page: number) => ({ fetcher, cursor: { page } as any, job: { platform } as any });
+  const woo2 = ctx('woocommerce', 2);
+  assert.deepEqual(await pageJson(woo2, 'https://x.example-shop.test/wp-json/wp/v2/pages?page=2'), { status: 200, body: [] });
+  assert.match(woo2.cursor.findings[0].text, /סוף הרשימה/);
+  await assert.rejects(pageJson(ctx('woocommerce', 1), 'u'), /400/);
+  await assert.rejects(pageJson(ctx('shopify', 2), 'u'), /400/);
+});
