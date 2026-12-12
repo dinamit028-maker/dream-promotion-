@@ -1,0 +1,14 @@
+{
+  "/": "home.html",
+  "/wp-json/wc/store/v1/products?per_page=1": 404,
+  "/meta.json": "meta.json",
+  "/products.json?limit=1": "products-1.json",
+  "/products.json?limit=250&page=1": "products-1.json",
+  "/products.json?limit=250&page=2": "{\"products\":[]}",
+  "/collections.json?limit=250&page=1": "collections-1.json",
+  "/collections.json?limit=250&page=2": "{\"collections\":[]}",
+  "/collections/best-sellers/products.json?limit=250&page=1": "members-best-sellers-1.json",
+  "/collections/best-sellers/products.json?limit=250&page=2": "{\"products\":[]}",
+  "/pages.json?limit=250&page=1": "pages-1.json",
+  "/pages.json?limit=250&page=2": "{\"pages\":[]}"
+}

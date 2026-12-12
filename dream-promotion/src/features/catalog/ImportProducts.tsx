@@ -7,6 +7,7 @@ import { itemColumns, type CatalogItem, type CatalogVariant } from './catalog';
 import { insertItem, pictureCount, quoteReady } from './data';
 import { IMPORT_COLUMNS, fileName, parseCsv, pictureOnce, planImport, type ImportPlan } from './import';
 import { uploadPicture } from './upload';
+import { keepAwake } from '@/lib/keep-awake';
 
 /**
  * "ייבוא מוצרים מקובץ" (2.102): products.csv (Excel → "CSV UTF-8"), alone or in a ZIP with the pictures. The file is read here,
@@ -20,25 +21,6 @@ type Run = { done: number; total: number; current: string; added: number; failed
 const MIME: Record<string, string> = { webp: 'image/webp', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png' };
 const PICTURE_PACE_MS = 1300;
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-
-/**
- * The screen stays on while the import runs (2.102.2): a phone that locks pauses the page — and the import with it. The
- * browser lets go of the lock when the page is hidden, so it is taken again when the page is back. No Wake Lock (an old
- * browser) — only the note on the screen. Returns the release.
- */
-function keepAwake(): () => void {
-  let lock: WakeLockSentinel | null = null;
-  let done = false;
-  const take = async () => {
-    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
-    try { lock = await navigator.wakeLock.request('screen'); } catch { lock = null; }
-    if (done) { void lock?.release().catch(() => {}); lock = null; }
-  };
-  const back = () => { if (!done) void take(); };
-  document.addEventListener('visibilitychange', back);
-  void take();
-  return () => { done = true; document.removeEventListener('visibilitychange', back); void lock?.release().catch(() => {}); lock = null; };
-}
 
 export function ImportProducts({ open, onClose, items, variants, nextSort, onDone }: {
   open: boolean; onClose: () => void; items: CatalogItem[]; variants: CatalogVariant[]; nextSort: number; onDone: () => void;

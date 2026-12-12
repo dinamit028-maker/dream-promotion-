@@ -1,0 +1,14 @@
+{
+  "collections": [
+    {
+      "id": 6001,
+      "title": "הנמכרים ביותר",
+      "handle": "best-sellers",
+      "description": "<p>מה שכולם אוהבים</p>",
+      "published_at": "2026-05-01T10:00:00+03:00",
+      "updated_at": "2026-05-01T10:00:00+03:00",
+      "image": null,
+      "products_count": 2
+    }
+  ]
+}

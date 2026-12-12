@@ -2,8 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
 import { blockedFor, workBusiness } from '@/lib/server/business';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
-import { BUCKET, cleanSizes, cleanType, inBusiness, isUuid, mediaFolder, sizeFile, storeFolder } from '@/features/catalog/images';
-import { LIMITS, MAX_PICTURES } from '@/features/catalog/catalog';
+import { BUCKET, cleanSizes, cleanType, isUuid, mediaFolder, sizeFile, storeFolder } from '@/features/catalog/images';
+import { MAX_PICTURES } from '@/features/catalog/catalog';
+import { MAX_FILE, registerPicture, removePictureFolder } from '@/lib/server/store-pictures';
 
 export const runtime = 'nodejs';
 
@@ -19,7 +20,6 @@ export const runtime = 'nodejs';
  * Service role, so this route checks everything itself: a signed-in member who may write (not a cashier, not a viewer,
  * not a locked business), the business they work in NOW (never one sent by the browser), and an item of that business.
  */
-const MAX_FILE = 5 * 1024 * 1024; // the bucket's own limit too
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
 
@@ -44,12 +44,7 @@ export async function POST(req: Request) {
     return (data as { id: string } | null)?.id ?? null;
   };
   /** the files of a picture's folder (never outside this business) */
-  const removeFolder = async (folder: string) => {
-    if (!inBusiness(folder, business)) return;
-    const { data } = await storage.list(folder, { limit: 20 });
-    const names = ((data ?? []) as { name: string }[]).map((o) => `${folder}/${o.name}`);
-    if (names.length) await storage.remove(names);
-  };
+  const removeFolder = (folder: string) => removePictureFolder(db, business, folder);
 
   try {
     if (body.action === 'sign' || body.action === 'register') {
@@ -72,40 +67,12 @@ export async function POST(req: Request) {
         return json(200, { uploadId: upload, uploads });
       }
 
-      // register: what landed in storage, size by size
+      // register: what landed in storage, size by size (the shared helper — the site import records its pictures the same way)
       if (!isUuid(body.uploadId)) return bad('העלאה לא מוכרת.');
-      const folder = mediaFolder(business, item, body.uploadId);
-      const { data: listed } = await storage.list(folder, { limit: 20 });
-      const files = new Map(((listed ?? []) as { name: string; metadata?: any }[]).map((o) => [o.name, o]));
-      const urls: Record<string, string> = {};
-      for (const size of sizes) {
-        const f = files.get(sizeFile(size, type));
-        const mime = String(f?.metadata?.mimetype ?? '').toLowerCase(), bytes = Number(f?.metadata?.size ?? 0);
-        if (!f || mime !== type || !(bytes > 0 && bytes <= MAX_FILE)) {
-          await removeFolder(folder);
-          return bad('התמונה לא הועלתה במלואה (או שהקובץ לא תקין) — נסו שוב.', 'bad_file');
-        }
-        urls[String(size)] = storage.getPublicUrl(`${folder}/${sizeFile(size, type)}`).data.publicUrl;
-      }
-      const main = urls[String(sizes[sizes.length - 1])];
-      if (!/^https:\/\//.test(main)) return bad('כתובת התמונה לא תקינה.', 'bad_url', 500);
-      let variant: string | null = null;
-      if (body.variantId != null) {
-        const { data: v } = isUuid(body.variantId)
-          ? await db.from('catalog_variants').select('id').eq('id', body.variantId).eq('item_id', item).eq('business_id', business).maybeSingle()
-          : { data: null };
-        if (!v) return bad('הווריאנט לא שייך למוצר הזה.');
-        variant = body.variantId;
-      }
-      const { data: last } = await db.from('catalog_media').select('position').eq('item_id', item).eq('business_id', business).order('position', { ascending: false }).limit(1);
-      const position = Number(((last ?? []) as { position: number }[])[0]?.position ?? -1) + 1;
-      const dim = (n: unknown) => (Number.isInteger(n) && (n as number) > 0 && (n as number) < 20000 ? n as number : null);
-      const { data: row, error } = await db.from('catalog_media').insert({
-        business_id: business, item_id: item, variant_id: variant, kind: 'image', path: folder, url: main, sizes: urls,
-        width: dim(body.width), height: dim(body.height), alt: String(body.alt ?? '').trim().slice(0, LIMITS.alt), position, created_by: userId,
-      }).select('*').single();
-      if (error || !row) { await removeFolder(folder); return bad('התמונה לא נשמרה — נסו שוב.', 'row_failed', 500); }
-      return json(200, { media: row });
+      const r = await registerPicture(db, { business, item, uploadId: body.uploadId, sizes, type, variantId: body.variantId,
+        width: body.width, height: body.height, alt: body.alt, userId });
+      if (!r.ok) return bad(r.message, r.code, r.status);
+      return json(200, { media: r.media });
     }
 
     if (body.action === 'store-sign' || body.action === 'store-register') {

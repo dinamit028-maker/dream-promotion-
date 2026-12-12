@@ -1,0 +1,516 @@
+[
+  {
+    "id": 201,
+    "name": "סבון זית טבעי &#8211; 100 גרם",
+    "slug": "%d7%a1%d7%91%d7%95%d7%9f-%d7%96%d7%99%d7%aa-%d7%98%d7%91%d7%a2%d7%99",
+    "parent": 0,
+    "type": "simple",
+    "variation": "",
+    "permalink": "https://woo.example-shop.test/product/%d7%a1%d7%91%d7%95%d7%9f-%d7%96%d7%99%d7%aa-%d7%98%d7%91%d7%a2%d7%99/",
+    "sku": "SOAP-01",
+    "short_description": "<p>סבון ידני מ<strong>שמן זית</strong> כתית. מתאים ל-{name} ולכל המשפחה.</p>",
+    "description": "[row][col span=\"12\"]<h2>למה שמן זית?</h2><p>עדין לעור &amp; לא מייבש.</p><ul><li>ללא פרבנים</li><li>תוצרת הארץ</li></ul>[ux_image id=\"77\"][/col][/row]<script>alert(1)</script>",
+    "on_sale": true,
+    "prices": {
+      "price": "2990",
+      "regular_price": "3990",
+      "sale_price": "2990",
+      "price_range": null,
+      "currency_code": "ILS",
+      "currency_symbol": "₪",
+      "currency_minor_unit": 2,
+      "currency_decimal_separator": ".",
+      "currency_thousand_separator": ",",
+      "currency_prefix": "₪",
+      "currency_suffix": ""
+    },
+    "price_html": "",
+    "average_rating": "0",
+    "review_count": 0,
+    "images": [
+      {
+        "id": 300,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-1.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-1-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-1-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-1.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-1",
+        "alt": ""
+      },
+      {
+        "id": 301,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-2.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-2-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-2-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-2.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-2",
+        "alt": ""
+      },
+      {
+        "id": 302,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-3.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-3-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-3-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-3.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-3",
+        "alt": ""
+      },
+      {
+        "id": 303,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-4.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-4-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-4-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-4.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-4",
+        "alt": ""
+      },
+      {
+        "id": 304,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-5.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-5-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-5-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-5.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-5",
+        "alt": ""
+      },
+      {
+        "id": 305,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-6.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-6-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-6-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-6.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-6",
+        "alt": ""
+      },
+      {
+        "id": 306,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-7.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-7-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-7-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-7.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-7",
+        "alt": ""
+      },
+      {
+        "id": 307,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-8.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-8-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-8-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-8.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-8",
+        "alt": ""
+      },
+      {
+        "id": 308,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-9.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-9-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-9-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-9.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-9",
+        "alt": ""
+      },
+      {
+        "id": 309,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-10.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-10-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-10-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-10.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-10",
+        "alt": ""
+      },
+      {
+        "id": 310,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-11.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-11-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-11-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-11.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-11",
+        "alt": ""
+      },
+      {
+        "id": 311,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-12.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-12-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-12-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-12.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-12",
+        "alt": ""
+      },
+      {
+        "id": 312,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-13.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-13-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-13-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-13.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-13",
+        "alt": ""
+      },
+      {
+        "id": 313,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-14.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-14-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-14-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-14.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-14",
+        "alt": ""
+      },
+      {
+        "id": 314,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-15.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-15-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/soap-15-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/soap-15.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "soap-15",
+        "alt": ""
+      }
+    ],
+    "categories": [
+      {
+        "id": 15,
+        "name": "טיפוח",
+        "slug": "%d7%98%d7%99%d7%a4%d7%95%d7%97",
+        "link": "https://woo.example-shop.test/product-category/%d7%98%d7%99%d7%a4%d7%95%d7%97/"
+      }
+    ],
+    "tags": [
+      {
+        "id": 5,
+        "name": "טבעי",
+        "slug": "%d7%98%d7%91%d7%a2%d7%99",
+        "link": ""
+      },
+      {
+        "id": 6,
+        "name": "מתנה",
+        "slug": "%d7%9e%d7%aa%d7%a0%d7%94",
+        "link": ""
+      }
+    ],
+    "attributes": [],
+    "variations": [],
+    "has_options": false,
+    "is_purchasable": true,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "low_stock_remaining": 4,
+    "sold_individually": false,
+    "add_to_cart": {
+      "text": "הוספה לסל",
+      "description": "",
+      "url": "",
+      "minimum": 1,
+      "maximum": 9999,
+      "multiple_of": 1
+    },
+    "extensions": {}
+  },
+  {
+    "id": 202,
+    "name": "חולצת כותנה",
+    "slug": "%d7%97%d7%95%d7%9c%d7%a6%d7%aa-%d7%9b%d7%95%d7%aa%d7%a0%d7%94",
+    "parent": 0,
+    "type": "variable",
+    "variation": "",
+    "permalink": "https://woo.example-shop.test/product/%d7%97%d7%95%d7%9c%d7%a6%d7%aa-%d7%9b%d7%95%d7%aa%d7%a0%d7%94/",
+    "sku": "TEE",
+    "short_description": "<p>חולצה רכה.</p>",
+    "description": "<p>100% כותנה.</p>",
+    "on_sale": false,
+    "prices": {
+      "price": "8900",
+      "regular_price": "8900",
+      "sale_price": "8900",
+      "price_range": {
+        "min_amount": "8900",
+        "max_amount": "9900"
+      },
+      "currency_code": "ILS",
+      "currency_symbol": "₪",
+      "currency_minor_unit": 2,
+      "currency_decimal_separator": ".",
+      "currency_thousand_separator": ",",
+      "currency_prefix": "₪",
+      "currency_suffix": ""
+    },
+    "price_html": "",
+    "average_rating": "0",
+    "review_count": 0,
+    "images": [
+      {
+        "id": 401,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-main.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-main-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-main-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/tee-main.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "tee-main",
+        "alt": ""
+      },
+      {
+        "id": 402,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "tee-blue",
+        "alt": ""
+      }
+    ],
+    "categories": [
+      {
+        "id": 16,
+        "name": "קרמים",
+        "slug": "%d7%a7%d7%a8%d7%9e%d7%99%d7%9d",
+        "link": "https://woo.example-shop.test/product-category/%d7%a7%d7%a8%d7%9e%d7%99%d7%9d/"
+      }
+    ],
+    "tags": [],
+    "attributes": [
+      {
+        "id": 1,
+        "name": "מידה",
+        "taxonomy": "pa_size",
+        "has_variations": true,
+        "terms": [
+          {
+            "id": 11,
+            "name": "S",
+            "slug": "s",
+            "default": false
+          },
+          {
+            "id": 12,
+            "name": "M",
+            "slug": "m",
+            "default": false
+          },
+          {
+            "id": 13,
+            "name": "L",
+            "slug": "l",
+            "default": false
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "צבע",
+        "taxonomy": "pa_color",
+        "has_variations": true,
+        "terms": [
+          {
+            "id": 21,
+            "name": "כחול",
+            "slug": "%d7%9b%d7%97%d7%95%d7%9c",
+            "default": false
+          },
+          {
+            "id": 22,
+            "name": "לבן",
+            "slug": "%d7%9c%d7%91%d7%9f",
+            "default": false
+          }
+        ]
+      }
+    ],
+    "variations": [
+      {
+        "id": 501,
+        "attributes": [
+          {
+            "name": "מידה",
+            "value": "s"
+          },
+          {
+            "name": "צבע",
+            "value": "%d7%9b%d7%97%d7%95%d7%9c"
+          }
+        ]
+      },
+      {
+        "id": 502,
+        "attributes": [
+          {
+            "name": "מידה",
+            "value": "m"
+          },
+          {
+            "name": "צבע",
+            "value": ""
+          }
+        ]
+      }
+    ],
+    "has_options": true,
+    "is_purchasable": true,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "low_stock_remaining": null,
+    "sold_individually": false,
+    "add_to_cart": {
+      "text": "הוספה לסל",
+      "description": "",
+      "url": "",
+      "minimum": 1,
+      "maximum": 9999,
+      "multiple_of": 1
+    },
+    "extensions": {}
+  },
+  {
+    "id": 203,
+    "name": "מארז מתנה",
+    "slug": "%d7%9e%d7%90%d7%a8%d7%96-%d7%9e%d7%aa%d7%a0%d7%94",
+    "parent": 0,
+    "type": "grouped",
+    "variation": "",
+    "permalink": "https://woo.example-shop.test/product/%d7%9e%d7%90%d7%a8%d7%96-%d7%9e%d7%aa%d7%a0%d7%94/",
+    "sku": "",
+    "short_description": "",
+    "description": "",
+    "on_sale": false,
+    "prices": {
+      "price": "0",
+      "regular_price": "0",
+      "sale_price": "0",
+      "price_range": null,
+      "currency_code": "ILS",
+      "currency_symbol": "₪",
+      "currency_minor_unit": 2,
+      "currency_decimal_separator": ".",
+      "currency_thousand_separator": ",",
+      "currency_prefix": "₪",
+      "currency_suffix": ""
+    },
+    "price_html": "",
+    "average_rating": "0",
+    "review_count": 0,
+    "images": [],
+    "categories": [],
+    "tags": [],
+    "attributes": [],
+    "variations": [],
+    "has_options": false,
+    "is_purchasable": true,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "low_stock_remaining": null,
+    "sold_individually": false,
+    "add_to_cart": {
+      "text": "הוספה לסל",
+      "description": "",
+      "url": "",
+      "minimum": 1,
+      "maximum": 9999,
+      "multiple_of": 1
+    },
+    "extensions": {}
+  },
+  {
+    "id": 204,
+    "name": "נר ריחני",
+    "slug": "scented-candle",
+    "parent": 0,
+    "type": "simple",
+    "variation": "",
+    "permalink": "https://woo.example-shop.test/product/scented-candle/",
+    "sku": "SOAP-01",
+    "short_description": "",
+    "description": "<p>נר סויה בניחוח לבנדר.</p>",
+    "on_sale": false,
+    "prices": {
+      "price": "4500",
+      "regular_price": "4500",
+      "sale_price": "4500",
+      "price_range": null,
+      "currency_code": "ILS",
+      "currency_symbol": "₪",
+      "currency_minor_unit": 2,
+      "currency_decimal_separator": ".",
+      "currency_thousand_separator": ",",
+      "currency_prefix": "₪",
+      "currency_suffix": ""
+    },
+    "price_html": "",
+    "average_rating": "0",
+    "review_count": 0,
+    "images": [
+      {
+        "id": 601,
+        "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/candle.jpg",
+        "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/candle-300x300.jpg",
+        "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/candle-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/candle.jpg 1200w",
+        "sizes": "(max-width: 1200px) 100vw, 1200px",
+        "name": "candle",
+        "alt": ""
+      }
+    ],
+    "categories": [],
+    "tags": [],
+    "attributes": [],
+    "variations": [],
+    "has_options": false,
+    "is_purchasable": true,
+    "is_in_stock": false,
+    "is_on_backorder": false,
+    "low_stock_remaining": null,
+    "sold_individually": false,
+    "add_to_cart": {
+      "text": "הוספה לסל",
+      "description": "",
+      "url": "",
+      "minimum": 1,
+      "maximum": 9999,
+      "multiple_of": 1
+    },
+    "extensions": {}
+  },
+  {
+    "id": 205,
+    "name": "כרטיס ברכה",
+    "slug": "greeting-card",
+    "parent": 0,
+    "type": "simple",
+    "variation": "",
+    "permalink": "https://woo.example-shop.test/product/greeting-card/",
+    "sku": "",
+    "short_description": "",
+    "description": "",
+    "on_sale": false,
+    "prices": {
+      "price": "1200",
+      "regular_price": "1200",
+      "sale_price": "1200",
+      "price_range": null,
+      "currency_code": "ILS",
+      "currency_symbol": "₪",
+      "currency_minor_unit": 2,
+      "currency_decimal_separator": ".",
+      "currency_thousand_separator": ",",
+      "currency_prefix": "₪",
+      "currency_suffix": ""
+    },
+    "price_html": "",
+    "average_rating": "0",
+    "review_count": 0,
+    "images": [],
+    "categories": [],
+    "tags": [],
+    "attributes": [],
+    "variations": [],
+    "has_options": false,
+    "is_purchasable": true,
+    "is_in_stock": true,
+    "is_on_backorder": false,
+    "low_stock_remaining": null,
+    "sold_individually": false,
+    "add_to_cart": {
+      "text": "הוספה לסל",
+      "description": "",
+      "url": "",
+      "minimum": 1,
+      "maximum": 9999,
+      "multiple_of": 1
+    },
+    "extensions": {}
+  }
+]

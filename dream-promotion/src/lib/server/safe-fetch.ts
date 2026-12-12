@@ -127,3 +127,170 @@ export async function safeFetch(raw: string, opts: { maxBytes?: number; timeoutM
     throw e;
   }
 }
+
+// ---- 2.127.0: any public site (the site import) ----------------------------------------------------------------------------
+/**
+ * safeFetchPublic — for the site import, which reads a site the platform owner names (not on the allowlist above). The same
+ * rules as safeFetch, minus the allowlist, plus:
+ *  - DNS pinning: the host is resolved once, every address checked, and the connection made only to those addresses (an undici
+ *    Agent whose connect.lookup answers with them) — a second, different answer of the DNS (rebinding) is never used
+ *  - the deadline covers the body too (a server that sends the headers and then drips the body is cut at timeoutMs)
+ *  - the whole body is read here, capped at maxBytes, and handed back as bytes
+ * Never for a URL of our own systems; never with credentials (no cookies, no auth headers from the caller).
+ */
+export interface PublicResponse { status: number; url: string; headers: Headers; bytes: Uint8Array }
+type LookupAll = (host: string) => Promise<{ address: string; family: number }[]>;
+type Requester = (url: URL, init: { headers: Record<string, string>; signal: AbortSignal; pinned: { address: string; family: number }[] }) => Promise<Response>;
+export interface PublicFetchDeps { lookup?: LookupAll; request?: Requester }
+
+/** an address the site import may connect to: public, also when written as an IPv4-mapped IPv6 in hex (::ffff:7f00:1) */
+/** the 8 groups of an IPv6 address (a dotted IPv4 tail becomes two groups); null when it is not one */
+function ipv6Groups(x: string): number[] | null {
+  if (isIP(x) !== 6) return null;
+  let s = x.replace(/%.*$/, '');
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    s = s.slice(0, dotted.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = s.includes('::') ? s.split('::') : [s, null];
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const fill = tail === null ? [] : Array(8 - h.length - t.length).fill('0');
+  const all = [...h, ...fill, ...t].map((g) => parseInt(g || '0', 16));
+  return all.length === 8 && all.every((n) => n >= 0 && n <= 0xffff) ? all : null;
+}
+
+const v4of = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+
+/** true only for an address a public site can live on. IPv6 forms that carry an IPv4 inside (mapped, compatible,
+ *  SIIT, NAT64, 6to4) are judged by that IPv4; link-local and the old site-local ranges are private. */
+export function publicAddress(ip: string): boolean {
+  const x = ip.toLowerCase();
+  const g = ipv6Groups(x);
+  if (g) {
+    if (g[0] >= 0xfe80 && g[0] <= 0xfeff) return false; // fe80::/10 link-local, fec0::/10 site-local
+    const zero = (from: number, to: number) => g.slice(from, to).every((n) => n === 0);
+    if (zero(0, 5) && (g[5] === 0 || g[5] === 0xffff)) return !ipIsPrivate(v4of(g[6], g[7])) && !(g[5] === 0 && g[6] === 0); // ::a.b.c.d, ::ffff:a.b.c.d, ::, ::1
+    if (zero(0, 4) && g[4] === 0xffff && g[5] === 0) return !ipIsPrivate(v4of(g[6], g[7])); // ::ffff:0:a.b.c.d (SIIT)
+    if (g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6)) return !ipIsPrivate(v4of(g[6], g[7])); // 64:ff9b::/96 NAT64
+    if (g[0] === 0x2002) return !ipIsPrivate(v4of(g[1], g[2])); // 2002::/16 6to4
+  }
+  return !ipIsPrivate(x);
+}
+
+/** the lookup the connection uses: the addresses checked before, for that host only */
+export function pinnedLookup(host: string, addrs: { address: string; family: number }[]) {
+  return (hostname: string, options: any, cb?: any) => {
+    const callback = typeof options === 'function' ? options : cb;
+    const opts = typeof options === 'object' && options ? options : {};
+    if (hostname.toLowerCase().replace(/\.$/, '') !== host || !addrs.length) {
+      callback(Object.assign(new Error(`not the pinned host: ${hostname}`), { code: 'ENOTFOUND' }));
+      return;
+    }
+    const fam = Number(opts.family) || 0;
+    const list = fam ? addrs.filter((a) => a.family === fam) : addrs;
+    if (!list.length) { callback(Object.assign(new Error('no pinned address of that family'), { code: 'ENOTFOUND' })); return; }
+    if (opts.all) callback(null, list);
+    else callback(null, list[0].address, list[0].family);
+  };
+}
+
+const defaultLookup: LookupAll = (host) => lookup(host, { all: true, verbatim: true });
+/**
+ * The body is handed back as a stream (never read whole here): safeFetchPublic's capped reader counts the bytes as they come
+ * and cancels past maxBytes. undici decompresses gzip / br on the fly, so a small compressed answer could be a huge body —
+ * "accept-encoding: identity" asks for none, and the cap counts the decoded bytes anyway. The agent closes when the body ends,
+ * fails or is cancelled.
+ */
+const defaultRequest: Requester = async (url, init) => {
+  const { Agent, fetch: uFetch } = await import('undici');
+  const agent = new Agent({ connect: { lookup: pinnedLookup(url.hostname.replace(/^\[|\]$/g, '').toLowerCase(), init.pinned) as any }, keepAliveTimeout: 1000, connections: 1 });
+  const close = () => { agent.close().catch(() => {}); };
+  try {
+    const res = await uFetch(url, { headers: { ...init.headers, 'accept-encoding': 'identity' }, redirect: 'manual', signal: init.signal, dispatcher: agent });
+    const headers = res.headers as unknown as HeadersInit;
+    if (res.status === 204 || res.status === 304 || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      close();
+      return new Response(null, { status: res.status, headers });
+    }
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) { c.close(); close(); } else c.enqueue(value);
+        } catch (e) { c.error(e); close(); }
+      },
+      async cancel(reason) { await reader.cancel(reason).catch(() => {}); close(); },
+    });
+    return new Response(body, { status: res.status, headers });
+  } catch (e) { close(); throw e; }
+};
+/** the real requester, for a test against a local server (tests/site-import-review.test.ts) */
+export const undiciRequest = defaultRequest;
+
+async function assertPublic(raw: string, lookupAll: LookupAll): Promise<{ u: URL; pinned: { address: string; family: number }[] }> {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new BlockedUrlError('invalid url'); }
+  if (u.protocol !== 'https:') throw new BlockedUrlError('only https is allowed');
+  if (u.username || u.password) throw new BlockedUrlError('credentials in url');
+  if (u.port && u.port !== '443') throw new BlockedUrlError('non-standard port');
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (isIP(host)) throw new BlockedUrlError('ip addresses are not allowed');
+  if (!host.includes('.') || /(^|\.)(localhost|local|localdomain|internal)$/.test(host)) throw new BlockedUrlError(`internal host: ${host}`);
+  const addrs = await lookupAll(host).catch(() => []);
+  if (!addrs.length) throw new BlockedUrlError(`cannot resolve ${host}`);
+  if (addrs.some((a) => !publicAddress(a.address))) throw new BlockedUrlError(`${host} resolves to a private address`);
+  return { u, pinned: addrs };
+}
+
+export async function safeFetchPublic(raw: string, opts: { maxBytes: number; timeoutMs: number; headers?: Record<string, string>; accept?: string },
+  deps: PublicFetchDeps = {}): Promise<PublicResponse> {
+  const lookupAll = deps.lookup ?? defaultLookup, request = deps.request ?? defaultRequest;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, opts.timeoutMs);
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(opts.headers ?? {})) if (!/^(cookie|authorization|proxy-authorization)$/i.test(k)) headers[k] = v;
+  if (opts.accept) headers.accept = opts.accept;
+  try {
+    let url = raw;
+    for (let hop = 0; hop < 4; hop++) {
+      const { u, pinned } = await assertPublic(url, lookupAll);
+      const res = await request(u, { headers, signal: ctrl.signal, pinned });
+      if (res.status >= 300 && res.status < 400 && res.status !== 304) {
+        const loc = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
+        if (!loc) throw new BlockedUrlError('redirect without location');
+        if (hop === 3) throw new BlockedUrlError('too many redirects');
+        url = new URL(loc, u).toString();
+        continue;
+      }
+      const len = Number(res.headers.get('content-length') || 0);
+      if (len > opts.maxBytes) { await res.body?.cancel().catch(() => {}); throw new BlockedUrlError(`file too large (${Math.round(len / 1e6)} MB)`); }
+      const chunks: Uint8Array[] = []; let seen = 0;
+      if (res.body) {
+        const reader = res.body.getReader();
+        const aborted = new Promise<never>((_, rej) => ctrl.signal.addEventListener('abort', () => rej(new BlockedUrlError('timeout')), { once: true }));
+        for (;;) {
+          const { done, value } = await Promise.race([reader.read(), aborted]);
+          if (done) break;
+          seen += value.byteLength;
+          if (seen > opts.maxBytes) { await reader.cancel().catch(() => {}); throw new BlockedUrlError('file too large'); }
+          chunks.push(value);
+        }
+      }
+      const bytes = new Uint8Array(seen);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+      return { status: res.status, url: u.toString(), headers: res.headers, bytes };
+    }
+    throw new BlockedUrlError('too many redirects');
+  } catch (e) {
+    if (timedOut) throw new BlockedUrlError('timeout');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}

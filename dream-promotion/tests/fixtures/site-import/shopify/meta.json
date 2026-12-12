@@ -1,0 +1,18 @@
+{
+  "id": 1,
+  "name": "Example Shop",
+  "city": "תל אביב",
+  "province": "",
+  "country": "IL",
+  "currency": "ILS",
+  "domain": "shopify.example-shop.test",
+  "url": "https://shopify.example-shop.test",
+  "myshopify_domain": "example-shop.myshopify.com",
+  "description": "חנות לדוגמה",
+  "ships_to_countries": [
+    "IL"
+  ],
+  "money_format": "₪{{amount}}",
+  "published_collections_count": 1,
+  "published_products_count": 2
+}

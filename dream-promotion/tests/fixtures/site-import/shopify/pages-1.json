@@ -1,0 +1,28 @@
+{
+  "pages": [
+    {
+      "id": 5001,
+      "title": "צור קשר",
+      "handle": "contact",
+      "body_html": "<p>נשמח לשמוע מכם.</p><form method=\"post\" action=\"/contact#contact_form\" id=\"ContactForm\" class=\"contact-form\"><input type=\"hidden\" name=\"form_type\" value=\"contact\"></form>",
+      "author": "x",
+      "created_at": "",
+      "updated_at": "",
+      "published_at": "",
+      "template_suffix": "contact",
+      "shop_id": 1
+    },
+    {
+      "id": 5002,
+      "title": "תקנון",
+      "handle": "terms",
+      "body_html": "<p>תנאי השימוש באתר.</p><img src=\"//cdn.shopify.example-shop.test/s/files/1/0001/files/terms.png\">",
+      "author": "x",
+      "created_at": "",
+      "updated_at": "",
+      "published_at": "",
+      "template_suffix": "",
+      "shop_id": 1
+    }
+  ]
+}
