@@ -49,7 +49,7 @@ test('tiers: malformed rows never reach the page or the JSON-LD', () => {
 test('tokens: a value is text on one line; it cannot add a heading, list, or a second token (no recursion)', () => {
   const s = { contact: { phone: '{email}', whatsapp: '', email: 'a@b.test\r\n## x', address: '<img src=x onerror=1>', }, legal: { name: '- n', address: '' } };
   const out = fillTokens('{phone}|{email}|{address}|{legal_name}', s);
-  assert.equal(out, '{email}|a@b.test ## x|<img src=x onerror=1>|- n', 'single pass: a value holding "{email}" stays literal');
+  assert.equal(out, '\u2068{email}\u2069|\u2068a@b.test ## x\u2069|\u2068<img src=x onerror=1>\u2069|\u2068- n\u2069', 'single pass: a value holding "{email}" stays literal (each value isolated, 2.126.1)');
   assert.equal(out.includes('\n'), false);
   assert.equal(fillTokens('{email}', { contact: undefined, legal: undefined } as never), '', 'missing settings: empty');
   assert.equal(fillTokens(undefined as never, s), '');

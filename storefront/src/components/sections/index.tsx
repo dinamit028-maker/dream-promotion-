@@ -245,7 +245,7 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
         {(wa || c.phone || c.email) && (
           <div className="actions center">
             {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a>}
-            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi>{c.phone}</bdi></a>}
+            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi dir="ltr">{c.phone}</bdi></a>}
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}

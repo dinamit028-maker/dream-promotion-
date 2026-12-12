@@ -116,18 +116,19 @@ export function Footer({ site }: { site: Site & { store: Store } }) {
         <section aria-labelledby="f-contact" id="contact-details" {...editLink(e, 'settings')}>
           <h2 id="f-contact" className="footer-title">יצירת קשר</h2>
           <ul role="list" className="contact-list">
-            {store.contact.phone && <li><a href={`tel:${store.contact.phone.replace(/[^\d+]/g, '')}`}><bdi>{store.contact.phone}</bdi></a></li>}
+            {store.contact.phone && <li><a href={`tel:${store.contact.phone.replace(/[^\d+]/g, '')}`}><bdi dir="ltr">{store.contact.phone}</bdi></a></li>}
             {wa && <li><a href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a></li>}
             {store.contact.email && <li><a href={`mailto:${store.contact.email}`}><bdi>{store.contact.email}</bdi></a></li>}
-            {store.contact.address && <li>{store.contact.address}</li>}
+            {store.contact.address && <li><bdi>{store.contact.address}</bdi></li>}
           </ul>
         </section>
       </div>
       <div className="wrap legal" {...editLink(e, 'settings')}>
+        {/* 2.126.1: each value its own direction run (<bdi>), so "221 Rutgers St, …" keeps its order in a Hebrew page */}
         <p>
-          {store.legal.name}
-          {store.legal.number && <> · {legalNumberLabel(store.legal.number_kind)} <bdi>{store.legal.number}</bdi></>}
-          {store.legal.address && <> · {store.legal.address}</>}
+          {store.legal.name && <bdi>{store.legal.name}</bdi>}
+          {store.legal.number && <> · {legalNumberLabel(store.legal.number_kind)} <bdi dir="ltr">{store.legal.number}</bdi></>}
+          {store.legal.address && <> · <bdi>{store.legal.address}</bdi></>}
         </p>
         <p>© {year} {store.name}</p>
       </div>

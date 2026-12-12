@@ -3,7 +3,8 @@
  * (tests/unit/content.test.ts).
  *   - the business's details as tokens: {email}, {phone}, {whatsapp}, {address}, {legal_name}, {legal_address} — so one
  *     e-mail in the settings is the e-mail of every page. A value is one line (a newline in it can never start a heading
- *     or a list), and RichText renders text only (React escapes it), so a value can never become markup.
+ *     or a list), and RichText renders text only (React escapes it), so a value can never become markup. Each value is
+ *     isolated (FSI … PDI, 2.126.1), so a Latin value keeps its order inside a Hebrew page.
  *   - a body that says when it was updated itself ("עודכן: 1.12.2026") — the page does not add its own line too.
  */
 export interface BusinessDetails {
@@ -24,11 +25,17 @@ export function tokenValues(s: BusinessDetails): Record<Token, string> {
 }
 
 const TOKEN = new RegExp(`\\{(${TOKENS.join('|')})\\}`, 'g');
+/**
+ * 2.126.1: a value inside the text is its own direction run (FSI … PDI), so a Latin address or a "+1 …" phone inside a
+ * Hebrew line keeps its order ("221 Rutgers St, …" — never "Rutgers St, … 221"), and a Hebrew address stays natural. A
+ * value that already starts with an isolate mark (LRI / RLI / FSI) is left as it is; an empty value stays empty.
+ */
+export const isolate = (v: string) => (!v || /^[\u2066-\u2068]/.test(v) ? v : `\u2068${v}\u2069`);
 /** every known token → the store's value ('' when the business left it empty); anything else in braces stays as written */
 export function fillTokens(text: string, s: BusinessDetails): string {
   if (!text || !text.includes('{')) return text ?? '';
   const v = tokenValues(s);
-  return text.replace(TOKEN, (_, k: Token) => v[k]);
+  return text.replace(TOKEN, (_, k: Token) => isolate(v[k]));
 }
 
 /** a line of the body that starts with "עודכן:" / "עודכן לאחרונה:" or "עודכן <date>" — the whole word, not "עודכנו המחירים" (also as a heading, a list item or in bold: "## עודכן", "**עודכן לאחרונה:**") */
