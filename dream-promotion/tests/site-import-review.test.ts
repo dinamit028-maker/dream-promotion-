@@ -52,6 +52,7 @@ const BX = (n: number) => `eeeeeeee-0000-4000-8000-${String(n).padStart(12, '0')
 const SX = (n: number) => `ffffffff-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const OWN10 = 'cccccccc-0000-4000-8000-000000000010', OWN11 = 'cccccccc-0000-4000-8000-000000000011';
 const SKU2 = 'https://skutwo.example-shop.test';
+const NOSKU = 'https://nosku.example-shop.test';
 const HTTPIMG = 'https://httpimg.example-shop.test', NOCUR = 'https://nocur.example-shop.test', WOO = 'https://woo.example-shop.test';
 
 const store = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -61,8 +62,8 @@ const owner = { id: OWN, business_id: B(5), user_id: SAGIT, name: 'חולצה ש
   description: 'תיאור של הבעלים', seo_description: '', tags: 'שלי', manufacturer: '', sort: 1, publish_online: true, active: true };
 const tables: Record<string, any[]> = {
   profiles: [{ id: AVIV, is_super_admin: true }, { id: SAGIT, is_super_admin: false }],
-  businesses: [...[5, 6, 7, 8, 9].map((n) => ({ id: B(n) })), ...[10, 11, 12, 13].map((n) => ({ id: BX(n) }))],
-  stores: [...[5, 6, 7, 8, 9].map((n) => store(n)), ...[10, 11, 12, 13].map((n) => ({ ...store(n), id: SX(n), business_id: BX(n) }))],
+  businesses: [...[5, 6, 7, 8, 9].map((n) => ({ id: B(n) })), ...[10, 11, 12, 13, 14].map((n) => ({ id: BX(n) }))],
+  stores: [...[5, 6, 7, 8, 9].map((n) => store(n)), ...[10, 11, 12, 13, 14].map((n) => ({ ...store(n), id: SX(n), business_id: BX(n) }))],
   store_theme_versions: [{ id: 'tv12', business_id: BX(12), store_id: SX(12), status: 'draft', template: 'bags', settings: { colors: { primary: '#111111' } } }],
   catalog_items: [structuredClone(owner), { ...structuredClone(owner), id: OWN10, business_id: BX(10), slug: 'owner-tee-10' },
     { ...structuredClone(owner), id: OWN11, business_id: BX(11), slug: 'owner-soap', sku: 'SOAP-01', name: 'סבון של הבעלים', price: 50 }],
@@ -85,6 +86,11 @@ before(() => {
   prods[0].images[0].src = 'http://woo.example-shop.test/wp-content/uploads/2026/05/soap-1.jpg';
   prods[0].images[1].src = 'http://woo.example-shop.test/wp-content/uploads/2026/05/soap-2.missing';
   writeFileSync(path.join(tmp, 'httpimg/products-1.json'), JSON.stringify(prods));
+  // nosku: every product without a SKU, Hebrew slugs, and the main picture listed twice in a gallery (sagitperez.com, 12.12.2026)
+  cpSync(path.join(tmp, 'woo'), path.join(tmp, 'nosku'), { recursive: true });
+  const ns = JSON.parse(readFileSync(path.join(tmp, 'nosku/products-1.json'), 'utf8'));
+  for (const p of ns) { p.sku = ''; if (p.images?.length) p.images.push({ ...p.images[0] }); }
+  writeFileSync(path.join(tmp, 'nosku/products-1.json'), JSON.stringify(ns));
   // skutwo: the WooCommerce site again (its prices change between two runs of R3)
   cpSync(path.join(tmp, 'woo'), path.join(tmp, 'skutwo'), { recursive: true });
 
@@ -530,4 +536,30 @@ test('2.127.1: WordPress 400 past the last page ends a WooCommerce list (with a 
   assert.match(woo2.cursor.findings[0].text, /סוף הרשימה/);
   await assert.rejects(pageJson(ctx('woocommerce', 1), 'u'), /400/);
   await assert.rejects(pageJson(ctx('shopify', 2), 'u'), /400/);
+});
+
+test('2.127.2: products without SKUs, Hebrew slugs and a picture listed twice scan and import (one item per source id; SKU wc-<id>)', async () => {
+  const id = await scanned(14, NOSKU);
+  const keys = items(id).map((i) => `${i.kind}|${i.source_id}`);
+  assert.equal(new Set(keys).size, keys.length, 'one item per (kind, source_id)');
+  assert.equal((await patch(id, { action: 'start', confirm: true })).status, 200);
+  assert.equal((await drive(id, ['done', 'failed'])).status, 'done', job(id).last_error);
+  const made = of('catalog_items', BX(14));
+  assert.ok(made.length >= 4, `products created (${made.length})`);
+  for (const p of made) assert.match(String(p.sku ?? ''), /^wc-\d+(-\d+)?$/, `SKU of ${p.name}: ${p.sku}`);
+  assert.equal(new Set(made.map((p) => p.slug)).size, made.length, 'unique slugs');
+  const media = of('catalog_media', BX(14));
+  for (const p of made) {
+    const paths = media.filter((m) => m.item_id === p.id).map((m) => m.path);
+    assert.equal(new Set(paths).size, paths.length, `no picture twice on ${p.name}`);
+  }
+});
+
+test('2.127.2: two long page-picture addresses that differ only at the end keep two keys', async () => {
+  const { pageImageSourceId } = await import('../src/features/site-import/plan');
+  const base = 'https://x.example-shop.test/wp-content/uploads/' + '%d7%a9'.repeat(40);
+  const a = pageImageSourceId('pg:1', `${base}-1.jpg`), b = pageImageSourceId('pg:1', `${base}-2.jpg`);
+  assert.notEqual(a, b);
+  assert.ok(a.length <= 200 && b.length <= 200);
+  assert.equal(pageImageSourceId('pg:1', 'https://x.example-shop.test/a.jpg'), 'pg:1/https://x.example-shop.test/a.jpg', 'a short address keeps its key');
 });

@@ -4,7 +4,7 @@ import { memberIds, shopifyCollection, shopifyCurrency, shopifyPage, shopifyProd
 import { homeFacts } from '@/features/site-import/home';
 import { lowestPrice, priceCents } from '@/features/site-import/money';
 import {
-  ACTION_HE, SkuBook, emptyCounts, imageSourceId, linkKey, planCollection, planPage, planProduct, splitIfTooBig,
+  ACTION_HE, SkuBook, emptyCounts, imageSourceId, linkKey, pageImageSourceId, planCollection, planPage, planProduct, splitIfTooBig,
   type Counts, type DreamState, type LinkInfo, type ProductPlan, type RowPlan,
 } from '@/features/site-import/plan';
 import { CAPS, cleanOptions, type Finding, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
@@ -323,7 +323,7 @@ export async function planAll(c: StepCtx, stage: 'scan' | 'import'): Promise<boo
     if (plan.action === 'create') {
       for (const src of g.images.slice(0, CAPS.pageImages)) {
         pageImages++;
-        const sid = `${g.id}/${src}`.slice(0, 200);
+        const sid = pageImageSourceId(g.id, src);
         if (dream.links.has(linkKey('page_image', sid))) continue;
         writes.push({ kind: 'page_image', source_id: sid, parent_source_id: g.id, source_url: src.slice(0, 2000), position: it.position, source: { src } as any,
           plan: { uploadId: (prior.get(`page_image|${sid}`)?.plan as any)?.uploadId ?? randomUUID(), pageSourceId: g.id } as any });

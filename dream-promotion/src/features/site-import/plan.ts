@@ -14,7 +14,7 @@ import {
   LIMITS, MAX_CHOICES, MAX_OPTIONS, MAX_PICTURES, MAX_VARIANTS, draftError, emptyDraft, isSlug, itemColumns, slugify, uniqueSlug, variantColumns,
 } from '@/features/catalog/catalog';
 import { isSale, priceCents } from './money';
-import { decodeSegment, sourcePath, type ImportOptions, type ItemKind, type Platform, type SrcCollection, type SrcPage, type SrcProduct, type SrcVariant } from './types';
+import { decodeSegment, hashId, sourcePath, type ImportOptions, type ItemKind, type Platform, type SrcCollection, type SrcPage, type SrcProduct, type SrcVariant } from './types';
 
 export type Action = 'create' | 'update' | 'unchanged' | 'link' | 'skip';
 export const ACTION_HE: Record<Action, string> = { create: 'ייווצר', update: 'יעודכן', unchanged: 'ללא שינוי', link: 'יקושר למוצר קיים', skip: 'ידולג' };
@@ -48,6 +48,12 @@ export const isLinkedOnly = (l: { state: string; applied: Record<string, unknown
 export const LINKED_NOTE = 'מוצר עם אותו מק״ט כבר קיים ב-Dream — קושר, לא שונה';
 /** a picture's source id is per product (one WooCommerce media can be the picture of two products) */
 export const imageSourceId = (productId: string, imageId: string) => `${productId}/${imageId}`.slice(0, 200);
+/** a page's picture: its address, or (past the 200 characters of source_id — a Hebrew file name, percent-encoded) a hash of it,
+ *  so two long addresses that differ only at the end never share a key */
+export const pageImageSourceId = (pageId: string, src: string) => {
+  const full = `${pageId}/${src}`;
+  return full.length <= 200 ? full : `${pageId}/h${hashId(src)}`;
+};
 const linkedCache = new WeakMap<DreamState, Set<string>>();
 /** the Dream rows some source thing is linked to already */
 export function linkedDestIds(d: DreamState): Set<string> {
