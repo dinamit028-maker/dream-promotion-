@@ -162,7 +162,8 @@ async function main() {
         }
         res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); return;
       }
-      if (req.method === 'GET' && /^\/api\/doc\/[0-9a-f]+\/pdf$/.test(req.url ?? '')) {
+      // since 2.119 the storefront asks with ?via=storefront (a delivery to the customer) — the mock takes the query too
+      if (req.method === 'GET' && /^\/api\/doc\/[0-9a-f]+\/pdf(\?via=storefront)?$/.test(req.url ?? '')) {
         res.writeHead(200, { 'Content-Type': 'application/pdf', 'X-Served-By': 'dashboard' }); res.end('%PDF-1.4 e2e'); return;
       }
       // the dashboard's visual editor (2.61), as far as the storefront sees it: a page that frames the store and keeps its messages
