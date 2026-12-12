@@ -17,9 +17,20 @@ type SfFunction = 'sf_resolve_host' | 'sf_domain_seen' | 'sf_store' | 'sf_produc
   | 'sf_resolve_slug' | 'sf_slug_seen' | 'sf_store_unlock'
   | 'sf_paylink' | 'sf_paylink_page' | 'sf_paylink_event' | 'sf_paylink_paid' | 'sf_paylink_failed' | 'sf_paylinks_unconfirmed'
   | 'sf_paylink_account' | 'sf_paylink_verified'
-  | 'sf_lead_request';
+  | 'sf_lead_request'
+  | 'sf_order_account' | 'sf_live_account' | 'sf_live_verified';
 
 export class DataError extends Error {}
+
+/**
+ * 2.128: a function that is not in the database yet (its migration did not run): PostgREST answers 404 (PGRST202), Postgres
+ * 42883 "function … does not exist". Anything else is a real failure.
+ */
+export function missingFunction(e: unknown): boolean {
+  if (e instanceof DataError) return /: 404$/.test(e.message);
+  const x = e as { code?: unknown; message?: unknown };
+  return String(x?.code ?? '') === '42883' || /function [\w.]+\(.*\) does not exist/i.test(String(x?.message ?? ''));
+}
 
 function restRpc(url: string, key: string): Rpc {
   const base = url.replace(/\/+$/, '');
@@ -106,6 +117,15 @@ export const data = {
     call<CheckoutStart>('sf_checkout_start', { p_store: store, p_cart: cart, p_order_token: orderToken, p_customer: customer, p_ip_hash: ipHash, p_preview: preview }),
   orderPage: (store: string, order: string, page: string) => call<null>('sf_order_page', { p_store: store, p_order: order, p_page: page }),
   paymentAccount: (store: string) => call<PaymentAccount>('sf_payment_account', { p_store: store }),
+  /**
+   * 2.128 (migration 20261214007700): the terminal THIS order was made on — a test order the test terminal, a real one its
+   * production terminal — so an order is always verified on its own environment, whatever the store uses now. null: no such
+   * terminal any more. Before the migration (no sf_order_account): the store's current one, as before.
+   */
+  orderAccount: async (store: string, order: string): Promise<PaymentAccount | null> => {
+    try { return await call<PaymentAccount>('sf_order_account', { p_store: store, p_order: order }); }
+    catch (e) { if (missingFunction(e)) return call<PaymentAccount>('sf_payment_account', { p_store: store }); throw e; }
+  },
   paymentEvent: (store: string, order: string | null, provider: string, key: string, kind: 'callback' | 'return' | 'verify' | 'poll',
                  signatureOk: boolean | null, payload: Record<string, unknown>) =>
     call<boolean>('sf_payment_event', { p_store: store, p_order: order, p_provider: provider, p_key: key, p_kind: kind, p_signature_ok: signatureOk, p_payload: payload }),
@@ -139,6 +159,9 @@ export const data = {
   paylinksUnconfirmed: (limit = 50) => call<string[]>('sf_paylinks_unconfirmed', { p_limit: limit }),
   paylinkAccount: (business: string) => call<PaylinkAccount>('sf_paylink_account', { p_business: business }),
   paylinkVerified: (business: string, sealed: string) => call<boolean>('sf_paylink_verified', { p_business: business, p_sealed: sealed }),
+  /** 2.128: the store's own production terminal, for "בדיקת חיבור" (payment_accounts_live) — and marking it verified */
+  liveAccount: (business: string) => call<PaylinkAccount>('sf_live_account', { p_business: business }),
+  liveVerified: (business: string, sealed: string) => call<boolean>('sf_live_verified', { p_business: business, p_sealed: sealed }),
   // 2.102 (migration 20261017005400): a request of the site — a quote of a product, or the contact form — into the leads
   leadRequest: (store: string, request: string, kind: 'quote' | 'contact', item: string | null, customer: Record<string, string>,
                 details: Record<string, string>, preview: boolean) =>

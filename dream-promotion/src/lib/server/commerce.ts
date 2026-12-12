@@ -4,7 +4,7 @@ import { notifyManagers } from './notify';
 import { emailConfigured, sendEmail } from './email';
 import { orderRef } from './order-link';
 import { sendPaylinkEmail } from './paylink-mail';
-import { sendReminderEmail } from './reminders';
+import { dashboardOrigin, sendReminderEmail } from './reminders';
 import { documentRow } from '@/features/finance/rows';
 import { creditForRefund, isRefundReceipt, refundLeft, refundReceiptForRefund, toDoc } from '@/features/documents/documents';
 import { refundReceiptError } from '@/features/finance/rows';
@@ -12,9 +12,10 @@ import { entityOf } from '@/features/finance/rules';
 import { toRefund } from '@/features/register/refunds';
 import { israelParts } from '@/lib/il-time';
 import {
-  alertPush, documentFailure, emailFrom, orderDocument, orderEmail, orderVat, saleFromRow, toVatSettings,
+  alertPush, documentFailure, emailFrom, orderDocument, orderEmail, orderVat, ownerCopyEmail, saleFromRow, toOwnerCopy, toVatSettings,
   type EmailKind, type StoreAlert,
 } from '@/features/store/commerce';
+import { missingRpc } from '@/features/store/live';
 import type { RefundPlan } from '@/features/register/refunds';
 
 /**
@@ -25,6 +26,11 @@ import type { RefundPlan } from '@/features/register/refunds';
  *   2. the document  the register's docFromSale, inserted with idempotency_key sale:<order id> — the same key as the money
  *                    screen's "a paid sale without a document", so the two never make two documents
  *   3. alerts        the owners' phones; 4. emails  the customer (Resend), "sent" only with Resend's id
+ * 2.128 (migration 7700): an order whose invoice is issued outside ("חשבוניות במערכת חיצונית (יש חשבונית)", orders.invoice_external)
+ * gets steps 1, 3 and 4 only — the sale, the stock and the customer as every order — and NEVER a document here: issueOrderDocument
+ * is not called for it (and refuses it itself), and the database's b_documents_external_sale refuses such a document anyway
+ * ('sale_invoiced_externally', before the numbering runs — no number is used). The business gets its own copy by email
+ * (kind 'order_owner_copy') to issue the invoice in יש חשבונית by hand. Dream does not talk to יש חשבונית at all.
  */
 type Db = ReturnType<typeof adminDb>;
 const today = () => israelParts(Date.now()).date;
@@ -34,7 +40,7 @@ async function settingsOf(db: Db, businessId: string) {
   return toVatSettings(data);
 }
 
-export type FinalizeResult = { order: string; sale: 'recorded' | 'already' | 'skipped' | 'error'; document: 'issued' | 'blocked' | 'waiting' | 'none'; error?: string };
+export type FinalizeResult = { order: string; sale: 'recorded' | 'already' | 'skipped' | 'error'; document: 'issued' | 'blocked' | 'waiting' | 'none' | 'external'; error?: string };
 
 export async function finalizeOrder(orderId: string): Promise<FinalizeResult> {
   const db = adminDb();
@@ -50,14 +56,18 @@ export async function finalizeOrder(orderId: string): Promise<FinalizeResult> {
   }
   const { data: fresh } = await db.from('orders').select('id, business_id, sale_id, document_status, customer_email').eq('id', o.id).maybeSingle();
   if (!fresh?.sale_id) return { order: o.id, sale: 'error', document: 'waiting' };
+  // 2.128: the invoice is issued in יש חשבונית — the sale is recorded (stock, customer), and no document is ever issued here
+  if (o.invoice_external === true) return { order: o.id, sale, document: 'external' };
   if (fresh.document_status !== 'pending') return { order: o.id, sale, document: fresh.document_status === 'issued' ? 'issued' : fresh.document_status === 'blocked' ? 'blocked' : 'none' };
   // a locked business issues nothing (the order stays "שולם — מסמך ממתין" until it is open again)
   if (!(await businessOpen(fresh.business_id))) return { order: o.id, sale, document: 'waiting', error: 'business_locked' };
   return { order: o.id, sale, ...(await issueOrderDocument(db, fresh, settings.businessType === 'licensed')) };
 }
 
-async function issueOrderDocument(db: Db, o: { id: string; business_id: string; sale_id: string; customer_email: string }, licensed: boolean)
+async function issueOrderDocument(db: Db, o: { id: string; business_id: string; sale_id: string; customer_email: string; invoice_external?: boolean }, licensed: boolean)
   : Promise<{ document: FinalizeResult['document']; error?: string }> {
+  // 2.128: never for an order whose invoice is issued outside (finalizeOrder does not ask; this is the second lock, the database the third)
+  if (o.invoice_external === true) return { document: 'external' };
   const key = `sale:${o.sale_id}`;
   const done = async (docId: string) => {
     const { error } = await db.rpc('order_document_done', { p_order: o.id, p_document: docId, p_error: '' });
@@ -77,6 +87,9 @@ async function issueOrderDocument(db: Db, o: { id: string; business_id: string; 
   const ins = await db.from('documents').insert(row).select('id').single();
   if (!ins.error && ins.data) return done(ins.data.id);
   const m = `${ins.error?.message ?? ''} ${ins.error?.details ?? ''}`;
+  // 2.128: the database refused it — the order's invoice is issued in יש חשבונית (b_documents_external_sale, before any number
+  // was used). Nothing to retry and nothing "blocked": the order needs no document here.
+  if (/sale_invoiced_externally/.test(m)) return { document: 'external' };
   if (ins.error?.code === '23505' && /idempotency/.test(m)) {
     const { data: again } = await db.from('documents').select('id').eq('business_id', o.business_id).eq('idempotency_key', key).maybeSingle();
     if (again) return done(again.id);
@@ -129,15 +142,18 @@ export async function sendQueuedEmails(): Promise<{ sent: number; failed: number
   return { sent, failed };
 }
 
-async function sendOne(db: Db, e: { id: string; order_id: string; store_id: string; business_id: string; kind: EmailKind | 'payment_link' | 'debt_reminder'; ref: string;
-                                     to_email: string; request_id?: string | null; reminder_id?: string | null }) {
+type OutboxRow = { id: string; order_id: string; store_id: string; business_id: string; kind: EmailKind | 'payment_link' | 'debt_reminder' | 'order_owner_copy'; ref: string;
+                   to_email: string; request_id?: string | null; reminder_id?: string | null };
+async function sendOne(db: Db, e: OutboxRow) {
   // a payment link's email (migration 4300): no order — its own text and link
   if (e.kind === 'payment_link') return sendPaylinkEmail(db, e);
   // a debt reminder's email (migration 4400): asked again just before it goes (a payment stops it)
   if (e.kind === 'debt_reminder') return sendReminderEmail(db, e);
+  // 2.128 (migration 7700): the business's own copy of an order whose invoice is issued in יש חשבונית — never the customer's text
+  if (e.kind === 'order_owner_copy') return sendOwnerCopy(db, e);
   const [{ data: o }, { data: lines }, { data: st }, { data: dom }] = await Promise.all([
     db.from('orders').select('*').eq('id', e.order_id).eq('business_id', e.business_id).maybeSingle(),
-    db.from('order_lines').select('name, variant_label, qty, line_total, position').eq('order_id', e.order_id).order('position'),
+    db.from('order_lines').select('name, variant_label, qty, unit_price, line_total, position').eq('order_id', e.order_id).order('position'),
     db.from('stores').select('name, phone, email, address, pickup_note').eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle(),
     db.from('store_email_domains').select('domain, status, from_name').eq('store_id', e.store_id).maybeSingle(),
   ]);
@@ -157,11 +173,38 @@ async function sendOne(db: Db, e: { id: string; order_id: string; store_id: stri
       number: Number(o.number), isTest: Boolean(o.is_test), currency: o.currency ?? 'ILS', subtotal: Number(o.subtotal), discount: Number(o.discount),
       shipping: Number(o.shipping), total: Number(o.total), customerName: o.customer_name, deliveryMethod: o.delivery_method,
       address: (o.address ?? {}) as Record<string, string>,
-      lines: ((lines ?? []) as any[]).map((l) => ({ name: l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total) })),
+      lines: ((lines ?? []) as any[]).map((l) => ({ name: l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total),
+        ...(l.unit_price != null ? { unitPrice: Number(l.unit_price) } : {}) })),
       trackingNumber: o.tracking_number ?? '', trackingUrl: o.tracking_url ?? '',
+      invoiceExternal: o.invoice_external === true,
     },
     { orderUrl: baseUrl && ref ? `${baseUrl}/orders/${ref}` : null, refundAmount });
   return sendEmail({ from, to: e.to_email, subject: mail.subject, html: mail.html, text: mail.text, replyTo: st.email || undefined, key: `dp-email-${e.id}` });
+}
+
+/** the dashboard's own page of an order (for the business's copy) — APP_URL / Vercel's production address, as the reminders' link */
+function dashboardOrderUrl(orderId: string): string | null {
+  const base = dashboardOrigin();
+  return base ? `${base}/store/orders/${orderId}` : null;
+}
+
+/**
+ * 2.128: the business's copy (order_owner_copy) — from the database's own answer about the order of THIS outbox row's business,
+ * to the address the database chose (the store's email, else the owner's). No customer reply-to: it is the business's own mail.
+ */
+async function sendOwnerCopy(db: Db, e: OutboxRow) {
+  const [{ data: raw, error }, { data: st }, { data: dom }] = await Promise.all([
+    db.rpc('order_owner_copy', { p_order: e.order_id }),
+    db.from('stores').select('name, email').eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle(),
+    db.from('store_email_domains').select('domain, status, from_name').eq('store_id', e.store_id).maybeSingle(),
+  ]);
+  if (error) return { error: missingRpc(error) ? 'order_owner_copy missing (migration 7700)' : 'order_owner_copy failed', final: missingRpc(error) };
+  const copy = toOwnerCopy(raw);
+  if (!copy || !st || copy.store.id !== e.store_id) return { error: 'order or store not found', final: true };
+  const from = emailFrom(st.name, dom ? { domain: dom.domain, status: dom.status, fromName: dom.from_name ?? '' } : null, process.env.RESEND_FALLBACK_FROM);
+  if (!from) return { error: 'אין דומיין שליחה מאומת לחנות (מגדירים ב"מכירה באתר")', final: true };
+  const mail = ownerCopyEmail(copy, { orderUrl: dashboardOrderUrl(copy.id) });
+  return sendEmail({ from, to: e.to_email, subject: mail.subject, html: mail.html, text: mail.text, key: `dp-email-${e.id}` });
 }
 
 /**
@@ -173,7 +216,7 @@ async function sendOne(db: Db, e: { id: string; order_id: string; store_id: stri
  * Until migration 6800 is in the database it is refused: the refund stays recorded, `credit` says why (never an error).
  */
 export async function recordOrderRefund(businessId: string, userId: string, saleId: string, plan: RefundPlan)
-  : Promise<{ ok: true; refundId: string; credit: 'issued' | 'refund_issued' | 'not_required' | string; receipt?: boolean } | { ok: false; error: unknown }> {
+  : Promise<{ ok: true; refundId: string; credit: 'issued' | 'refund_issued' | 'not_required' | 'external' | string; receipt?: boolean } | { ok: false; error: unknown }> {
   const db = adminDb();
   const id = crypto.randomUUID();
   const { error } = await db.from('sale_refunds').insert({
@@ -181,6 +224,10 @@ export async function recordOrderRefund(businessId: string, userId: string, sale
     items: plan.items, restock: plan.restock, reason: plan.reason, employee_name: plan.employeeName,
   });
   if (error) return { ok: false, error };
+  // 2.128: an order whose invoice was issued in יש חשבונית — its credit invoice is issued there too; nothing is issued here (before
+  // migration 7700 the column is missing: every sale as before)
+  const ext = await db.from('orders').select('id').eq('business_id', businessId).eq('sale_id', saleId).eq('invoice_external', true).limit(1);
+  if (!ext.error && Array.isArray(ext.data) && ext.data.length > 0) return { ok: true, refundId: id, credit: 'external' };
   const [{ data: s }, { data: docs }] = await Promise.all([
     db.from('sales').select('*').eq('id', saleId).eq('business_id', businessId).maybeSingle(),
     db.from('documents').select('*').eq('business_id', businessId).eq('sale_id', saleId).in('doc_type', [320, 305, 400]).order('issued_at'),

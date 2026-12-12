@@ -5,6 +5,7 @@ import { CartCount } from '@/components/CartCount';
 import { OrderSummary } from '@/components/OrderSummary';
 import { confirmOrder } from '@/lib/checkout';
 import { data } from '@/lib/data';
+import { EXTERNAL_INVOICE_TEXT } from '@/lib/orders';
 import { getSite, hostOf } from '@/lib/site';
 import { hashToken, isToken, shopperKey } from '@/lib/tokens';
 import type { OrderView } from '@/lib/types';
@@ -33,7 +34,9 @@ export default async function ReturnPage({ params, searchParams }: Props) {
     <div className="wrap narrow order-page">
       <Status order={order} />
       <OrderSummary order={order} />
-      {(order.status === 'paid' || order.status === 'test_paid') && <p><a href={`/orders/${o}`}>לעמוד ההזמנה</a> — שם יופיעו המסמך, מצב המשלוח, ואפשר לבקש ביטול.</p>}
+      {(order.status === 'paid' || order.status === 'test_paid') && (order.invoice_external && !order.test
+        ? <p><a href={`/orders/${o}`}>לעמוד ההזמנה</a> — שם יופיע מצב המשלוח, ואפשר לבקש ביטול. {EXTERNAL_INVOICE_TEXT}</p>
+        : <p><a href={`/orders/${o}`}>לעמוד ההזמנה</a> — שם יופיעו המסמך, מצב המשלוח, ואפשר לבקש ביטול.</p>)}
       <p><a href="/">חזרה לחנות</a></p>
     </div>
   );

@@ -94,7 +94,10 @@ export interface TerminalInfo { connected: boolean; provider: 'payplus' | 'mock'
   /** the platform's switch of real sales (commerce_live) — off until the owner's separate approval */
   liveOpen?: boolean;
   /** 2.88 (migration 4300): when "בדיקת חיבור" last passed with these keys (null: not checked); the switch of real payment links */
-  verifiedAt?: string | null; linksLive?: boolean }
+  verifiedAt?: string | null; linksLive?: boolean;
+  /** 2.128 (migration 7700): the store's own production terminal (payment_accounts_live) — never its keys, only "connected" and 4
+   *  characters; absent before the migration */
+  live?: { connected: boolean; hint: string; connectedAt: string | null; verifiedAt: string | null } }
 
 // ---- coupons -------------------------------------------------------------------------------------------------------------------
 export interface Coupon {
@@ -164,6 +167,10 @@ export interface OrderRow {
   requestNote: string; requestedAt: string | null; refundedTotal: number;
   /** 2.79 (migration 4000): paid after its hold ran out, and stock was missing then — per product / size, ordered vs. free */
   stockShort: StockShort[];
+  /** 2.128 (migration 7700): the invoice is issued outside (יש חשבונית) — fixed when the order was created; the number typed in
+   *  by hand ('' until then); the payment company's transaction id (provider_txn); created on the store's own production terminal.
+   *  All false / '' before the migration (an old order is never external). */
+  invoiceExternal: boolean; externalInvoiceNumber: string; externalInvoiceAt: string | null; providerTxn: string; liveAccount: boolean;
 }
 export interface StockShort { name: string; variant: string; qty: number; available: number }
 /** what the database kept on the order (orders.stock_short), made safe: whole numbers, a real shortage only */
@@ -187,6 +194,8 @@ export const toOrder = (r: any): OrderRow => ({
   documentError: r.document_error ?? '', trackingNumber: r.tracking_number ?? '', trackingUrl: r.tracking_url ?? '', shippedAt: r.shipped_at ?? null,
   requestKind: r.request_kind === 'cancel' || r.request_kind === 'return' ? r.request_kind : '', requestNote: r.request_note ?? '',
   requestedAt: r.requested_at ?? null, refundedTotal: Number(r.refunded_total ?? 0), stockShort: toStockShort(r.stock_short),
+  invoiceExternal: r.invoice_external === true, externalInvoiceNumber: typeof r.external_invoice_number === 'string' ? r.external_invoice_number : '',
+  externalInvoiceAt: r.external_invoice_at ?? null, providerTxn: typeof r.provider_txn === 'string' ? r.provider_txn : '', liveAccount: r.live_account === true,
 });
 export const toOrderLine = (r: any): OrderLine => ({
   name: r.name, variantLabel: r.variant_label ?? '', sku: r.sku ?? '', unitPrice: Number(r.unit_price), qty: Number(r.qty),
@@ -219,6 +228,8 @@ export const FULFILLMENT_HE: Record<string, string> = {
 };
 export const EMAIL_KIND_HE: Record<string, string> = {
   order_confirmation: 'אישור הזמנה', order_ready: 'מוכן לאיסוף', order_shipped: 'ההזמנה נשלחה', order_refunded: 'החזר כספי',
+  // 2.128: the business's own copy of an order whose invoice is issued in יש חשבונית (to the store's email)
+  order_owner_copy: 'העתק ההזמנה לעסק (להפקת החשבונית)',
 };
 export const DOCUMENT_STATUS_HE: Record<OrderRow['documentStatus'], string> = {
   not_required: 'לא נדרש', pending: 'שולם — מסמך ממתין', issued: 'הופק', blocked: 'לא הופק',
@@ -245,8 +256,12 @@ export function eventText(e: OrderEvent): string {
     case 'fulfillment': return `מצב המשלוח: ${FULFILLMENT_HE[String(d.to)] ?? String(d.to)}${d.tracking ? ` · מספר מעקב ${String(d.tracking)}` : ''}`;
     case 'refund': return `נרשם החזר של ₪${Number(d.amount ?? 0).toLocaleString('he-IL', { maximumFractionDigits: 2 })}${d.restock ? ', והמוצרים חזרו למלאי' : ''}.`;
     case 'request': return d.kind === 'cancel' ? 'הלקוח ביקש לבטל את ההזמנה.' : 'הלקוח ביקש להחזיר את ההזמנה.';
-    case 'email_sent': return `נשלח מייל ללקוח: ${EMAIL_KIND_HE[String(d.kind)] ?? String(d.kind)}.`;
-    case 'email_failed': return `המייל ללקוח לא נשלח (${EMAIL_KIND_HE[String(d.kind)] ?? String(d.kind)}).`;
+    case 'email_sent': return d.kind === 'order_owner_copy' ? 'נשלח לעסק במייל העתק ההזמנה (להפקת החשבונית).' : `נשלח מייל ללקוח: ${EMAIL_KIND_HE[String(d.kind)] ?? String(d.kind)}.`;
+    case 'email_failed': return d.kind === 'order_owner_copy' ? 'העתק ההזמנה לעסק לא נשלח במייל.' : `המייל ללקוח לא נשלח (${EMAIL_KIND_HE[String(d.kind)] ?? String(d.kind)}).`;
+    // 2.128: the number of the invoice issued in יש חשבונית, typed in (again: a typo fixed — the previous one is kept here)
+    case 'external_invoice': return d.previous
+      ? `מספר החשבונית ב'יש חשבונית' תוקן: ${String(d.number ?? '')} (היה ${String(d.previous)}).`
+      : `נרשם מספר החשבונית ב'יש חשבונית': ${String(d.number ?? '')}.`;
     default: return e.kind;
   }
 }

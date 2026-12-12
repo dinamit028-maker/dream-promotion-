@@ -1,6 +1,6 @@
 import { data } from './data';
 import { providerOf } from './pay';
-import { ProviderError, type Verified } from './pay/types';
+import { ProviderError, type Provider, type Verified } from './pay/types';
 import { openKeys } from './seal';
 import { notifyPaid } from './dashboard';
 import { after } from 'next/server';
@@ -39,6 +39,8 @@ export const CHECKOUT_ERRORS: Record<string, string> = {
   checkout_off: 'החנות לא מקבלת הזמנות באתר כרגע.',
   payment: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.',
   live_not_yet: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.',
+  // 2.128: the store sells for real, but its terminal is not ready right now (never a quiet test instead)
+  live_not_ready: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר, או צרו איתנו קשר.',
   details: 'יש פרטים שצריך לתקן.',
   too_many_open: 'יש כבר כמה הזמנות פתוחות מהמכשיר הזה. סיימו אחת מהן, או חכו רבע שעה.',
   stock: 'חלק מהמוצרים כבר לא במלאי בכמות שבחרתם. עדכנו את הסל.',
@@ -109,7 +111,8 @@ export type Confirmed = OrderView['status'] | 'unknown';
 export async function confirmOrder(storeId: string, order: Pick<OrderView, 'id' | 'status' | 'provider' | 'page'>,
                                    why: 'return' | 'callback' | 'poll'): Promise<Confirmed> {
   if (!order.page || !['pending', 'expired', 'failed'].includes(order.status)) return order.status;
-  const account = await data.paymentAccount(storeId);
+  // 2.128: the terminal the order was made on (a test order — the test one and its test address; a real one — its production one)
+  const account = await data.orderAccount(storeId, order.id);
   if (!account || account.provider !== order.provider) return order.status;
   const keys = openKeys(account.sealed);
   if (!keys) return order.status;
@@ -132,6 +135,17 @@ export async function confirmOrder(storeId: string, order: Pick<OrderView, 'id' 
     return (r?.status as Confirmed) ?? order.status;
   }
   return order.status;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/**
+ * 2.128: whose terminal checks a provider's notice — the terminal of the order it names (sf_order_account: a test order's test
+ * terminal, a real one's production terminal); a notice that names no order of ours — the store's current one. The order id is
+ * read unverified, only to choose the keys: the signature is then checked with them, and the provider is asked directly anyway.
+ */
+export async function noticeAccount(storeId: string, provider: Pick<Provider, 'peekNotice'>, body: string) {
+  const id = provider.peekNotice?.(body).orderId ?? '';
+  return UUID.test(id) ? data.orderAccount(storeId, id) : data.paymentAccount(storeId);
 }
 
 /** after the answer went out (the shopper does not wait); outside a request (tests, scripts) it simply runs */

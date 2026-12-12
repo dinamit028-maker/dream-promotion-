@@ -5,8 +5,10 @@ import { Button, PageHead, Pill } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { checkCheckout, SELLING_MISSING, sellingMissing, type CheckoutSettings, type TerminalInfo } from './checkout';
-import { connectEmailDomain, loadEmailDomain, terminalInfo, updateStore, verifyEmailDomain, type EmailDomain } from './data';
+import { connectEmailDomain, loadEmailDomain, loadLiveState, terminalInfo, updateStore, verifyEmailDomain, type EmailDomain } from './data';
 import { PaymentTerminal } from './PaymentTerminal';
+import { InvoicingBlock, LiveSellingBlock, LiveTerminalBlock } from './LiveSelling';
+import { liveConditions, type LiveState } from './live';
 import { EMAIL_DOMAIN_HE } from './commerce';
 import { storeHref } from './routes';
 import type { StoreRow } from './store';
@@ -17,6 +19,8 @@ import { useStoreData } from './useStoreData';
  * "מכירה באתר" (2.56; 2.57: a live terminal behind the platform's switch, the emails' domain): the payment terminal (PayPlus), the ways to get the goods
  * (pickup, delivery at a fixed price, free above an amount), how long stock is held while paying, and the switch itself.
  * The keys go to the server and are sealed there; this screen never sees them again — only "מחובר" and 4 characters.
+ * 2.128 (migration 20261214007700): "חשבוניות במערכת חיצונית (יש חשבונית)", the store's own production terminal and the owner's
+ * confirmation of real selling (LiveSelling.tsx) — none of it shown before the migration (store_live_state missing: live = null).
  */
 export function StoreSelling() {
   const { data, error, loading, setData } = useStoreData();
@@ -37,6 +41,13 @@ function Selling({ store, setStore }: { store: StoreRow; setStore: (s: StoreRow)
   const [f, setF] = useState(() => formOf(c));
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   useEffect(() => { void terminalInfo().then((r) => (r.ok ? setTerminal(r.data) : setTerminalError(r.error))); }, []);
+  // 2.128: null — the migration is not in the database (or the money is closed to this person): the screen as before
+  const [live, setLive] = useState<LiveState | null>(null);
+  const [liveErr, setLiveErr] = useState('');
+  const reloadLive = () => loadLiveState().then((r) => { if (r.ok) { setLive(r.data); setLiveErr(''); } else setLiveErr(r.error); });
+  useEffect(() => { void reloadLive(); }, []);
+  const liveChanged = (t?: TerminalInfo) => { if (t) setTerminal(t); void reloadLive(); };
+  const missingLive = live ? liveConditions(live).filter((x) => !x.ok).map((x) => x.text) : [];
 
   const missing = sellingMissing(c, Boolean(terminal?.connected));
   const saveShipping = async () => {
@@ -60,15 +71,26 @@ function Selling({ store, setStore }: { store: StoreRow; setStore: (s: StoreRow)
 
   return (
     <>
-      <PageHead title="מכירה באתר" sub="עגלה ותשלום באתר. הזמנה אמיתית נרשמת כמכירה: המלאי יורד, מופק מסמך והלקוח נכנס ללקוחות." />
+      <PageHead title="מכירה באתר" sub={live?.open
+        ? "עגלה ותשלום באתר. כל הזמנה מחייבת באמת ונרשמת כמכירה: המלאי יורד והלקוח נכנס ללקוחות. החשבונית מופקת ב'יש חשבונית', לא כאן."
+        : live?.external
+        ? "עגלה ותשלום באתר. הזמנה אמיתית נרשמת כמכירה: המלאי יורד והלקוח נכנס ללקוחות. החשבונית מופקת ב'יש חשבונית', לא כאן."
+        : 'עגלה ותשלום באתר. הזמנה אמיתית נרשמת כמכירה: המלאי יורד, מופק מסמך והלקוח נכנס ללקוחות.'} />
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
-      {terminal?.liveOpen ? (terminal.mode !== 'live' && <Notice tone="warn">המסוף מחובר לסביבת הבדיקה: כל הזמנה היא „שולם (בדיקה)“ — בלי מכירה, בלי מלאי ובלי מסמך.</Notice>) : (
+      {liveErr && <Notice tone="error">{liveErr}</Notice>}
+      {live?.open ? (
+        <Notice tone="ok">מכירה אמיתית פעילה במסוף האמיתי של PayPlus: כל הזמנה מחייבת את הקונה באמת. החשבונית של כל הזמנה מופקת ידנית ב&apos;יש חשבונית&apos;. התצוגה המקדימה נשארת בדיקה.</Notice>
+      ) : live?.confirmedAt ? (
+        <Notice tone="warn">מכירה אמיתית אושרה, אבל כרגע הקונים לא יכולים לשלם — חסר: {missingLive.join('; ') || 'אחד התנאים'}. זה לא עובר לבדיקה לבד: משלימים את מה שחסר (למטה), או מכבים את המכירה האמיתית.</Notice>
+      ) : live?.granted ? (
+        <Notice tone="info">מכירה אמיתית נפתחה לחנות הזו. עד שהבעלים מאשרים אותה (למטה, „מכירה אמיתית“), כל הזמנה היא „שולם (בדיקה)“ — בלי חיוב, בלי מכירה ובלי מלאי.</Notice>
+      ) : terminal?.liveOpen ? (terminal.mode !== 'live' && <Notice tone="warn">המסוף מחובר לסביבת הבדיקה: כל הזמנה היא „שולם (בדיקה)“ — בלי מכירה, בלי מלאי ובלי מסמך.</Notice>) : (
         <Notice tone="warn">
           מכירה אמיתית עוד סגורה במערכת: היא נפתחת רק אחרי אישור נפרד (גיבוי, רו״ח ורשות המסים, עורך דין). עד אז התשלום עובר בסביבת הבדיקה של PayPlus, וכל הזמנה מסומנת "שולם (בדיקה)" — בלי מכירה, בלי הורדת מלאי ובלי מסמך.
         </Notice>
       )}
 
-      <Block title="המכירה באתר" id="switch" action={<Pill tone={c.checkoutEnabled ? 'ok' : 'default'}>{c.checkoutEnabled ? (terminal?.mode === 'live' && terminal.liveOpen ? 'פעילה' : 'פעילה (בדיקה)') : 'כבויה'}</Pill>}>
+      <Block title="המכירה באתר" id="switch" action={<Pill tone={c.checkoutEnabled ? 'ok' : 'default'}>{c.checkoutEnabled ? ((terminal?.mode === 'live' && terminal.liveOpen) || live?.open ? 'פעילה' : 'פעילה (בדיקה)') : 'כבויה'}</Pill>}>
         {missing.length > 0 && !c.checkoutEnabled && (
           <div className="mb-3 text-sm">
             <p className="mb-1 font-semibold">לפני שמפעילים חסר:</p>
@@ -87,7 +109,10 @@ function Selling({ store, setStore }: { store: StoreRow; setStore: (s: StoreRow)
         )}
       </Block>
 
-      <PaymentTerminal terminal={terminal} error={terminalError} onChange={(t) => { setTerminal(t); setTerminalError(''); }} />
+      {live && <InvoicingBlock st={live} onChange={() => void reloadLive()} />}
+      <PaymentTerminal terminal={terminal} error={terminalError} onChange={(t) => { setTerminal(t); setTerminalError(''); }} external={live?.external} />
+      {live && (live.granted || live.terminal.connected) && <LiveTerminalBlock st={live} terminal={terminal} onChange={liveChanged} />}
+      {live && (live.granted || live.confirmedAt) && <LiveSellingBlock st={live} onChange={() => void reloadLive()} />}
       <EmailDomainBlock />
 
       <Block title="איך מקבלים את ההזמנה" id="shipping" sub="לפחות אחת משתי הדרכים. המחיר מחושב בשרת, לא בדפדפן של הקונה.">

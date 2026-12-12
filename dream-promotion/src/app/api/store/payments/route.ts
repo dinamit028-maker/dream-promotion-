@@ -19,9 +19,44 @@ export const runtime = 'nodejs';
  *                               accepted → verified (a payment link is sent only on a verified terminal; new keys: again)
  * Money: financeCaller — a member who may write (not a cashier, not a viewer, not a locked business); the business is the
  * server's, never the browser's.
+ * 2.128 (migration 20261214007700) — {env: 'live'}: the store's OWN production terminal (payment_accounts_live), beside the test one
+ * (payment_accounts — unchanged, and payment links keep using it only):
+ *   connect     the business's owner only (role owner, access full — never a super admin who is not the owner), and only for a
+ *               store on the platform's allow-list (store_live_granted) or while the platform's switch is on; sealed at once
+ *   check       "בדיקת חיבור" on PayPlus's production address (the storefront's server marks it verified)
+ *   disconnect  refused while real orders made on it still wait for their payment (24 hours); real selling is switched off
+ *               first (store_live_off_server), then the row goes
+ * The keys are never written to a log, never sent back (only "connected" and 4 characters), never put in an address.
  */
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
+
+type Db = ReturnType<typeof adminDb>;
+const MIGRATION_7700 = 'צריך קודם להריץ את מיגרציה 20261214007700_external_invoices_live_store.sql.';
+const missing = (e: { code?: string; message?: string } | null) => Boolean(e && /PGRST20[2-5]|42883|42P01|42703|does not exist|schema cache|Could not find/i.test(`${e.code ?? ''} ${e.message ?? ''}`));
+
+/** the business's store is on the platform's allow-list — null: the migration is not in the database (or there is no store) */
+async function liveGranted(db: Db, businessId: string): Promise<boolean | null> {
+  const { data: st } = await db.from('stores').select('id').eq('business_id', businessId).limit(1);
+  const store = Array.isArray(st) ? st[0]?.id : null;
+  if (!store) return null;
+  const r = await db.rpc('store_live_granted', { p_store: store });
+  return r.error || typeof r.data !== 'boolean' ? null : r.data;
+}
+/** the production terminal as the screen may see it (never sealed) — undefined before the migration */
+async function liveInfo(db: Db, businessId: string): Promise<PaylinkTerminal['live']> {
+  if ((await liveGranted(db, businessId)) === null) return undefined;
+  const { data, error } = await db.from('payment_accounts_live').select('hint, connected_at, verified_at').eq('business_id', businessId).maybeSingle();
+  if (error) return undefined;
+  const r = data as { hint?: string; connected_at?: string; verified_at?: string | null } | null;
+  return { connected: Boolean(r), hint: r?.hint ?? '', connectedAt: r?.connected_at ?? null, verifiedAt: r?.verified_at ?? null };
+}
+/** the business's owner: role owner with full access, a member (a super admin with open finance access is not the owner) */
+async function isOwner(db: Db, businessId: string, userId: string): Promise<boolean> {
+  const { data } = await db.from('business_members').select('role, access').eq('business_id', businessId).eq('user_id', userId).maybeSingle();
+  const m = data as { role?: string; access?: string } | null;
+  return m?.role === 'owner' && (m.access ?? 'full') === 'full';
+}
 
 async function info(businessId: string): Promise<PaylinkTerminal> {
   // verified_at comes with migration 4300 — before it, the terminal reads as it did (and links are not offered)
@@ -30,9 +65,58 @@ async function info(businessId: string): Promise<PaylinkTerminal> {
   if (before4300) res = await adminDb().from('payment_accounts').select('provider, mode, hint, connected_at').eq('business_id', businessId).maybeSingle() as typeof res;
   const r = res.data as { provider: 'payplus' | 'mock'; mode: 'test' | 'live'; hint: string; connected_at: string; verified_at?: string | null } | null;
   const [live, links] = await Promise.all([adminDb().rpc('commerce_live'), adminDb().rpc('payment_links_live')]);
+  const prod = await liveInfo(adminDb(), businessId);
   return { connected: Boolean(r), provider: r?.provider ?? null, mode: r?.mode ?? null, hint: r?.hint ?? '', connectedAt: r?.connected_at ?? null, ready: paymentSealReady(),
     // before migration 4300 there is nothing to check (verifiedAt left out: the screen offers no "בדיקת חיבור")
-    liveOpen: live.data === true, ...(before4300 ? {} : { verifiedAt: r?.verified_at ?? null }), linksLive: links.data === true };
+    liveOpen: live.data === true, ...(before4300 ? {} : { verifiedAt: r?.verified_at ?? null }), linksLive: links.data === true,
+    // 2.128: the store's own production terminal — only once migration 7700 is in the database
+    ...(prod ? { live: prod } : {}) };
+}
+
+/** 2.128: the store's own production terminal (payment_accounts_live) — connect / check / disconnect */
+async function liveAction(db: Db, c: { businessId: string; userId: string }, body: any): Promise<Response> {
+  if (body?.action === 'connect') {
+    if (!paymentSealReady()) return bad('השרת עוד לא מוכן לשמור מפתחות סליקה (חסר PAYMENT_SEAL_KEY ב-Vercel).', 'not_configured', 503);
+    if (!(await isOwner(db, c.businessId, c.userId))) return bad('רק הבעלים של העסק (בעלות מלאה) מחברים מסוף אמיתי.', 'store_owner_only', 403);
+    const t = checkTerminal({ apiKey: String(body.apiKey ?? ''), secretKey: String(body.secretKey ?? ''), pageUid: String(body.pageUid ?? '') });
+    if (!t.ok) return bad(t.error);
+    const granted = await liveGranted(db, c.businessId);
+    if (granted === null) return bad(MIGRATION_7700, 'not_ready', 503);
+    if (!granted && (await db.rpc('commerce_live')).data !== true) {
+      return bad('מכירה אמיתית לחנות הזו עוד לא נפתחה על ידי מפעיל המערכת — אפשר לחבר רק את סביבת הבדיקה.', 'live_not_granted', 403);
+    }
+    // a new row or new keys start unverified (the database's b_payment_accounts_live_unverify) — "בדיקת חיבור" again
+    const { error } = await db.from('payment_accounts_live').upsert({
+      business_id: c.businessId, provider: 'payplus', sealed: sealPaymentKeys(t.keys), page_uid: t.pageUid, hint: keyHint(t.keys.api_key),
+      connected_at: new Date().toISOString(), updated_by: c.userId,
+    }, { onConflict: 'business_id' });
+    if (error) return bad(missing(error) ? MIGRATION_7700 : 'המסוף האמיתי לא נשמר — נסו שוב.', 'save_failed', 500);
+    return json(200, await info(c.businessId));
+  }
+  if (body?.action === 'check') {
+    const { data: t, error } = await db.from('payment_accounts_live').select('business_id').eq('business_id', c.businessId).maybeSingle();
+    if (error) return bad(missing(error) ? MIGRATION_7700 : 'הבדיקה לא הצליחה — נסו שוב.', 'check_failed', missing(error) ? 503 : 500);
+    if (!t) return bad('לא מחובר מסוף אמיתי.', 'no_terminal', 404);
+    const r = await checkTerminalLink(c.businessId, 'live');
+    if (!r.ok) return bad(r.message, 'check_failed', 502);
+    return json(200, await info(c.businessId));
+  }
+  if (body?.action === 'disconnect') {
+    // a real order made on this terminal and still waiting for its payment is verified with these keys — not while it waits
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const { data: waiting, error: we } = await db.from('orders').select('id').eq('business_id', c.businessId).eq('live_account', true).eq('payment_status', 'pending')
+      .gt('created_at', since).limit(1);
+    if (we) return bad(missing(we) ? MIGRATION_7700 : 'המסוף לא הוסר — נסו שוב.', 'save_failed', missing(we) ? 503 : 500);
+    if (Array.isArray(waiting) && waiting.length) {
+      return bad('יש הזמנות אמיתיות שעוד מחכות לתשלום. אפשר להסיר את המסוף אחרי שהן נסגרות (עד 24 שעות).', 'live_pending_orders', 409);
+    }
+    const off = await db.rpc('store_live_off_server', { p_business: c.businessId, p_user: c.userId });
+    if (off.error) return bad(missing(off.error) ? MIGRATION_7700 : 'לא הצלחנו לכבות את המכירה האמיתית — נסו שוב.', 'save_failed', 500);
+    const { error } = await db.from('payment_accounts_live').delete().eq('business_id', c.businessId);
+    if (error) return bad('המסוף האמיתי לא הוסר — נסו שוב.', 'save_failed', 500);
+    return json(200, await info(c.businessId));
+  }
+  return bad('פעולה לא מוכרת.');
 }
 
 export async function GET(req: Request) {
@@ -49,6 +133,7 @@ export async function POST(req: Request) {
   let body: any;
   try { body = await req.json(); } catch { return bad('בקשה לא תקינה.'); }
   const db = adminDb();
+  if (body?.env === 'live') return liveAction(db, c, body);
 
   if (body?.action === 'connect') {
     if (!paymentSealReady()) return bad('השרת עוד לא מוכן לשמור מפתחות סליקה (חסר PAYMENT_SEAL_KEY ב-Vercel).', 'not_configured', 503);

@@ -8,6 +8,7 @@ import { readJson, requestOrigin } from '@/lib/request';
  *   {action: 'page', request, returnUrl}  → {ok, url} a page of the provider for the link (the customer is sent there)
  *   {action: 'confirm', request}          → {status} the provider is asked about the link's open pages
  *   {action: 'check', business}           → {ok} "בדיקת חיבור": the terminal's keys make a page → verified
+ *   {action: 'check', business, env:'live'} → 2.128: the same with the store's own production terminal (payment_accounts_live)
  */
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -31,7 +32,7 @@ export async function POST(req: Request) {
     }
     if (body.action === 'check') {
       if (typeof body.business !== 'string' || !UUID.test(body.business)) return json(400, { ok: false, error: 'bad' });
-      return json(200, await checkTerminal(body.business.toLowerCase(), origin));
+      return json(200, await checkTerminal(body.business.toLowerCase(), origin, undefined, body.env === 'live' ? 'live' : 'test'));
     }
   } catch (e) {
     console.error('[paylink]', e);
