@@ -7,7 +7,7 @@ import { JsonLd } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
 import { parseQuery } from '@/lib/query';
-import { breadcrumbsJsonLd, og } from '@/lib/seo';
+import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore, type ProductQuery, type Sort } from '@/lib/types';
 
@@ -31,7 +31,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const c = l?.collection;
   if (!c) return {};
   return {
-    title: c.seo_title || c.title,
+    title: pageTitle(c.seo_title || c.title, site.store.name),
     description: c.seo_description || excerpt(c.description) || undefined,
     alternates: { canonical: path },
     openGraph: og(site, { url: path, title: c.seo_title || c.title, description: c.seo_description || excerpt(c.description), image: c.image_url || null }),

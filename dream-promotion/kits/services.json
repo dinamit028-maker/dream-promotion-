@@ -61,7 +61,8 @@
           "primaryHref": "whatsapp",
           "secondaryLabel": "השירותים שלנו",
           "secondaryHref": "/pages/services",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "split"
       },
@@ -73,6 +74,7 @@
           "title": "מה אנחנו עושים",
           "text": "כאן מתארים את השירות: מה אתם עושים, למי, ומה הלקוח מקבל בסוף.",
           "image": "",
+          "alt": "",
           "buttonLabel": "לפירוט השירותים",
           "buttonHref": "/pages/services",
           "imageSide": "start"

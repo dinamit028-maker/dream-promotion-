@@ -10,8 +10,9 @@ import { permanentRedirect } from 'next/navigation';
 import { after } from 'next/server';
 import { ComingSoon, StoreChrome, a11yMenuOn } from '@/components/chrome';
 import { A11Y_BOOT } from '@/lib/a11y';
+import { defaultOgImage, storeIcon } from '@/lib/seo';
 import { getSite, markSeen } from '@/lib/site';
-import { safeImage, themeClasses, themeCss } from '@/lib/theme';
+import { themeClasses, themeCss } from '@/lib/theme';
 import { isFullStore } from '@/lib/types';
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
@@ -24,7 +25,7 @@ async function current() {
 export async function generateMetadata(): Promise<Metadata> {
   const { site } = await current();
   // the tab's icon: the store's logo, else none at all ("data:," — no request for a /favicon.ico that does not exist)
-  if (!site) return { title: 'הדף לא נמצא', robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
+  if (!site) return { title: 'העמוד לא נמצא', robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
   const s = site.store;
   // only a store open to everyone, at its primary address, is indexed: never before publishing, locked, previewed or by password
   const indexable = site.via === 'public' && !site.locked && !site.platform && s.status === 'published';
@@ -34,9 +35,11 @@ export async function generateMetadata(): Promise<Metadata> {
     description: isFullStore(s) && s.description ? s.description : undefined,
     robots: indexable ? undefined : { index: false, follow: false },
     verification: indexable && isFullStore(s) && s.gsc_code ? { google: s.gsc_code } : undefined,
-    openGraph: { siteName: s.name, locale: s.lang === 'he' ? 'he_IL' : 'en_US', type: 'website' },
+    // a page with no Open Graph of its own (the catalog, the search…) still shares with the store's picture (seo.ts)
+    openGraph: { siteName: s.name, locale: s.lang === 'he' ? 'he_IL' : 'en_US', type: 'website', images: defaultOgImage(s) ? [defaultOgImage(s)!] : undefined },
     formatDetection: { telephone: false, email: false, address: false },
-    icons: { icon: safeImage(s.logo_url) ?? 'data:,' },
+    // the tab's icon: the store's favicon, else its logo (also on "בקרוב" and the password page — sf_store gives it there too)
+    icons: { icon: storeIcon(s) ?? 'data:,' },
   };
 }
 

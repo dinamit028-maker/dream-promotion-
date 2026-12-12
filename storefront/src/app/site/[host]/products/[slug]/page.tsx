@@ -7,7 +7,7 @@ import { VariantPicker } from '@/components/VariantPicker';
 import { JsonLd, Picture, ProductGrid, RichText } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
-import { breadcrumbsJsonLd, og, productJsonLd } from '@/lib/seo';
+import { breadcrumbsJsonLd, og, pageTitle, productJsonLd } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
 
@@ -24,7 +24,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const description = p.seo_description || excerpt(p.description) || undefined;
   const image = p.images[0] ? (p.images[0].sizes?.['1600'] || p.images[0].sizes?.['800'] || p.images[0].url) : undefined;
   return {
-    title: p.seo_title || p.name,
+    title: pageTitle(p.seo_title || p.name, site.store.name),
     description,
     alternates: { canonical: path },
     openGraph: og(site, { url: path, title: p.seo_title || p.name, description, image }),

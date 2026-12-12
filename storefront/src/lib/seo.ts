@@ -1,6 +1,6 @@
-import { excerpt, variantLabel } from './format';
+import { excerpt, validTiers, variantLabel } from './format';
 import type { Site } from './site';
-import type { Product, Store } from './types';
+import type { Product, Store, StoreAny } from './types';
 
 /** schema.org for search engines: who the business is, the site (with its search), a product, the breadcrumbs */
 type Live = Site & { store: Store };
@@ -41,12 +41,28 @@ export function breadcrumbsJsonLd(origin: string, items: { name: string; path: s
 const gtin = (code: string) => (/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(code) ? code : undefined);
 const availability = (ok: boolean) => (ok ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock');
 
+/**
+ * a product sold by a quote: "from <price>" as an AggregateOffer — lowPrice the lowest of its "from" price and its tiers'
+ * prices, highPrice the highest (only when they differ); none without a price above 0
+ */
+export function quoteOffer(q: NonNullable<Product['quote']>, storeCurrency: string, url: string) {
+  // the tiers the page shows (format.ts quoteTierRows — the same rows), never a malformed one
+  const prices = [q.from, ...validTiers(q.tiers).map((t) => t.price)].filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  if (!prices.length) return undefined;
+  const low = Math.min(...prices), high = Math.max(...prices);
+  return {
+    '@type': 'AggregateOffer', url, lowPrice: low, ...(high > low ? { highPrice: high } : {}), priceCurrency: q.currency || storeCurrency,
+    availability: 'https://schema.org/InStock', itemCondition: 'https://schema.org/NewCondition',
+  };
+}
+
 export function productJsonLd(site: Live, p: Product) {
   const url = `${site.origin}/products/${enc(p.slug)}`;
   const images = p.images.map((i) => i.sizes?.['1600'] || i.sizes?.['800'] || i.url).filter(Boolean);
   const currency = site.store.currency;
-  // 2.102: a product sold by a quote has no price to pay — no offer (its "from" price is shown on the page only)
-  const offers = p.quote ? undefined : p.variants.length
+  // a product sold by a quote: no price to pay, but its "from" price of one unit (in its own currency) is an AggregateOffer's
+  // lowPrice — the same number the page shows; no "from" price, no offer
+  const offers = p.quote ? quoteOffer(p.quote, currency, url) : p.variants.length
     ? p.variants.map((v) => ({
         '@type': 'Offer', url: `${url}?variant=${v.id}`, name: variantLabel(v) || undefined, sku: v.sku || undefined, gtin: gtin(v.barcode),
         price: v.price, priceCurrency: currency, availability: availability(v.in_stock), itemCondition: 'https://schema.org/NewCondition',
@@ -63,11 +79,51 @@ export function productJsonLd(site: Live, p: Product) {
   };
 }
 
+const https = (v: unknown): string | null =>
+  typeof v === 'string' && /^https:\/\/[^\s<>"'\\]+$/.test(v.trim()) && v.trim().length <= 500 ? v.trim() : null;
+
+/**
+ * The picture a shared link shows when the page has none of its own (a page, a policy, the catalog…): the store's own share
+ * picture (stores.og_image_url, 1200×630 — migration 7400), else its logo.
+ */
+export function defaultOgImage(store: StoreAny): string | null {
+  return https((store as { og_image_url?: string }).og_image_url) ?? https(store.logo_url);
+}
+
+/** the tab's icon: the store's own (stores.favicon_url — migration 7400), else its logo; null = none */
+export function storeIcon(store: StoreAny): string | null {
+  return https(store.favicon_url) ?? https(store.logo_url);
+}
+
+/** the home page's <title>: the store's SEO title when it wrote one, else its name (never the template: it is absolute) */
+export const homeTitle = (store: StoreAny) => ((store as { seo_title?: string }).seo_title ?? '').replace(/\s+/g, ' ').trim() || store.name;
+
 /** Open Graph of a page: a page's own object replaces the layout's (Next merges metadata one key deep), so every page
- *  builds it here, with the store's name */
+ *  builds it here, with the store's name — and the store's default picture when the page has none (a product: its first) */
 export function og(site: Site, o: { url: string; title?: string; description?: string; image?: string | null; type?: 'website' | 'article' }) {
+  const image = https(o.image) ?? defaultOgImage(site.store);
   return {
     siteName: site.store.name, locale: site.store.lang === 'he' ? 'he_IL' : 'en_US', type: o.type ?? 'website',
-    url: o.url, title: o.title, description: o.description || undefined, images: o.image ? [o.image] : undefined,
+    url: o.url, title: o.title, description: o.description || undefined, images: image ? [image] : undefined,
   };
+}
+
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * A page's own title, without the store's name at its end: the layout's template adds " | <store>" itself, so a SEO title the
+ * business wrote as "איך מזמינים | Follow Me" (or " - Follow Me", " – follow  me", "— FollowMe") would say the name twice.
+ * Case and spaces do not matter; only after a separator (| - – — · : •), so a title that merely ends with the same word stays.
+ * A title that is only the store's name is the store's name, once (absolute: the template is not applied to it).
+ */
+export function pageTitle(title: string, storeName: string): string | { absolute: string } {
+  const t = (title ?? '').replace(/\s+/g, ' ').trim();
+  const name = (storeName ?? '').replace(/\s+/g, '').normalize('NFC');
+  if (!name) return t;
+  // the name with any spaces (or none) between its letters
+  const pattern = [...name].map(escapeRe).join('\\s*');
+  if (new RegExp(`^${pattern}$`, 'iu').test(t.normalize('NFC'))) return { absolute: storeName.trim() };
+  const tail = new RegExp(`^(.*?)\\s*[|\\-–—·:•]+\\s*${pattern}\\s*$`, 'iu');
+  let out = t.normalize('NFC');
+  for (let m = out.match(tail); m; m = out.match(tail)) out = m[1].trim();
+  return out || { absolute: storeName.trim() };
 }

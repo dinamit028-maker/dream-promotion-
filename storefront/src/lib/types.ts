@@ -10,6 +10,8 @@ export interface StoreLite {
   id: string; status: StoreStatus; name: string; lang: 'he' | 'en'; logo_url: string; primary_domain: string | null;
   /** 2.57.1 (migration 3700): the store's own subdomain, and who may see it now (absent before it runs) */
   slug?: string; access?: StoreAccess;
+  /** 2.126 (migration 7400): the tab icon (https) — only when set, also while the store is not on the air */
+  favicon_url?: string;
 }
 
 /** ח.פ. / ע.מ. / an American company's EIN; '' — no number shown */
@@ -29,6 +31,8 @@ export interface Store extends StoreLite {
   can_buy: boolean;          // sells on the site (stage 3): a cart in the header, "הוספה לסל" on a product
   /** 2.104 (migration 5600): the accessibility menu — false only when the owner turned it off; absent before the migration = on */
   a11y_widget?: boolean;
+  /** 2.126 (migration 7400): the home page's <title> (up to 70) and the default share image (https) — each only when set */
+  seo_title?: string; og_image_url?: string;
 }
 
 /** the store as sf_store returns it: whole when it may be shown, only its name when it is not on the air */
@@ -46,7 +50,12 @@ export interface Picture { url: string; sizes: Record<string, string>; alt: stri
  * 2.102 (migration 20261017005400): a product sold by a quote — no cart and no payment on the site, a request instead. "from" is
  * the price of one unit as the business wrote it, in its own currency ('' = the store's): shown only, never converted or charged.
  */
-export interface Quote { from: number | null; currency: string; min: number | null }
+export interface Quote {
+  from: number | null; currency: string; min: number | null;
+  /** 2.126 (migration 7400): the price of one unit from a quantity on — min strictly increasing, up to 10; absent = none */
+  tiers?: QuoteTier[];
+}
+export interface QuoteTier { min: number; price: number }
 
 export interface Card {
   slug: string; name: string; price: number; price_max: number; compare_at: number | null; in_stock: boolean;

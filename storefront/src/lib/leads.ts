@@ -11,8 +11,11 @@ export interface LeadInput {
   request: string;
   item: string | null;
   name: string; phone: string; email: string; qty: string; topic: string; notes: string; model: string; page: string;
+  /** 2.126: the contact form's "מדינה" (not required; '' on a quote). Sent in the details; the database keeps it once its
+   *  migration adds the lead's country — until then sf_lead_request reads its own keys only and ignores this one */
+  country: string;
 }
-export type LeadField = 'name' | 'phone' | 'email' | 'qty' | 'topic' | 'notes' | 'model';
+export type LeadField = 'name' | 'phone' | 'email' | 'qty' | 'topic' | 'notes' | 'model' | 'country';
 export type LeadRead = { ok: true; input: LeadInput } | { ok: false; error: 'bad_request' } | { ok: false; error: 'details'; fields: LeadField[] };
 
 /** what to fix, under each field */
@@ -24,6 +27,7 @@ export const FIELD_ERRORS: Record<LeadField, string> = {
   topic: 'הנושא ארוך מדי.',
   notes: 'ההודעה ארוכה מדי (עד 1,000 תווים).',
   model: 'קוד הדגם לא תקין.',
+  country: 'שם המדינה ארוך מדי (עד 60 תווים).',
 };
 /** the answer of a request that was not recorded */
 export const LEAD_ERRORS: Record<string, string> = {
@@ -65,7 +69,7 @@ export function readLead(body: Record<string, unknown>): LeadRead {
     kind, request: request.toLowerCase(), item: kind === 'quote' ? item.toLowerCase() : null,
     name: line(body.name), phone: line(body.phone), email: line(body.email).toLowerCase(), qty: line(body.qty).replace(/[,\s]/g, ''),
     topic: line(body.topic), notes: text(body.notes).replace(/\r\n/g, '\n').trim(), model: kind === 'contact' ? line(body.model) : '',
-    page: line(body.page),
+    page: line(body.page), country: kind === 'contact' ? line(body.country) : '',
   };
   const fields: LeadField[] = [];
   if (input.name.length < 2 || input.name.length > 80) fields.push('name');
@@ -75,6 +79,7 @@ export function readLead(body: Record<string, unknown>): LeadRead {
   if (input.topic.length > 60) fields.push('topic');
   if (input.notes.length > 1000) fields.push('notes');
   if (input.model && !MODEL.test(input.model)) fields.push('model');
+  if (input.country.length > 60) fields.push('country');
   if (fields.length) return { ok: false, error: 'details', fields };
   if (!/^\/[^\s]*$/.test(input.page) || input.page.length > 300) input.page = '';
   return { ok: true, input };

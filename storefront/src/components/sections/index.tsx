@@ -12,11 +12,21 @@ import { kitCollectionImage, kitCollectionPictures, kitGallery, kitHero, kitImag
 import { showcaseItems } from '@/lib/showcase-items';
 import { Showcase } from '../Showcase';
 import { LeadForm } from '../LeadForm';
+import { linkOpen, type Published } from '@/lib/links';
 
 type S = Record<string, unknown>;
 const str = (s: S, k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
-type Live = Site & { store: Store };
+/** published: what a shopper can open (lib/links.ts) — a button to a page that is not published is not shown; null = all */
+type Live = Site & { store: Store; published?: Published | null };
 const kitOf = (site: Live) => site.theme?.kit ?? null;
+/** a section's link → a safe address a shopper can follow, else null (nothing shown) */
+const go = (href: string, site: Live) => {
+  const to = resolveHref(href, site.store);
+  return to && linkOpen(to, site.published ?? null) ? to : null;
+};
+/** the words of a picture the business uploaded: its own description, else the section's (or card's) title; '' only when
+ *  there are no words at all */
+const altOf = (s: S, ...fallback: string[]) => str(s, 'alt') || fallback.find(Boolean) || '';
 
 /** a default picture of the starter kit (2.62), where the business has none of its own yet; with a portrait one for phones (2.63) */
 function KitImg({ pic, className, eager = false, mobile }: { pic: KitPicture; className?: string; eager?: boolean; mobile?: KitPicture | null }) {
@@ -34,8 +44,8 @@ function KitImg({ pic, className, eager = false, mobile }: { pic: KitPicture; cl
     loading={eager ? 'eager' : 'lazy'} {...(eager ? { fetchPriority: 'high' as const } : {})} decoding="async" />;
 }
 
-function Button({ label, href, store, kind = 'primary' }: { label: string; href: string; store: Store; kind?: 'primary' | 'ghost' }) {
-  const to = label ? resolveHref(href, store) : null;
+function Button({ label, href, site, kind = 'primary' }: { label: string; href: string; site: Live; kind?: 'primary' | 'ghost' }) {
+  const to = label ? go(href, site) : null;
   if (!to) return null;
   const ext = /^https:\/\//.test(to);
   return <a className={`btn btn-${kind}`} href={to} {...(ext ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{label}</a>;
@@ -67,14 +77,14 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
           <Title id="hero-title" className="hero-title" {...F(e, 'title')}>{str(s, 'title') || site.store.name}</Title>
           {str(s, 'subtitle') && <p className="hero-sub" {...F(e, 'subtitle')}>{str(s, 'subtitle')}</p>}
           <div className="actions">
-            <Button label={str(s, 'primaryLabel')} href={str(s, 'primaryHref')} store={site.store} />
-            <Button label={str(s, 'secondaryLabel')} href={str(s, 'secondaryHref')} store={site.store} kind="ghost" />
+            <Button label={str(s, 'primaryLabel')} href={str(s, 'primaryHref')} site={site} />
+            <Button label={str(s, 'secondaryLabel')} href={str(s, 'secondaryHref')} site={site} kind="ghost" />
           </div>
         </div>
         <div className="hero-media" {...I(e, 'image')}>
           {img
             // eslint-disable-next-line @next/next/no-img-element
-            ? <img src={img} alt="" className="hero-img" loading="eager" fetchPriority="high" decoding="async" />
+            ? <img src={img} alt={altOf(s, str(s, 'title'), site.store.name)} className="hero-img" loading="eager" fetchPriority="high" decoding="async" />
             : slides ? <div className="hero-slides" role="group" aria-label="תמונות" tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
             : kit ? <KitImg pic={kit} className="hero-img" eager mobile={mobile} /> : <Art />}
         </div>
@@ -175,12 +185,12 @@ function ImageText({ s, site, id, variant }: { s: S; site: Live; id: string; var
       <div className={`wrap split${str(s, 'imageSide') === 'end' ? ' split-end' : ''}`}>
         <div className="split-media" {...I(e, 'image')}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {img ? <img src={img} alt="" loading="lazy" decoding="async" /> : kit ? <KitImg pic={kit} /> : <Art />}
+          {img ? <img src={img} alt={altOf(s, str(s, 'title'))} loading="lazy" decoding="async" /> : kit ? <KitImg pic={kit} /> : <Art />}
         </div>
         <div className="split-text">
           <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{str(s, 'title')}</h2>
           <div {...F(e, 'text', false)}>{str(s, 'text').split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div>
-          <Button label={str(s, 'buttonLabel')} href={str(s, 'buttonHref')} store={site.store} kind="ghost" />
+          <Button label={str(s, 'buttonLabel')} href={str(s, 'buttonHref')} site={site} kind="ghost" />
         </div>
       </div>
     </section>
@@ -263,7 +273,7 @@ function TextSection({ s, id, e }: { s: S; id: string; e: boolean }) {
  */
 function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
   const items = ((Array.isArray(s.items) ? s.items : []) as { image: string; caption: string }[]).filter((it) => safeImage(it.image));
-  const button = str(s, 'buttonLabel') && resolveHref(str(s, 'buttonHref'), site.store) ? str(s, 'buttonLabel') : '';
+  const button = str(s, 'buttonLabel') && go(str(s, 'buttonHref'), site) ? str(s, 'buttonLabel') : '';
   if (!items.length && !button && !site.preview) return null;
   const samples = !items.length && site.preview ? kitGallery(kitOf(site)) : [];
   return (
@@ -290,7 +300,7 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
             {[0, 1, 2, 3].map((i) => <li key={i} className="gallery-item gallery-empty"><Art /><span className="gallery-caption muted">כאן תופיע תמונה</span></li>)}
           </ul>
         ) : null}
-        {button && <div className="actions"><Button label={button} href={str(s, 'buttonHref')} store={site.store} kind="ghost" /></div>}
+        {button && <div className="actions"><Button label={button} href={str(s, 'buttonHref')} site={site} kind="ghost" /></div>}
       </div>
     </section>
   );
@@ -309,8 +319,8 @@ function BlockView({ b, site }: { b: Block; site: Live }) {
     case 'heading': return t.text ? <h2 className={`blk blk-h blk-h-${t.size}`} {...mark}>{t.text}</h2> : null;
     case 'paragraph': return t.text ? <div className="blk blk-p" {...mark}>{t.text.split(/\n{2,}/).map((p, i) => <p key={i}>{p}</p>)}</div> : null;
     case 'button': {
-      const btn = <Button label={t.label} href={t.href} store={site.store} kind={t.style === 'ghost' ? 'ghost' : 'primary'} />;
-      return t.label && resolveHref(t.href, site.store) ? <div className="blk blk-btn" {...mark}>{btn}</div> : null;
+      const btn = <Button label={t.label} href={t.href} site={site} kind={t.style === 'ghost' ? 'ghost' : 'primary'} />;
+      return t.label && go(t.href, site) ? <div className="blk blk-btn" {...mark}>{btn}</div> : null;
     }
     case 'image': {
       const src = safeImage(t.image);
@@ -353,9 +363,9 @@ function CardsSection({ s, site, id, variant }: { s: S; site: Live; id: string; 
   const e = Boolean(site.edit);
   const cards = ((Array.isArray(s.items) ? s.items : []) as S[]).map((r) => {
     const own = safeImage(r.image);
-    const href = str(r, 'href') ? resolveHref(str(r, 'href'), site.store) : null;
+    const href = str(r, 'href') ? go(str(r, 'href'), site) : null;
     return {
-      title: str(r, 'title'), text: str(r, 'text'), label: str(r, 'label'), href, own,
+      title: str(r, 'title'), text: str(r, 'text'), label: str(r, 'label'), href, own, alt: altOf(r, str(r, 'title')),
       kit: own ? null : kitPicture(kitOf(site), str(r, 'pic')),
       inPage: Boolean(href && /^\/?#/.test(href)), ext: Boolean(href && /^https:\/\//.test(href)),
     };
@@ -373,7 +383,7 @@ function CardsSection({ s, site, id, variant }: { s: S; site: Live; id: string; 
             const media = (
               <div className="card3-media">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {c.own ? <img src={c.own} alt="" loading="lazy" decoding="async" /> : c.kit ? <KitImg pic={{ ...c.kit, alt: '' }} /> : <Art className="tile-art" />}
+                {c.own ? <img src={c.own} alt={c.alt} loading="lazy" decoding="async" /> : c.kit ? <KitImg pic={c.kit} /> : <Art className="tile-art" />}
                 {v === 'steps' && <span className="card3-n" aria-hidden="true">{i + 1}</span>}
               </div>
             );

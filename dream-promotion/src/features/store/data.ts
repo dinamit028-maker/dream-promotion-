@@ -87,7 +87,7 @@ export type StorePatch = Partial<{ name: string; description: string; logo_url: 
   ga4_id: string; gsc_code: string; show_stock_count: boolean; status: 'draft' | 'published' | 'paused' } & CheckoutPatch & { checkout_enabled: boolean }
   & { slug: string; storefront_password: string; password_lock: boolean } & { location_id: string }
   & { legal_name: string; legal_number: string; legal_number_kind: string; legal_address: string; legal_country: string }
-  & { a11y_widget: boolean }>;
+  & { a11y_widget: boolean } & { seo_title: string | null; favicon_url: string | null; og_image_url: string | null }>;
 
 /** is migration 20261017005500 in this database? (a probe of one column: "החברה שמפעילה את האתר" is shown only when it is) */
 let operatorCache: boolean | null = null;
@@ -104,6 +104,14 @@ export async function a11yReady(): Promise<boolean> {
   const { error } = await supabase().from('stores').select('a11y_widget').limit(1);
   a11yCache = !error;
   return a11yCache;
+}
+/** is migration 20261212007400 in this database? (the home page's SEO title, icon and share picture are shown only when it is) */
+let seoCache: boolean | null = null;
+export async function seoReady(): Promise<boolean> {
+  if (seoCache !== null) return seoCache;
+  const { error } = await supabase().from('stores').select('seo_title').limit(1);
+  seoCache = !error;
+  return seoCache;
 }
 /**
  * 2.74: after a change the shoppers see, the storefront drops what it keeps of this store (its shared cache, at most five

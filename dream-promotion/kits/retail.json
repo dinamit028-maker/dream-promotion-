@@ -54,7 +54,8 @@
           "primaryHref": "/collections/all",
           "secondaryLabel": "למבצעים",
           "secondaryHref": "/collections/sale",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "slider"
       },

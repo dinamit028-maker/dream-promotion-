@@ -55,7 +55,8 @@
           "primaryHref": "/collections/new",
           "secondaryLabel": "למבצעים",
           "secondaryHref": "/collections/sale",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "full-image"
       },
@@ -89,6 +90,7 @@
           "title": "הסטייל שלנו",
           "text": "כאן מספרים על הסגנון של החנות: מה אתם אוהבים, איך אתם בוחרים את הפריטים ולמי הם מתאימים.",
           "image": "",
+          "alt": "",
           "buttonLabel": "עוד עלינו",
           "buttonHref": "/pages/about",
           "imageSide": "end"

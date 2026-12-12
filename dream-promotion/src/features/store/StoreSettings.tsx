@@ -6,12 +6,12 @@ import { cx } from '@/lib/utils';
 import { Button, PageHead, Pill, SmallSelect } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
-import { a11yReady, bookingUrl, checklist, checkDomains, connectDomain, openStore, operatorReady, previewLink, removeDomain, slugAvailable, updateStore, type KitApplied, type StorePatch } from './data';
+import { a11yReady, seoReady, bookingUrl, checklist, checkDomains, connectDomain, openStore, operatorReady, previewLink, removeDomain, slugAvailable, updateStore, type KitApplied, type StorePatch } from './data';
 import { kitFor, type Kit } from './kits';
 import { applyFieldKit, KitReady } from './StoreKits';
 import {
   CHECKLIST, checkPassword, checkSlug, cleanGa4, cleanGscCode, DOMAIN_STATUS, newPassword, normalizeDomain, normalizeWhatsapp, OPERATOR_COUNTRIES,
-  OPERATOR_KINDS, operatorColumns, operatorLine, shareText, SLUG_ERROR, storeAddress, storeVisibility, toDomain, validEmail, validPhone, VISIBILITY,
+  OPERATOR_KINDS, operatorColumns, SEO_TITLE_MAX, seoColumns, operatorLine, shareText, SLUG_ERROR, storeAddress, storeVisibility, toDomain, validEmail, validPhone, VISIBILITY,
   type DomainRow, type Missing, type OperatorKind, type StoreRow,
 } from './store';
 import { AiShort } from './AiShort';
@@ -82,6 +82,7 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
     shipFrom: store.locationId ?? store.businessId,
     opName: store.operator.name, opKind: store.operator.kind, opNumber: store.operator.number, opAddress: store.operator.address, opCountry: store.operator.country,
     a11y: store.a11yWidget,
+    seoTitle: store.seoTitle, faviconUrl: store.faviconUrl, ogImageUrl: store.ogImageUrl,
   });
   // 2.103: the company that runs the site — only once migration 20261017005500 is in the database
   const [opReady, setOpReady] = useState(false);
@@ -89,6 +90,9 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
   // 2.104: the switch of the accessibility button — only once migration 20261017005600 is in the database (before it: always on)
   const [a11yOk, setA11yOk] = useState(false);
   useEffect(() => { void a11yReady().then(setA11yOk); }, []);
+  // 2.126: the home page's title for Google, the tab icon and the share picture — only once migration 20261212007400 is in
+  const [seoOk, setSeoOk] = useState(false);
+  useEffect(() => { void seoReady().then(setSeoOk); }, []);
   const operator = { name: f.opName, kind: f.opKind, number: f.opNumber, address: f.opAddress, country: f.opCountry };
   // T12ב: with more than one location, the site sells — and ships from — one of them (its stock is what the site has)
   const loc = useLocations((s) => s.state);
@@ -104,6 +108,7 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
     const wa = normalizeWhatsapp(f.whatsapp);
     const ga = cleanGa4(f.ga4), gsc = cleanGscCode(f.gsc);
     const op = opReady ? operatorColumns(operator) : null;
+    const seo = seoOk ? seoColumns({ seoTitle: f.seoTitle, faviconUrl: f.faviconUrl, ogImageUrl: f.ogImageUrl }) : null;
     const problem = !f.name.trim() ? 'לחנות צריך שם.'
       : !wa.ok ? wa.error
       : !validPhone(f.phone.trim()) ? 'מספר טלפון לא תקין.'
@@ -111,8 +116,9 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
       : ga === null ? 'מזהה Google Analytics נראה כך: G-XXXXXXXXXX.'
       : gsc === null ? 'קוד Search Console לא תקין. אפשר להדביק את כל תג ה-meta, או רק את הקוד שבתוכו.'
       : op && !op.ok ? op.error
+      : seo && !seo.ok ? seo.error
       : null;
-    if (problem || !wa.ok || ga === null || gsc === null || (op && !op.ok)) { setMsg({ tone: 'error', text: problem ?? 'בדקו את השדות.' }); return; }
+    if (problem || !wa.ok || ga === null || gsc === null || (op && !op.ok) || (seo && !seo.ok)) { setMsg({ tone: 'error', text: problem ?? 'בדקו את השדות.' }); return; }
     setSaving(true); setMsg(null);
     const patch: StorePatch = {
       name: f.name.trim(), description: f.description.trim(), logo_url: f.logoUrl, phone: f.phone.trim(), whatsapp: wa.value,
@@ -120,13 +126,14 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
       ...(multi && f.shipFrom !== (store.locationId ?? store.businessId) ? { location_id: f.shipFrom } : {}),
       ...(op?.ok ? op.cols : {}),
       ...(a11yOk ? { a11y_widget: f.a11y } : {}),
+      ...(seo?.ok ? seo.cols : {}),
     };
     const r = await updateStore(store.id, patch);
     setSaving(false);
     if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
     setStore(r.data); setF((x) => ({ ...x, whatsapp: r.data.whatsapp, ga4: r.data.ga4Id, gsc: r.data.gscCode,
       opName: r.data.operator.name, opKind: r.data.operator.kind, opNumber: r.data.operator.number, opAddress: r.data.operator.address, opCountry: r.data.operator.country,
-      a11y: r.data.a11yWidget }));
+      a11y: r.data.a11yWidget, seoTitle: r.data.seoTitle, faviconUrl: r.data.faviconUrl, ogImageUrl: r.data.ogImageUrl }));
     setMsg({ tone: 'ok', text: 'נשמר.' });
   };
 
@@ -155,12 +162,21 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
           placeholder="למשל: שקיות ממותגות לעסקים, בהדפסה לפי המידה שלכם." />
         <AiShort ask={{ field: 'store', title: f.name, tags: [], current: f.description }} autoKey={`store:${store.id}`} onUse={(c) => set('description', c.text)} />
         <PicturePicker label="לוגו" value={f.logoUrl} onChange={(u) => set('logoUrl', u)} />
+        {seoOk && (
+          <>
+            <TextRow label="כותרת דף הבית בגוגל" value={f.seoTitle} onChange={(v) => set('seoTitle', v)} max={SEO_TITLE_MAX}
+              hint="מה שמופיע בלשונית ובתוצאות של גוגל לדף הבית. ריק = שם החנות." />
+            <PicturePicker label="אייקון לדפדפן (favicon) — ריק = הלוגו" value={f.faviconUrl} onChange={(u) => set('faviconUrl', u)} square />
+            <PicturePicker label="תמונת שיתוף 1200×630 (וואטסאפ, פייסבוק) — ריק = הלוגו" value={f.ogImageUrl} onChange={(u) => set('ogImageUrl', u)} />
+          </>
+        )}
       </Block>
 
       <Block title="יצירת קשר" id="contact" sub="מופיע באתר: בתחתית כל עמוד, ובכפתור הוואטסאפ של כל מוצר.">
         <TextRow label="טלפון" value={f.phone} onChange={(v) => set('phone', v)} type="tel" dir="ltr" max={20} />
         <TextRow label="וואטסאפ" value={f.whatsapp} onChange={(v) => set('whatsapp', v)} type="tel" dir="ltr" placeholder="050-1234567" hint="ישמר בפורמט בינלאומי (9725…). ריק = בלי כפתור וואטסאפ." />
-        <TextRow label="מייל" value={f.email} onChange={(v) => set('email', v)} type="email" dir="ltr" max={120} />
+        <TextRow label="מייל" value={f.email} onChange={(v) => set('email', v)} type="email" dir="ltr" max={120}
+          hint="המייל הזה מופיע בכל האתר; בעמודים אפשר לכתוב {email}" />
         <TextRow label="כתובת (אם יש חנות או איסוף)" value={f.address} onChange={(v) => set('address', v)} max={200} />
         <label className="mb-2 flex min-h-11 items-center justify-between gap-3">
           <span className="text-sm font-semibold text-ink-2">להציג "נשארו X במלאי" (במקום רק "במלאי")</span>

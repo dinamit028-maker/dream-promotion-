@@ -4,7 +4,8 @@ import type { Metadata } from 'next';
 import { RichText } from '@/components/ui';
 import { shared } from '@/lib/shared-cache';
 import { excerpt } from '@/lib/format';
-import { og } from '@/lib/seo';
+import { og, pageTitle } from '@/lib/seo';
+import { fillTokens, hasUpdatedLine } from '@/lib/content';
 import { getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { POLICY_KINDS, isFullStore, type PolicyKind, type StoreAny } from '@/lib/types';
 import { POLICY_TITLE } from '@/components/chrome';
@@ -28,11 +29,12 @@ const known = (k: string): k is PolicyKind => (POLICY_KINDS as readonly string[]
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { host, kind } = await params;
   const site = await getSite(hostOf(host));
-  if (!site?.live || !known(kind)) return {};
+  if (!site?.live || !known(kind) || !isFullStore(site.store)) return {};
   const g = await policyOrAuto(site.store, site.storeId, kind, site.preview);
   if (!g) return {};
-  const description = g.seo_description || excerpt(g.body) || undefined;
-  return { title: g.seo_title || g.title, description, alternates: { canonical: `/policies/${kind}` }, openGraph: og(site, { url: `/policies/${kind}`, title: g.seo_title || g.title, description }) };
+  const description = g.seo_description || excerpt(fillTokens(g.body, site.store)) || undefined;
+  const title = g.seo_title || g.title;
+  return { title: pageTitle(title, site.store.name), description, alternates: { canonical: `/policies/${kind}` }, openGraph: og(site, { url: `/policies/${kind}`, title, description }) };
 }
 
 export default async function PolicyPage({ params }: Props) {
@@ -40,13 +42,16 @@ export default async function PolicyPage({ params }: Props) {
   const site = await liveSite(host);
   const g = known(kind) ? await policyOrAuto(site.store, site.storeId, kind, site.preview) : null;
   if (!g) return movedOr404(site, `/policies/${kind}`);
+  // the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts)
+  const body = fillTokens(g.body, site.store);
   return (
     <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:policy:${kind}`)}>
       <header className="page-head">
         <h1 className="page-title">{g.title}</h1>
-        <p className="muted">עודכן: <time dateTime={g.updated_at}>{new Date(g.updated_at).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}</time></p>
+        {/* a text that says when it was updated itself ("עודכן: …") — not a second date beside it */}
+        {!hasUpdatedLine(body) && <p className="muted">עודכן: <time dateTime={g.updated_at}>{new Date(g.updated_at).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}</time></p>}
       </header>
-      <RichText text={g.body} />
+      <RichText text={body} />
     </div>
   );
 }

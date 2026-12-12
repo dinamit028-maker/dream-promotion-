@@ -162,7 +162,8 @@ async function main() {
         }
         res.writeHead(200, { 'Content-Type': 'application/json' }); res.end('{}'); return;
       }
-      if (req.method === 'GET' && /^\/api\/doc\/[0-9a-f]+\/pdf$/.test(req.url ?? '')) {
+      // since 2.119 the storefront asks with ?via=storefront (a delivery to the customer) — the mock takes the query too
+      if (req.method === 'GET' && /^\/api\/doc\/[0-9a-f]+\/pdf(\?via=storefront)?$/.test(req.url ?? '')) {
         res.writeHead(200, { 'Content-Type': 'application/pdf', 'X-Served-By': 'dashboard' }); res.end('%PDF-1.4 e2e'); return;
       }
       // the dashboard's visual editor (2.61), as far as the storefront sees it: a page that frames the store and keeps its messages
@@ -289,7 +290,7 @@ async function main() {
     await step('an unknown domain: a neutral 404 — no store, no platform', async () => {
       const r = await raw('nobody.test', '/');
       assert.equal(r.status, 404);
-      assert.match(r.body, /הדף לא נמצא/);
+      assert.match(r.body, /העמוד לא נמצא/);
       assert.doesNotMatch(r.body, /FollowMe|Shoes|dream/i);
       const s = await raw('platform.test', '/');
       assert.equal(s.status, 404, 'the storefront\'s own address shows no store without a preview');
@@ -1159,9 +1160,10 @@ async function main() {
     await step('2.102 — a product sold by a quote: "החל מ-$3.50 ליחידה", a request into the leads, no cart; the contact form of "עסק משולב"', async () => {
       const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', ITEM = 'aaaaaaaa-0000-4000-8000-000000000199';
       psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, tags,
-                                              quote_mode, quote_from, quote_currency, quote_min_qty)
+                                              quote_mode, quote_from, quote_currency, quote_min_qty, quote_tiers)
             values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר עם ידית חבל – דגם 001', 0, 'product', 'bag-001', true, true,
-                    'bag-001', 'נייר שחור מט וחבל שזור.\n\nהעיצוב בתמונה להמחשה. השקית מיוצרת עם הלוגו והצבעים שלכם.', '{חבל וסרט}', true, 3.5, 'USD', 500)`);
+                    'bag-001', 'נייר שחור מט וחבל שזור.\n\nהעיצוב בתמונה להמחשה. השקית מיוצרת עם הלוגו והצבעים שלכם.', '{חבל וסרט}', true, 3.5, 'USD', 500,
+                    '[{"min": 1000, "price": 2.9}, {"min": 5000, "price": 2.5}]')`);
       await refreshAll();
       try {
         const { ctx, page } = await phone();
@@ -1170,11 +1172,17 @@ async function main() {
         await buy.waitFor();
         // the words as a shopper reads them (the direction marks of the number aside)
         const plain = (t: string) => t.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '').replace(/\s+/g, ' ').trim();
-        assert.match(plain(await buy.locator('.buy-price').innerText()), /^החל מ- ?(\$ ?3\.50|3\.50 ?\$) ליחידה$/);
+        assert.match(plain(await buy.locator('.buy-price').innerText()), /^החל מ- ?(\$ ?3\.50|3\.50 ?\$) USD ליחידה$/);
         assert.equal((await buy.locator('.quote-min').innerText()).trim(), 'מינימום 500 יח׳');
         assert.equal(await page.getByRole('button', { name: 'הוספה לסל' }).count(), 0, 'no cart');
-        const ld = await page.locator('script[type="application/ld+json"]').first().textContent();
-        assert.ok(ld && !ld.includes('"offers"'), 'no offer to search engines (no price a shopper pays)');
+        // 2.126: the price tiers (migration 7400) — a table of quantity and price of one unit, in the quote's currency
+        const tiers = buy.locator('table.quote-tiers');
+        assert.deepEqual((await tiers.locator('thead th').allInnerTexts()).map(plain), ['כמות', 'מחיר ליחידה']);
+        assert.deepEqual((await tiers.locator('tbody th').allInnerTexts()).map(plain), ['1,000+', '5,000+']);
+        assert.match(plain(await tiers.locator('tbody td').first().innerText()), /2\.90 ?\$ USD|\$ ?2\.90 USD/);
+        // 2.126: search engines read "from" as an AggregateOffer: the lowest of "from" and the tiers, the highest
+        const ld = JSON.parse((await page.locator('script[type="application/ld+json"]').first().textContent()) ?? '{}');
+        assert.deepEqual([ld.offers?.['@type'], ld.offers?.lowPrice, ld.offers?.highPrice, ld.offers?.priceCurrency], ['AggregateOffer', 2.5, 3.5, 'USD']);
         // the form: what to fix comes back from the server, field by field
         await buy.getByRole('button', { name: 'בקשת הצעת מחיר' }).click();
         const form = buy.locator('form.lead-form');
@@ -1204,7 +1212,7 @@ async function main() {
         // the card in the list: "החל מ-" in dollars, no stock badge; the cart refuses it even when asked directly
         await page.goto(url('followme.test', '/collections/all'));
         const card = page.locator('.card', { hasText: 'דגם 001' });
-        assert.match(plain(await card.locator('.price').innerText()), /^החל מ- ?(\$ ?3\.50|3\.50 ?\$) ליחידה$/);
+        assert.match(plain(await card.locator('.price').innerText()), /^החל מ- ?(\$ ?3\.50|3\.50 ?\$) USD ליחידה$/);
         const cart = await page.evaluate(async (item: string) => (await fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ action: 'add', item, variant: null, qty: 1 }) })).json(), ITEM);
         assert.equal(cart.ok, false, 'never into a cart');
@@ -1950,8 +1958,10 @@ async function main() {
     await step('2.104 — axe on the main pages of every kit, phone and computer: no WCAG A/AA violation', async () => {
       const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
       const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', ITEM = 'aaaaaaaa-0000-4000-8000-000000000198';
-      psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, quote_mode, quote_from, quote_currency, quote_min_qty)
-            values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר – דגם 077', 0, 'product', 'bag-077', true, true, 'bag-077', 'נייר ממוחזר.', true, 3.5, 'USD', 500)`);
+      // 2.126: with price tiers — their table is checked too
+      psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, quote_mode, quote_from, quote_currency, quote_min_qty, quote_tiers)
+            values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר – דגם 077', 0, 'product', 'bag-077', true, true, 'bag-077', 'נייר ממוחזר.', true, 3.5, 'USD', 500,
+                    '[{"min": 1000, "price": 2.9}, {"min": 5000, "price": 2.5}]')`);
       await refreshAll();
       type Hit = { page: string; rule: string; impact: string; help: string; tags: string[]; nodes: { target: string; html: string; summary: string }[] };
       const hits: Hit[] = [];

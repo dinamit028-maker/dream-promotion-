@@ -35,7 +35,10 @@ export interface CatalogItem {
   /** 2.102 (migration 20261017005400): sold by a quote on the site — no cart, no payment, "בקשת הצעת מחיר" instead; "החל מ-"
    *  a price of one unit in its own currency ('' = the store's) and a minimum — shown only, never charged */
   quoteMode: boolean; quoteFrom: number | null; quoteCurrency: string; quoteMinQty: number | null;
+  /** 2.126 (migration 20261212007400): the price of one unit from a quantity on — shown only, as quoteFrom; null = none */
+  quoteTiers: QuoteTier[] | null;
 }
+export interface QuoteTier { min: number; price: number }
 export interface CatalogOption { id: string; itemId: string; position: number; name: string; choices: string[] }
 export interface CatalogVariant {
   id: string; itemId: string; option1: string; option2: string; option3: string; sku: string; barcode: string;
@@ -59,7 +62,7 @@ export const MIGRATION_3300 = 'צריך להריץ את מיגרציה 202610050
 export const MIGRATION_4200 = 'צריך להריץ את מיגרציה 20261010004200 (חבילות) ב-Supabase לפני שהחבילות עובדות.';
 /** 2.102: the currencies of a quote's "החל מ-" price — shown only ('' = the store's own) */
 export const QUOTE_CURRENCIES: { id: string; label: string }[] = [{ id: '', label: '₪ (מטבע החנות)' }, { id: 'USD', label: '$ דולר' }, { id: 'EUR', label: '€ אירו' }];
-export const QUOTE_LIMITS = { from: 10_000_000, minQty: 10_000_000 } as const;
+export const QUOTE_LIMITS = { from: 10_000_000, minQty: 10_000_000, tiers: 10, tierMin: 10_000_000, tierPrice: 10_000_000 } as const;
 /** a package: up to this many treatments, valid up to this many months (the database checks the same) */
 export const PACKAGE_LIMITS = { sessions: 500, months: 120 } as const;
 
@@ -84,6 +87,8 @@ export function toCatalogItem(r: any): CatalogItem {
     trackSerials: Boolean(r.track_serials),
     treatmentTypeId: r.treatment_type_id ? str(r.treatment_type_id) : null,
     quoteMode: Boolean(r.quote_mode), quoteFrom: numOrNull(r.quote_from), quoteCurrency: str(r.quote_currency), quoteMinQty: numOrNull(r.quote_min_qty),
+    quoteTiers: Array.isArray(r.quote_tiers) && r.quote_tiers.length
+      ? r.quote_tiers.map((t: any) => ({ min: num(t?.min), price: num(t?.price) })) : null,
   };
 }
 export const toOption = (r: any): CatalogOption => ({ id: str(r.id), itemId: str(r.item_id), position: num(r.position, 1), name: str(r.name), choices: Array.isArray(r.choices) ? r.choices.map(str) : [] });
@@ -259,12 +264,14 @@ export interface ItemDraft {
   treatmentTypeId: string;
   /** 2.102: sold by a quote — written only when the database has it (5400) */
   quoteMode: boolean; quoteFrom: string; quoteCurrency: string; quoteMinQty: string;
+  /** 2.126: the price tiers, as typed (a row with both fields empty is no row) — written only when the database has 7400 */
+  quoteTiers: { min: string; price: string }[];
 }
 export const emptyDraft = (p: Partial<ItemDraft> = {}): ItemDraft => ({
   name: '', kind: 'product', price: '', active: true, description: '', seoTitle: '', seoDescription: '', slug: '', publishOnline: false,
   onlinePrice: '', compareAtPrice: '', sku: '', barcode: '', tags: '', customFields: {}, manufacturer: '', countryOfOrigin: '',
   packageSessions: '', packageTypeId: '', packageValidMonths: '', treatmentTypeId: '',
-  quoteMode: false, quoteFrom: '', quoteCurrency: '', quoteMinQty: '', ...p,
+  quoteMode: false, quoteFrom: '', quoteCurrency: '', quoteMinQty: '', quoteTiers: [], ...p,
 });
 export const draftOf = (i: CatalogItem): ItemDraft => ({
   name: i.name, kind: i.kind, price: String(i.price), active: i.active, description: i.description, seoTitle: i.seoTitle, seoDescription: i.seoDescription,
@@ -276,6 +283,7 @@ export const draftOf = (i: CatalogItem): ItemDraft => ({
   treatmentTypeId: i.treatmentTypeId ?? '',
   quoteMode: i.quoteMode, quoteFrom: i.quoteFrom == null ? '' : String(i.quoteFrom), quoteCurrency: i.quoteCurrency,
   quoteMinQty: i.quoteMinQty == null ? '' : String(i.quoteMinQty),
+  quoteTiers: (i.quoteTiers ?? []).map((t) => ({ min: String(t.min), price: String(t.price) })),
 });
 
 const money = (s: string) => { const t = s.replace(/[₪,\s]/g, ''); return t === '' ? null : Number(t); };
@@ -315,7 +323,33 @@ export function draftError(d: ItemDraft): string | null {
   if (!QUOTE_CURRENCIES.some((c) => c.id === d.quoteCurrency)) return 'המטבע של "החל מ-" לא מוכר.';
   const min = d.quoteMinQty.replace(/[,\s]/g, '');
   if (min && !(/^\d{1,8}$/.test(min) && Number(min) >= 1 && Number(min) <= QUOTE_LIMITS.minQty)) return 'כמות מינימום: מספר שלם, 1 ומעלה — או ריק.';
+  // the rows are on screen only while quote mode is on — never block a save on rows the owner cannot see
+  const tiers = d.quoteMode ? quoteTiersOf(d.quoteTiers) : null;
+  if (tiers && !tiers.ok) return tiers.error;
   return null;
+}
+
+/**
+ * 2.126: a quote's price tiers as typed → what catalog_items.quote_tiers keeps — the same rules as catalog_quote_tiers_ok()
+ * (migration 20261212007400): up to 10 rows of {min: a whole number 1…10,000,000, price: 0…10,000,000 with up to 2 decimals},
+ * min strictly increasing. A row with both fields empty is no row; no rows = null.
+ */
+export function quoteTiersOf(rows: { min: string; price: string }[]): { ok: true; value: QuoteTier[] | null } | { ok: false; error: string } {
+  const filled = rows.map((r) => ({ min: r.min.replace(/[,\s]/g, ''), price: r.price.replace(/[₪$€,\s]/g, '') })).filter((r) => r.min || r.price);
+  if (filled.length > QUOTE_LIMITS.tiers) return { ok: false, error: `מחיר לפי כמות: עד ${QUOTE_LIMITS.tiers} שורות.` };
+  const out: QuoteTier[] = [];
+  for (const [i, r] of filled.entries()) {
+    const n = i + 1;
+    if (!/^\d{1,8}$/.test(r.min) || Number(r.min) < 1 || Number(r.min) > QUOTE_LIMITS.tierMin) return { ok: false, error: `מחיר לפי כמות, שורה ${n}: הכמות — מספר שלם, 1 ומעלה.` };
+    const price = r.price === '' ? NaN : Number(r.price);
+    if (!/^\d+(\.\d{1,2})?$/.test(r.price) || !Number.isFinite(price) || price < 0 || price > QUOTE_LIMITS.tierPrice) {
+      return { ok: false, error: `מחיר לפי כמות, שורה ${n}: המחיר ליחידה — מספר, 0 או יותר (עד 2 ספרות אחרי הנקודה).` };
+    }
+    const min = Number(r.min);
+    if (out.length && min <= out[out.length - 1].min) return { ok: false, error: `מחיר לפי כמות, שורה ${n}: כל שורה מכמות גדולה יותר מהקודמת.` };
+    out.push({ min, price });
+  }
+  return { ok: true, value: out.length ? out : null };
 }
 
 /** the package columns of a draft (migration 20261010004200) — written only for a package, and only when the database has them */
@@ -329,12 +363,16 @@ const quoteColumns = (d: ItemDraft) => {
   const min = d.quoteMinQty.replace(/[,\s]/g, '');
   return { quote_mode: d.quoteMode && d.kind !== 'package', quote_from: money(d.quoteFrom), quote_currency: d.quoteCurrency, quote_min_qty: min ? Number(min) : null };
 };
+/** the price tiers of a draft (migration 20261212007400) — null when there are none (only after draftError(d) === null) */
+const tierColumns = (d: ItemDraft) => { const t = quoteTiersOf(d.quoteTiers); return { quote_tiers: t.ok ? t.value : null }; };
 /**
  * the columns of catalog_items a draft writes (only after draftError(d) === null); opts.packages: the database has 4200;
- * opts.types: it has 4900 — a service's treatment type (any other kind has none: the database refuses it); opts.quote: it has 5400
+ * opts.types: it has 4900 — a service's treatment type (any other kind has none: the database refuses it); opts.quote: it has 5400;
+ * opts.tiers: it has 7400 — the quote's price tiers (a separate probe: a database without 7400 still saves the rest)
  */
-export function itemColumns(d: ItemDraft, defs: Pick<FieldDef, 'key'>[], opts: { packages?: boolean; types?: boolean; quote?: boolean } = {}) {
+export function itemColumns(d: ItemDraft, defs: Pick<FieldDef, 'key'>[], opts: { packages?: boolean; types?: boolean; quote?: boolean; tiers?: boolean } = {}) {
   return {
+    ...(opts.tiers ? tierColumns(d) : {}),
     ...(opts.packages && d.kind === 'package' ? packageColumns(d) : {}),
     ...(opts.types ? { treatment_type_id: d.kind === 'service' ? d.treatmentTypeId || null : null } : {}),
     ...(opts.quote ? quoteColumns(d) : {}),
@@ -355,8 +393,9 @@ export function changedColumns<T extends Record<string, unknown>>(next: T, befor
 const stable = (v: unknown): string => JSON.stringify(v ?? null, (_k, x) =>
   x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 /** the columns of an item as they are in the database, in the shape itemColumns() returns — to compare */
-export function itemColumnsOf(i: CatalogItem, opts: { packages?: boolean; types?: boolean; quote?: boolean } = {}) {
+export function itemColumnsOf(i: CatalogItem, opts: { packages?: boolean; types?: boolean; quote?: boolean; tiers?: boolean } = {}) {
   return {
+    ...(opts.tiers ? { quote_tiers: i.quoteTiers && i.quoteTiers.length ? i.quoteTiers : null } : {}),
     ...(opts.packages ? { package_sessions: i.packageSessions, package_type_id: i.packageTypeId, package_valid_months: i.packageValidMonths } : {}),
     ...(opts.types ? { treatment_type_id: i.treatmentTypeId } : {}),
     ...(opts.quote ? { quote_mode: i.quoteMode, quote_from: i.quoteFrom, quote_currency: i.quoteCurrency, quote_min_qty: i.quoteMinQty } : {}),

@@ -24,6 +24,8 @@ export interface StoreRow {
   operator: StoreOperator;
   /** 2.104 (migration 5600): the accessibility button on the site — on unless the owner turned it off (before 5600: on) */
   a11yWidget: boolean;
+  /** 2.126 (migration 7400): the home page's title for Google, the tab icon and the share picture — '' = none (the name, the logo) */
+  seoTitle: string; faviconUrl: string; ogImageUrl: string;
 }
 
 /** ח.פ. / ע.מ. / an American company's EIN; '' — no number shown */
@@ -99,7 +101,25 @@ export const toStore = (r: any): StoreRow => ({
     kind: (['company', 'dealer', 'ein'] as const).find((k) => k === r.legal_number_kind) ?? '',
   },
   a11yWidget: r.a11y_widget !== false,
+  seoTitle: r.seo_title ?? '', faviconUrl: r.favicon_url ?? '', ogImageUrl: r.og_image_url ?? '',
 });
+
+/** the longest home-page title for Google (stores_seo_check, migration 7400) */
+export const SEO_TITLE_MAX = 70;
+/**
+ * The home page's SEO fields → the columns of stores, as stores_seo_check takes them: a title of up to 70 characters, and an
+ * https:// address of up to 500 for the icon and the share picture; empty = null (the site falls back to the name / the logo).
+ */
+export function seoColumns(v: { seoTitle: string; faviconUrl: string; ogImageUrl: string }):
+  { ok: true; cols: { seo_title: string | null; favicon_url: string | null; og_image_url: string | null } } | { ok: false; error: string } {
+  const title = v.seoTitle.replace(/\s+/g, ' ').trim();
+  if (title.length > SEO_TITLE_MAX) return { ok: false, error: `כותרת דף הבית בגוגל — עד ${SEO_TITLE_MAX} תווים.` };
+  const url = (u: string) => u.trim();
+  const bad = (u: string) => u !== '' && (!/^https:\/\/\S+$/.test(u) || u.length > 500);
+  if (bad(url(v.faviconUrl))) return { ok: false, error: 'כתובת האייקון צריכה להתחיל ב-https://.' };
+  if (bad(url(v.ogImageUrl))) return { ok: false, error: 'כתובת תמונת השיתוף צריכה להתחיל ב-https://.' };
+  return { ok: true, cols: { seo_title: title || null, favicon_url: url(v.faviconUrl) || null, og_image_url: url(v.ogImageUrl) || null } };
+}
 export const toDomain = (r: any): DomainRow => ({
   id: r.id, storeId: r.store_id, domain: r.domain, isPrimary: Boolean(r.is_primary), status: r.status ?? 'pending',
   lastSeenAt: r.last_seen_at ?? null, lastCheckedAt: r.last_checked_at ?? null, vercel: r.vercel && typeof r.vercel === 'object' ? r.vercel : {},

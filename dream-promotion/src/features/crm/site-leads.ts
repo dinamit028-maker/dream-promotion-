@@ -9,6 +9,8 @@ export type SiteRequest = {
   id: string; business_id: string; kind: 'quote' | 'contact'; item_id: string | null; model: string; item_name: string;
   lead_id: string | null; new_contact: boolean; name: string; phone: string; email: string; qty: number | null; topic: string;
   notes: string; page: string; preview: boolean; created_at: string;
+  /** 2.126 (migration 20261212007400): the contact form's "מדינה" — absent before it */
+  country?: string;
 };
 
 /** what the contact's routing says it came from ("טופס: …" on the card) */
@@ -31,12 +33,13 @@ export function siteFacts(r: Pick<SiteRequest, 'kind' | 'topic' | 'model'>): Lea
 }
 
 /** {{4}} of the WhatsApp message: what was asked, a line each (the template's values join them into one line) */
-export function siteDetails(r: Pick<SiteRequest, 'kind' | 'model' | 'item_name' | 'qty' | 'topic' | 'email' | 'notes' | 'preview'>): string {
+export function siteDetails(r: Pick<SiteRequest, 'kind' | 'model' | 'item_name' | 'qty' | 'topic' | 'email' | 'notes' | 'preview' | 'country'>): string {
   return [
     r.kind === 'quote' ? 'בקשת הצעת מחיר מהאתר' : 'פנייה מהאתר',
     r.model ? `דגם: ${r.model}${r.item_name ? ` — ${r.item_name}` : ''}` : '',
     r.qty ? `כמות: ${r.qty.toLocaleString('he-IL')}` : '',
     r.topic ? `נושא: ${r.topic}` : '',
+    r.country ? `מדינה: ${r.country}` : '',
     r.email ? `אימייל: ${r.email}` : '',
     r.notes ? `הערות: ${r.notes}` : '',
     r.preview ? 'בדיקה מהתצוגה המקדימה' : '',
