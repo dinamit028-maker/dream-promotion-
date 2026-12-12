@@ -25,7 +25,7 @@ import { planAll, type StepCtx } from './scan';
  *    skips it ("נמחק ב-Dream")
  *  - an item that fails 3 times is "failed" with the reason; the rest go on
  */
-export const IMPORT_STEPS = ['plan', 'collections', 'products', 'images', 'collection_links', 'pages', 'page_images', 'settings', 'redirects', 'report'] as const;
+export const IMPORT_STEPS = ['plan', 'collections', 'products', 'variants', 'images', 'collection_links', 'pages', 'page_images', 'settings', 'redirects', 'report'] as const;
 const PER_CALL = 25;
 const MAX_ATTEMPTS = 3;
 /** how often (in items) a running import asks whether it was paused / cancelled meanwhile */
@@ -252,6 +252,30 @@ async function writeVariant(c: StepCtx, itemId: string, v: ProductPlan['variants
   return { id: link.dest_id, state: 'created' as const, reason: v.stock ? `מלאי באתר המקור: ${v.stock} (לא יובא)` : null };
 }
 
+/** a variant that failed with its product: tried again (up to 3 attempts in all) once every product is written */
+async function retryVariant(c: StepCtx, it: Item): Promise<Partial<Item>> {
+  const parent = await itemOf(c, 'product', it.parent_source_id ?? '');
+  if (!parent?.dest_id || !DONE_STATES.includes(parent.state)) return { state: 'skipped', reason: 'המוצר לא נוצר' };
+  const v = it.plan as ProductPlan['variants'][number] & { destId?: string };
+  const { data: have } = await c.db.from('catalog_variants').select('id').eq('item_id', parent.dest_id).eq('business_id', c.job.business_id);
+  const r = await writeVariant(c, parent.dest_id, v, v.destId ?? randomUUID(), ((have ?? []) as unknown[]).length);
+  return { state: r.state, reason: r.reason, dest_table: 'catalog_variants', dest_id: r.id };
+}
+
+/**
+ * A picture's address: an old WordPress content's http:// is tried as https:// (requests are https only). When that fails it is
+ * skipped at once with the reason — never three tries of the same refusal.
+ */
+const HTTP_NOTE = 'התמונה בכתובת http:// (לא מאובטחת) — ניסינו אותה ב-https:// והיא לא נטענה; דולגה';
+const httpsOf = (src: string) => src.replace(/^http:\/\//i, 'https://');
+async function pictureOrSkip(src: string, run: (src: string) => Promise<Partial<Item>>): Promise<Partial<Item>> {
+  if (!/^http:\/\//i.test(src)) return run(src);
+  try { return await run(httpsOf(src)); } catch (e) {
+    if (e instanceof RetryLater || e instanceof CapReached || !(e instanceof FetchProblem || e instanceof PictureError)) throw e;
+    return { state: 'skipped', reason: `${HTTP_NOTE} (${clip(e, 120)})`.slice(0, 500) };
+  }
+}
+
 /** a skipped / linked product: its variants and pictures are skipped with it */
 async function skipChildren(c: StepCtx, parent: string, reason: string) {
   await c.db.from('site_import_items').update({ state: 'skipped', reason: reason.slice(0, 500) }).eq('job_id', c.job.id).eq('business_id', c.job.business_id)
@@ -273,6 +297,7 @@ export async function importStep(c: StepCtx): Promise<boolean> {
       if (!(await each(c, 'product', (it) => writeProduct(c, it, sort)))) return false;
       advance(); continue;
     }
+    if (step === 'variants') { if (!(await each(c, 'variant', (it) => retryVariant(c, it)))) return false; advance(); continue; }
     if (step === 'images') {
       const ok = await each(c, 'image', async (it) => {
         const parent = await itemOf(c, 'product', it.parent_source_id ?? '');
@@ -282,11 +307,13 @@ export async function importStep(c: StepCtx): Promise<boolean> {
         const plan = it.plan as { uploadId: string; src: string; alt: string; variantIds: string[] };
         let variantId: string | null = null;
         for (const sv of plan.variantIds ?? []) { const l = await getLink(c, 'variant', sv); if (l?.state === 'done') { variantId = l.dest_id; break; } }
-        const media = await importProductPicture(c.db, c.fetcher, { business: b, item: parent.dest_id, uploadId: plan.uploadId, src: plan.src, alt: plan.alt, variantId, userId: actor(c.job) });
-        const link = await startLink(c, 'image', it.source_id, 'catalog_media', String(media.id));
-        await finishLink(c, link, { path: media.path }, String(media.id));
-        return { state: 'created', dest_table: 'catalog_media', dest_id: String(media.id), reason: null };
-      });
+        return pictureOrSkip(plan.src, async (src) => {
+          const media = await importProductPicture(c.db, c.fetcher, { business: b, item: parent.dest_id!, uploadId: plan.uploadId, src, alt: plan.alt, variantId, userId: actor(c.job) });
+          const link = await startLink(c, 'image', it.source_id, 'catalog_media', String(media.id));
+          await finishLink(c, link, { path: media.path }, String(media.id));
+          return { state: 'created', dest_table: 'catalog_media', dest_id: String(media.id), reason: null };
+        });
+      }, { picture: true });
       if (!ok) return false; advance(); continue;
     }
     if (step === 'collection_links') {
@@ -319,14 +346,19 @@ export async function importStep(c: StepCtx): Promise<boolean> {
           src = String((r.body as any)?.source_url ?? '');
           if (!/^https?:\/\//.test(src)) return { state: 'skipped', reason: 'התמונה לא נמצאה באתר המקור' };
         }
-        const url = await importStorePicture(c.db, c.fetcher, { business: b, uploadId: (it.plan as any).uploadId, src });
-        const link = await startLink(c, 'page_image', it.source_id, 'stores', c.job.store_id);
-        await finishLink(c, link, { url });
-        return { state: 'created', compare: { url, page: (page.source as SrcPage).title }, reason: 'התמונה הועתקה לתמונות החנות — להוסיף לעמוד בעורך' };
-      });
+        return pictureOrSkip(src, async (from) => {
+          const url = await importStorePicture(c.db, c.fetcher, { business: b, uploadId: (it.plan as any).uploadId, src: from });
+          const link = await startLink(c, 'page_image', it.source_id, 'stores', c.job.store_id);
+          await finishLink(c, link, { url });
+          return { state: 'created', compare: { url, page: (page.source as SrcPage).title }, reason: 'התמונה הועתקה לתמונות החנות — להוסיף לעמוד בעורך' };
+        });
+      }, { picture: true });
       if (!ok) return false; advance(); continue;
     }
-    if (step === 'settings') { await applySettings(c); advance(); continue; }
+    if (step === 'settings') {
+      if (!roomForPicture(c)) return false;   // the logo may be fetched: only with the time for a picture
+      await applySettings(c); advance(); continue;
+    }
     if (step === 'redirects') { if (!(await writeRedirects(c))) return false; advance(); continue; }
     if (step === 'report') { if (!(await report(c))) return false; return true; }
     throw new Error(`unknown import step ${step}`);
@@ -355,7 +387,14 @@ async function applySettings(c: StepCtx) {
   try {
     if (facts.logo) {
       if (opts.applyLogo && draft && !(store as any)?.logo_url) {
-        const url = await importStorePicture(c.db, c.fetcher, { business: b, uploadId: (it.plan as any)?.logoUpload ?? randomUUID(), src: facts.logo });
+        // the upload id is kept in the item's plan BEFORE the picture, so a retry writes the same folder (no orphan files)
+        let uploadId = (it.plan as any)?.logoUpload as string | undefined;
+        if (!uploadId) {
+          uploadId = randomUUID();
+          await saveItem(c.db, c.job, it.id, { plan: { ...(it.plan ?? {}), logoUpload: uploadId } });
+          it.plan = { ...(it.plan ?? {}), logoUpload: uploadId };
+        }
+        const url = await importStorePicture(c.db, c.fetcher, { business: b, uploadId, src: httpsOf(facts.logo) });
         await fill('logo_url', url, true, 'לוגו');
       } else suggestions.push(`לוגו: ${facts.logo}`);
     }

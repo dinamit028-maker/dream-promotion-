@@ -8,15 +8,48 @@ import {
   type Counts, type DreamState, type LinkInfo, type ProductPlan, type RowPlan,
 } from '@/features/site-import/plan';
 import { CAPS, cleanOptions, type Finding, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
-import type { SiteFetcher } from './fetch';
-import { jobItems, readAll, upsertItems, type Cursor, type Db, type Item, type Job } from './common';
+import { CapReached, type SiteFetcher } from './fetch';
+import { readAll, upsertItems, type Cursor, type Db, type Item, type Job } from './common';
 
 /**
  * Site import (2.127.0) — the scan: reads the source site step by step (a step stops at its deadline and the runner calls it again
  * — the cursor says where it got to) and writes ONLY the job's own rows (site_import_items, and the job's scan / cursor). The
  * preview is its result; nothing of Dream is written until the admin confirms.
  */
-export interface StepCtx { db: Db; job: Job; fetcher: SiteFetcher; deadline: number; cursor: Cursor }
+export interface StepCtx {
+  db: Db; job: Job; fetcher: SiteFetcher;
+  /** when to stop starting work (the runner's budget, ~40s) */
+  deadline: number;
+  cursor: Cursor;
+  /** the request's hard end (maxDuration 60s): a picture is not started without its time before it */
+  hardStop?: number;
+  /** is the job still this runner's and still running? (asked every few items of the import; a pause / cancel stops the step) */
+  alive?: () => Promise<boolean>;
+  /** set once alive() said no */
+  stopped?: boolean;
+  /** items worked on in this call (for asking alive() every few) */
+  worked?: number;
+}
+
+/** the plan step made no progress in 3 calls in a row (its reads alone take the whole budget): the job fails, it never loops */
+export class PlanStalled extends CapReached {}
+export const PLAN_STALLED = 'התכנון של הייבוא לא התקדם בשלושה צעדים ברצף (יותר מדי פריטים לצעד אחד) — העבודה נעצרה. אפשר לנסות "סריקה מחדש", ואם זה חוזר — לפנות לתמיכה.';
+export const UNKNOWN_CURRENCY = 'לא ידוע באיזה מטבע המחירים באתר המקור — לא מייבאים';
+const MAX_PLAN_STALLS = 3;
+
+/**
+ * The items the plan needs, by kind, with only the columns it uses: products, collections and pages with their source (it is
+ * planned again); the setting and the forms for the preview; variants and pictures without it (the plan writes their source
+ * again) — only what carries over (ids, state, reason, the old plan's ids, parent, address, position). Redirects not at all.
+ */
+const FULL_COLS = 'id, kind, source_id, parent_source_id, source_url, position, source, plan, state, reason';
+const LIGHT_COLS = 'id, kind, source_id, parent_source_id, source_url, position, plan, state, reason';
+async function planItems(db: Db, job: Job): Promise<Item[]> {
+  const of = (cols: string, kinds: ItemKind[]) => readAll<Item>(() => db.from('site_import_items').select(cols).eq('job_id', job.id).eq('business_id', job.business_id)
+    .in('kind', kinds).order('position', { ascending: true }).order('id', { ascending: true }));
+  const [full, light] = await Promise.all([of(FULL_COLS, ['collection', 'product', 'page', 'setting', 'form']), of(LIGHT_COLS, ['variant', 'image', 'page_image'])]);
+  return [...full, ...light];
+}
 
 const STEPS = {
   woocommerce: ['home', 'categories', 'products', 'variations', 'pages', 'finish'],
@@ -196,7 +229,7 @@ export async function dreamState(db: Db, job: Job): Promise<{ dream: DreamState;
 /** the plan of every item + (stage 'scan') the preview. Its writes go in batches; true = all written. */
 export async function planAll(c: StepCtx, stage: 'scan' | 'import'): Promise<boolean> {
   const { db, job } = c;
-  const all = await jobItems(db, job);
+  const all = await planItems(db, job);
   const { dream, store } = await dreamState(db, job);
   const options = cleanOptions(job.options);
   const ctx = { platform: job.platform, options, dream, skus: new SkuBook(dream.skus), jobId: job.id, newId: randomUUID };
@@ -273,7 +306,13 @@ export async function planAll(c: StepCtx, stage: 'scan' | 'import'): Promise<boo
   // the writes: in batches, from where the last call got to (the plan is the same every time: ids come back from the prior plan)
   const from = c.cursor.planAt ?? 0;
   for (let i = from; i < writes.length; i += 200) {
-    if (!time(c)) { c.cursor.planAt = i; return false; }
+    if (!time(c)) {
+      c.cursor.planAt = i;
+      // no batch written in this call: a third time in a row → the job fails with the reason (never a loop that does nothing)
+      c.cursor.planStalls = i === from ? (c.cursor.planStalls ?? 0) + 1 : 0;
+      if (c.cursor.planStalls >= MAX_PLAN_STALLS) throw new PlanStalled(PLAN_STALLED);
+      return false;
+    }
     // every row with the same columns (an array upsert fills a missing key with null)
     await upsertItems(db, job, writes.slice(i, i + 200).map((w) => {
       const p = prior.get(`${w.kind}|${w.source_id}`);
@@ -285,6 +324,7 @@ export async function planAll(c: StepCtx, stage: 'scan' | 'import'): Promise<boo
     }));
   }
   c.cursor.planAt = 0;
+  c.cursor.planStalls = 0;
 
   if (stage === 'scan') {
     const home = byKind('setting')[0]?.source as HomeFacts | undefined;
@@ -292,6 +332,9 @@ export async function planAll(c: StepCtx, stage: 'scan' | 'import'): Promise<boo
     const currencies = c.cursor.currencies ?? [];
     const storeCur = String(store?.currency ?? 'ILS');
     const mismatch = currencies.filter((x) => x && x !== storeCur);
+    // no currency known (Shopify's meta.json blocked, Woo without currency_code): prices could be dollars — never imported as shekels
+    const priced = byKind('product').some((i) => (i.source as SrcProduct).price != null);
+    if (!currencies.filter(Boolean).length && priced) findings.unshift({ level: 'block', text: UNKNOWN_CURRENCY });
     if (mismatch.length) findings.unshift({ level: 'block', text: `המטבע באתר המקור (${mismatch.join(', ')}) שונה מהמטבע של החנות ב-Dream (${storeCur}) — לא ממירים מחירים. צריך לשנות את מטבע החנות לפני הייבוא.` });
     if (!byKind('product').length) findings.push({ level: 'warn', text: 'לא נמצאו מוצרים באתר המקור.' });
     if (store?.status && store.status !== 'draft') findings.push({ level: 'warn', text: 'החנות ב-Dream כבר באוויר — המוצרים ייכנסו כטיוטות (לא באתר), אבל לוגו, פרטי קשר וצבעים לא יוחלו.' });

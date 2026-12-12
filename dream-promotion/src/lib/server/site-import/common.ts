@@ -27,6 +27,8 @@ export interface Cursor {
   findings?: Finding[]; currencies?: string[];
   /** where the plan step got to (its writes are in batches) */
   planAt?: number;
+  /** calls in a row in which the plan step wrote nothing */
+  planStalls?: number;
   /** consecutive failed requests */
   fails?: number;
 }
