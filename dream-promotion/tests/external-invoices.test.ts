@@ -329,6 +329,13 @@ function routeDb() {
       if (fn === 'business_for_user') return { data: B1, error: null };
       if (fn === 'store_live_granted') return granted === null ? { data: null, error: { code: 'PGRST202', message: 'Could not find the function public.store_live_granted' } } : { data: granted, error: null };
       if (fn === 'store_live_off_server') { offCalls.push(a); return { data: { changed: true }, error: null }; }
+      if (fn === 'store_live_disconnect_server') {
+        offCalls.push(a);
+        const w = rt.orders.filter((o: any) => o.business_id === a.p_business && o.live_account && o.payment_status !== 'paid');
+        if (w.length) return { data: { changed: true, connected: true, removed: false, waiting: w.length, orders: w.map((_: any, i: number) => 100 + i) }, error: null };
+        rt.payment_accounts_live = rt.payment_accounts_live.filter((x: any) => x.business_id !== a.p_business);
+        return { data: { changed: true, connected: true, removed: true, waiting: 0, orders: [] }, error: null };
+      }
       return { data: fn === 'commerce_live' || fn === 'payment_links_live' ? false : null, error: null };
     },
   };
@@ -400,11 +407,11 @@ test('"בדיקת חיבור" of the production terminal asks the storefront wit
   assert.equal(held.status, 409);
   assert.equal(held.body.code, 'live_pending_orders');
   assert.equal(rt.payment_accounts_live.length, 1);
-  assert.equal(offCalls.length, 0);
+  assert.match(held.body.message, /#100/, 'the waiting orders are named');
   rt.orders[0].payment_status = 'paid';
   const off = await callRoute(OWN, { action: 'disconnect', env: 'live' });
   assert.equal(off.status, 200);
-  assert.deepEqual(offCalls, [{ p_business: B1, p_user: OWN }], 'real selling is switched off first');
+  assert.deepEqual(offCalls.at(-1), { p_business: B1, p_user: OWN }, 'one database call: off, check and remove together');
   assert.equal(rt.payment_accounts_live.length, 0);
   assert.equal(rt.payment_accounts.length, 1, 'the test terminal stays');
 });

@@ -24,8 +24,8 @@ export const runtime = 'nodejs';
  *   connect     the business's owner only (role owner, access full — never a super admin who is not the owner), and only for a
  *               store on the platform's allow-list (store_live_granted); sealed at once
  *   check       "בדיקת חיבור" on PayPlus's production address (the storefront's server marks it verified)
- *   disconnect  refused while real orders made on it still wait for their payment (24 hours); real selling is switched off
- *               first (store_live_off_server), then the row goes
+ *   disconnect  store_live_disconnect_server — one transaction: real selling back to test, the row goes only when no real order
+ *               on it can still be paid (24 hours)
  * The keys are never written to a log, never sent back (only "connected" and 4 characters), never put in an address.
  */
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -105,18 +105,15 @@ async function liveAction(db: Db, c: { businessId: string; userId: string }, bod
     return json(200, await info(c.businessId));
   }
   if (body?.action === 'disconnect') {
-    // a real order made on this terminal and still waiting for its payment is verified with these keys — not while it waits
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const { data: waiting, error: we } = await db.from('orders').select('id').eq('business_id', c.businessId).eq('live_account', true).eq('payment_status', 'pending')
-      .gt('created_at', since).limit(1);
-    if (we) return bad(missing(we) ? MIGRATION_7700 : 'המסוף לא הוסר — נסו שוב.', 'save_failed', missing(we) ? 503 : 500);
-    if (Array.isArray(waiting) && waiting.length) {
-      return bad('יש הזמנות אמיתיות שעוד מחכות לתשלום. אפשר להסיר את המסוף אחרי שהן נסגרות (עד 24 שעות).', 'live_pending_orders', 409);
+    // one transaction in the database (store_live_disconnect_server): real selling back to test, then — only when no real order
+    // made on this terminal can still be paid (pending in time, or a payment page that may still be paid, 24 hours) — the row goes
+    const r = await db.rpc('store_live_disconnect_server', { p_business: c.businessId, p_user: c.userId });
+    if (r.error) return bad(missing(r.error) ? MIGRATION_7700 : 'המסוף האמיתי לא הוסר — נסו שוב.', 'save_failed', missing(r.error) ? 503 : 500);
+    const d = (r.data ?? {}) as { removed?: boolean; waiting?: number; orders?: number[] };
+    if (!d.removed && Number(d.waiting ?? 0) > 0) {
+      const list = (d.orders ?? []).slice(0, 5).map((n) => `#${n}`).join(', ');
+      return bad(`המכירה האמיתית כובתה, אבל יש הזמנות אמיתיות שעוד יכולות להיות משולמות${list ? ` (${list})` : ''}. אפשר להסיר את המסוף אחרי שהן נסגרות (עד 24 שעות).`, 'live_pending_orders', 409);
     }
-    const off = await db.rpc('store_live_off_server', { p_business: c.businessId, p_user: c.userId });
-    if (off.error) return bad(missing(off.error) ? MIGRATION_7700 : 'לא הצלחנו לכבות את המכירה האמיתית — נסו שוב.', 'save_failed', 500);
-    const { error } = await db.from('payment_accounts_live').delete().eq('business_id', c.businessId);
-    if (error) return bad('המסוף האמיתי לא הוסר — נסו שוב.', 'save_failed', 500);
     return json(200, await info(c.businessId));
   }
   return bad('פעולה לא מוכרת.');

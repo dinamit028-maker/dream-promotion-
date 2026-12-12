@@ -46,6 +46,10 @@ begin
     '{"name": "קונה לדוגמה", "phone": "050-0000011", "email": "Buyer@Example.test", "method": "delivery", "city": "עיר", "street": "רחוב",
       "house": "1", "terms": "true"}', '', p_preview);
 end $$;
+-- the cart's "test" (the note "לא יחויב כסף") of a cart token, through sf_cart (the shopper's cart page)
+create or replace function pg_temp.cart_test(p_store text, p_cart text, p_preview boolean) returns text language sql as $$
+  select (public.sf_cart(p_store::uuid, pg_temp.h('x77-' || p_cart), p_preview))->>'test'
+$$;
 create or replace function pg_temp.ord(p_cart text) returns public.orders language sql as $$
   select * from public.orders where token_hash = pg_temp.h('x77-order-' || p_cart);
 $$;
@@ -57,10 +61,27 @@ $$;
 -- sf_order_view / finance_summary — exactly what the file says happens; running it again puts this file's back.
 \ir ../../supabase/migrations/20261214007700_external_invoices_live_store.sql
 \ir ../../supabase/migrations/20261214007700_external_invoices_live_store.sql
+\ir ../../supabase/migrations/20261214007710_external_invoices_validate.sql
+\ir ../../supabase/migrations/20261214007710_external_invoices_validate.sql
+-- the two CHECKs: added NOT VALID by 7700 (no scan under its lock), validated by 7710 (run.sh ran both, in order, each alone)
+select pg_temp.check((select bool_and(convalidated) and count(*) = 2 from pg_constraint
+                       where (conname, conrelid) in (('orders_external_invoice_check', 'public.orders'::regclass),
+                                                     ('email_outbox_kind_check', 'public.email_outbox'::regclass))),
+  'both CHECKs validated by 7710');
 -- the md5 of prosrc the owner verifies against (the file's header and README): the six replaced, and the new ones
 create temp table md5_expect (f text, md5 text);
 insert into md5_expect values
-  ('public.sf_checkout_start(uuid, text, text, jsonb, text, boolean)', 'e73fbaff04383ace544fd7d28faacaf1'),
+  ('public.sf_checkout_start(uuid, text, text, jsonb, text, boolean)', 'd195f365534074f63321928c725846f1'),
+  ('public.sf_cart_view(public.stores, public.store_carts)', '9f40c7aa9fe0235534c415a2982042b6'),
+  ('public.sf_cart(uuid, text, boolean)', '714e7dc73bf213ce7a6f16f82d49ffef'),
+  ('public.sf_cart_set(uuid, text, uuid, uuid, integer, text, boolean)', '9c72ae46ec6a17a870d326b1662e311b'),
+  ('public.sf_cart_coupon(uuid, text, text, boolean)', 'cb6a7dc11a185847ee58ba8102d51512'),
+  ('public.email_outbox_done(uuid, text, text, boolean)', '8f892cca63b3ea51514e2dc0d5f480d9'),
+  ('public.sale_invoiced_externally(uuid, uuid)', 'a1369857cd83200d49b3d9cdfe4975f3'),
+  ('public.order_owner_copy_queue(uuid)', '90bf693b3d1112c37460856119f658e7'),
+  ('public.store_live_disconnect_server(uuid, uuid)', '759e84b0851356b2eee1c4aa9d61a41e'),
+  ('public.sf_checkout_test(public.stores, boolean)', '687aa77b7beb369714015ddb35a14889'),
+  ('public.sf_cart_view_at(public.stores, public.store_carts, boolean)', '063dd5e7b68490e6be5da6ef3a9989f3'),
   ('public.sf_order_paid(uuid, uuid, text, text, numeric, text)', '601877e5ba8f976ca7ac1e2d54ebe9fa'),
   ('public.commerce_record_sale(uuid, numeric, numeric)', 'cd7667d6c537f827798b435b6c7700ab'),
   ('public.sf_order_view(public.orders)', '66c9a55fce500f62f5e26f66801bc2a9'),
@@ -227,6 +248,37 @@ select pg_temp.check((public.store_live_state()) @> '{"granted": true, "external
                      and not ((public.store_live_state())::text like '%v1.live%'), 'the state: open, the hint only — never the keys');
 commit;
 
+-- ---- 2b. the cart's "test": never "no money is charged" for a store selling for real ---------------------------------------------
+begin;
+set local role service_role;
+select pg_temp.check((public.sf_cart_set('00000000-0000-0000-0000-000000775001', pg_temp.h('x77-C1'), '00000000-0000-0000-0000-000000771001', null, 1, 'add', false))
+                     @> '{"ok": true, "cart": {"test": false}}', 'an approved open store: the cart is not a test (sf_cart_set)');
+select pg_temp.check(pg_temp.cart_test('00000000-0000-0000-0000-000000775001', 'C1', false) = 'false', 'nor its cart page (sf_cart)');
+select pg_temp.check((public.sf_cart_coupon('00000000-0000-0000-0000-000000775001', pg_temp.h('x77-C1'), '', false)) @> '{"ok": true, "cart": {"test": false}}',
+  'nor after a coupon (sf_cart_coupon)');
+select pg_temp.check((public.sf_cart_coupon('00000000-0000-0000-0000-000000775001', pg_temp.h('x77-C1'), 'NOPE77', false)) @> '{"ok": false, "cart": {"test": false}}',
+  'nor with a coupon refused');
+select pg_temp.check(pg_temp.cart_test('00000000-0000-0000-0000-000000775001', 'C1', true) = 'true', 'its preview: a test (as its checkout)');
+select pg_temp.check((public.sf_cart_set('00000000-0000-0000-0000-000000775001', pg_temp.h('x77-C1'), '00000000-0000-0000-0000-000000771001', null, 1, 'set', true))
+                     @> '{"ok": true, "cart": {"test": true}}', 'sf_cart_set in the preview: a test');
+select pg_temp.check((public.sf_cart_coupon('00000000-0000-0000-0000-000000775001', pg_temp.h('x77-C1'), '', true)) @> '{"ok": true, "cart": {"test": true}}',
+  'sf_cart_coupon in the preview: a test');
+select pg_temp.check((public.sf_cart_set('00000000-0000-0000-0000-000000775002', pg_temp.h('x77-C2'), '00000000-0000-0000-0000-000000771002', null, 1, 'add', false))
+                     @> '{"ok": true, "cart": {"test": true}}', 'a store not approved (its test terminal): a test, as before');
+select pg_temp.check(pg_temp.cart_test('00000000-0000-0000-0000-000000775002', 'C2', false) = 'true' and pg_temp.cart_test('00000000-0000-0000-0000-000000775002', 'C2', true) = 'true',
+  'and in its preview');
+select pg_temp.check((select (public.sf_cart_view(s, c))->>'test' = 'false' from public.stores s, public.store_carts c
+                       where s.id = '00000000-0000-0000-0000-000000775001' and c.token_hash = pg_temp.h('x77-C1')),
+  'the old sf_cart_view (no caller left): a published store selling for real — not a test');
+select pg_temp.check((select public.sf_checkout_test(s, false) = false and public.sf_checkout_test(s, true) from public.stores s where s.id = '00000000-0000-0000-0000-000000775001'),
+  'sf_checkout_test: the same rule');
+commit;
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.refused($$select public.sf_checkout_test(s, false) from public.stores s limit 1$$, 'sf_checkout_test is internal');
+commit;
+
 -- ---- 3. the full live path ------------------------------------------------------------------------------------------------------
 begin;
 set local role service_role;
@@ -359,6 +411,23 @@ select pg_temp.check((select not (details ? 'external') from public.finance_audi
   'and its audit row as before');
 commit;
 
+-- ---- sale_invoiced_externally: no probe of another business's sales -----------------------------------------------------------------
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.check(public.sale_invoiced_externally('00000000-0000-0000-0000-00000077b001', (select id from l1)), 'the owner: about the business worked in');
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a2');
+select pg_temp.check(not public.sale_invoiced_externally('00000000-0000-0000-0000-00000077b001', (select id from l1)),
+  'another business''s owner, naming Shop: no answer (false)');
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700d1');
+select pg_temp.check(public.sale_invoiced_externally('00000000-0000-0000-0000-00000077b001', (select id from l1)),
+  'a super admin working in Shop now: as the gate');
+commit;
+begin;
+set local role service_role;
+select pg_temp.check(public.sale_invoiced_externally('00000000-0000-0000-0000-00000077b001', (select id from l1)), 'a server (no signed-in user): any business');
+commit;
+
 -- ---- 6. the setting on, the test environment ("חזרה לבדיקה") ------------------------------------------------------------------
 begin;
 set local role authenticated;
@@ -371,6 +440,10 @@ select pg_temp.check(pg_temp.audit('store.live_off') = 1, 'in the audit log');
 commit;
 begin;
 set local role service_role;
+select pg_temp.check(pg_temp.cart_test('00000000-0000-0000-0000-000000775001', 'C1', false) = 'true', 'back to test: the cart is a test again');
+commit;
+begin;
+set local role service_role;
 select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'T1', '00000000-0000-0000-0000-000000771001', 1, false))
                      @> '{"ok": true, "account": {"mode": "test", "sealed": "v1.test.shop77"}}', 'the test terminal');
 select pg_temp.check((select is_test and not invoice_external and not live_account from pg_temp.ord('T1')), 'a test order, not external');
@@ -380,9 +453,9 @@ select pg_temp.check((public.sf_order_paid('00000000-0000-0000-0000-000000775001
 select pg_temp.check((select sale_id is null and document_status = 'not_required' from pg_temp.ord('T1')) and not exists (select 1 from public.sales where id = (pg_temp.ord('T1')).id),
   'no sale');
 select pg_temp.check((select stock_qty = 7 from public.catalog_items where id = '00000000-0000-0000-0000-000000771001'), 'the stock did not move (7 = 10 − 2 sold on the site − 1 at the register)');
-select pg_temp.check((select count(*) = 1 from public.email_outbox where order_id = (pg_temp.ord('T1')).id and kind = 'order_owner_copy'),
-  'a test order of an external store: the business''s copy too (to try it)');
-select pg_temp.check((public.order_owner_copy((pg_temp.ord('T1')).id)) @> '{"test": true, "invoiceExternal": false}', 'marked a test');
+select pg_temp.check(not exists (select 1 from public.email_outbox where order_id = (pg_temp.ord('T1')).id and kind = 'order_owner_copy'),
+  'a test order of any visitor (not the preview): no business''s copy — never mail to the business''s inbox from the public');
+select pg_temp.check((public.order_owner_copy((pg_temp.ord('T1')).id)) @> '{"test": true, "invoiceExternal": false}', 'its data: marked a test');
 select pg_temp.check((public.sf_order_account('00000000-0000-0000-0000-000000775001', (select id from l1)))->>'sealed' = 'v1.live.shop77',
   'a real order still waiting after "חזרה לבדיקה" is checked on its own production terminal');
 select pg_temp.check((public.sf_order_account('00000000-0000-0000-0000-000000775001', gen_random_uuid()))->>'sealed' = 'v1.test.shop77',
@@ -408,9 +481,29 @@ select pg_temp.check(not public.store_live_open('00000000-0000-0000-0000-0000007
 select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'N1', '00000000-0000-0000-0000-000000771001', 1, false))
                      = '{"ok": false, "error": "live_not_ready"}'::jsonb, 'confirmed but not ready: refused — never a quiet test');
 select pg_temp.check(pg_temp.ord('N1') is null or (pg_temp.ord('N1')).id is null, 'no order');
+select pg_temp.check(pg_temp.cart_test('00000000-0000-0000-0000-000000775001', 'N1', false) = 'false',
+  'confirmed but not ready: the cart is not "a test" either (its checkout refuses)');
 select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'P1', '00000000-0000-0000-0000-000000771001', 1, true))
                      @> '{"ok": true, "account": {"mode": "test"}}', 'a preview: the test terminal');
 select pg_temp.check((select is_test and not invoice_external from pg_temp.ord('P1')), 'a test order');
+select pg_temp.check((select data @> '{"preview": true}' from public.order_events where order_id = (pg_temp.ord('P1')).id and kind = 'created'),
+  'marked a preview in its "created" event');
+select pg_temp.check((select not (data ? 'preview') from public.order_events where order_id = (pg_temp.ord('T1')).id and kind = 'created'),
+  'an order not of the preview: its event as before');
+select pg_temp.check((public.sf_order_paid('00000000-0000-0000-0000-000000775001', (pg_temp.ord('P1')).id, 'payplus', 'PP-TEST-P1', 70, 'ILS'))->>'status' = 'test_paid',
+  'the preview''s order paid (test)');
+select pg_temp.check((select count(*) = 1 from public.email_outbox where order_id = (pg_temp.ord('P1')).id and kind = 'order_owner_copy'
+                       and to_email = 'shop@shop77.example.test'), 'the staff''s preview order: the business''s copy (to try it)');
+-- a final failure of each email: the alert says which (one email_failed alert per order — the latest one's text)
+select pg_temp.check(public.email_outbox_done((select id from public.email_outbox where order_id = (pg_temp.ord('P1')).id and kind = 'order_owner_copy'), '', 'bounce77', true)
+                     = 'failed', 'the business''s copy failed');
+select pg_temp.check((select count(*) = 1 from public.store_alerts where order_id = (pg_temp.ord('P1')).id and kind = 'email_failed'
+                       and body = 'העתק ההזמנה לעסק לא נשלח במייל — הפרטים בהזמנה בדשבורד: bounce77'),
+  'the business''s copy: "העתק ההזמנה לעסק לא נשלח במייל"');
+select pg_temp.check(public.email_outbox_done((select id from public.email_outbox where order_id = (pg_temp.ord('P1')).id and kind = 'order_confirmation'), '', 'bounce78', true)
+                     = 'failed', 'the customer''s email failed');
+select pg_temp.check((select count(*) = 1 from public.store_alerts where order_id = (pg_temp.ord('P1')).id and kind = 'email_failed'
+                       and body = 'מייל ללקוח לא נשלח: bounce78'), 'the customer''s email: as before');
 select public.sf_live_verified('00000000-0000-0000-0000-00000077b001', 'v1.live.shop77.new');
 select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'P2', '00000000-0000-0000-0000-000000771001', 1, true))
                      @> '{"ok": true, "account": {"mode": "test"}}', 'verified again — still a preview is a test');
@@ -437,6 +530,56 @@ begin;
 set local role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
 select pg_temp.check((public.store_live_confirm(public.store_live_ack_text())) @> '{"open": true, "changed": true}', 'confirmed once more');
+commit;
+
+-- ---- "ניתוק המסוף האמיתי": back to test and the terminal removed in one transaction — only when no real order may still be paid on it
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.refused($$select public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', null)$$, 'not from the browser');
+commit;
+begin;
+set local role anon;
+select pg_temp.refused($$select public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', null)$$, 'nor anon');
+commit;
+begin;
+set local role service_role;
+select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'D1', '00000000-0000-0000-0000-000000771001', 1, false))
+                     @> '{"ok": true, "account": {"mode": "live"}}', 'a real order in flight on the production terminal');
+select pg_temp.check((public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', '00000000-0000-0000-0000-0000007700e1'))
+                     = jsonb_build_object('changed', true, 'connected', true, 'removed', false, 'waiting', 1, 'orders', jsonb_build_array((pg_temp.ord('D1')).number)),
+  'pending in its time: back to test, the terminal kept, the order named');
+select pg_temp.check((select live_confirmed_at is null from public.store_invoicing where business_id = '00000000-0000-0000-0000-00000077b001')
+                     and exists (select 1 from public.payment_accounts_live where business_id = '00000000-0000-0000-0000-00000077b001'),
+  'the confirmation cleared, the terminal still there');
+select pg_temp.check((public.sf_order_account('00000000-0000-0000-0000-000000775001', (pg_temp.ord('D1')).id))->>'mode' = 'live', 'the order can still be confirmed');
+select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'D2', '00000000-0000-0000-0000-000000771001', 1, false))
+                     @> '{"ok": true, "account": {"mode": "test"}}', 'a new checkout: the test terminal');
+-- the time ran out with no payment page: nothing can be paid on it any more
+update public.orders set expires_at = now() - interval '1 minute' where id = (pg_temp.ord('D1')).id;
+-- … but a payment page was opened and the payment failed: a late payment may still come
+update public.orders set payment_status = 'failed', provider_page = 'page-x77' where id = (pg_temp.ord('D1')).id;
+select pg_temp.check((public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', null)) @> '{"changed": false, "removed": false, "waiting": 1}',
+  'a page opened in the last 24 hours: still kept');
+update public.orders set created_at = now() - interval '25 hours' where id = (pg_temp.ord('D1')).id;
+select pg_temp.check((public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', '00000000-0000-0000-0000-0000007700e1'))
+                     = '{"changed": false, "connected": true, "removed": true, "waiting": 0, "orders": []}'::jsonb, 'older than 24 hours: removed');
+select pg_temp.check(not exists (select 1 from public.payment_accounts_live where business_id = '00000000-0000-0000-0000-00000077b001'), 'the terminal is gone');
+select pg_temp.check((select count(*) = 1 from public.finance_audit_log where business_id = '00000000-0000-0000-0000-00000077b001' and action = 'store.live_terminal_removed'
+                       and details @> '{"hint": "li77", "by": "00000000-0000-0000-0000-0000007700e1", "via": "server"}'), 'logged, with who asked');
+select pg_temp.check((public.store_live_disconnect_server('00000000-0000-0000-0000-00000077b001', null))
+                     = '{"changed": false, "connected": false, "removed": false, "waiting": 0, "orders": []}'::jsonb, 'again: nothing there');
+select pg_temp.check((public.store_live_disconnect_server(null, null)) @> '{"removed": false}', 'no business: nothing');
+select pg_temp.check((public.sf_order_account('00000000-0000-0000-0000-000000775001', (select id from l1))) is null,
+  'an old live order: no terminal to confirm on any more (why the helper waits)');
+-- connected again and verified, for what follows
+insert into public.payment_accounts_live (business_id, sealed, page_uid, hint) values ('00000000-0000-0000-0000-00000077b001', 'v1.live.shop77.b', 'page-live-77', 'li77');
+select public.sf_live_verified('00000000-0000-0000-0000-00000077b001', 'v1.live.shop77.b');
+commit;
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.check((public.store_live_confirm(public.store_live_ack_text())) @> '{"open": true, "changed": true}', 'confirmed again after reconnecting');
 commit;
 
 -- ---- 8. the setting off clears the confirmation ---------------------------------------------------------------------------------

@@ -1631,10 +1631,19 @@ async function main() {
         assert.match(await text(page), /זו הזמנת בדיקה: לא חויב כסף/);
         assert.equal(psql(`select payment_status || ':' || is_test || ':' || invoice_external || ':' || live_account from public.orders where id = '${id}'`), 'test_paid:true:false:false',
           'asked on the terminal it was made on (sf_order_account) — the test one');
-        assert.equal(psql(`select count(*) from public.email_outbox where order_id = '${id}' and kind = 'order_owner_copy'`), '1', 'a test order of a store whose setting is on: the copy, to try it');
+        assert.equal(psql(`select count(*) from public.email_outbox where order_id = '${id}' and kind = 'order_owner_copy'`), '0', 'a test order by a visitor (not the preview): no copy to the business\'s inbox — only a preview order sends one');
         // a new order now: the production terminal is not checked ("בדיקת חיבור") — refused, in Hebrew; nothing held
         const orders = psql(`select count(*) from public.orders where store_id = '${FOLLOWME_STORE}'`);
         assert.equal((await setCart(page, S_BLACK, 1)).ok, true);
+        // a confirmed store never tells the shopper "לא יחויב כסף" (sf_cart_view_at) — before the charge that would be a lie
+        await page.goto(url('followme.test', '/cart'));
+        await page.getByRole('heading', { level: 1 }).waitFor();
+        assert.doesNotMatch(await text(page), /חנות בבדיקה|לא יחויב כסף/, 'the cart of a confirmed store');
+        psql(`update public.payment_accounts_live set verified_at = now() where business_id = '${BIZ}';`);
+        await page.goto(url('followme.test', '/checkout'));
+        await page.getByLabel('שם מלא').waitFor();
+        assert.doesNotMatch(await text(page), /חנות בבדיקה|לא יחויב כסף/, 'the checkout of a confirmed, open store');
+        psql(`update public.payment_accounts_live set verified_at = null where business_id = '${BIZ}';`);
         await page.goto(url('followme.test', '/checkout'));
         await page.getByLabel('שם מלא').fill('דנה כהן');
         await page.getByLabel('טלפון').fill('050-0000001');

@@ -6,7 +6,8 @@
 -- (sf_checkout_start / sf_order_paid — their latest text), 20261010004400 (email_outbox's latest checks) and 20261010004300
 -- (payment_accounts.verified_at): it stops at the top without them, changing nothing. Additions only and idempotent: no drop of a
 -- table or a column and no delete / update of existing rows (one CHECK of email_outbox is widened — dropped and added again in
--- the same transaction, as 4300 and 4400 did; the words "drop" / "delete" otherwise appear only in grants and the rollback notes).
+-- the same transaction, as 4300 and 4400 did; "drop" otherwise appears only in grants and the rollback notes, and "delete" in one
+-- function body — store_live_disconnect_server removes the production terminal's row when the route asks, never here).
 -- New columns have a default; no existing row changes (every existing order: invoice_external = false, live_account = false).
 --
 -- What it does (the plan of 12.12.2026 and the owner's refinements):
@@ -24,14 +25,21 @@
 --   documents              b_documents_external_sale: a document of such an order's sale is refused ('sale_invoiced_externally',
 --                          23514) before documents_number runs — no document, no number used.
 --   email_outbox           + kind 'order_owner_copy' (the business's copy of an external order — to stores.email, else the owner's
---                          login email), queued by sf_order_paid through order_owner_copy_queue; its data: order_owner_copy(order).
+--                          login email; a test order only from the store's preview), queued by sf_order_paid through
+--                          order_owner_copy_queue; its data: order_owner_copy(order). email_outbox_done: its failure alert says
+--                          "העתק ההזמנה לעסק לא נשלח במייל", not "מייל ללקוח".
 --   checkout               sf_checkout_start: a confirmed store → its live terminal while store_live_open, else 'live_not_ready'; a
 --                          preview → test. sf_order_paid: an external order → document_status 'not_required' (+ the owner's copy).
 --                          commerce_record_sale: the sale, stock and customer as before; never 'pending' for an external order.
 --   storefront             sf_order_account(store, order) — the terminal the order was created on; sf_live_account /
---                          sf_live_verified ("בדיקת חיבור" of the production keys); sf_order_view + 'invoice_external'.
+--                          sf_live_verified ("בדיקת חיבור" of the production keys); sf_order_view + 'invoice_external'. The cart's
+--                          "test" (the note "לא יחויב כסף") by sf_checkout_test — the same decision as the checkout: a store selling
+--                          for real is never "test" outside its preview (sf_cart_view_at; sf_cart / sf_cart_set / sf_cart_coupon
+--                          pass the preview).
 --   screens                store_live_state(), store_external_invoices_set(on), store_live_confirm(ack), store_live_off()
---                          (store_live_off_server(business, user) — the same for the dashboard's server),
+--                          (store_live_off_server(business, user) — the same for the dashboard's server;
+--                          store_live_disconnect_server(business, user) — back to test and remove the production terminal in one
+--                          transaction, only when no real order may still be paid on it),
 --                          order_external_invoice_set(order, number), external_invoice_due(orders) (the reminder), and the report
 --                          report_external_invoices(from, to) (the accountant's monthly CSV).
 --   money                  finance_summary: "posWithoutDocument" leaves out an external order's sale. sale_refunds_ledger: a refund of
@@ -39,33 +47,46 @@
 --   Unchanged: commerce_live / platform_flags, payment_links_live, commerce_pending, order_document_done, stores_checkout_guard /
 --   store_payment_ready (the test terminal is still what turns "מכירה באתר" on), openformat.
 --
--- It replaces six functions with the same signatures — md5 of prosrc, old (the text it replaces) → new. BEFORE running, compare
+-- It replaces eleven functions with the same signatures — md5 of prosrc, old (the text it replaces) → new. BEFORE running, compare
 -- the old one with the live database; AFTER, the new one:
 --   select p.oid::regprocedure, md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid in (
 --     'public.sf_checkout_start(uuid, text, text, jsonb, text, boolean)'::regprocedure,
 --     'public.sf_order_paid(uuid, uuid, text, text, numeric, text)'::regprocedure,
 --     'public.commerce_record_sale(uuid, numeric, numeric)'::regprocedure, 'public.sf_order_view(public.orders)'::regprocedure,
---     'public.finance_summary(date, date)'::regprocedure, 'public.sale_refunds_ledger()'::regprocedure) order by 1;
---   sf_checkout_start(uuid, text, text, jsonb, text, boolean)   of 4700   d9538c5890ae138e8d43e2f6bd31b7c5 → e73fbaff04383ace544fd7d28faacaf1
+--     'public.finance_summary(date, date)'::regprocedure, 'public.sale_refunds_ledger()'::regprocedure,
+--     'public.sf_cart_view(public.stores, public.store_carts)'::regprocedure, 'public.sf_cart(uuid, text, boolean)'::regprocedure,
+--     'public.sf_cart_set(uuid, text, uuid, uuid, integer, text, boolean)'::regprocedure,
+--     'public.sf_cart_coupon(uuid, text, text, boolean)'::regprocedure,
+--     'public.email_outbox_done(uuid, text, text, boolean)'::regprocedure) order by 1;
+--   sf_checkout_start(uuid, text, text, jsonb, text, boolean)   of 4700   d9538c5890ae138e8d43e2f6bd31b7c5 → d195f365534074f63321928c725846f1
 --   sf_order_paid(uuid, uuid, text, text, numeric, text)        of 4700   9458589f816de4bbffe373d990b119ed → 601877e5ba8f976ca7ac1e2d54ebe9fa
 --   commerce_record_sale(uuid, numeric, numeric)                of 3600   b03b70cc2db78697a272a38b2076a6a0 → cd7667d6c537f827798b435b6c7700ab
 --   sf_order_view(public.orders)                                of 6900   663f29db29053f5918d09d2ce0a0e003 → 66c9a55fce500f62f5e26f66801bc2a9
 --   finance_summary(date, date)                                 of 6900   bdd9be6daa4bd5fa258416ccc6143cec → 2d90151a9a5cdd2ad7aeec8903d1f16f
 --   sale_refunds_ledger()                                       of 3100   49320c52542c8d08c0b65235d9bad759 → 391684ac886f15fcefe3d767498253a9
--- New functions (23; md5 of prosrc after it runs):
+--   sf_cart_view(stores, store_carts)                           of 4700   e3ac8b42e3ae3a21eabec1e5631e2800 → 9f40c7aa9fe0235534c415a2982042b6
+--   sf_cart(uuid, text, boolean)                                of 3500   eda1746ad710ff4956284ecb90a1e835 → 714e7dc73bf213ce7a6f16f82d49ffef
+--   sf_cart_set(uuid, text, uuid, uuid, integer, text, boolean) of 4700   5c63fdc6b666ff31366e0d32b362ca32 → 9c72ae46ec6a17a870d326b1662e311b
+--   sf_cart_coupon(uuid, text, text, boolean)                   of 3500   c07c556f76a890cf58dd09acc25be65a → cb6a7dc11a185847ee58ba8102d51512
+--   email_outbox_done(uuid, text, text, boolean)                of 4400   6edd7115f1e32737c75e76f7e6588446 → 8f892cca63b3ea51514e2dc0d5f480d9
+-- New functions (26; md5 of prosrc after it runs):
 --   commerce_live_stores_fill() 6b58f072480ce6f8438c0402022edef6, store_live_granted(uuid) cfcd7890c0b5e24e597e964fe114806e,
 --   payment_accounts_live_unverify() c5ab02d22579f8a4ec6a4ea6d810fecc, orders_invoice_fixed() fd91fa95a11c85710578c83212753348,
---   external_invoice_due(orders) 8b111048571cbbdd46e1979333875aa1, sale_invoiced_externally(uuid, uuid) 07fb5f7c60305b8fcb6ae6302f77f486,
+--   external_invoice_due(orders) 8b111048571cbbdd46e1979333875aa1, sale_invoiced_externally(uuid, uuid) a1369857cd83200d49b3d9cdfe4975f3,
 --   documents_external_sale_guard() 7b919f18511a48988e52b9a35d83beeb, store_live_ack_text() e5c8f02c33d6978ed5e684892180e4a2,
 --   store_owner() 094355416c19a60802c8934689e16d67, store_live_open(uuid) a3bdde2b27e7cd8dd7827aa39a9ede70,
 --   store_live_state() d39e466e7355ff27dba2cb159235b260, store_invoicing_lock(uuid) fa7e4f54b8a6436633c82e1e76058a6f,
 --   store_external_invoices_set(boolean) 5c2adeed81979309231b6cf494b22e1d, store_live_confirm(text) 60ae58bb3533ce195dfb99375d500058,
 --   store_live_off() 0111811eaedccb28d2d00836946c82e1, store_live_off_server(uuid, uuid) 7f9a8779ddda77be360882bbca7b91f3,
---   order_external_invoice_set(uuid, text) 4fb60b3312c3e04095df22437d2d2e29, order_owner_copy_queue(uuid) d065f95671c6a155ae5f1e5580b11a4d,
+--   store_live_disconnect_server(uuid, uuid) 759e84b0851356b2eee1c4aa9d61a41e,
+--   order_external_invoice_set(uuid, text) 4fb60b3312c3e04095df22437d2d2e29, order_owner_copy_queue(uuid) 90bf693b3d1112c37460856119f658e7,
 --   order_owner_copy(uuid) 80894910fffd14a3eda69ea776e457a2, sf_order_account(uuid, uuid) f509ff9285146383be367d52ece7b1f6,
 --   sf_live_account(uuid) 60002c1c62026327d0bf60ed3389ce64, sf_live_verified(uuid, text) 3e6e57b573e2f2c51ee10bbdc4642c14,
---   report_external_invoices(date, date) c449f8dfeb5aba41933ed656ef33c776.
--- Running 4700, 3600, 6900 or 3100 again after it brings the old functions back — then run this one again.
+--   report_external_invoices(date, date) c449f8dfeb5aba41933ed656ef33c776, sf_checkout_test(stores, boolean) 687aa77b7beb369714015ddb35a14889,
+--   sf_cart_view_at(stores, store_carts, boolean) 063dd5e7b68490e6be5da6ef3a9989f3.
+-- Running 4700, 4400, 3600, 3500, 6900 or 3100 again after it brings the old functions back — then run this one again.
+-- The two CHECKs it adds (orders_external_invoice_check, email_outbox_kind_check) are NOT VALID here — enforced for every new or
+-- changed row, no scan under this script's lock; 20261214007710 validates them afterwards, as a separate script.
 -- ============================================================================================================================
 set local lock_timeout = '5s';
 
@@ -157,13 +178,15 @@ alter table public.orders add column if not exists external_invoice_number text 
 alter table public.orders add column if not exists external_invoice_at     timestamptz;
 alter table public.orders add column if not exists external_invoice_by     uuid;
 alter table public.orders add column if not exists live_account            boolean not null default false;
+-- NOT VALID: enforced from now on for every new or changed row, without scanning orders under this script's lock (every existing
+-- row holds it anyway — the columns are new, with their defaults). 20261214007710 validates it, in its own short transaction.
 do $$
 begin
   if not exists (select 1 from pg_constraint where conname = 'orders_external_invoice_check' and conrelid = 'public.orders'::regclass) then
     alter table public.orders add constraint orders_external_invoice_check check (
       (not invoice_external or not is_test) and (not live_account or not is_test)
       and length(external_invoice_number) <= 40 and (external_invoice_number = '' or invoice_external)
-      and (not invoice_external or document_id is null));
+      and (not invoice_external or document_id is null)) not valid;
   end if;
 end $$;
 -- the reminder "נשלחו ועוד אין מספר חשבונית" and the report
@@ -193,10 +216,14 @@ language sql immutable set search_path = public as $$
      and (o.fulfillment_status in ('shipped', 'delivered') or (o.delivery_method = 'pickup' and o.fulfillment_status = 'ready'))
 $$;
 
--- is this sale (of this business) a site order whose invoice is issued outside — finance_summary and the refund's ledger
+-- is this sale (of this business) a site order whose invoice is issued outside — finance_summary and the refund's ledger.
+-- A signed-in caller gets an answer only about the business worked in now (as every _business_gate) — never a probe of another
+-- business's sales; the servers and triggers with no signed-in user (auth.uid() null) about any.
 create or replace function public.sale_invoiced_externally(p_business uuid, p_sale uuid) returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.orders o where o.sale_id = p_sale and o.business_id = p_business and o.invoice_external)
+  select (auth.uid() is null
+          or (p_business = public.current_business_id() and p_business in (select public.accessible_business_ids())))
+     and exists (select 1 from public.orders o where o.sale_id = p_sale and o.business_id = p_business and o.invoice_external)
 $$;
 
 -- ---- 5. no document for such a sale ------------------------------------------------------------------------------------------
@@ -349,6 +376,56 @@ begin
   return jsonb_build_object('changed', true);
 end $$;
 
+-- "ניתוק המסוף האמיתי" from the dashboard's server (service role; the route checked financeCaller with write): in ONE transaction —
+-- back to test (as store_live_off_server), then the production terminal is removed only when no real order of the business on it
+-- may still be paid or confirmed: created in the last 24 hours on payment_accounts_live, and either still pending in its time
+-- (a page may be on its way) or with a payment page (pending / expired / failed — a late payment is still confirmed on it).
+-- Race-free: store_invoicing_lock waits for every checkout that read the setting (sf_checkout_start takes it FOR SHARE), so an
+-- order being created now is counted; the terminal's row is locked before the count. Returns
+-- { changed (the confirmation cleared now), connected (a terminal was there), removed, waiting (how many orders), orders (their
+-- numbers, up to 20) }. Nothing removed → nothing else changes but the switch back to test; try again later.
+create or replace function public.store_live_disconnect_server(p_business uuid, p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare i public.store_invoicing; lv public.payment_accounts_live; changed boolean := false; waiting int; nums jsonb;
+begin
+  if p_business is null then
+    return jsonb_build_object('changed', false, 'connected', false, 'removed', false, 'waiting', 0, 'orders', '[]'::jsonb);
+  end if;
+  if exists (select 1 from public.stores s where s.business_id = p_business) then
+    i := public.store_invoicing_lock(p_business);
+    if i.live_confirmed_at is not null then
+      update public.store_invoicing set live_confirmed_at = null, live_confirmed_by = null, live_ack = '', updated_at = now() where store_id = i.store_id;
+      perform public.finance_log(p_business, 'store.live_off', 'store_invoicing', i.store_id::text,
+        jsonb_build_object('confirmedAt', i.live_confirmed_at, 'by', p_user, 'via', 'server'));
+      changed := true;
+    end if;
+  else
+    perform pg_advisory_xact_lock(hashtextextended('finance_audit:' || p_business::text, 0));
+  end if;
+  select * into lv from public.payment_accounts_live where business_id = p_business for update;
+  if lv.business_id is null then
+    return jsonb_build_object('changed', changed, 'connected', false, 'removed', false, 'waiting', 0, 'orders', '[]'::jsonb);
+  end if;
+  select count(*)::int, coalesce((select jsonb_agg(x.number order by x.number) from (
+           select o2.number from public.orders o2
+            where o2.business_id = p_business and o2.live_account and o2.created_at > now() - interval '24 hours'
+              and ((o2.payment_status = 'pending' and o2.expires_at > now())
+                   or (o2.payment_status in ('pending', 'expired', 'failed') and o2.provider_page <> ''))
+            order by o2.number limit 20) x), '[]'::jsonb)
+    into waiting, nums
+    from public.orders o
+   where o.business_id = p_business and o.live_account and o.created_at > now() - interval '24 hours'
+     and ((o.payment_status = 'pending' and o.expires_at > now())
+          or (o.payment_status in ('pending', 'expired', 'failed') and o.provider_page <> ''));
+  if waiting > 0 then
+    return jsonb_build_object('changed', changed, 'connected', true, 'removed', false, 'waiting', waiting, 'orders', nums);
+  end if;
+  delete from public.payment_accounts_live where business_id = p_business;
+  perform public.finance_log(p_business, 'store.live_terminal_removed', 'payment_accounts_live', p_business::text,
+    jsonb_build_object('hint', lv.hint, 'connectedAt', lv.connected_at, 'verifiedAt', lv.verified_at, 'by', p_user, 'via', 'server'));
+  return jsonb_build_object('changed', changed, 'connected', true, 'removed', true, 'waiting', 0, 'orders', '[]'::jsonb);
+end $$;
+
 -- "מספר חשבונית ב'יש חשבונית'" of an order — anyone who writes the business's money (never a cashier, a viewer, another business).
 -- May be typed again (a typo); every change is in the order's history and the audit log. Returns
 -- { changed, number, previous, duplicateOf } — duplicateOf: the number of another order of the business with the same invoice
@@ -388,13 +465,16 @@ begin
   end if;
   if not exists (select 1 from pg_constraint where conname = 'email_outbox_kind_check' and conrelid = 'public.email_outbox'::regclass) then
     alter table public.email_outbox add constraint email_outbox_kind_check
-      check (kind in ('order_confirmation', 'order_ready', 'order_shipped', 'order_refunded', 'payment_link', 'debt_reminder', 'order_owner_copy'));
+      check (kind in ('order_confirmation', 'order_ready', 'order_shipped', 'order_refunded', 'payment_link', 'debt_reminder', 'order_owner_copy'))
+      not valid;   -- no scan under this script's lock (every row held the narrower check); 20261214007710 validates it
   end if;
 end $$;
 -- (email_outbox_about_check of 4400 already holds it: an order's kind — order_id and store_id, no request / reminder)
 
--- queued once per order (sf_order_paid): an external order — or a test order of a store whose setting is on (to try the email)
--- — to the store's email, else the business owner's login email; no address → nothing queued (the push alert still goes)
+-- queued once per order (sf_order_paid): an external order — or a test order of a store whose setting is on, made in the store's
+-- PREVIEW (the staff trying the email; sf_checkout_start marks it in the order's 'created' event) — never a test order of any
+-- visitor of a store not yet selling for real (no spam to the business's inbox). To the store's email, else the business owner's
+-- login email; no address → nothing queued (the push alert still goes)
 create or replace function public.order_owner_copy_queue(p_order uuid) returns void
 language sql security definer set search_path = public as $$
   insert into public.email_outbox (business_id, store_id, order_id, kind, ref, to_email)
@@ -407,7 +487,8 @@ language sql security definer set search_path = public as $$
                                           order by m.created_at, m.user_id limit 1)) as addr) t
    where o.id = p_order and length(coalesce(t.addr, '')) between 3 and 120
      and (o.invoice_external
-          or (o.is_test and exists (select 1 from public.store_invoicing i where i.store_id = o.store_id and i.invoice_external)))
+          or (o.is_test and exists (select 1 from public.store_invoicing i where i.store_id = o.store_id and i.invoice_external)
+              and exists (select 1 from public.order_events e where e.order_id = o.id and e.kind = 'created' and e.data @> '{"preview": true}')))
   on conflict (order_id, kind, ref) do nothing
 $$;
 
@@ -509,7 +590,9 @@ end $$;
 
 -- ---- 10. replaced functions (same signatures) -----------------------------------------------------------------------------------
 -- as 20261011004700_stock_locations (its 'account' answer and is_test) — 2.128: a confirmed store's own production terminal
--- (store_live_open, else 'live_not_ready'; its preview → test), invoice_external / live_account on the order. Nothing else changes.
+-- (store_live_open, else 'live_not_ready'; its preview → test), invoice_external / live_account on the order; the store's setting
+-- read FOR SHARE (store_live_disconnect_server / store_live_off wait for this checkout, and it sees their change); a preview's
+-- order is marked in its 'created' event (order_owner_copy_queue). Nothing else changes.
 create or replace function public.sf_checkout_start(p_store uuid, p_cart text, p_order_token text, p_customer jsonb,
                                                     p_ip_hash text default '', p_preview boolean default false) returns jsonb
 language plpgsql security definer set search_path = public as $$
@@ -530,10 +613,11 @@ begin
   -- (payment_accounts_live) — only while store_live_open (the platform's allow-list, the external invoices setting, a verified
   -- terminal); otherwise 'live_not_ready', never a quiet test. Its preview is always a test (the test terminal). Every other
   -- store: exactly as before (the test terminal, or a live one with the platform's commerce_live).
-  select * into inv from public.store_invoicing where store_id = s.id;
+  select * into inv from public.store_invoicing where store_id = s.id for share;
   if inv.live_confirmed_at is not null and not p_preview then
     if not public.store_live_open(s.id) then return jsonb_build_object('ok', false, 'error', 'live_not_ready'); end if;
     select * into lv from public.payment_accounts_live where business_id = s.business_id;
+    if lv.business_id is null or lv.verified_at is null then return jsonb_build_object('ok', false, 'error', 'live_not_ready'); end if;
     live := true;
     test_order := false;
     acc := jsonb_build_object('provider', lv.provider, 'mode', 'live', 'sealed', lv.sealed, 'page_uid', lv.page_uid);
@@ -645,7 +729,8 @@ begin
       values (s.business_id, o.id, l.item_id, l.variant_id, l.qty, o.expires_at);
     end if;
   end loop;
-  perform public.order_event(o.id, 'created', jsonb_build_object('total', o.total, 'test', o.is_test, 'expires_at', o.expires_at));
+  perform public.order_event(o.id, 'created', jsonb_build_object('total', o.total, 'test', o.is_test, 'expires_at', o.expires_at)
+                                             || case when p_preview then '{"preview": true}'::jsonb else '{}'::jsonb end);
 
   return jsonb_build_object('ok', true,
     'order', jsonb_build_object('id', o.id, 'number', o.number, 'total', trim_scale(o.total), 'currency', o.currency,
@@ -936,6 +1021,188 @@ begin
   return null;
 end $$;
 
+-- 2.128: is the shopper's checkout a test — the same decision as sf_checkout_start: a store its owner confirmed for real selling
+-- (store_invoicing.live_confirmed_at) is never a test outside its preview (open → its production terminal; not open → the
+-- checkout refuses 'live_not_ready', still never "no money is charged"); a preview, or any other store, by the test terminal's
+-- mode, as before (no terminal → a test). For the cart's "test" note ("לא יחויב כסף").
+create or replace function public.sf_checkout_test(s public.stores, p_preview boolean) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case when not coalesce(p_preview, false)
+                   and exists (select 1 from public.store_invoicing i where i.store_id = s.id and i.live_confirmed_at is not null) then false
+              else coalesce((select a.mode = 'test' from public.payment_accounts a where a.business_id = s.business_id), true) end
+$$;
+
+-- as sf_cart_view of 20261011004700_stock_locations, with the preview (a new name: a new signature) — 2.128: "test" by
+-- sf_checkout_test (a store selling for real on its own terminal is never "test" to its shoppers). Nothing else changes.
+create or replace function public.sf_cart_view_at(s public.stores, c public.store_carts, p_preview boolean) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare lines jsonb := '[]'; sub numeric := 0; n int := 0; bad int := 0; cp jsonb; disc numeric := 0; l record; pr numeric; free int; problem text;
+begin
+  if c.id is not null then
+    for l in
+      select cl.qty, cl.item_id, cl.variant_id, i as itm, v as var
+        from public.store_cart_lines cl
+        join public.catalog_items i on i.id = cl.item_id
+        left join public.catalog_variants v on v.id = cl.variant_id
+       where cl.cart_id = c.id and cl.qty > 0
+       order by cl.added_at, cl.item_id, cl.variant_id
+    loop
+      problem := null; free := null;
+      if (l.itm).business_id <> s.business_id or not (l.itm).publish_online or not (l.itm).active or (l.itm).slug is null
+         or ((l.itm).has_variants and ((l.var).id is null or not (l.var).active or (l.var).item_id <> (l.itm).id))
+         or (not (l.itm).has_variants and l.variant_id is not null) then
+        problem := 'gone';
+      end if;
+      pr := public.sf_line_price(l.itm, l.var);
+      if pr is null then problem := 'gone'; end if;
+      if problem is null and (l.itm).track_stock then
+        free := public.sf_stock((l.itm).id, (l.var).id)
+                - public.sf_reserved((l.itm).id, (l.var).id);
+        if free <= 0 then problem := 'out'; elsif free < l.qty then problem := 'short'; end if;
+      end if;
+      if problem is null then sub := sub + pr * l.qty; n := n + l.qty; else bad := bad + 1; end if;
+      lines := lines || jsonb_build_object(
+        'item', l.item_id, 'variant', l.variant_id, 'qty', l.qty, 'slug', (l.itm).slug, 'name', (l.itm).name,
+        'variant_label', case when (l.var).id is not null then concat_ws(' / ', nullif((l.var).option1, ''), nullif((l.var).option2, ''), nullif((l.var).option3, '')) else '' end,
+        'price', trim_scale(pr), 'line_total', case when problem is null then trim_scale(pr * l.qty) end,
+        'image', public.sf_image((l.itm).id, (l.itm).image_url),
+        'available', case when free is not null and s.show_stock_count then greatest(free, 0) end,
+        'max', case when free is not null then least(greatest(free, 0), 20) else 20 end,
+        'problem', problem);
+    end loop;
+    cp := public.sf_coupon_eval(s, c.coupon_code, sub);
+    disc := coalesce((cp->>'discount')::numeric, 0);
+  end if;
+  return jsonb_build_object(
+    'lines', lines, 'count', n, 'subtotal', trim_scale(sub), 'coupon', cp, 'discount', trim_scale(disc), 'currency', s.currency,
+    'problems', bad,
+    'shipping', jsonb_build_object(
+      'pickup', case when s.pickup_enabled then jsonb_build_object('price', 0, 'note', s.pickup_note) end,
+      'delivery', case when s.delivery_enabled then jsonb_build_object(
+                    'price', trim_scale(public.sf_delivery_price(s, sub - disc)), 'base', trim_scale(s.delivery_price),
+                    'free_over', trim_scale(s.free_delivery_over), 'note', s.delivery_note) end),
+    'can_checkout', public.sf_can_buy(s) and n > 0 and bad = 0,
+    'test', public.sf_checkout_test(s, p_preview));
+end $$;
+
+-- sf_cart_view of 20261011004700 (no preview parameter; nothing calls it after this file) — 2.128: the same answer as
+-- sf_cart_view_at, a store not published being reachable only in its preview.
+create or replace function public.sf_cart_view(s public.stores, c public.store_carts) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select public.sf_cart_view_at(s, c, s.status <> 'published')
+$$;
+
+-- as 20261006003500_commerce_checkout — 2.128: sf_cart_view_at with the preview. Nothing else changes.
+create or replace function public.sf_cart(p_store uuid, p_cart text, p_preview boolean default false) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare s public.stores; c public.store_carts;
+begin
+  s := public.sf_selling_store(p_store, p_preview);
+  if s.id is null then return null; end if;
+  select * into c from public.store_carts where token_hash = p_cart and store_id = s.id;
+  return public.sf_cart_view_at(s, c, p_preview);
+end $$;
+
+-- as 20261011004700_stock_locations — 2.128: sf_cart_view_at with the preview. Nothing else changes.
+create or replace function public.sf_cart_set(p_store uuid, p_cart text, p_item uuid, p_variant uuid, p_qty int,
+                                              p_mode text default 'set', p_preview boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s public.stores; c public.store_carts; i public.catalog_items; v public.catalog_variants; cur int; want int; free int;
+begin
+  s := public.sf_selling_store(p_store, p_preview);
+  if s.id is null then return jsonb_build_object('ok', false, 'error', 'store'); end if;
+  if coalesce(p_cart, '') !~ '^[0-9a-f]{64}$' or p_qty is null or p_qty < 0 or p_mode not in ('set', 'add') then
+    return jsonb_build_object('ok', false, 'error', 'bad_request');
+  end if;
+  select * into i from public.catalog_items where id = p_item and business_id = s.business_id and publish_online and active and slug is not null;
+  if i.id is null then return jsonb_build_object('ok', false, 'error', 'gone'); end if;
+  if i.has_variants then
+    select * into v from public.catalog_variants where id = p_variant and item_id = i.id and active;
+    if v.id is null then return jsonb_build_object('ok', false, 'error', 'variant'); end if;
+  elsif p_variant is not null then
+    return jsonb_build_object('ok', false, 'error', 'variant');
+  end if;
+  if public.sf_line_price(i, v) is null then return jsonb_build_object('ok', false, 'error', 'gone'); end if;
+
+  insert into public.store_carts (business_id, store_id, token_hash) values (s.business_id, s.id, p_cart)
+  on conflict (token_hash) do nothing;
+  select * into c from public.store_carts where token_hash = p_cart for update;
+  if c.store_id <> s.id then return jsonb_build_object('ok', false, 'error', 'cart'); end if;
+
+  select qty into cur from public.store_cart_lines where cart_id = c.id and item_id = i.id and variant_id is not distinct from v.id;
+  want := case p_mode when 'add' then coalesce(cur, 0) + p_qty else p_qty end;
+  if want > 20 then return jsonb_build_object('ok', false, 'error', 'max_qty', 'max', 20); end if;
+  if want > 0 and coalesce(cur, 0) = 0
+     and (select count(*) from public.store_cart_lines where cart_id = c.id and qty > 0) >= 30 then
+    return jsonb_build_object('ok', false, 'error', 'max_lines');
+  end if;
+  if want > coalesce(cur, 0) and i.track_stock then
+    free := public.sf_stock(i.id, v.id) - public.sf_reserved(i.id, v.id);
+    if want > free then
+      return jsonb_build_object('ok', false, 'error', 'not_enough', 'available', greatest(free, 0));
+    end if;
+  end if;
+  insert into public.store_cart_lines (cart_id, item_id, variant_id, qty) values (c.id, i.id, v.id, want)
+  on conflict (cart_id, item_id, variant_id) do update
+    set qty = excluded.qty, updated_at = now(),
+        added_at = case when store_cart_lines.qty = 0 then now() else store_cart_lines.added_at end;
+  update public.store_carts set updated_at = now() where id = c.id returning * into c;
+  return jsonb_build_object('ok', true, 'cart', public.sf_cart_view_at(s, c, p_preview));
+end $$;
+
+-- as 20261006003500_commerce_checkout — 2.128: sf_cart_view_at with the preview. Nothing else changes.
+create or replace function public.sf_cart_coupon(p_store uuid, p_cart text, p_code text, p_preview boolean default false) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare s public.stores; c public.store_carts; code text := upper(btrim(coalesce(p_code, ''))); v jsonb; cp jsonb;
+begin
+  s := public.sf_selling_store(p_store, p_preview);
+  if s.id is null then return jsonb_build_object('ok', false, 'error', 'store'); end if;
+  select * into c from public.store_carts where token_hash = p_cart and store_id = s.id for update;
+  if c.id is null then return jsonb_build_object('ok', false, 'error', 'empty'); end if;
+  if code <> '' and code !~ '^[A-Z0-9_-]{3,30}$' then
+    return jsonb_build_object('ok', false, 'error', 'not_found', 'cart', public.sf_cart_view_at(s, c, p_preview));
+  end if;
+  if code <> '' then
+    v := public.sf_cart_view_at(s, c, p_preview);
+    cp := public.sf_coupon_eval(s, code, (v->>'subtotal')::numeric);
+    if cp ? 'error' then return jsonb_build_object('ok', false, 'error', cp->>'error', 'min', cp->'min', 'cart', v); end if;
+  end if;
+  update public.store_carts set coupon_code = code, updated_at = now() where id = c.id returning * into c;
+  return jsonb_build_object('ok', true, 'cart', public.sf_cart_view_at(s, c, p_preview));
+end $$;
+
+-- as 20261010004400_plans_reminders — 2.128: the alert of a failed business's copy (kind 'order_owner_copy') says so, not "מייל
+-- ללקוח". Nothing else changes.
+create or replace function public.email_outbox_done(p_id uuid, p_provider_id text, p_error text default '', p_final boolean default false)
+returns text language plpgsql security definer set search_path = public as $$
+declare e public.email_outbox;
+begin
+  select * into e from public.email_outbox where id = p_id for update;
+  if e.id is null then return 'not_found'; end if;
+  if e.status = 'sent' then return 'sent'; end if;
+  if btrim(coalesce(p_provider_id, '')) <> '' then
+    update public.email_outbox set status = 'sent', provider_id = left(btrim(p_provider_id), 120), sent_at = now(), last_error = '', updated_at = now()
+     where id = e.id;
+    if e.order_id is not null then perform public.order_event(e.order_id, 'email_sent', jsonb_build_object('kind', e.kind)); end if;
+    if e.reminder_id is not null then perform public.debt_reminder_emailed(e.reminder_id, true); end if;
+    return 'sent';
+  end if;
+  if p_final or e.attempts >= 5 then
+    update public.email_outbox set status = 'failed', last_error = left(coalesce(p_error, ''), 300), updated_at = now() where id = e.id;
+    if e.order_id is not null then
+      perform public.order_event(e.order_id, 'email_failed', jsonb_build_object('kind', e.kind, 'error', left(coalesce(p_error, ''), 120)));
+      -- 2.128: the business's copy of an order is not the customer's email
+      perform public.store_alert(e.order_id, 'email_failed',
+        case when e.kind = 'order_owner_copy' then 'העתק ההזמנה לעסק לא נשלח במייל — הפרטים בהזמנה בדשבורד: ' else 'מייל ללקוח לא נשלח: ' end
+        || left(coalesce(p_error, ''), 200));
+    end if;
+    if e.reminder_id is not null then perform public.debt_reminder_emailed(e.reminder_id, false, p_error); end if;
+    return 'failed';
+  end if;
+  update public.email_outbox set status = 'queued', last_error = left(coalesce(p_error, ''), 300), updated_at = now() where id = e.id;
+  return 'queued';
+end $$;
+
 -- ---- 11. who may call what ---------------------------------------------------------------------------------------------------
 do $$
 declare
@@ -977,13 +1244,14 @@ begin
 
   -- internal: triggers and helpers
   foreach f in array array['public.commerce_live_stores_fill()', 'public.payment_accounts_live_unverify()', 'public.orders_invoice_fixed()',
-                           'public.documents_external_sale_guard()', 'public.store_invoicing_lock(uuid)', 'public.order_owner_copy_queue(uuid)'] loop
+                           'public.documents_external_sale_guard()', 'public.store_invoicing_lock(uuid)', 'public.order_owner_copy_queue(uuid)',
+                           'public.sf_checkout_test(public.stores, boolean)', 'public.sf_cart_view_at(public.stores, public.store_carts, boolean)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
   end loop;
   -- the servers only
   foreach f in array array['public.store_live_open(uuid)', 'public.order_owner_copy(uuid)', 'public.sf_order_account(uuid, uuid)',
                            'public.sf_live_account(uuid)', 'public.sf_live_verified(uuid, text)',
-                           'public.store_live_off_server(uuid, uuid)'] loop
+                           'public.store_live_off_server(uuid, uuid)', 'public.store_live_disconnect_server(uuid, uuid)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
   end loop;
@@ -996,7 +1264,8 @@ begin
     execute format('grant execute on function %s to authenticated, service_role', f);
   end loop;
 end $$;
--- (create or replace keeps the grants of the six replaced functions: sf_* to service_role, finance_summary to authenticated)
+-- (create or replace keeps the grants of the eleven replaced functions: sf_* to service_role, finance_summary to authenticated;
+-- sf_cart_view stays internal)
 
 -- ============================================================================================================================
 -- After it runs (the platform's owner, SQL Editor — a separate approval): the store on the allow-list, e.g.
@@ -1004,12 +1273,15 @@ end $$;
 --   select id, business_id, 'SaGabot — invoices in יש חשבונית until registration' from public.stores where business_id = '<business id>';
 --
 -- Rollback (by hand, in the SQL Editor, only if ever needed — first: no store confirmed and no external order waiting):
---   run again the six functions from their migrations: sf_checkout_start and sf_order_paid of 20261011004700, commerce_record_sale
+--   run again the eleven functions from their migrations: sf_checkout_start, sf_order_paid, sf_cart_view and sf_cart_set of
+--     20261011004700, sf_cart and sf_cart_coupon of 20261006003500, email_outbox_done of 20261010004400, commerce_record_sale
 --     of 20261006003600, sf_order_view and finance_summary of 20261126006900, sale_refunds_ledger of 20261004003100;
 --   drop trigger b_documents_external_sale on public.documents; drop trigger b_orders_invoice_fixed on public.orders;
 --   drop function public.documents_external_sale_guard(), public.orders_invoice_fixed(), public.report_external_invoices(date, date),
 --     public.sf_live_verified(uuid, text), public.sf_live_account(uuid), public.sf_order_account(uuid, uuid), public.order_owner_copy(uuid),
 --     public.order_owner_copy_queue(uuid), public.order_external_invoice_set(uuid, text), public.store_live_off(), public.store_live_off_server(uuid, uuid),
+--     public.store_live_disconnect_server(uuid, uuid), public.sf_cart_view_at(public.stores, public.store_carts, boolean),
+--     public.sf_checkout_test(public.stores, boolean),
 --     public.store_live_confirm(text),
 --     public.store_external_invoices_set(boolean), public.store_invoicing_lock(uuid), public.store_live_state(), public.store_live_open(uuid),
 --     public.store_owner(), public.store_live_ack_text(), public.sale_invoiced_externally(uuid, uuid), public.external_invoice_due(public.orders),
