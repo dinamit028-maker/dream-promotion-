@@ -36,7 +36,7 @@
 --                          "test" (the note "לא יחויב כסף") by sf_checkout_test — the same decision as the checkout: a store selling
 --                          for real is never "test" outside its preview (sf_cart_view_at; sf_cart / sf_cart_set / sf_cart_coupon
 --                          pass the preview).
---   screens                store_live_state(), store_external_invoices_set(on), store_live_confirm(ack), store_live_off()
+--   screens                store_live_state(), store_external_invoices_set(on), store_live_confirm(ack), store_live_off() (all three: the owner only)
 --                          (store_live_off_server(business, user) — the same for the dashboard's server;
 --                          store_live_disconnect_server(business, user) — back to test and remove the production terminal in one
 --                          transaction, only when no real order may still be paid on it),
@@ -77,7 +77,7 @@
 --   store_owner() 094355416c19a60802c8934689e16d67, store_live_open(uuid) a3bdde2b27e7cd8dd7827aa39a9ede70,
 --   store_live_state() d39e466e7355ff27dba2cb159235b260, store_invoicing_lock(uuid) fa7e4f54b8a6436633c82e1e76058a6f,
 --   store_external_invoices_set(boolean) 5c2adeed81979309231b6cf494b22e1d, store_live_confirm(text) 60ae58bb3533ce195dfb99375d500058,
---   store_live_off() 0111811eaedccb28d2d00836946c82e1, store_live_off_server(uuid, uuid) 7f9a8779ddda77be360882bbca7b91f3,
+--   store_live_off() 4f596439733f7c8ee059fee28391c3de, store_live_off_server(uuid, uuid) 7f9a8779ddda77be360882bbca7b91f3,
 --   store_live_disconnect_server(uuid, uuid) 759e84b0851356b2eee1c4aa9d61a41e,
 --   order_external_invoice_set(uuid, text) 4fb60b3312c3e04095df22437d2d2e29, order_owner_copy_queue(uuid) 90bf693b3d1112c37460856119f658e7,
 --   order_owner_copy(uuid) 80894910fffd14a3eda69ea776e457a2, sf_order_account(uuid, uuid) f509ff9285146383be367d52ece7b1f6,
@@ -363,7 +363,7 @@ begin
 end $$;
 
 -- the same from the dashboard's server (service role — no signed-in user in the database): the route checked the caller
--- (financeCaller with write) and passes the business and who asked — e.g. before it removes the production terminal
+-- (the business's owner only — as store_live_off) and passes the business and who asked — e.g. before it removes the production terminal
 create or replace function public.store_live_off_server(p_business uuid, p_user uuid) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare i public.store_invoicing;
@@ -377,7 +377,7 @@ begin
   return jsonb_build_object('changed', true);
 end $$;
 
--- "ניתוק המסוף האמיתי" from the dashboard's server (service role; the route checked financeCaller with write): in ONE transaction —
+-- "ניתוק המסוף האמיתי" from the dashboard's server (service role; the route checks that the caller is the business's owner): in ONE transaction —
 -- back to test (as store_live_off_server), then the production terminal is removed only when no real order of the business on it
 -- may still be paid or confirmed: created in the last 24 hours on payment_accounts_live, and either still pending in its time
 -- (a page may be on its way) or with a payment page (pending / expired / failed — a late payment is still confirmed on it).

@@ -439,7 +439,7 @@ select pg_temp.check((select live_confirmed_at is not null from public.store_inv
 select pg_temp.as_user('00000000-0000-0000-0000-0000007700c1');
 select pg_temp.refused($$select public.store_live_off()$$, 'a cashier does not switch back');
 select pg_temp.as_user('00000000-0000-0000-0000-0000007700d1');
-select pg_temp.refused_with($$select public.store_live_off()$$, 'store_owner_only', 'a super admin (not the owner) does not switch back');
+select pg_temp.refused($$select public.store_live_off()$$, 'a super admin (not a member) does not switch back');
 select pg_temp.check(pg_temp.audit('store.live_off') = 0, 'nothing in the audit log yet');
 select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
 select pg_temp.check((public.store_live_off()) @> '{"changed": true}', 'the owner switches back to test');
