@@ -85,7 +85,13 @@ export function LiveTerminalBlock({ st, terminal, onChange }: { st: LiveState; t
     setBusy(true); setMsg(null);
     const r = await disconnectLiveTerminal();
     setBusy(false);
-    if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
+    if (!r.ok) {
+      // held by real orders that may still be paid: real selling WAS switched off — reload, so the screen never says "active"
+      const held = r.error.startsWith('המכירה האמיתית כובתה');
+      setMsg({ tone: held ? 'warn' : 'error', text: r.error });
+      if (held) onChange();
+      return;
+    }
     setMsg({ tone: 'ok', text: 'המסוף האמיתי הוסר.' });
     onChange(r.data);
   };

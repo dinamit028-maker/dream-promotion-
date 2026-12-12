@@ -185,8 +185,8 @@ function ExternalInvoiceBlock({ o, onChange }: { o: OrderRow; onChange: () => vo
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
   // a viewer sees the number but cannot save one (the database refuses anyway)
-  const [canWrite, setCanWrite] = useState(true);
-  useEffect(() => { let alive = true; void loadLiveState().then((r) => { if (alive && r.ok && r.data) setCanWrite(r.data.canWrite); }); return () => { alive = false; }; }, []);
+  const [canWrite, setCanWrite] = useState<boolean | null>(null);
+  useEffect(() => { let alive = true; void loadLiveState().then((r) => { if (alive) setCanWrite(r.ok && r.data ? r.data.canWrite : true); }); return () => { alive = false; }; }, []);
   const save = async () => {
     const bad = externalNumberError(num);
     if (bad) { setMsg({ tone: 'error', text: bad }); return; }
@@ -203,7 +203,7 @@ function ExternalInvoiceBlock({ o, onChange }: { o: OrderRow; onChange: () => vo
     <Block title="מסמך" sub={orderDocLabel(o) ?? ''}>
       <p className="mb-2 text-sm">מסמך: {EXTERNAL_DOC_LABEL}. המערכת לא מפיקה מסמך להזמנה הזו — את החשבונית מפיקים ב&apos;יש חשבונית&apos; ושולחים ללקוח משם, אחרי שההזמנה נשלחה.</p>
       {o.providerTxn && <p className="mb-2 text-sm text-muted">מספר עסקה ב-PayPlus: <bdi dir="ltr">{o.providerTxn}</bdi></p>}
-      {!canWrite ? <p className="text-sm">מספר חשבונית ב&apos;יש חשבונית&apos;: {o.externalInvoiceNumber ? <bdi dir="ltr">{o.externalInvoiceNumber}</bdi> : 'עוד לא נרשם'}</p> : (
+      {canWrite !== true ? <p className="text-sm">מספר חשבונית ב&apos;יש חשבונית&apos;: {o.externalInvoiceNumber ? <bdi dir="ltr">{o.externalInvoiceNumber}</bdi> : 'עוד לא נרשם'}</p> : (
       <form className="stack-y-1" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Field label="מספר חשבונית ב'יש חשבונית'">
           <Input value={num} onChange={(e) => setNum(e.target.value)} maxLength={40} dir="ltr" inputMode="text" autoComplete="off" />
