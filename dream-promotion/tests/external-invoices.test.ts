@@ -91,7 +91,7 @@ test('external_invoice_due — the database\'s rule: external, not a test, no nu
 });
 test('an order row: the new columns read; before 7700 (no columns) it is an ordinary order; a test order is "שולם (בדיקה)"', () => {
   const base = { id: 'o1', number: 7, store_id: 's1', payment_status: 'paid', fulfillment_status: 'unfulfilled', document_status: 'not_required', is_test: false, total: 100,
-    currency: 'ILS', customer_name: 'נועה', customer_email: 'n@x.test', customer_phone: '050', delivery_method: 'delivery', created_at: '2026-12-12T08:00:00Z' };
+    currency: 'ILS', customer_name: 'נועה', customer_email: 'n@example.test', customer_phone: '050', delivery_method: 'delivery', created_at: '2026-12-12T08:00:00Z' };
   const ext = toOrder({ ...base, invoice_external: true, external_invoice_number: '1001', external_invoice_at: '2026-12-12T09:00:00Z', provider_txn: 'txn-9', live_account: true });
   assert.deepEqual([ext.invoiceExternal, ext.externalInvoiceNumber, ext.providerTxn, ext.liveAccount], [true, '1001', 'txn-9', true]);
   const old = toOrder(base);
@@ -100,7 +100,7 @@ test('an order row: the new columns read; before 7700 (no columns) it is an ordi
 });
 
 // ---- the emails ------------------------------------------------------------------------------------------------------------------
-const store: EmailStore = { name: 'הסטודיו <של> נועה', phone: '03-1234567', email: 'shop@x.test', address: 'הרצל 1', pickupNote: '', baseUrl: 'https://shop.test' };
+const store: EmailStore = { name: 'הסטודיו <של> נועה', phone: '03-0000001', email: 'shop@example.test', address: 'הרצל 1', pickupNote: '', baseUrl: 'https://shop.test' };
 const order = (over: Partial<EmailOrder> = {}): EmailOrder => ({
   number: 42, isTest: false, currency: 'ILS', subtotal: 300, discount: 0, shipping: 0, total: 300, customerName: 'דנה "הקונה" <b>', deliveryMethod: 'delivery',
   address: { street: 'הגפן', house: '3', apartment: '4', city: 'חיפה' }, lines: [{ name: 'ספל <קרמיקה>', variantLabel: 'כחול', qty: 2, unitPrice: 150, lineTotal: 300 }],
@@ -137,17 +137,17 @@ test('the other emails stay as they were: an ordinary order keeps "ובמסמך"
 
 const copyJson = (over: Record<string, unknown> = {}) => ({
   id: 'o1', number: 42, test: false, invoiceExternal: true, currency: 'ILS', createdAt: '2026-12-12T08:00:00Z', paidAt: '2026-12-12T08:01:00Z', status: 'paid',
-  customer: { name: 'דנה <script>', email: 'dana@x.test', phone: '050-1234567' }, deliveryMethod: 'delivery', address: { city: 'חיפה', street: 'הגפן', house: '3', apartment: '' },
+  customer: { name: 'דנה <script>', email: 'dana@example.test', phone: '050-0000001' }, deliveryMethod: 'delivery', address: { city: 'חיפה', street: 'הגפן', house: '3', apartment: '' },
   notes: 'בבקשה "לעטוף"', lines: [{ name: 'ספל', variant: 'כחול', sku: 'MUG-1', qty: 2, unitPrice: 150, lineTotal: 300 }],
   subtotal: 300, discount: 0, coupon: '', shipping: 0, total: 300,
   payment: { provider: 'payplus', method: 'card', methodLabel: 'כרטיס אשראי (PayPlus)', transactionId: 'TX-<77>' }, externalInvoiceNumber: '',
-  store: { id: 's1', name: 'הסטודיו', email: 'shop@x.test', phone: '03' }, ...over,
+  store: { id: 's1', name: 'הסטודיו', email: 'shop@example.test', phone: '03' }, ...over,
 });
 test('the business\'s copy: the customer, the lines and prices, ₪0 shipping, the total, the way paid and PayPlus\'s transaction — escaped', () => {
   const c = toOwnerCopy(copyJson())!;
   const m = ownerCopyEmail(c, { orderUrl: 'https://app.test/store/orders/o1' });
   assert.match(m.subject, /^העתק הזמנה #42 — להפקת חשבונית ב'יש חשבונית'/);
-  for (const s of ['שם: דנה <script>', 'אימייל: dana@x.test', 'טלפון: 050-1234567', 'כתובת למשלוח: הגפן 3 חיפה', 'ספל — כחול (מק״ט MUG-1) × 2 · ₪150 ליחידה · ₪300',
+  for (const s of ['שם: דנה <script>', 'אימייל: dana@example.test', 'טלפון: 050-0000001', 'כתובת למשלוח: הגפן 3 חיפה', 'ספל — כחול (מק״ט MUG-1) × 2 · ₪150 ליחידה · ₪300',
     'דמי משלוח: ₪0', 'סה״כ ששולם: ₪300', 'אמצעי תשלום: כרטיס אשראי (PayPlus)', 'מספר עסקה ב-PayPlus: TX-<77>', 'הערה של הלקוח: בבקשה "לעטוף"',
     "בשדה \"מספר חשבונית ב'יש חשבונית'\"", 'ההזמנה במערכת: https://app.test/store/orders/o1']) assert.ok(m.text.includes(s), s);
   assert.ok(!m.html.includes('<script>') && m.html.includes('דנה &lt;script&gt;'));
@@ -166,7 +166,7 @@ test('the business\'s copy: the customer, the lines and prices, ₪0 shipping, t
 test('the monthly report: Hebrew headers, BOM, the document label and the number (or "חסר"), the total row', () => {
   const r = toExternalInvoices({ from: '2026-12-01', to: '2026-12-31', docLabel: "מופק ב'יש חשבונית'", count: 2, total: 450.5, vat: 68.72, refunded: 0, missing: 1, due: 1,
     rows: [
-      { orderId: 'o1', number: 41, paidAt: '2026-12-01T22:30:00Z', paidOn: '2026-12-02', customerName: 'דנה, "כהן"', customerPhone: '050', customerEmail: 'd@x.test', currency: 'ILS',
+      { orderId: 'o1', number: 41, paidAt: '2026-12-01T22:30:00Z', paidOn: '2026-12-02', customerName: 'דנה, "כהן"', customerPhone: '050', customerEmail: 'd@example.test', currency: 'ILS',
         total: 300, shipping: 0, vat: 45.76, refunded: 0, status: 'paid', fulfillment: 'shipped', shippedAt: '2026-12-03T08:00:00Z', deliveryMethod: 'delivery',
         externalNumber: '', externalAt: null, transactionId: 'TX1', due: true, docLabel: "מופק ב'יש חשבונית'" },
       { orderId: 'o2', number: 42, paidAt: '2026-12-05T10:00:00Z', paidOn: '2026-12-05', customerName: 'רון', customerPhone: '052', customerEmail: '', currency: 'ILS',
@@ -180,7 +180,7 @@ test('the monthly report: Hebrew headers, BOM, the document label and the number
   const [head, first, second, total] = file.slice(1).split('\r\n').map(cells);
   assert.deepEqual(head, ['תאריך תשלום', 'הזמנה', 'לקוח', 'טלפון', 'אימייל', 'סה״כ', 'מתוכו משלוח', 'מע״מ (לפי המכירה)', 'הוחזר', 'מצב תשלום', 'מצב משלוח', 'מסמך',
     "מספר חשבונית ב'יש חשבונית'", 'מספר עסקה ב-PayPlus']);
-  assert.deepEqual(first, ['02/12/2026', '#41', 'דנה, "כהן"', '050', 'd@x.test', '300.00', '0.00', '45.76', '', 'שולם', 'נשלח', "מופק ב'יש חשבונית'", 'חסר — ההזמנה נשלחה', 'TX1']);
+  assert.deepEqual(first, ['02/12/2026', '#41', 'דנה, "כהן"', '050', 'd@example.test', '300.00', '0.00', '45.76', '', 'שולם', 'נשלח', "מופק ב'יש חשבונית'", 'חסר — ההזמנה נשלחה', 'TX1']);
   assert.deepEqual(second.slice(5, 14), ['150.50', '20.00', '22.96', '', 'שולם', 'טרם טופל', "מופק ב'יש חשבונית'", '1002', 'TX2']);
   assert.deepEqual(total.slice(0, 8), ['סה״כ', '2', '', '', '', '450.50', '', '68.72']);
   assert.equal(total[12], '1 בלי מספר');
@@ -200,7 +200,7 @@ const BIZ = '00000000-0000-4000-8000-0000000000e1';
 function commerceTables(over: Record<string, any> = {}) {
   return {
     orders: [{ id: 'ord-1', business_id: BIZ, store_id: 's1', number: 42, is_test: false, payment_status: 'paid', sale_id: null, document_status: 'not_required', total: 300,
-      customer_email: 'd@x.test', invoice_external: true, ...over }],
+      customer_email: 'd@example.test', invoice_external: true, ...over }],
     sales: [], documents: [], register_settings: [{ business_id: BIZ, business_type: 'licensed', vat_rate: 18 }], business_finance_profile: [],
     businesses: [{ id: BIZ, status: 'active', paid_until: null, grace_days: 0 }],
   } as Record<string, any[]>;
@@ -264,25 +264,25 @@ test('the outbox sends the business\'s copy (order_owner_copy): from the databas
   console.error = (...a: unknown[]) => { logs.push(a.join(' ')); };
   console.log = (...a: unknown[]) => { logs.push(a.join(' ')); };
   try {
-    (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb({ stores: [{ id: 's1', business_id: BIZ, name: 'הסטודיו', email: 'shop@x.test' }], store_email_domains: [] }, { rpc: {
-      email_outbox_claim: () => [{ id: 'mail-7', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@x.test' }],
+    (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb({ stores: [{ id: 's1', business_id: BIZ, name: 'הסטודיו', email: 'shop@example.test' }], store_email_domains: [] }, { rpc: {
+      email_outbox_claim: () => [{ id: 'mail-7', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@example.test' }],
       order_owner_copy: () => copyJson(),
       email_outbox_done: (a: any) => { done.push(a); return 'sent'; },
     } });
     assert.deepEqual(await sendQueuedEmails(), { sent: 1, failed: 0 });
   } finally { console.error = log; console.log = info; }
   assert.equal(resend.length, 1);
-  assert.deepEqual(resend[0].to, ['shop@x.test']);
+  assert.deepEqual(resend[0].to, ['shop@example.test']);
   assert.equal(resend[0].reply_to, undefined, 'the business\'s own mail — no customer reply-to');
   assert.match(resend[0].subject, /העתק הזמנה #42/);
   assert.ok(resend[0].text.includes('מספר עסקה ב-PayPlus: TX-<77>') && resend[0].text.includes('https://app.test/store/orders/o1'));
   assert.deepEqual(done[0], { p_id: 'mail-7', p_provider_id: 're_9', p_error: '', p_final: false });
-  assert.ok(!logs.join('\n').includes('dana@x.test') && !logs.join('\n').includes('050-1234567'), 'no customer details in the log');
+  assert.ok(!logs.join('\n').includes('dana@example.test') && !logs.join('\n').includes('050-0000001'), 'no customer details in the log');
 
   // a copy of another store's order (the database answered about a different store) is never sent
   resend = []; done.length = 0;
   (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb({ stores: [{ id: 's1', business_id: BIZ, name: 'הסטודיו' }], store_email_domains: [] }, { rpc: {
-    email_outbox_claim: () => [{ id: 'mail-8', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@x.test' }],
+    email_outbox_claim: () => [{ id: 'mail-8', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@example.test' }],
     order_owner_copy: () => copyJson({ store: { id: 's-other', name: 'x', email: '', phone: '' } }),
     email_outbox_done: (a: any) => { done.push(a); return 'failed'; },
   } });
@@ -292,7 +292,7 @@ test('the outbox sends the business\'s copy (order_owner_copy): from the databas
   // before migration 7700 there is no order_owner_copy: a final failure, quietly — nothing else changes
   done.length = 0;
   (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb({ stores: [{ id: 's1', business_id: BIZ, name: 'הסטודיו' }], store_email_domains: [] }, { rpc: {
-    email_outbox_claim: () => [{ id: 'mail-9', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@x.test' }],
+    email_outbox_claim: () => [{ id: 'mail-9', order_id: 'o1', store_id: 's1', business_id: BIZ, kind: 'order_owner_copy', ref: '', to_email: 'shop@example.test' }],
     email_outbox_done: (a: any) => { done.push(a); return 'failed'; },
   } });
   assert.deepEqual(await sendQueuedEmails(), { sent: 0, failed: 1 });

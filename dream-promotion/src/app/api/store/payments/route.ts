@@ -80,6 +80,8 @@ async function liveAction(db: Db, c: { businessId: string; userId: string }, bod
     if (!(await isOwner(db, c.businessId, c.userId))) return bad('רק הבעלים של העסק (בעלות מלאה) מחברים מסוף אמיתי.', 'store_owner_only', 403);
     const t = checkTerminal({ apiKey: String(body.apiKey ?? ''), secretKey: String(body.secretKey ?? ''), pageUid: String(body.pageUid ?? '') });
     if (!t.ok) return bad(t.error);
+    const { data: hasStore } = await db.from('stores').select('id').eq('business_id', c.businessId).limit(1);
+    if (!Array.isArray(hasStore) || !hasStore.length) return bad('לעסק עוד אין חנות — קודם פותחים חנות, ואז מחברים מסוף.', 'store_missing', 409);
     const granted = await liveGranted(db, c.businessId);
     if (granted === null) return bad(MIGRATION_7700, 'not_ready', 503);
     // only a store on the platform's allow-list (commerce_live_stores — the platform's owner, in the SQL Editor)

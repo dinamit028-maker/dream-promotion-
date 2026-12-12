@@ -1281,7 +1281,7 @@ async function main() {
         fake.tables.orders.push({ id, business_id: BIZ, store_id: store().id, number: n, is_test: false, payment_status: 'paid', fulfillment_status: 'shipped',
           document_status: 'not_required', document_error: '', sale_id: id, invoice_external: true, external_invoice_number: '', external_invoice_at: null, live_account: true,
           provider_txn: `PP-${n}`, refunded_total: 0, tracking_number: '', tracking_url: '', stock_short: [], currency: 'ILS', subtotal: 120, discount: 0, shipping: 0, total: 120,
-          coupon_code: '', customer_name: `קונה ${n}`, customer_phone: '0541111111', customer_email: `c${n}@example.com`, delivery_method: 'delivery',
+          coupon_code: '', customer_name: `קונה ${n}`, customer_phone: '0500000011', customer_email: `c${n}@example.test`, delivery_method: 'delivery',
           address: { city: 'חיפה', street: 'הגפן', house: '1', apartment: '' }, notes: '', provider: 'payplus', created_at: new Date().toISOString(),
           paid_at: new Date().toISOString(), expires_at: new Date().toISOString(), ...over });
         fake.tables.sales.push({ id, business_id: BIZ, user_id: OWNER, channel: 'online', status: 'paid', method: 'card', subtotal: 120, discount: 0, total: 120, vat_rate: 18, vat_amount: 18.31,

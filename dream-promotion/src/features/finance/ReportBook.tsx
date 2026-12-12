@@ -97,7 +97,7 @@ export function TableCard({ table, period, subtitle, onRow, rowHint, empty = 'א
             ))}
           </ul>
         )}
-        <div className={cx('-mx-1 overflow-x-auto px-1', stack && 'hidden sm:block')}>
+        <div className={cx('-mx-1 overflow-x-auto px-1', stack && 'hidden sm:block')} tabIndex={0} role="region" aria-label={table.title}>
           <table className="w-full min-w-[520px] text-sm" aria-label={table.title}>
             <thead>
               <tr className="border-b border-line text-xs text-muted">{table.columns.map((c, i) => <th key={i} className={cx(cls(i), 'font-semibold')}>{c.label}</th>)}</tr>

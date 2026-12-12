@@ -1637,8 +1637,8 @@ async function main() {
         assert.equal((await setCart(page, S_BLACK, 1)).ok, true);
         await page.goto(url('followme.test', '/checkout'));
         await page.getByLabel('שם מלא').fill('דנה כהן');
-        await page.getByLabel('טלפון').fill('050-1234567');
-        await page.getByLabel('אימייל').fill('dana@example.com');
+        await page.getByLabel('טלפון').fill('050-0000001');
+        await page.getByLabel('אימייל').fill('dana@example.test');
         await page.getByRole('radio', { name: /איסוף עצמי/ }).check();
         await page.getByRole('checkbox', { name: /קראתי ואני מאשר/ }).check();
         await page.getByRole('button', { name: /לתשלום מאובטח/ }).click();

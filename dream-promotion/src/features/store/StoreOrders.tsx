@@ -53,11 +53,11 @@ export function StoreOrders() {
       <div role="tablist" aria-label="סינון" className="mb-3 flex flex-wrap gap-2">
         {ORDER_FILTERS.map((f) => (
           <button key={f.id} type="button" role="tab" aria-selected={filter === f.id} onClick={() => setFilter(f.id)}
-            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', filter === f.id ? 'border-ink bg-ink text-white' : 'border-line')}>{f.label}</button>
+            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', filter === f.id ? 'border-ink bg-ink text-bg' : 'border-line')}>{f.label}</button>
         ))}
         {due && (
           <button type="button" role="tab" aria-selected={filter === DUE_TAB} onClick={() => setFilter(DUE_TAB)}
-            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', filter === DUE_TAB ? 'border-ink bg-ink text-white' : 'border-line')}>בלי מספר חשבונית ({due.length})</button>
+            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', filter === DUE_TAB ? 'border-ink bg-ink text-bg' : 'border-line')}>בלי מספר חשבונית ({due.length})</button>
         )}
       </div>
       {filter === DUE_TAB && <h2 className="mb-2 text-base font-bold">{DUE_TITLE}</h2>}
@@ -316,7 +316,7 @@ function RefundBlock({ d, onChange }: { d: OrderDetail; onChange: () => void }) 
       <div role="radiogroup" aria-label="מה מחזירים" className="mb-3 flex flex-wrap gap-2">
         {([['full', 'הכול'], ['items', 'פריטים'], ['amount', 'סכום']] as const).map(([k, t]) => (
           <button key={k} type="button" role="radio" aria-checked={mode === k} onClick={() => setMode(k)}
-            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', mode === k ? 'border-ink bg-ink text-white' : 'border-line')}>{t}</button>
+            className={cx('min-h-11 rounded-full border px-4 text-sm font-semibold', mode === k ? 'border-ink bg-ink text-bg' : 'border-line')}>{t}</button>
         ))}
       </div>
       {mode === 'items' && (
