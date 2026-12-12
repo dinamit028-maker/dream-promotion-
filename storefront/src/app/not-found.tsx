@@ -11,7 +11,7 @@ export default async function NotFound() {
   const site = await getSite((await headers()).get('x-sf-host') ?? '').catch(() => null);
   return (
     <div className="wrap not-found">
-      <h1 className="page-title">הדף לא נמצא</h1>
+      <h1 className="page-title">{NOT_FOUND_TITLE}</h1>
       <p className="muted">ייתכן שהכתובת השתנתה או שהדף הוסר.</p>
       <p className="actions">
         <a href="/" className="btn btn-ghost">לדף הבית</a>

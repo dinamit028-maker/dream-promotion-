@@ -25,7 +25,7 @@ async function current() {
 export async function generateMetadata(): Promise<Metadata> {
   const { site } = await current();
   // the tab's icon: the store's logo, else none at all ("data:," — no request for a /favicon.ico that does not exist)
-  if (!site) return { title: 'הדף לא נמצא', robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
+  if (!site) return { title: 'העמוד לא נמצא', robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
   const s = site.store;
   // only a store open to everyone, at its primary address, is indexed: never before publishing, locked, previewed or by password
   const indexable = site.via === 'public' && !site.locked && !site.platform && s.status === 'published';

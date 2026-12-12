@@ -290,7 +290,7 @@ async function main() {
     await step('an unknown domain: a neutral 404 — no store, no platform', async () => {
       const r = await raw('nobody.test', '/');
       assert.equal(r.status, 404);
-      assert.match(r.body, /הדף לא נמצא/);
+      assert.match(r.body, /העמוד לא נמצא/);
       assert.doesNotMatch(r.body, /FollowMe|Shoes|dream/i);
       const s = await raw('platform.test', '/');
       assert.equal(s.status, 404, 'the storefront\'s own address shows no store without a preview');
