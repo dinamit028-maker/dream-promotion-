@@ -69,9 +69,9 @@ q "insert into public.stores (id, user_id, business_id, name, slug) values ('000
 
 # every row of the tables 4600 touches, without the columns it adds (and the empty ones a later migration adds: 5500, the
 # company that runs the site — stores.legal_*; 7000, documents.series_location_id / deposit_id; 7400, stores.seo_title /
-# favicon_url / og_image_url — checked empty below)
+# favicon_url / og_image_url; 7700, orders.invoice_external / external_invoice_* / live_account — checked empty below)
 TABLES="sales register_shifts sale_refunds documents document_drafts payments expenses appointments orders stores"
-LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url'"
+LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url' - 'invoice_external' - 'external_invoice_number' - 'external_invoice_at' - 'external_invoice_by' - 'live_account'"
 rows() {
   local out=""
   for t in $TABLES; do
@@ -122,5 +122,8 @@ r=$(q "select count(*) filter (where series_location_id is not null or deposit_i
 [ "$r" = "0" ] || fail "7000 wrote a series or a deposit into old documents (got $r)"
 r=$(q "select count(*) filter (where seo_title is not null or favicon_url is not null or og_image_url is not null) from public.stores where business_id = '$B'")
 [ "$r" = "0" ] || fail "7400 wrote an SEO title, a tab icon or a share image into an old store (got $r)"
+r=$(q "select count(*) filter (where invoice_external or live_account or external_invoice_number <> '' or external_invoice_at is not null
+                                     or external_invoice_by is not null) from public.orders where business_id = '$B'")
+[ "$r" = "0" ] || fail "7700 made an old order external, live or numbered (got $r)"
 echo "ok: one location, before and after 4600 → $(echo "$before_rows" | wc -l) tables' rows unchanged; the owner and the cashier see the same rows, sums and summary"
 as_pg dropdb "$DB" >/dev/null

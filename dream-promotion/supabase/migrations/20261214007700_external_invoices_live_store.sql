@@ -30,7 +30,8 @@
 --                          commerce_record_sale: the sale, stock and customer as before; never 'pending' for an external order.
 --   storefront             sf_order_account(store, order) — the terminal the order was created on; sf_live_account /
 --                          sf_live_verified ("בדיקת חיבור" of the production keys); sf_order_view + 'invoice_external'.
---   screens                store_live_state(), store_external_invoices_set(on), store_live_confirm(ack), store_live_off(),
+--   screens                store_live_state(), store_external_invoices_set(on), store_live_confirm(ack), store_live_off()
+--                          (store_live_off_server(business, user) — the same for the dashboard's server),
 --                          order_external_invoice_set(order, number), external_invoice_due(orders) (the reminder), and the report
 --                          report_external_invoices(from, to) (the accountant's monthly CSV).
 --   money                  finance_summary: "posWithoutDocument" leaves out an external order's sale. sale_refunds_ledger: a refund of
@@ -51,17 +52,19 @@
 --   sf_order_view(public.orders)                                of 6900   663f29db29053f5918d09d2ce0a0e003 → 66c9a55fce500f62f5e26f66801bc2a9
 --   finance_summary(date, date)                                 of 6900   bdd9be6daa4bd5fa258416ccc6143cec → 2d90151a9a5cdd2ad7aeec8903d1f16f
 --   sale_refunds_ledger()                                       of 3100   49320c52542c8d08c0b65235d9bad759 → 391684ac886f15fcefe3d767498253a9
--- New functions (md5 of prosrc after it runs): commerce_live_stores_fill() 6b58f072480ce6f8438c0402022edef6, store_live_granted(uuid)
---   cfcd7890c0b5e24e597e964fe114806e, payment_accounts_live_unverify() c5ab02d22579f8a4ec6a4ea6d810fecc, orders_invoice_fixed()
---   fd91fa95a11c85710578c83212753348, external_invoice_due(orders) 8b111048571cbbdd46e1979333875aa1, sale_invoiced_externally(uuid, uuid)
---   07fb5f7c60305b8fcb6ae6302f77f486, documents_external_sale_guard() 7b919f18511a48988e52b9a35d83beeb, store_live_ack_text()
---   e5c8f02c33d6978ed5e684892180e4a2, store_owner() 094355416c19a60802c8934689e16d67, store_live_open(uuid) a3bdde2b27e7cd8dd7827aa39a9ede70,
+-- New functions (23; md5 of prosrc after it runs):
+--   commerce_live_stores_fill() 6b58f072480ce6f8438c0402022edef6, store_live_granted(uuid) cfcd7890c0b5e24e597e964fe114806e,
+--   payment_accounts_live_unverify() c5ab02d22579f8a4ec6a4ea6d810fecc, orders_invoice_fixed() fd91fa95a11c85710578c83212753348,
+--   external_invoice_due(orders) 8b111048571cbbdd46e1979333875aa1, sale_invoiced_externally(uuid, uuid) 07fb5f7c60305b8fcb6ae6302f77f486,
+--   documents_external_sale_guard() 7b919f18511a48988e52b9a35d83beeb, store_live_ack_text() e5c8f02c33d6978ed5e684892180e4a2,
+--   store_owner() 094355416c19a60802c8934689e16d67, store_live_open(uuid) a3bdde2b27e7cd8dd7827aa39a9ede70,
 --   store_live_state() d39e466e7355ff27dba2cb159235b260, store_invoicing_lock(uuid) fa7e4f54b8a6436633c82e1e76058a6f,
 --   store_external_invoices_set(boolean) 5c2adeed81979309231b6cf494b22e1d, store_live_confirm(text) 60ae58bb3533ce195dfb99375d500058,
---   store_live_off() 0111811eaedccb28d2d00836946c82e1, order_external_invoice_set(uuid, text) 4fb60b3312c3e04095df22437d2d2e29,
---   order_owner_copy_queue(uuid) d065f95671c6a155ae5f1e5580b11a4d, order_owner_copy(uuid) 80894910fffd14a3eda69ea776e457a2,
---   sf_order_account(uuid, uuid) f509ff9285146383be367d52ece7b1f6, sf_live_account(uuid) 60002c1c62026327d0bf60ed3389ce64,
---   sf_live_verified(uuid, text) 3e6e57b573e2f2c51ee10bbdc4642c14, report_external_invoices(date, date) c449f8dfeb5aba41933ed656ef33c776.
+--   store_live_off() 0111811eaedccb28d2d00836946c82e1, store_live_off_server(uuid, uuid) 7f9a8779ddda77be360882bbca7b91f3,
+--   order_external_invoice_set(uuid, text) 4fb60b3312c3e04095df22437d2d2e29, order_owner_copy_queue(uuid) d065f95671c6a155ae5f1e5580b11a4d,
+--   order_owner_copy(uuid) 80894910fffd14a3eda69ea776e457a2, sf_order_account(uuid, uuid) f509ff9285146383be367d52ece7b1f6,
+--   sf_live_account(uuid) 60002c1c62026327d0bf60ed3389ce64, sf_live_verified(uuid, text) 3e6e57b573e2f2c51ee10bbdc4642c14,
+--   report_external_invoices(date, date) c449f8dfeb5aba41933ed656ef33c776.
 -- Running 4700, 3600, 6900 or 3100 again after it brings the old functions back — then run this one again.
 -- ============================================================================================================================
 set local lock_timeout = '5s';
@@ -328,6 +331,21 @@ begin
   if i.live_confirmed_at is null then return jsonb_build_object('changed', false); end if;
   update public.store_invoicing set live_confirmed_at = null, live_confirmed_by = null, live_ack = '', updated_at = now() where store_id = i.store_id;
   perform public.finance_log(b, 'store.live_off', 'store_invoicing', i.store_id::text, jsonb_build_object('confirmedAt', i.live_confirmed_at));
+  return jsonb_build_object('changed', true);
+end $$;
+
+-- the same from the dashboard's server (service role — no signed-in user in the database): the route checked the caller
+-- (financeCaller with write) and passes the business and who asked — e.g. before it removes the production terminal
+create or replace function public.store_live_off_server(p_business uuid, p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare i public.store_invoicing;
+begin
+  if p_business is null or not exists (select 1 from public.stores s where s.business_id = p_business) then return jsonb_build_object('changed', false); end if;
+  i := public.store_invoicing_lock(p_business);
+  if i.live_confirmed_at is null then return jsonb_build_object('changed', false); end if;
+  update public.store_invoicing set live_confirmed_at = null, live_confirmed_by = null, live_ack = '', updated_at = now() where store_id = i.store_id;
+  perform public.finance_log(p_business, 'store.live_off', 'store_invoicing', i.store_id::text,
+    jsonb_build_object('confirmedAt', i.live_confirmed_at, 'by', p_user, 'via', 'server'));
   return jsonb_build_object('changed', true);
 end $$;
 
@@ -964,7 +982,8 @@ begin
   end loop;
   -- the servers only
   foreach f in array array['public.store_live_open(uuid)', 'public.order_owner_copy(uuid)', 'public.sf_order_account(uuid, uuid)',
-                           'public.sf_live_account(uuid)', 'public.sf_live_verified(uuid, text)'] loop
+                           'public.sf_live_account(uuid)', 'public.sf_live_verified(uuid, text)',
+                           'public.store_live_off_server(uuid, uuid)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
   end loop;
@@ -990,7 +1009,8 @@ end $$;
 --   drop trigger b_documents_external_sale on public.documents; drop trigger b_orders_invoice_fixed on public.orders;
 --   drop function public.documents_external_sale_guard(), public.orders_invoice_fixed(), public.report_external_invoices(date, date),
 --     public.sf_live_verified(uuid, text), public.sf_live_account(uuid), public.sf_order_account(uuid, uuid), public.order_owner_copy(uuid),
---     public.order_owner_copy_queue(uuid), public.order_external_invoice_set(uuid, text), public.store_live_off(), public.store_live_confirm(text),
+--     public.order_owner_copy_queue(uuid), public.order_external_invoice_set(uuid, text), public.store_live_off(), public.store_live_off_server(uuid, uuid),
+--     public.store_live_confirm(text),
 --     public.store_external_invoices_set(boolean), public.store_invoicing_lock(uuid), public.store_live_state(), public.store_live_open(uuid),
 --     public.store_owner(), public.store_live_ack_text(), public.sale_invoiced_externally(uuid, uuid), public.external_invoice_due(public.orders),
 --     public.store_live_granted(uuid);

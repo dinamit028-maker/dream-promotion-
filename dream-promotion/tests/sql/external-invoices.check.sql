@@ -53,6 +53,32 @@ create or replace function pg_temp.audit(p_action text) returns int language sql
   select count(*)::int from public.finance_audit_log where business_id = '00000000-0000-0000-0000-00000077b001' and action = p_action;
 $$;
 
+-- ---- the migration itself, twice (idempotent). An earlier check (cpa-rules-stage2) ran 6900 again, which brings back its
+-- sf_order_view / finance_summary — exactly what the file says happens; running it again puts this file's back.
+\ir ../../supabase/migrations/20261214007700_external_invoices_live_store.sql
+\ir ../../supabase/migrations/20261214007700_external_invoices_live_store.sql
+-- the md5 of prosrc the owner verifies against (the file's header and README): the six replaced, and the new ones
+create temp table md5_expect (f text, md5 text);
+insert into md5_expect values
+  ('public.sf_checkout_start(uuid, text, text, jsonb, text, boolean)', 'e73fbaff04383ace544fd7d28faacaf1'),
+  ('public.sf_order_paid(uuid, uuid, text, text, numeric, text)', '601877e5ba8f976ca7ac1e2d54ebe9fa'),
+  ('public.commerce_record_sale(uuid, numeric, numeric)', 'cd7667d6c537f827798b435b6c7700ab'),
+  ('public.sf_order_view(public.orders)', '66c9a55fce500f62f5e26f66801bc2a9'),
+  ('public.finance_summary(date, date)', '2d90151a9a5cdd2ad7aeec8903d1f16f'),
+  ('public.sale_refunds_ledger()', '391684ac886f15fcefe3d767498253a9'),
+  ('public.store_live_confirm(text)', '60ae58bb3533ce195dfb99375d500058'),
+  ('public.store_external_invoices_set(boolean)', '5c2adeed81979309231b6cf494b22e1d'),
+  ('public.order_external_invoice_set(uuid, text)', '4fb60b3312c3e04095df22437d2d2e29'),
+  ('public.sf_order_account(uuid, uuid)', 'f509ff9285146383be367d52ece7b1f6'),
+  ('public.documents_external_sale_guard()', '7b919f18511a48988e52b9a35d83beeb'),
+  ('public.report_external_invoices(date, date)', 'c449f8dfeb5aba41933ed656ef33c776');
+select pg_temp.check(not exists (select 1 from md5_expect e join pg_proc p on p.oid = e.f::regprocedure
+                                  where md5(replace(p.prosrc, E'\r', '')) <> e.md5),
+  'the md5 of prosrc = the file''s header: ' || coalesce((select string_agg(e.f || ' ' || md5(replace(p.prosrc, E'\r', '')), ', ') from md5_expect e
+     join pg_proc p on p.oid = e.f::regprocedure where md5(replace(p.prosrc, E'\r', '')) <> e.md5), ''));
+select pg_temp.check(public.store_live_ack_text() = 'אני מאשר/ת: החשבוניות להזמנות מהאתר מופקות ידנית ב''יש חשבונית'' — המערכת לא מפיקה להן שום מסמך. כל הזמנה תחייב את הקונה באמת. עליי להפיק חשבונית לכל הזמנה ולרשום את המספר שלה.',
+  'the confirmation text (TS LIVE_ACK_HE is the same string)');
+
 -- ---- 0. what was there before: the orders of the other checks are untouched ---------------------------------------------------
 select pg_temp.check(not exists (select 1 from public.orders where invoice_external or live_account or external_invoice_number <> ''
                                     or external_invoice_at is not null or external_invoice_by is not null),
@@ -388,6 +414,29 @@ select pg_temp.check((select is_test and not invoice_external from pg_temp.ord('
 select public.sf_live_verified('00000000-0000-0000-0000-00000077b001', 'v1.live.shop77.new');
 select pg_temp.check((pg_temp.checkout('00000000-0000-0000-0000-000000775001', 'P2', '00000000-0000-0000-0000-000000771001', 1, true))
                      @> '{"ok": true, "account": {"mode": "test"}}', 'verified again — still a preview is a test');
+commit;
+
+-- the dashboard's server switches back to test (e.g. before it removes the production terminal) — the servers only
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.refused($$select public.store_live_off_server('00000000-0000-0000-0000-00000077b001', '00000000-0000-0000-0000-0000007700a1')$$,
+  'not from the browser');
+commit;
+begin;
+set local role service_role;
+select pg_temp.check((public.store_live_off_server('00000000-0000-0000-0000-00000077b001', '00000000-0000-0000-0000-0000007700e1')) @> '{"changed": true}',
+  'the server switches back to test');
+select pg_temp.check((select live_confirmed_at is null and invoice_external from public.store_invoicing where business_id = '00000000-0000-0000-0000-00000077b001'),
+  'cleared, the setting kept');
+select pg_temp.check((select count(*) = 1 from public.finance_audit_log where business_id = '00000000-0000-0000-0000-00000077b001' and action = 'store.live_off'
+                       and details @> '{"by": "00000000-0000-0000-0000-0000007700e1", "via": "server"}'), 'logged with who asked');
+select pg_temp.check((public.store_live_off_server('00000000-0000-0000-0000-00000077b001', null)) @> '{"changed": false}', 'again: nothing');
+commit;
+begin;
+set local role authenticated;
+select pg_temp.as_user('00000000-0000-0000-0000-0000007700a1');
+select pg_temp.check((public.store_live_confirm(public.store_live_ack_text())) @> '{"open": true, "changed": true}', 'confirmed once more');
 commit;
 
 -- ---- 8. the setting off clears the confirmation ---------------------------------------------------------------------------------
