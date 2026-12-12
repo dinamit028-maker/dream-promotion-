@@ -328,7 +328,7 @@ function Preview({ scan }: { scan: any }) {
         </ul>
       )}
       {(scan.sample ?? []).length > 0 && (
-        <div className="overflow-x-auto">
+        <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="תצוגה מקדימה של המוצרים">
           <table className="w-full min-w-[560px] text-sm">
             <thead className="text-xs text-muted"><tr>{['מוצר', 'מחיר', 'מק״ט', 'תמונות', 'וריאנטים', 'מה יקרה'].map((h) => <th key={h} className="px-2 py-1.5 text-start font-semibold">{h}</th>)}</tr></thead>
             <tbody>

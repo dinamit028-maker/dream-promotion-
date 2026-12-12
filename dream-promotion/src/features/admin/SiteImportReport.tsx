@@ -76,7 +76,7 @@ export function SiteImportReport({ id, first }: { id: string; first: JobDetails 
         <strong>דוח הייבוא</strong>
         <Button size="sm" variant="ghost" onClick={csv} disabled={csvBusy}>{csvBusy ? <><Spinner />מכין…</> : 'הורדת הדוח (CSV)'}</Button>
       </div>
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" tabIndex={0} role="region" aria-label="סיכום הייבוא לפי סוג">
         <table className="w-full min-w-[520px] text-sm">
           <thead className="text-xs text-muted"><tr><th className="px-2 py-1 text-start font-semibold">סוג</th>
             {STATES.filter((s) => s !== 'pending').map((s) => <th key={s} className="px-2 py-1 text-start font-semibold">{STATE_HE[s]}</th>)}</tr></thead>

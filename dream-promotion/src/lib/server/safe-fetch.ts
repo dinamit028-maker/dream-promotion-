@@ -144,12 +144,36 @@ type Requester = (url: URL, init: { headers: Record<string, string>; signal: Abo
 export interface PublicFetchDeps { lookup?: LookupAll; request?: Requester }
 
 /** an address the site import may connect to: public, also when written as an IPv4-mapped IPv6 in hex (::ffff:7f00:1) */
+/** the 8 groups of an IPv6 address (a dotted IPv4 tail becomes two groups); null when it is not one */
+function ipv6Groups(x: string): number[] | null {
+  if (isIP(x) !== 6) return null;
+  let s = x.replace(/%.*$/, '');
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(s);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number);
+    s = s.slice(0, dotted.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head, tail] = s.includes('::') ? s.split('::') : [s, null];
+  const h = head ? head.split(':') : [], t = tail ? tail.split(':') : [];
+  const fill = tail === null ? [] : Array(8 - h.length - t.length).fill('0');
+  const all = [...h, ...fill, ...t].map((g) => parseInt(g || '0', 16));
+  return all.length === 8 && all.every((n) => n >= 0 && n <= 0xffff) ? all : null;
+}
+
+const v4of = (hi: number, lo: number) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+
+/** true only for an address a public site can live on. IPv6 forms that carry an IPv4 inside (mapped, compatible,
+ *  SIIT, NAT64, 6to4) are judged by that IPv4; link-local and the old site-local ranges are private. */
 export function publicAddress(ip: string): boolean {
   const x = ip.toLowerCase();
-  const hexMapped = /^(?:0{0,4}:){0,5}:?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(x.replace(/^::/, ''));
-  if (isIP(x) === 6 && hexMapped && !x.includes('.')) {
-    const hi = parseInt(hexMapped[1], 16), lo = parseInt(hexMapped[2], 16);
-    return !ipIsPrivate(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  const g = ipv6Groups(x);
+  if (g) {
+    if (g[0] >= 0xfe80 && g[0] <= 0xfeff) return false; // fe80::/10 link-local, fec0::/10 site-local
+    const zero = (from: number, to: number) => g.slice(from, to).every((n) => n === 0);
+    if (zero(0, 5) && (g[5] === 0 || g[5] === 0xffff)) return !ipIsPrivate(v4of(g[6], g[7])) && !(g[5] === 0 && g[6] === 0); // ::a.b.c.d, ::ffff:a.b.c.d, ::, ::1
+    if (zero(0, 4) && g[4] === 0xffff && g[5] === 0) return !ipIsPrivate(v4of(g[6], g[7])); // ::ffff:0:a.b.c.d (SIIT)
+    if (g[0] === 0x64 && g[1] === 0xff9b && zero(2, 6)) return !ipIsPrivate(v4of(g[6], g[7])); // 64:ff9b::/96 NAT64
+    if (g[0] === 0x2002) return !ipIsPrivate(v4of(g[1], g[2])); // 2002::/16 6to4
   }
   return !ipIsPrivate(x);
 }
