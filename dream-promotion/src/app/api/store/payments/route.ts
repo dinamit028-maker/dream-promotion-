@@ -22,7 +22,7 @@ export const runtime = 'nodejs';
  * 2.128 (migration 20261214007700) — {env: 'live'}: the store's OWN production terminal (payment_accounts_live), beside the test one
  * (payment_accounts — unchanged, and payment links keep using it only):
  *   connect     the business's owner only (role owner, access full — never a super admin who is not the owner), and only for a
- *               store on the platform's allow-list (store_live_granted) or while the platform's switch is on; sealed at once
+ *               store on the platform's allow-list (store_live_granted); sealed at once
  *   check       "בדיקת חיבור" on PayPlus's production address (the storefront's server marks it verified)
  *   disconnect  refused while real orders made on it still wait for their payment (24 hours); real selling is switched off
  *               first (store_live_off_server), then the row goes
@@ -82,7 +82,8 @@ async function liveAction(db: Db, c: { businessId: string; userId: string }, bod
     if (!t.ok) return bad(t.error);
     const granted = await liveGranted(db, c.businessId);
     if (granted === null) return bad(MIGRATION_7700, 'not_ready', 503);
-    if (!granted && (await db.rpc('commerce_live')).data !== true) {
+    // only a store on the platform's allow-list (commerce_live_stores — the platform's owner, in the SQL Editor)
+    if (!granted) {
       return bad('מכירה אמיתית לחנות הזו עוד לא נפתחה על ידי מפעיל המערכת — אפשר לחבר רק את סביבת הבדיקה.', 'live_not_granted', 403);
     }
     // a new row or new keys start unverified (the database's b_payment_accounts_live_unverify) — "בדיקת חיבור" again

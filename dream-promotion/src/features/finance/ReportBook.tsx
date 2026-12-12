@@ -9,10 +9,10 @@ import { loadSummary, type Summary } from './Overview';
 import { periodOf } from './reports';
 import {
   ADVANCE_NOTE, MANUAL_KEY, advanceEstimate, advanceTable, cellText, customerLedgerTable, categoriesTable, incomeTable, isNumeric, itemsTable, monthsTable, partyKey,
-  pnlTable, reportFileName, supplierLedgerTable, suppliersTable, tableCsv, typesTable, withholdingRowsTable, withholdingTable, yearBefore, type ReportTable,
+  externalInvoicesTable, pnlTable, reportFileName, supplierLedgerTable, suppliersTable, tableCsv, typesTable, withholdingRowsTable, withholdingTable, yearBefore, type ReportTable,
 } from './statements';
 import {
-  downloadReportPdf, loadCustomerLedger, loadIncomeByCustomer, loadLeadsForLedger, loadSalesByItem, loadSupplierLedger, loadSuppliers, loadWithholding, type Res,
+  downloadReportPdf, loadCustomerLedger, loadExternalInvoices, loadIncomeByCustomer, loadLeadsForLedger, loadSalesByItem, loadSupplierLedger, loadSuppliers, loadWithholding, type Res,
 } from './reports-data';
 import { LOAD_FAILED, LoadFailed, Note, ddmmyyyy, download, ils, periodNow, type Period } from './ui';
 
@@ -23,10 +23,12 @@ import { LOAD_FAILED, LoadFailed, Note, ddmmyyyy, download, ils, periodNow, type
  * estimate), and profit and loss against the same period a year before. Every table downloads as CSV and as PDF — the same
  * numbers as on the screen, the totals as the money screens'.
  */
-export type ReportView = 'summary' | 'customers' | 'items' | 'cledger' | 'suppliers' | 'sledger' | 'withholding' | 'advances';
+export type ReportView = 'summary' | 'customers' | 'items' | 'cledger' | 'suppliers' | 'sledger' | 'withholding' | 'advances' | 'external';
 export const REPORT_VIEWS: { id: ReportView; label: string }[] = [
   { id: 'summary', label: 'סיכום' }, { id: 'customers', label: 'לפי לקוח' }, { id: 'items', label: 'לפי פריט וטיפול' }, { id: 'cledger', label: 'כרטסת לקוח' },
   { id: 'suppliers', label: 'ספקים והוצאות' }, { id: 'sledger', label: 'כרטסת ספק' }, { id: 'withholding', label: 'ניכוי במקור' }, { id: 'advances', label: 'מקדמות' },
+  // 2.128 (migration 7700): offered only once it is in the database (useExternalInvoicesReady)
+  { id: 'external', label: "חשבוניות ב'יש חשבונית'" },
 ];
 export const isReportView = (v: string | null): v is ReportView => REPORT_VIEWS.some((x) => x.id === v);
 
@@ -119,6 +121,22 @@ export function TableCard({ table, period, subtitle, onRow, rowHint, empty = 'א
 }
 
 type ViewProps = { period: Period; subtitle: string };
+
+/**
+ * 2.128: the site orders whose invoice is issued in יש חשבונית (report_external_invoices) — for the accountant, month by month: each
+ * with "מסמך: מופק ב'יש חשבונית'" and the number typed in (or "חסר"), CSV and PDF as every report.
+ */
+export function ExternalInvoicesView({ period, subtitle }: ViewProps) {
+  const r = useLoad(() => loadExternalInvoices(period), [period.from, period.to]);
+  if (!r.data) return <Waiting r={r} />;
+  const d = r.data;
+  return (
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
+      {d.missing > 0 && <Note tone="warn">{d.missing === 1 ? 'להזמנה אחת' : `ל-${d.missing} הזמנות`} בתקופה עוד אין מספר חשבונית מ&apos;יש חשבונית&apos;{d.due ? ` (${d.due} כבר נשלחו)` : ''}. רושמים אותו במסך ההזמנה.</Note>}
+      <TableCard table={externalInvoicesTable(d)} period={period} subtitle={subtitle} stack empty="אין הזמנות מהאתר עם חשבונית ב'יש חשבונית' בתקופה הזו." />
+    </div>
+  );
+}
 
 export function CustomersView({ period, subtitle, openLedger }: ViewProps & { openLedger: (key: string, name: string) => void }) {
   const r = useLoad(() => loadIncomeByCustomer(period), [period.from, period.to]);

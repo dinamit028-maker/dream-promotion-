@@ -13,10 +13,10 @@ import { LOAD_FAILED, LoadFailed, Note, PeriodPicker, ddmmyyyy, ils, periodNow, 
 import { LocationCompare } from './LocationCompare';
 import { useLocations } from '@/features/locations/store';
 import { multiLocation, switchLabel } from '@/features/locations/locations';
-import { useReportsReady } from './reports-data';
+import { loadExternalInvoices, useExternalInvoicesReady, useReportsReady } from './reports-data';
 import { periodFromQuery } from './overview-lists';
 import {
-  AdvancesView, CustomerLedgerView, CustomersView, ItemsView, PnlCompare, REPORT_VIEWS, SupplierLedgerView, SuppliersView, WithholdingView, isReportView, type ReportView,
+  AdvancesView, CustomerLedgerView, ExternalInvoicesView, CustomersView, ItemsView, PnlCompare, REPORT_VIEWS, SupplierLedgerView, SuppliersView, WithholdingView, isReportView, type ReportView,
 } from './ReportBook';
 
 /**
@@ -47,6 +47,9 @@ export function Reports() {
   const multi = useLocations((x) => multiLocation(x.state));
   const where = useLocations((x) => switchLabel(x.state));
   const ready = useReportsReady();
+  // 2.128 (migration 7700): the external invoices' report and its line in the summary — only once it is in the database
+  const externalOk = useExternalInvoicesReady();
+  const [external, setExternal] = useState<{ count: number; total: number; missing: number } | null>(null);
   // a customer's card opened from the CRM shows the year; every other report starts on the VAT period — and (2.97, T7) a card of
   // the overview opens its report on the overview's period (?from&to)
   const [period, setPeriod] = useState<Period>(() => periodFromQuery(params)
@@ -66,19 +69,26 @@ export function Reports() {
     void loadSummary(period).then((r) => { if (alive) { if (r.ok) setS(r.s); else setLoadError(r.error); } }, () => alive && setLoadError(LOAD_FAILED));
     return () => { alive = false; };
   }, [period, attempt]);
+  useEffect(() => {
+    let alive = true;
+    setExternal(null);
+    if (!externalOk) return;
+    void loadExternalInvoices(period).then((r) => { if (alive && r.ok && r.data.count > 0) setExternal({ count: r.data.count, total: r.data.total, missing: r.data.missing }); });
+    return () => { alive = false; };
+  }, [period, externalOk]);
   function print() {
     if (!s) return;
     const w = window.open('', '_blank'); if (!w) return;
     w.document.write(reportHtml(s, `דוח ${period.label}`, business)); w.document.close();
     void logEvent('report.printed', 'reports', '', { from: period.from, to: period.to });
   }
-  const shown = ready ? view : 'summary';
+  const shown = ready && (view !== 'external' || externalOk) ? view : 'summary';
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-3">
       <PeriodPicker value={period} onChange={setPeriod} vatKind={profile.vatPeriod === 'monthly' ? 'month' : 'bimonth'} />
       {ready && (
         <div className="flex flex-wrap gap-1.5" role="group" aria-label="איזה דוח">
-          {REPORT_VIEWS.map((v) => <Chip key={v.id} on={shown === v.id} onClick={() => setView(v.id)}>{v.label}</Chip>)}
+          {REPORT_VIEWS.filter((v) => v.id !== 'external' || externalOk).map((v) => <Chip key={v.id} on={shown === v.id} onClick={() => setView(v.id)}>{v.label}</Chip>)}
         </div>
       )}
       {shown === 'customers' && <CustomersView period={period} subtitle={subtitle} openLedger={(key, name) => { setCustomer({ key, name }); setView('cledger'); }} />}
@@ -88,6 +98,7 @@ export function Reports() {
       {shown === 'sledger' && <SupplierLedgerView period={period} subtitle={subtitle} pick={supplier} onPick={setSupplier} />}
       {shown === 'withholding' && <WithholdingView period={period} subtitle={subtitle} setPeriod={setPeriod} />}
       {shown === 'advances' && <AdvancesView period={period} subtitle={subtitle} />}
+      {shown === 'external' && <ExternalInvoicesView period={period} subtitle={subtitle} />}
       {shown === 'summary' && (!s ? (loadError ? <LoadFailed message={loadError} onRetry={() => setAttempt((n) => n + 1)} /> : <div className="py-8 text-center"><Spinner /></div>) : <>
         <Card className="p-4">
           <p className="mb-2 font-bold">רווח והפסד (הערכה)</p>
@@ -117,6 +128,13 @@ export function Reports() {
             {s.withheld !== 0 && <p className="mt-2 flex justify-between gap-2 border-t border-line pt-1 text-sm"><span>ניכוי במקור (לא כסף — שילם חשבוניות)</span><span className="tabular-nums">{ils(s.withheld)}</span></p>}
           </Card>
         </div>
+        {external && (
+          <Note>
+            {external.count} הזמנות מהאתר בתקופה ({ils(external.total)}) — החשבוניות שלהן מופקות ב&apos;יש חשבונית&apos;, ולכן הן לא בהכנסות שלמעלה (לפי מסמכים).
+            {external.missing > 0 && ` ל-${external.missing} מהן עוד אין מספר חשבונית.`}{' '}
+            {ready && <button type="button" className="font-semibold underline underline-offset-2" onClick={() => setView('external')}>לדוח</button>}
+          </Note>
+        )}
         <PnlCompare s={s} period={period} subtitle={subtitle} />
         {multi && <LocationCompare period={period} />}
         <div><Button variant="ghost" onClick={print}>הדפסת הדוח</Button></div>

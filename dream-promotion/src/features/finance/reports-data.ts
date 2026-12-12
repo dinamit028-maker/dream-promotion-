@@ -4,7 +4,7 @@ import { supabase } from '@/lib/supabase/client';
 import { authHeaders } from '@/lib/services/http';
 import { financeError } from './rows';
 import {
-  pdfBody, reportFileName, toCustomerLedger, toIncomeByCustomer, toSalesByItem, toSupplierLedger, toSupplierReport, toWithholding, type CustomerLedger,
+  pdfBody, reportFileName, toCustomerLedger, toExternalInvoices, type ExternalInvoices, toIncomeByCustomer, toSalesByItem, toSupplierLedger, toSupplierReport, toWithholding, type CustomerLedger,
   type IncomeByCustomer, type ReportTable, type SalesByItem, type SupplierLedger, type SupplierReport, type WithholdingReport,
 } from './statements';
 
@@ -41,6 +41,21 @@ export const loadSalesByItem = (p: Period): Promise<Res<SalesByItem>> => call('r
 export const loadCustomerLedger = (key: string, p: Period): Promise<Res<CustomerLedger>> => call('report_customer_ledger', { p_key: key, ...range(p) }, toCustomerLedger);
 export const loadSuppliers = (p: Period): Promise<Res<SupplierReport>> => call('report_suppliers', range(p), toSupplierReport);
 export const loadSupplierLedger = (key: string, p: Period): Promise<Res<SupplierLedger>> => call('report_supplier_ledger', { p_key: key, ...range(p) }, toSupplierLedger);
+/**
+ * 2.128 (migration 7700): is the external invoices' report in this database? (asked once a page: its column answers) — before it,
+ * neither the report nor its marks are offered
+ */
+let externalReady: Promise<boolean> | null = null;
+export function externalInvoicesReady(): Promise<boolean> {
+  externalReady ??= Promise.resolve(supabase().from('orders').select('invoice_external').limit(1)).then(({ error }) => !error, () => false);
+  return externalReady;
+}
+export function useExternalInvoicesReady(): boolean {
+  const [ok, setOk] = useState(false);
+  useEffect(() => { let alive = true; void externalInvoicesReady().then((v) => { if (alive) setOk(v); }); return () => { alive = false; }; }, []);
+  return ok;
+}
+export const loadExternalInvoices = (p: Period): Promise<Res<ExternalInvoices>> => call('report_external_invoices', range(p), toExternalInvoices);
 export const loadWithholding = (p: Period): Promise<Res<WithholdingReport>> => call('report_withholding', range(p), toWithholding);
 
 /** the customers to pick a card of: the CRM's cards (by name) — a customer by dealer number or by name comes from the income report */

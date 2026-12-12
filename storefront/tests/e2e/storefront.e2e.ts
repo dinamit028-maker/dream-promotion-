@@ -20,6 +20,8 @@ import { makePreviewToken, makeRevalidateToken } from '../../src/lib/preview';
 import { money } from '../../src/lib/format';
 import { sealKeys } from '../../src/lib/seal';
 import { orderRef } from '../../src/lib/order-link';
+import { CHECKOUT_ERRORS } from '../../src/lib/checkout';
+import { EXTERNAL_INVOICE_TEXT } from '../../src/lib/orders';
 import { LIBRARY } from '../../src/lib/builder-registry';
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -1551,6 +1553,106 @@ async function main() {
       } finally {
         psql(`update public.platform_flags set enabled = false where key = 'commerce_live';
               update public.payment_accounts set mode = 'test' where business_id = '${BIZ}';`);
+      }
+    });
+
+    // 2.128 (migration 20261214007700): a store whose invoices are issued in יש חשבונית — the order is recorded (the sale, the stock,
+    // the customer) and never gets a document here; the business's copy is queued; the customer's pages say the invoice comes by email
+    await step('2.128 — יש חשבונית: a real order is recorded with no document, the business\'s copy queued, the customer told the invoice comes by email', async () => {
+      const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', OWNER = 'aaaaaaaa-0000-4000-8000-0000000000f1';
+      const email = psql(`select coalesce(email, '') from public.stores where id = '${FOLLOWME_STORE}'`);
+      psql(`update public.platform_flags set enabled = true where key = 'commerce_live';
+            update public.payment_accounts set mode = 'live' where business_id = '${BIZ}';
+            update public.stores set email = 'owner-copy@followme.test' where id = '${FOLLOWME_STORE}';
+            insert into public.store_invoicing (store_id, business_id, invoice_external, external_set_at) values ('${FOLLOWME_STORE}', '${BIZ}', true, now());`);
+      try {
+        const { ctx, page } = await phone();
+        await page.goto(url('followme.test', '/products/tote-bag'));
+        const before = Number(psql(`select stock_qty from public.catalog_variants where id = '${S_BLACK}'`));
+        assert.equal((await setCart(page, S_BLACK, 1)).ok, true);
+        await payPage(page, 'delivery');
+        await page.getByRole('button', { name: 'אישור התשלום' }).click();
+        await page.waitForURL(/\/checkout\/return\?o=/);
+        await page.getByRole('heading', { level: 1, name: 'ההזמנה התקבלה' }).waitFor();
+        const back = await text(page);
+        assert.ok(back.includes(EXTERNAL_INVOICE_TEXT), 'the owner\'s sentence');
+        assert.doesNotMatch(back, /המסמך|הזמנת בדיקה/);
+        const [id] = lastOrder();
+        assert.equal(psql(`select is_test || ':' || payment_status || ':' || invoice_external || ':' || document_status || ':' || live_account from public.orders where id = '${id}'`),
+          'false:paid:true:not_required:false');
+        assert.notEqual(psql(`select provider_txn from public.orders where id = '${id}'`), '', 'the payment company\'s transaction is kept');
+        for (let i = 0; i < 100 && !finalized.includes(id); i++) await new Promise((r) => setTimeout(r, 100));
+        assert.ok(finalized.includes(id), 'the dashboard was told');
+        assert.equal(psql(`select channel || ':' || status || ':' || (lead_id is not null) from public.sales where id = '${id}'`), 'online:paid:true', 'the sale and the customer');
+        assert.equal(Number(psql(`select stock_qty from public.catalog_variants where id = '${S_BLACK}'`)), before - 1, 'the stock went down');
+        assert.equal(psql(`select count(*) from public.documents where sale_id = '${id}'`), '0', 'no document');
+        assert.equal(psql(`select string_agg(kind || '>' || to_email, ',' order by kind) from public.email_outbox where order_id = '${id}'`),
+          'order_confirmation>dana@example.com,order_owner_copy>owner-copy@followme.test', 'the customer\'s "תודה שקנית" and the business\'s copy — once each');
+        // the database refuses a document for it (the last lock) — before a number is used
+        const counter = psql(`select coalesce(string_agg(t::text, ',' order by t::text), '') from public.document_counters t`);
+        assert.throws(() => psql(`insert into public.documents (user_id, business_id, doc_type, doc_date, before_discount, after_discount, vat_amount, total, vat_rate, sale_id, idempotency_key)
+          values ('${OWNER}', '${BIZ}', 320, current_date, 21.19, 21.19, 3.81, 25, 18, '${id}', 'sale:${id}');`), /sale_invoiced_externally/);
+        assert.equal(psql(`select coalesce(string_agg(t::text, ',' order by t::text), '') from public.document_counters t`), counter, 'no number was used');
+        // the order page: the sentence, never a document link
+        await page.getByRole('link', { name: 'לעמוד ההזמנה' }).click();
+        await page.waitForURL(/\/orders\//);
+        await page.getByText(EXTERNAL_INVOICE_TEXT).waitFor();
+        assert.equal(await page.getByText('החשבונית תופיע כאן בקרוב.').count(), 0);
+        assert.equal(await page.getByRole('link', { name: /המסמך של ההזמנה/ }).count(), 0);
+        await page.screenshot({ path: path.join(SHOTS, 'order-page-external-390.png'), fullPage: true });
+        assert.doesNotMatch(await text(page), /Dream/i);
+        await ctx.close();
+      } finally {
+        psql(`update public.platform_flags set enabled = false where key = 'commerce_live';
+              update public.payment_accounts set mode = 'test' where business_id = '${BIZ}';
+              delete from public.store_invoicing where store_id = '${FOLLOWME_STORE}';
+              update public.stores set email = '${email.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}';`);
+      }
+    });
+
+    await step('2.128 — a store confirmed for real selling: an order begun on the test terminal is still checked there; an unverified production terminal — "live_not_ready", never a quiet test', async () => {
+      const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', OWNER = 'aaaaaaaa-0000-4000-8000-0000000000f1';
+      const email = psql(`select coalesce(email, '') from public.stores where id = '${FOLLOWME_STORE}'`);
+      psql(`update public.stores set email = 'owner-copy@followme.test' where id = '${FOLLOWME_STORE}';
+            insert into public.store_invoicing (store_id, business_id, invoice_external, external_set_at) values ('${FOLLOWME_STORE}', '${BIZ}', true, now());`);
+      try {
+        const { ctx, page } = await phone();
+        await page.goto(url('followme.test', '/products/tote-bag'));
+        assert.equal((await setCart(page, S_BLACK, 1)).ok, true);
+        await payPage(page);                                  // a test order, on the test terminal (the store is not confirmed yet)
+        const [id] = lastOrder();
+        // meanwhile the platform opens the store and its owner confirms — its production terminal not checked yet
+        psql(`insert into public.commerce_live_stores (store_id, note) values ('${FOLLOWME_STORE}', 'e2e');
+              insert into public.payment_accounts_live (business_id, provider, sealed, page_uid, hint) values ('${BIZ}', 'payplus', 'v1.not-a-real-key', 'live-page', 'live');
+              update public.store_invoicing set live_confirmed_at = now(), live_confirmed_by = '${OWNER}', live_ack = public.store_live_ack_text() where store_id = '${FOLLOWME_STORE}';`);
+        await page.getByRole('button', { name: 'אישור התשלום' }).click();
+        await page.waitForURL(/\/checkout\/return\?o=/);
+        await page.getByRole('heading', { level: 1, name: 'ההזמנה התקבלה' }).waitFor();
+        assert.match(await text(page), /זו הזמנת בדיקה: לא חויב כסף/);
+        assert.equal(psql(`select payment_status || ':' || is_test || ':' || invoice_external || ':' || live_account from public.orders where id = '${id}'`), 'test_paid:true:false:false',
+          'asked on the terminal it was made on (sf_order_account) — the test one');
+        assert.equal(psql(`select count(*) from public.email_outbox where order_id = '${id}' and kind = 'order_owner_copy'`), '1', 'a test order of a store whose setting is on: the copy, to try it');
+        // a new order now: the production terminal is not checked ("בדיקת חיבור") — refused, in Hebrew; nothing held
+        const orders = psql(`select count(*) from public.orders where store_id = '${FOLLOWME_STORE}'`);
+        assert.equal((await setCart(page, S_BLACK, 1)).ok, true);
+        await page.goto(url('followme.test', '/checkout'));
+        await page.getByLabel('שם מלא').fill('דנה כהן');
+        await page.getByLabel('טלפון').fill('050-1234567');
+        await page.getByLabel('אימייל').fill('dana@example.com');
+        await page.getByRole('radio', { name: /איסוף עצמי/ }).check();
+        await page.getByRole('checkbox', { name: /קראתי ואני מאשר/ }).check();
+        await page.getByRole('button', { name: /לתשלום מאובטח/ }).click();
+        await page.getByRole('alert').filter({ hasText: CHECKOUT_ERRORS.live_not_ready }).waitFor();
+        assert.equal(psql(`select count(*) from public.orders where store_id = '${FOLLOWME_STORE}'`), orders, 'no order');
+        assert.doesNotMatch(CHECKOUT_ERRORS.live_not_ready, /dream|live_not_ready/i);
+        await page.screenshot({ path: path.join(SHOTS, 'checkout-live-not-ready-390.png'), fullPage: true });
+        await ctx.close();
+      } finally {
+        psql(`delete from public.commerce_live_stores where store_id = '${FOLLOWME_STORE}';
+              delete from public.payment_accounts_live where business_id = '${BIZ}';
+              update public.store_invoicing set live_confirmed_at = null, live_confirmed_by = null, live_ack = '' where store_id = '${FOLLOWME_STORE}';
+              delete from public.store_invoicing where store_id = '${FOLLOWME_STORE}';
+              update public.stores set email = '${email.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}';`);
       }
     });
 

@@ -28,6 +28,7 @@ import { FakeSupabase, session, type Tables } from './fake-supabase';
 import { domainRows, normalizeDomain } from '../../src/features/store/store';
 import { recordsFor, wwwRecord } from '../../src/features/store/vercel';
 import { checkTerminal, keyHint } from '../../src/features/store/checkout';
+import { LIVE_ACK_HE, LIVE_REFUSAL_HE } from '../../src/features/store/live';
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.E2E_COMMERCE_PORT ?? 3219);
@@ -226,10 +227,31 @@ async function main() {
     // the terminal's route (src/app/api/store/payments — tested on its own in tests/store-checkout.test.ts): keys checked,
     // sealed on the server, never sent back
     await ctx.route(`${BASE}/api/store/payments`, (r: any) => {
+      // 2.128: the store's own production terminal (payment_accounts_live) — "live" in the answer only with migration 7700
+      const live = () => { const l = (fake.tables.payment_accounts_live ??= [])[0];
+        return fake.externalInvoices ? { live: { connected: Boolean(l), hint: l?.hint ?? '', connectedAt: l?.connected_at ?? null, verifiedAt: l?.verified_at ?? null } } : {}; };
       const info = () => { const a = (fake.tables.payment_accounts ??= [])[0];
-        return { connected: Boolean(a), provider: a?.provider ?? null, mode: a?.mode ?? null, hint: a?.hint ?? '', connectedAt: a?.connected_at ?? null, ready: true }; };
+        return { connected: Boolean(a), provider: a?.provider ?? null, mode: a?.mode ?? null, hint: a?.hint ?? '', connectedAt: a?.connected_at ?? null, ready: true, ...live() }; };
       if (r.request().method() === 'GET') return r.fulfill({ json: info() });
       const b = JSON.parse(r.request().postData() ?? '{}');
+      if (b.env === 'live') {
+        // the route itself (owner only, the allow-list, sealed, never back) — tested in tests/external-invoices.test.ts
+        if (b.action === 'connect') {
+          if (!fake.owner) return r.fulfill({ status: 403, json: { code: 'store_owner_only', message: 'רק הבעלים של העסק (בעלות מלאה) מחברים מסוף אמיתי.' } });
+          if (!fake.liveGranted) return r.fulfill({ status: 403, json: { code: 'live_not_granted', message: 'מכירה אמיתית לחנות הזו עוד לא נפתחה על ידי מפעיל המערכת — אפשר לחבר רק את סביבת הבדיקה.' } });
+          const t = checkTerminal({ apiKey: String(b.apiKey ?? ''), secretKey: String(b.secretKey ?? ''), pageUid: String(b.pageUid ?? '') });
+          if (!t.ok) return r.fulfill({ status: 400, json: { message: t.error } });
+          fake.tables.payment_accounts_live = [{ business_id: BIZ, provider: 'payplus', sealed: 'v1.sealed-live-on-the-server', page_uid: t.pageUid, hint: keyHint(t.keys.api_key),
+            connected_at: new Date().toISOString(), verified_at: null }];
+        }
+        if (b.action === 'check') {
+          const l = (fake.tables.payment_accounts_live ??= [])[0];
+          if (!l) return r.fulfill({ status: 404, json: { code: 'no_terminal', message: 'לא מחובר מסוף אמיתי.' } });
+          l.verified_at = new Date().toISOString();
+        }
+        if (b.action === 'disconnect') { fake.rpc('store_live_off', {}); fake.tables.payment_accounts_live = []; }
+        return r.fulfill({ json: info() });
+      }
       if (b.action === 'connect') {
         const t = checkTerminal({ apiKey: String(b.apiKey ?? ''), secretKey: String(b.secretKey ?? ''), pageUid: String(b.pageUid ?? '') });
         if (!t.ok) return r.fulfill({ status: 400, json: { message: t.error } });
@@ -1175,6 +1197,154 @@ async function main() {
       assert.equal(await rf.getByRole('button', { name: 'רישום ההחזר' }).isDisabled(), false);
       await noSideScroll(st, 'a real order on a phone');
       await st.screenshot({ path: path.join(SHOTS, 'c12b-store-order-live-phone.png'), fullPage: true });
+    });
+
+    // 2.128 (migration 20261214007700): the store sells for real on its own PayPlus terminal; its invoices are issued by hand in
+    // יש חשבונית — the owner's switch, the production terminal (owner only, never shown again), the confirmation screen with the
+    // database's text and every refusal in Hebrew, then off again
+    await step('2.128 — יש חשבונית: the owner\'s switch, the production terminal, the confirmation (its refusals in Hebrew), and off', async () => {
+      fake.liveGranted = false;
+      await st.goto(`${BASE}/store/selling`, { waitUntil: 'domcontentloaded' });
+      const inv = block(st, 'חשבוניות');
+      const sw = inv.getByRole('switch', { name: 'חשבוניות במערכת חיצונית (יש חשבונית)' });
+      await sw.waitFor({ timeout: 60_000 });
+      assert.equal(await sw.getAttribute('aria-checked'), 'false');
+      await inv.getByText(/המערכת לא מתחברת ל'יש חשבונית'/).waitFor();
+      assert.equal(await block(st, 'מכירה אמיתית').count(), 0, 'not on the allow-list: nothing of real selling');
+      assert.equal(await block(st, 'מסוף אמיתי — PayPlus (Production)').count(), 0);
+      await block(st, 'מסוף סליקה — PayPlus (סביבת בדיקה)').getByText(/מפתח שמסתיים ב-\s*efgh/).waitFor();
+      await sw.click();
+      await inv.getByText("נשמר: החשבוניות של ההזמנות מהאתר מופקות ב'יש חשבונית'.").waitFor();
+      assert.equal(fake.tables.store_invoicing.find((x) => x.store_id === store().id)!.invoice_external, true);
+      assert.equal(await sw.getAttribute('aria-checked'), 'true');
+
+      // the platform's owner put the store on the allow-list (SQL Editor only — no screen, no route)
+      fake.liveGranted = true;
+      await st.reload({ waitUntil: 'domcontentloaded' });
+      const lt = block(st, 'מסוף אמיתי — PayPlus (Production)');
+      await lt.getByLabel('API key (מסוף אמיתי)').waitFor({ timeout: 60_000 });
+      const ls = block(st, 'מכירה אמיתית');
+      await ls.getByText('עוד לא אושרה — האתר במצב בדיקה').waitFor();
+      assert.equal(await ls.getByRole('button', { name: 'למסך האישור' }).isDisabled(), true, 'no terminal yet');
+      assert.equal(await lt.getByLabel('Secret key (מסוף אמיתי)').getAttribute('type'), 'password');
+      await lt.getByLabel('API key (מסוף אמיתי)').fill('live-1234-wxyz');
+      await lt.getByLabel('Secret key (מסוף אמיתי)').fill('live-9876-qrst');
+      await lt.getByLabel('Payment page UID (מסוף אמיתי)').fill('2b2c3d4e-0000-4000-8000-1234567890ab');
+      await lt.getByRole('button', { name: 'חיבור המסוף האמיתי' }).click();
+      await lt.getByText('לא נבדק', { exact: true }).waitFor();
+      await lt.getByText(/מפתח שמסתיים ב-\s*wxyz/).waitFor();
+      assert.equal(await lt.getByLabel('Secret key (מסוף אמיתי)').count(), 0, 'the keys are not shown again');
+      assert.ok(!(await st.content()).includes('live-9876-qrst'), 'the secret is nowhere on the page');
+      assert.equal(fake.tables.payment_accounts[0].sealed, 'v1.sealed-on-the-server', 'the test terminal stays as it is');
+      assert.equal(await ls.getByRole('button', { name: 'למסך האישור' }).isDisabled(), true, 'not checked yet');
+      await lt.getByRole('button', { name: 'בדיקת חיבור' }).click();
+      await lt.getByText('מאומת', { exact: true }).waitFor();
+      await ls.getByRole('button', { name: 'למסך האישור' }).click();
+
+      const cf = st.locator('section', { has: st.getByRole('heading', { name: 'אישור מכירה אמיתית' }) });
+      await cf.locator('blockquote', { hasText: LIVE_ACK_HE }).waitFor();
+      assert.equal((await cf.locator('blockquote').innerText()).trim(), LIVE_ACK_HE, 'the database\'s text, as it is');
+      await cf.getByText(/החשבוניות להזמנות מהאתר מופקות ידנית ב'יש חשבונית'/).first().waitFor();
+      const ok = cf.getByRole('button', { name: 'אישור מכירה אמיתית' });
+      assert.equal(await ok.isDisabled(), true, 'not before "קראתי"');
+      await cf.getByRole('checkbox', { name: 'קראתי את הנוסח ואני מאשר/ת אותו' }).check();
+      // every refusal of the database, in Hebrew (the state changed meanwhile — another device, the platform's owner)
+      const refused = async (code: keyof typeof LIVE_REFUSAL_HE) => {
+        await ok.click();
+        await cf.getByRole('alert').filter({ hasText: LIVE_REFUSAL_HE[code] }).waitFor();
+        assert.equal(fake.tables.store_invoicing.find((x) => x.store_id === store().id)!.live_confirmed_at, null, `${code}: nothing confirmed`);
+      };
+      const live = fake.tables.payment_accounts_live[0];
+      const verified = live.verified_at;
+      live.verified_at = null; await refused('live_terminal_unverified'); live.verified_at = verified;
+      fake.liveGranted = false; await refused('live_not_granted'); fake.liveGranted = true;
+      const inv0 = fake.tables.store_invoicing.find((x) => x.store_id === store().id)!;
+      inv0.invoice_external = false; await refused('live_needs_external'); inv0.invoice_external = true;
+      fake.owner = false; await refused('store_owner_only'); fake.owner = true;
+      await ok.click();
+      await ls.getByRole('button', { name: 'כיבוי מכירה אמיתית' }).waitFor({ timeout: 30_000 });
+      await ls.getByText('פעילה — כל הזמנה מחייבת באמת').waitFor();
+      assert.equal(inv0.live_ack, LIVE_ACK_HE);
+      assert.ok(inv0.live_confirmed_at);
+      await st.getByText(/^המכירה באתר פעילה — כל הזמנה מחייבת באמת/).or(st.getByText(/מחייבת את הקונה באמת/).first()).first().waitFor();
+      await noSideScroll(st, 'real selling on a phone');
+      await st.screenshot({ path: path.join(SHOTS, 'c14-store-live-phone.png'), fullPage: true });
+      await ls.getByRole('button', { name: 'כיבוי מכירה אמיתית' }).click();
+      await ls.getByText('עוד לא אושרה — האתר במצב בדיקה').waitFor();
+      assert.equal(inv0.live_confirmed_at, null, 'off: back to the test terminal');
+      assert.equal(inv0.invoice_external, true, 'the invoicing setting stays');
+    });
+
+    await step('2.128 — an order invoiced in יש חשבונית: no document here, its number typed in (a duplicate warned), the list of those sent without one', async () => {
+      const mk = (n: number, over: Record<string, unknown> = {}) => {
+        const id = randomUUID();
+        fake.tables.orders.push({ id, business_id: BIZ, store_id: store().id, number: n, is_test: false, payment_status: 'paid', fulfillment_status: 'shipped',
+          document_status: 'not_required', document_error: '', sale_id: id, invoice_external: true, external_invoice_number: '', external_invoice_at: null, live_account: true,
+          provider_txn: `PP-${n}`, refunded_total: 0, tracking_number: '', tracking_url: '', stock_short: [], currency: 'ILS', subtotal: 120, discount: 0, shipping: 0, total: 120,
+          coupon_code: '', customer_name: `קונה ${n}`, customer_phone: '0541111111', customer_email: `c${n}@example.com`, delivery_method: 'delivery',
+          address: { city: 'חיפה', street: 'הגפן', house: '1', apartment: '' }, notes: '', provider: 'payplus', created_at: new Date().toISOString(),
+          paid_at: new Date().toISOString(), expires_at: new Date().toISOString(), ...over });
+        fake.tables.sales.push({ id, business_id: BIZ, user_id: OWNER, channel: 'online', status: 'paid', method: 'card', subtotal: 120, discount: 0, total: 120, vat_rate: 18, vat_amount: 18.31,
+          items: [{ name: 'קרם לחות', price: 120, qty: 1, kind: 'product' }], created_at: new Date().toISOString(), paid_at: new Date().toISOString() });
+        fake.tables.order_lines.push({ id: randomUUID(), order_id: id, business_id: BIZ, name: 'קרם לחות', variant_label: '', sku: '', unit_price: 120, qty: 1, line_total: 120, image_url: '', position: 1 });
+        return id;
+      };
+      const a = mk(1101), b = mk(1102, { external_invoice_number: 'INV-77', external_invoice_at: new Date().toISOString() }), c = mk(1103, { fulfillment_status: 'processing' });
+      fake.tables.email_outbox.push({ id: randomUUID(), business_id: BIZ, order_id: a, kind: 'order_owner_copy', ref: '', status: 'sent', last_error: '', sent_at: new Date().toISOString(), created_at: new Date().toISOString() });
+      const docs = fake.tables.documents.length;
+      await st.goto(`${BASE}/store/orders`, { waitUntil: 'domcontentloaded' });
+      await st.getByText('#1101 · קונה 1101').waitFor({ timeout: 60_000 });
+      // only #1101 is due: sent and no number (#1102 has one, #1103 was not sent yet)
+      await st.getByText(/הזמנה אחת נשלחה ועוד אין לה מספר חשבונית מ'יש חשבונית'/).waitFor();
+      await st.getByRole('tab', { name: 'בלי מספר חשבונית (1)' }).click();
+      await st.getByRole('heading', { name: 'הזמנות שנשלחו ועוד אין להן מספר חשבונית' }).waitFor();
+      await st.getByText('#1101 · קונה 1101').waitFor();
+      assert.equal(await st.getByText('#1102 · קונה 1102').count(), 0);
+      assert.equal(await st.getByText('#1103 · קונה 1103').count(), 0);
+      await st.screenshot({ path: path.join(SHOTS, 'c15-store-orders-invoice-due-phone.png'), fullPage: true });
+      await st.getByText('#1101 · קונה 1101').click();
+      await st.waitForURL(new RegExp(`/store/orders/${a}$`));
+      const doc = block(st, 'מסמך');
+      await doc.getByText("מסמך: מופק ב'יש חשבונית'.", { exact: false }).first().waitFor({ timeout: 60_000 });
+      await doc.getByText(/מספר עסקה ב-PayPlus:\s*PP-1101/).waitFor();
+      assert.equal(await doc.getByRole('button', { name: 'נסו שוב' }).count(), 0, 'nothing to issue here');
+      await block(st, 'מיילים ללקוח').getByText(/העתק ההזמנה לעסק/).waitFor();
+      const field = doc.getByLabel("מספר חשבונית ב'יש חשבונית'");
+      await field.fill('X'.repeat(41)).catch(() => undefined);
+      await field.fill('INV-77');
+      await doc.getByRole('button', { name: 'שמירת המספר' }).click();
+      await doc.getByText(/המספר INV-77 כבר רשום גם בהזמנה #1102/).waitFor();
+      assert.equal(fake.tables.orders.find((x) => x.id === a)!.external_invoice_number, 'INV-77', 'a warning only — saved');
+      await field.fill('INV-78');
+      await doc.getByRole('button', { name: 'שמירת המספר' }).click();
+      await doc.getByText('מספר החשבונית נשמר.').waitFor();
+      assert.equal(fake.tables.orders.find((x) => x.id === a)!.external_invoice_number, 'INV-78');
+      await st.getByText(/נרשם מספר החשבונית|תוקן: INV-78 \(היה INV-77\)/).first().waitFor();
+      assert.equal(fake.tables.documents.length, docs, 'no document was issued');
+      await noSideScroll(st, 'an order invoiced outside, on a phone');
+      await st.screenshot({ path: path.join(SHOTS, 'c16-store-order-external-phone.png'), fullPage: true });
+      await st.goto(`${BASE}/store/orders`, { waitUntil: 'domcontentloaded' });
+      await st.getByText('#1101 · קונה 1101').waitFor({ timeout: 60_000 });
+      assert.equal(await st.getByText(/נשלחה ועוד אין לה מספר חשבונית/).count(), 0, 'nothing is due any more');
+      // the money screens: never "without a document" (the bulk button issues them nothing) — counted on a card of their own
+      await st.goto(`${BASE}/finance/income`, { waitUntil: 'domcontentloaded' });
+      await st.getByText(/מכירות באתר — חשבונית ב'יש חשבונית' \(3, 1 בלי מספר\)/).waitFor({ timeout: 60_000 });
+      for (const n of ['קונה 1101', 'קונה 1102', 'קונה 1103']) assert.equal(await st.getByText(n).count(), 0, `${n} is not "without a document"`);
+      // the accountant's monthly report — the document label and the number typed in
+      await st.getByRole('link', { name: "לדוח החשבוניות ב'יש חשבונית'" }).click();
+      // on a phone the report's rows are blocks of "label: value" (TableCard stack); the same table downloads as CSV / PDF
+      const rep = st.getByRole('list', { name: "הזמנות מהאתר — חשבוניות ב'יש חשבונית'" });
+      await rep.waitFor({ timeout: 60_000 });
+      const rows: string[] = await rep.getByRole('listitem').allInnerTexts();
+      const row = (n: number) => rows.find((r) => r.includes(`#${n}`)) ?? '';
+      assert.match(row(1101), /INV-78/);
+      assert.match(row(1102), /INV-77/);
+      assert.match(row(1103), /חסר/);
+      for (const n of [1101, 1102, 1103]) assert.match(row(n), /מופק ב'יש חשבונית'/);
+      assert.match(row(1101), /PP-1101/);
+      await st.getByRole('button', { name: "הזמנות מהאתר — חשבוניות ב'יש חשבונית' — הורדת CSV" }).waitFor();
+      await st.screenshot({ path: path.join(SHOTS, 'c17-report-external-phone.png'), fullPage: true });
+      void c; void b;
     });
 
     await step('the register: units held for an order on the site are shown, and not sold here', async () => {

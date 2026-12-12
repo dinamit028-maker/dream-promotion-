@@ -131,6 +131,11 @@ export class FakeSupabase {
   attendanceTables = true;
   /** 2.108: migration 5900 (טופס 101) is in the database */
   form101Tables = true;
+  /** 2.128: migration 7700 is in the database (store_invoicing, payment_accounts_live, orders.invoice_external and the external
+   *  invoices' functions) — false: as before it (no such functions or columns) */
+  externalInvoices = true;
+  /** 2.128: the store is on the platform's allow-list (commerce_live_stores — only the platform's owner adds it, in the SQL Editor) */
+  liveGranted = false;
   /** 2.119: migration 6900 is in the database (the allocation rule, document_allocation_status, the deliveries) — false: as before it */
   cpaStage2 = true;
   /** 2.120: migration 7000 is in the database (numbering per location — the owner's switch, branch codes, a series per location;
@@ -324,7 +329,9 @@ export class FakeSupabase {
       posWithoutDocument: (() => {
         const ilDay = (ts: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(ts));
         const list = this.t('sales').filter((x) => x.status === 'paid' && x.business_id === this.opts.businessId && ilDay(x.paid_at ?? x.created_at) >= from && ilDay(x.paid_at ?? x.created_at) <= to
-          && !this.t('documents').some((d) => d.sale_id === x.id && [305, 320, 400].includes(Number(d.doc_type))));
+          && !this.t('documents').some((d) => d.sale_id === x.id && [305, 320, 400].includes(Number(d.doc_type)))
+          // 2.128 (7700): a site order's sale whose invoice is issued in יש חשבונית is never "without a document"
+          && !(this.externalInvoices && this.t('orders').some((o) => o.sale_id === x.id && o.invoice_external === true)));
         return { count: list.length, total: r2(list.reduce((a, x) => a + Number(x.total), 0)) };
       })(),
       allocationMissing: this.cpaStage2 ? docs.filter((d) => this.allocAwaiting(d)).length : (() => {
@@ -2222,7 +2229,102 @@ export class FakeSupabase {
     return ok({ id, number, created: true });
   }
 
+  /** 2.128 (7700): the store's invoicing (יש חשבונית), the owner's confirmation of real selling, an order's external invoice number,
+   *  and the report — as the migration's functions answer (the refusals in the same order and with the same codes) */
+  static LIVE_ACK = "אני מאשר/ת: החשבוניות להזמנות מהאתר מופקות ידנית ב'יש חשבונית' — המערכת לא מפיקה להן שום מסמך. כל הזמנה תחייב את הקונה באמת. עליי להפיק חשבונית לכל הזמנה ולרשום את המספר שלה.";
+  private externalRpc(fn: string, args: any): { status: number; body: any } | null {
+    const NEW = ['store_live_state', 'store_external_invoices_set', 'store_live_confirm', 'store_live_off', 'order_external_invoice_set', 'report_external_invoices', 'store_live_granted', 'store_live_ack_text'];
+    if (!NEW.includes(fn)) return null;
+    if (!this.externalInvoices) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+    const ok = (body: any) => ({ status: 200, body });
+    const refuse = (message: string, code: string) => ({ status: 400, body: { code, message, details: null, hint: null } });
+    const b = this.opts.businessId;
+    const store = this.t('stores').filter((x) => x.business_id === b)[0] ?? null;
+    const inv = (): Row => {
+      let i = this.t('store_invoicing').find((x) => x.store_id === store?.id);
+      if (!i && store) { i = { store_id: store.id, business_id: b, invoice_external: false, external_set_at: null, live_confirmed_at: null, live_confirmed_by: null, live_ack: '' }; this.t('store_invoicing').push(i); }
+      return i ?? {};
+    };
+    const term = () => this.t('payment_accounts_live').find((x) => x.business_id === b) ?? null;
+    const open = () => Boolean(store && this.liveGranted && inv().invoice_external && inv().live_confirmed_at && term()?.verified_at);
+    if (fn === 'store_live_ack_text') return ok(FakeSupabase.LIVE_ACK);
+    if (fn === 'store_live_granted') return ok(Boolean(store && args.p_store === store.id && this.liveGranted));
+    if (fn === 'store_live_state') {
+      const i = store ? inv() : {}, a = term();
+      return ok({ storeId: store?.id ?? null, granted: Boolean(store && this.liveGranted), external: Boolean(i.invoice_external), externalSetAt: i.external_set_at ?? null,
+        confirmedAt: i.live_confirmed_at ?? null, confirmedBy: i.live_confirmed_by ?? null, open: open(), isOwner: this.owner, canWrite: true,
+        terminal: { connected: Boolean(a), hint: a?.hint ?? '', connectedAt: a?.connected_at ?? null, verifiedAt: a?.verified_at ?? null }, ackText: FakeSupabase.LIVE_ACK });
+    }
+    if (fn === 'store_external_invoices_set') {
+      if (!this.owner) return refuse('store_owner_only: רק הבעלים משנים את הגדרת החשבוניות', '42501');
+      if (!store) return refuse('store_missing: לעסק אין חנות', '22023');
+      const i = inv(), on = args.p_on === true;
+      if (Boolean(i.invoice_external) === on) return ok({ external: on, confirmedAt: i.live_confirmed_at ?? null, changed: false });
+      Object.assign(i, { invoice_external: on, external_set_at: now(), ...(on ? {} : { live_confirmed_at: null, live_confirmed_by: null, live_ack: '' }) });
+      this.log(on ? 'store.external_invoices_on' : 'store.external_invoices_off', store.id, { to: on });
+      return ok({ external: on, confirmedAt: on ? i.live_confirmed_at ?? null : null, changed: true });
+    }
+    if (fn === 'store_live_confirm') {
+      if (!this.owner) return refuse('store_owner_only: רק הבעלים מאשרים מכירה אמיתית', '42501');
+      if (!store) return refuse('store_missing: לעסק אין חנות', '22023');
+      const i = inv();
+      if (!this.liveGranted) return refuse('live_not_granted: מכירה אמיתית לחנות הזו עוד לא נפתחה', '42501');
+      if (!i.invoice_external) return refuse('live_needs_external: קודם מפעילים "חשבוניות במערכת חיצונית"', '23514');
+      if (!term()?.verified_at) return refuse('live_terminal_unverified: מסוף אמיתי מחובר ונבדק ("בדיקת חיבור") — חובה', '23514');
+      if (String(args.p_ack ?? '').trim() !== FakeSupabase.LIVE_ACK) return refuse('live_ack: נוסח האישור לא תואם', '22023');
+      if (i.live_confirmed_at) return ok({ confirmedAt: i.live_confirmed_at, open: open(), changed: false });
+      Object.assign(i, { live_confirmed_at: now(), live_confirmed_by: this.opts.userId, live_ack: FakeSupabase.LIVE_ACK });
+      this.log('store.live_confirmed', store.id, {});
+      return ok({ confirmedAt: i.live_confirmed_at, open: open(), changed: true });
+    }
+    if (fn === 'store_live_off') {
+      if (!store) return refuse('store_missing: לעסק אין חנות', '22023');
+      const i = inv();
+      if (!i.live_confirmed_at) return ok({ changed: false });
+      Object.assign(i, { live_confirmed_at: null, live_confirmed_by: null, live_ack: '' });
+      this.log('store.live_off', store.id, {});
+      return ok({ changed: true });
+    }
+    if (fn === 'order_external_invoice_set') {
+      const o = this.t('orders').find((x) => x.id === args.p_order && x.business_id === b);
+      if (!o) return refuse('not allowed', '42501');
+      if (o.invoice_external !== true) return refuse('order_not_external: החשבונית של ההזמנה הזו מופקת כאן', '23514');
+      if (!['paid', 'partially_refunded', 'refunded'].includes(o.payment_status)) return refuse('order_not_paid: ההזמנה לא שולמה', '23514');
+      const n = String(args.p_number ?? '').trim();
+      // eslint-disable-next-line no-control-regex
+      if (n.length < 1 || n.length > 40 || /[\u0000-\u001f\u007f]/.test(n)) return refuse('external_number: מספר החשבונית — 1 עד 40 תווים', '22023');
+      const dups = this.t('orders').filter((x) => x.business_id === b && x.id !== o.id && x.invoice_external === true && x.external_invoice_number === n).map((x) => Number(x.number));
+      const dup = dups.length ? Math.min(...dups) : null;
+      const prev = String(o.external_invoice_number ?? '');
+      if (n === prev) return ok({ changed: false, number: n, previous: prev, duplicateOf: dup });
+      Object.assign(o, { external_invoice_number: n, external_invoice_at: now(), external_invoice_by: this.opts.userId });
+      this.t('order_events').push({ id: this.t('order_events').length + 100, order_id: o.id, business_id: b, kind: 'external_invoice', data: { number: n, previous: prev }, at: now() });
+      this.log('order.external_invoice', o.id, { order: o.number, number: n, previous: prev });
+      return ok({ changed: true, number: n, previous: prev, duplicateOf: dup });
+    }
+    // report_external_invoices
+    const from = String(args.p_from), to = String(args.p_to);
+    const ilDay = (ts: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(ts));
+    const due = (o: Row) => o.invoice_external === true && !o.is_test && !o.external_invoice_number && ['paid', 'partially_refunded'].includes(o.payment_status)
+      && (['shipped', 'delivered'].includes(o.fulfillment_status) || (o.delivery_method === 'pickup' && o.fulfillment_status === 'ready'));
+    const rows = this.t('orders').filter((o) => o.business_id === b && o.invoice_external === true && !o.is_test && ['paid', 'partially_refunded', 'refunded'].includes(o.payment_status)
+      && o.paid_at && ilDay(o.paid_at) >= from && ilDay(o.paid_at) <= to).sort((x, y) => String(x.paid_at).localeCompare(String(y.paid_at)) || Number(x.number) - Number(y.number));
+    const sale = (o: Row) => this.t('sales').find((x) => x.id === o.sale_id);
+    const label = "מופק ב'יש חשבונית'";
+    const r2 = (n: number) => Math.round(n * 100) / 100;
+    return ok({ from, to, docLabel: label, count: rows.length, total: r2(rows.reduce((a, o) => a + Number(o.total), 0)),
+      vat: r2(rows.reduce((a, o) => a + Number(sale(o)?.vat_amount ?? 0), 0)), refunded: r2(rows.reduce((a, o) => a + Number(o.refunded_total ?? 0), 0)),
+      missing: rows.filter((o) => !o.external_invoice_number).length, due: rows.filter(due).length,
+      rows: rows.map((o) => ({ orderId: o.id, number: o.number, paidAt: o.paid_at, paidOn: ilDay(o.paid_at), customerName: o.customer_name ?? '', customerPhone: o.customer_phone ?? '',
+        customerEmail: o.customer_email ?? '', currency: o.currency ?? 'ILS', total: Number(o.total), shipping: Number(o.shipping ?? 0), vat: sale(o) ? Number(sale(o)!.vat_amount) : null,
+        refunded: Number(o.refunded_total ?? 0), status: o.payment_status, fulfillment: o.fulfillment_status, shippedAt: o.shipped_at ?? null, deliveryMethod: o.delivery_method ?? '',
+        externalNumber: o.external_invoice_number ?? '', externalAt: o.external_invoice_at ?? null, transactionId: o.provider_txn ?? '', due: due(o), docLabel: label })) });
+  }
+
   rpc(fn: string, args: any): { status: number; body: any } {
+    // 2.128 (7700): first — report_external_invoices is its own, not one of 4900's report_*
+    const external = this.externalRpc(fn, args);
+    if (external) return external;
     // 2.107 (5800): the attendance functions — none before the migration
     if (fn.startsWith('att_')) return this.attendanceTables ? attendanceRpc(this, fn, args)! : { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn}` } };
     // 2.123 (stage 4ד): the books' reports and the owner's functions (fake-books.ts) — before the reports of 4900 (report_*) and
@@ -2751,6 +2853,12 @@ export class FakeSupabase {
     if (FakeSupabase.ITEMS.includes(table)) {
       if (!this.itemsTables) return json(404, { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` });
       if (method !== 'GET' && method !== 'HEAD') return json(403, { code: '42501', message: `permission denied for table ${table}` });
+    }
+    // 2.128 (7700): before the migration the orders have no invoice_external / external_invoice_* columns — asked for, or filtered by
+    if (!this.externalInvoices && table === 'orders') {
+      const asked = (url.searchParams.get('select') ?? '').split(',').map((c) => c.trim());
+      const col = ['invoice_external', 'external_invoice_number', 'external_invoice_due'].find((c) => asked.includes(c) || url.searchParams.has(c));
+      if (col) return json(400, { code: '42703', message: `column orders.${col} does not exist` });
     }
     // 2.94 (4900): before the migration its columns are missing — asked for, or written
     if (!this.reportsTables) {
