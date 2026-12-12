@@ -3,7 +3,7 @@ import { after } from 'next/server';
 import { data } from './data';
 import { notifyPaylinkPaid } from './dashboard';
 import { providerOf } from './pay';
-import { ProviderError, type Provider, type Verified } from './pay/types';
+import { ProviderError, type ProviderAnswer, type Provider, type Verified } from './pay/types';
 import { openKeys, type PaymentKeys } from './seal';
 import type { PaylinkStatus, PaylinkView } from './types';
 
@@ -176,7 +176,7 @@ export async function paylinkNotice(pid: string, body: string, headers: Headers,
  * accepted them → the terminal is verified (sf_paylink_verified — only while the keys are still the ones checked).
  */
 export async function checkTerminal(business: string, origin: string, deps: PaylinkDeps = LIVE, env: 'test' | 'live' = 'test')
-  : Promise<{ ok: true } | { ok: false; error: PaylinkError }> {
+  : Promise<{ ok: true } | { ok: false; error: PaylinkError; answer?: ProviderAnswer }> {
   // 2.128: env 'live' — the store's own production terminal (payment_accounts_live): a page on PayPlus's production address
   const live = env === 'live';
   if (live && (!deps.data.liveAccount || !deps.data.liveVerified)) return { ok: false, error: 'no_terminal' };
@@ -194,8 +194,9 @@ export async function checkTerminal(business: string, origin: string, deps: Payl
       storeName: account.business_name, itemName: 'בדיקת חיבור',
     });
   } catch (e) {
-    if (!(e instanceof ProviderError)) console.error('[paylink] check', e);
-    return { ok: false, error: 'provider' };
+    if (!(e instanceof ProviderError)) { console.error('[paylink] check', e); return { ok: false, error: 'provider' }; }
+    // PayPlus's own answer goes back to the owner's screen (no key in it — payplusAnswer); the host is in the log line
+    return e.answer ? { ok: false, error: 'provider', answer: e.answer } : { ok: false, error: 'provider' };
   }
   const verified = live ? await deps.data.liveVerified!(business, account.sealed) : await deps.data.paylinkVerified(business, account.sealed);
   return verified ? { ok: true } : { ok: false, error: 'terminal_changed' };

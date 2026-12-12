@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { PaymentKeys } from '../seal';
-import { ProviderError, type Notice, type PageRequest, type Provider, type Verified } from './types';
+import { ProviderError, type Notice, type ProviderAnswer, type PageRequest, type Provider, type Verified } from './types';
 
 /**
  * PayPlus (the owner's choice, 6.10.2026). From PayPlus's public documentation (docs.payplus.co.il), NOT yet tried against
@@ -10,7 +10,9 @@ import { ProviderError, type Notice, type PageRequest, type Provider, type Verif
  *     invoice or receipt (our documents are the only ones, stage 4).
  *   - PaymentPages/ipn with payment_request_uid: the transaction of the page — status_code "000" is an approved charge.
  *   - A notice (refURL_callback) carries `user-agent: PayPlus` and `hash` = base64(HMAC-SHA256(body, secret key)).
- * Staging: restapidev.payplus.co.il; production: restapi.payplus.co.il. The keys go in the headers api-key / secret-key.
+ * Staging: restapidev.payplus.co.il; production: restapi.payplus.co.il. The keys go in the headers api-key / secret-key, and
+ * also as the Authorization JSON {api_key, secret_key} (the form PayPlus's own WooCommerce plugin sends).
+ * A refusal is logged as '[payplus] <env> <path> {http, status, code, description, kind}' — never a key (2.128.1).
  */
 const BASE = { test: 'https://restapidev.payplus.co.il/api/v1.0', live: 'https://restapi.payplus.co.il/api/v1.0' };
 type Fetch = typeof fetch;
@@ -30,6 +32,24 @@ function about(body: string): { page: string; orderId: string } {
   return { page: str(t.payment_page_request_uid ?? j?.payment_page_request_uid ?? j?.page_request_uid), orderId: str(t.more_info ?? j?.more_info) };
 }
 
+/** the kind of a refusal, from PayPlus's own words (its description / code) and the HTTP status */
+export function answerKind(http: number, text: string): ProviderAnswer['kind'] {
+  const t = text.toLowerCase();
+  if (/payment[_ ]?page|page[_ ]?uid|page not found|עמוד תשלום/.test(t)) return 'page';
+  if (/\bip\b|ip address|domain|refurl|origin|not allowed|forbidden|דומיין|כתובת ip/.test(t)) return 'origin';
+  if (http === 401 || /api[_ -]?key|secret|unauthori[sz]ed|authenticat|credential|invalid key|token|מפתח/.test(t)) return 'keys';
+  return 'other';
+}
+/** PayPlus's answer, without the keys (a description that echoes a key is cut there) — for the log and the owner's screen */
+export function payplusAnswer(http: number, json: any, text: string, k: PaymentKeys): ProviderAnswer {
+  const r = json?.results ?? {};
+  let description = str(r.description ?? json?.message ?? json?.error ?? '') || (json ? '' : text.slice(0, 200));
+  for (const secret of [k.api_key, k.secret_key]) if (secret && secret.length >= 4) description = description.split(secret).join('***');
+  description = description.replace(/\s+/g, ' ').trim().slice(0, 300);
+  const code = str(r.code ?? json?.code ?? '');
+  return { http, status: str(r.status ?? ''), code, description, kind: answerKind(http, `${description} ${code}`) };
+}
+
 export function payplus(fetchImpl: Fetch = fetch): Provider {
   async function post(test: boolean, path: string, k: PaymentKeys, body: unknown): Promise<any> {
     const res = await fetchImpl(`${test ? BASE.test : BASE.live}${path}`, {
@@ -38,7 +58,12 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
     const text = await res.text();
     let json: any = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
-    if (!res.ok || !json) throw new ProviderError(`payplus ${path}: ${res.status}`);
+    if (!res.ok || !json) {
+      const answer = payplusAnswer(res.status, json, text, k);
+      // the raw answer, for the Vercel log of the storefront — no key, no customer, no amount
+      console.warn('[payplus]', test ? 'staging' : 'production', path, JSON.stringify(answer));
+      throw new ProviderError(`payplus ${path}: ${res.status}`, answer);
+    }
     return json;
   }
 
@@ -50,11 +75,17 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
         payment_page_uid: pageUid, charge_method: 1, amount: r.amount, currency_code: r.currency,
         refURL_success: r.successUrl, refURL_failure: r.failureUrl, refURL_cancel: r.failureUrl, refURL_callback: r.callbackUrl,
         more_info: r.orderId, initial_invoice: false, sendEmailApproval: false, sendEmailFailure: false,
-        customer: { customer_name: r.customer.name, email: r.customer.email, phone: r.customer.phone },
+        customer: { customer_name: r.customer.name, ...(r.customer.email ? { email: r.customer.email } : {}), ...(r.customer.phone ? { phone: r.customer.phone } : {}) },
         items: [{ name: (r.itemName || `הזמנה ${r.number} — ${r.storeName}`).slice(0, 100), quantity: 1, price: r.amount }],
       });
       const url = str(j?.data?.payment_page_link), page = str(j?.data?.page_request_uid);
-      if (str(j?.results?.status) !== 'success' || !/^https:\/\//.test(url) || !page) throw new ProviderError('payplus: no payment page');
+      if (str(j?.results?.status) !== 'success') {
+        // HTTP 200 with a refusal inside (PayPlus answers so for a wrong page uid, a blocked IP, …)
+        const answer = payplusAnswer(200, j, '', k);
+        console.warn('[payplus]', test ? 'staging' : 'production', '/PaymentPages/generateLink', JSON.stringify(answer));
+        throw new ProviderError('payplus: no payment page', answer);
+      }
+      if (!/^https:\/\//.test(url) || !page) throw new ProviderError('payplus: no payment page');
       return { url, page };
     },
     async verify(k, test, page): Promise<Verified> {

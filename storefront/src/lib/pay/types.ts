@@ -37,4 +37,8 @@ export interface Provider {
    */
   peekNotice?(body: string): { page: string; orderId: string };
 }
-export class ProviderError extends Error {}
+/** what the provider answered, safe to log and to show the owner: never a key, never a customer's detail */
+export interface ProviderAnswer { http: number; status: string; code: string; description: string; kind: 'keys' | 'page' | 'origin' | 'other' }
+export class ProviderError extends Error {
+  constructor(message: string, readonly answer?: ProviderAnswer) { super(message); }
+}

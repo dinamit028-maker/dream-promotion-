@@ -243,3 +243,12 @@ test('payments: disconnecting switches selling off first, only for the business 
   assert.equal(tables.stores.find((s) => s.id === 's2').checkout_enabled, true, 'another business keeps selling');
   assert.equal(tables.payment_accounts.filter((x) => x.business_id === B2).length, 1);
 });
+
+test('2.128.1 — "בדיקת חיבור" refused: the owner sees what kind of refusal and PayPlus\'s own words', async () => {
+  const { providerRefusal } = await import('../src/lib/server/paylinks');
+  assert.match(providerRefusal({ kind: 'keys', code: '401', description: 'Invalid api key ***', http: 200 }, 'live'), /דחה את המפתחות.*restapi\.payplus.*"Invalid api key \*\*\*".*קוד 401/);
+  assert.match(providerRefusal({ kind: 'page', description: 'payment page not found', http: 404 }, 'live'), /לא מצא את עמוד התשלום.*Payment Page UID.*HTTP 404/);
+  assert.match(providerRefusal({ kind: 'origin', description: 'IP not allowed', http: 403 }, 'live'), /הגבלת IP או דומיין/);
+  assert.match(providerRefusal({ kind: 'keys' }, 'test'), /restapidev.*מפתחות של מסוף אמיתי לא עובדים בה/, 'the test terminal: real keys never work on staging');
+  assert.doesNotMatch(providerRefusal({ kind: 'other', description: '<b>x</b>' }, 'live'), /\n/);
+});

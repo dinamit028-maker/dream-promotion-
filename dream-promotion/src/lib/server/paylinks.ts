@@ -316,10 +316,24 @@ export async function storefrontPaylink(body: Record<string, unknown>): Promise<
  * "בדיקת חיבור": the storefront makes a page of ₪1 with the terminal's keys → verified. 2.128: env 'live' — the store's own
  * production terminal (payment_accounts_live), on PayPlus's production address; the test terminal as before otherwise.
  */
+/** 2.128.1: what PayPlus answered "בדיקת חיבור" — by kind, with its own words (the storefront strips any key from them) */
+export function providerRefusal(a: { http?: unknown; code?: unknown; description?: unknown; kind?: unknown }, env: 'test' | 'live' = 'test'): string {
+  const where = env === 'live' ? 'המסוף האמיתי (restapi.payplus.co.il)' : 'מסוף הבדיקה (restapidev.payplus.co.il — סביבת הבדיקה של PayPlus; מפתחות של מסוף אמיתי לא עובדים בה)';
+  const head = a.kind === 'keys' ? `PayPlus דחה את המפתחות ב${where} — בדקו את מפתח ה-API ואת המפתח הסודי.`
+    : a.kind === 'page' ? `PayPlus לא מצא את עמוד התשלום ב${where} — בדקו את מזהה עמוד התשלום (Payment Page UID).`
+    : a.kind === 'origin' ? `PayPlus חסם את הבקשה ב${where} — כנראה הגבלת IP או דומיין במסוף. צריך לאשר את השרת שלנו ב-PayPlus.`
+    : `PayPlus סירב ב${where}.`;
+  const said = String(a.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
+  const code = String(a.code ?? '').slice(0, 40), http = Number(a.http) || 0;
+  const tail = [said && `התשובה של PayPlus: "${said}"`, code && `קוד ${code}`, http && http !== 200 && `HTTP ${http}`].filter(Boolean).join(' · ');
+  return tail ? `${head} (${tail})` : head;
+}
+
 export async function checkTerminalLink(businessId: string, env: 'test' | 'live' = 'test'): Promise<{ ok: true } | { ok: false; message: string }> {
   const r = await storefrontPaylink(env === 'live' ? { action: 'check', business: businessId, env: 'live' } : { action: 'check', business: businessId });
   if (r.ok && r.json.ok === true) return { ok: true };
   const e = String(r.json.error ?? '');
+  if (e === 'provider' && r.json.answer && typeof r.json.answer === 'object') return { ok: false, message: providerRefusal(r.json.answer, env) };
   const message = e === 'not_configured' ? 'השרת עוד לא מוכן לבדיקה (חסרים STOREFRONT_URL או COMMERCE_SECRET ב-Vercel).'
     : e === 'unreachable' ? 'אתר החנות לא ענה — נסו שוב בעוד רגע.'
     : e === 'provider' ? 'ספק התשלום סירב למפתחות — בדקו את מפתח ה-API, המפתח הסודי ומזהה עמוד התשלום, וחברו מחדש.'
