@@ -348,12 +348,13 @@ begin
   return jsonb_build_object('confirmedAt', now(), 'open', public.store_live_open(i.store_id), 'changed', true);
 end $$;
 
--- back to the test terminal ("חזרה לבדיקה") — anyone who writes the business's money. Returns { changed }.
+-- back to the test terminal ("חזרה לבדיקה") — the owner only (as store_live_confirm). Returns { changed }.
 create or replace function public.store_live_off() returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare b uuid := public.finance_guard(); i public.store_invoicing;
 begin
-  if not public.can_write() then raise exception 'not allowed' using errcode = '42501'; end if;
+  if not public.can_write() or not public.store_owner() then
+    raise exception 'store_owner_only: רק הבעלים מחזירים לבדיקה' using errcode = '42501'; end if;
   i := public.store_invoicing_lock(b);
   if i.live_confirmed_at is null then return jsonb_build_object('changed', false); end if;
   update public.store_invoicing set live_confirmed_at = null, live_confirmed_by = null, live_ack = '', updated_at = now() where store_id = i.store_id;

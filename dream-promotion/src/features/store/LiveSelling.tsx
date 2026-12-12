@@ -113,7 +113,7 @@ export function LiveTerminalBlock({ st, terminal, onChange }: { st: LiveState; t
           {st.canWrite && (
             <div className="flex flex-wrap gap-2">
               <Button variant={t.verifiedAt ? 'ghost' : 'primary'} disabled={busy} onClick={() => void check()}>{busy ? <><Spinner /> בודק…</> : 'בדיקת חיבור'}</Button>
-              <Button variant="ghost" disabled={busy} onClick={() => void remove()}>הסרת המסוף האמיתי</Button>
+              {st.isOwner && <Button variant="ghost" disabled={busy} onClick={() => void remove()}>הסרת המסוף האמיתי</Button>}
             </div>
           )}
         </div>
@@ -165,7 +165,8 @@ export function LiveSellingBlock({ st, onChange }: { st: LiveState; onChange: ()
       {st.confirmedAt ? <>
         <p className="mb-2 text-sm">הבעלים אישרו מכירה אמיתית ב-{formatIL(st.confirmedAt)}. כל הזמנה באתר מחייבת את הקונה באמת; החשבונית — ב&apos;יש חשבונית&apos;.</p>
         {!st.open && <Notice tone="warn">כרגע הקונים לא יכולים לשלם (אחד התנאים למעלה חסר). זה לא עובר לבדיקה לבד: משלימים את מה שחסר, או מכבים.</Notice>}
-        {st.canWrite && <Button variant="ghost" disabled={busy} onClick={() => void off()}>{busy ? <><Spinner /> מכבה…</> : 'כיבוי מכירה אמיתית'}</Button>}
+        {!st.isOwner && <p className="mb-2 text-sm text-muted">רק הבעלים של העסק מכבים מכירה אמיתית.</p>}
+        {st.isOwner && st.canWrite && <Button variant="ghost" disabled={busy} onClick={() => void off()}>{busy ? <><Spinner /> מכבה…</> : 'כיבוי מכירה אמיתית'}</Button>}
       </> : <>
         <p className="mb-2 text-sm text-muted">עד שהבעלים מאשרים, כל הזמנה באתר היא הזמנת בדיקה — „שולם (בדיקה)“, בלי חיוב.</p>
         {!st.isOwner ? <p className="text-sm text-muted">רק הבעלים של העסק (בעלות מלאה) מאשרים מכירה אמיתית.</p>

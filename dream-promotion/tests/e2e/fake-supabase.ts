@@ -2278,6 +2278,7 @@ export class FakeSupabase {
       return ok({ confirmedAt: i.live_confirmed_at, open: open(), changed: true });
     }
     if (fn === 'store_live_off') {
+      if (!this.owner) return refuse('store_owner_only: רק הבעלים מכבים מכירה אמיתית', '42501');
       if (!store) return refuse('store_missing: לעסק אין חנות', '22023');
       const i = inv();
       if (!i.live_confirmed_at) return ok({ changed: false });

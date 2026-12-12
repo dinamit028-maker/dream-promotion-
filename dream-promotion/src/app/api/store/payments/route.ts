@@ -24,7 +24,7 @@ export const runtime = 'nodejs';
  *   connect     the business's owner only (role owner, access full — never a super admin who is not the owner), and only for a
  *               store on the platform's allow-list (store_live_granted); sealed at once
  *   check       "בדיקת חיבור" on PayPlus's production address (the storefront's server marks it verified)
- *   disconnect  store_live_disconnect_server — one transaction: real selling back to test, the row goes only when no real order
+ *   disconnect  the owner only; store_live_disconnect_server — one transaction: real selling back to test, the row goes only when no real order
  *               on it can still be paid (24 hours)
  * The keys are never written to a log, never sent back (only "connected" and 4 characters), never put in an address.
  */
@@ -105,6 +105,8 @@ async function liveAction(db: Db, c: { businessId: string; userId: string }, bod
     return json(200, await info(c.businessId));
   }
   if (body?.action === 'disconnect') {
+    // the owner's decision (12.12.2026): only the business's owner switches real selling off / removes the production terminal
+    if (!(await isOwner(db, c.businessId, c.userId))) return bad('רק הבעלים של העסק (בעלות מלאה) מסירים את המסוף האמיתי.', 'store_owner_only', 403);
     // one transaction in the database (store_live_disconnect_server): real selling back to test, then — only when no real order
     // made on this terminal can still be paid (pending in time, or a payment page that may still be paid, 24 hours) — the row goes
     const r = await db.rpc('store_live_disconnect_server', { p_business: c.businessId, p_user: c.userId });

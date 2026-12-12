@@ -403,6 +403,10 @@ test('"בדיקת חיבור" of the production terminal asks the storefront wit
   assert.deepEqual(sent.at(-1).body, { action: 'check', business: B1 });
 
   rt.orders.push({ id: 'o-live', business_id: B1, live_account: true, payment_status: 'pending', created_at: new Date().toISOString() });
+  const notOwner = await callRoute(EDIT, { action: 'disconnect', env: 'live' });
+  assert.equal(notOwner.status, 403);
+  assert.equal(notOwner.body.code, 'store_owner_only', 'only the owner removes the production terminal (owner decision)');
+  assert.equal(rt.payment_accounts_live.length, 1);
   const held = await callRoute(OWN, { action: 'disconnect', env: 'live' });
   assert.equal(held.status, 409);
   assert.equal(held.body.code, 'live_pending_orders');
