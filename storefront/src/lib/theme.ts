@@ -68,10 +68,11 @@ const T = (max: number): Field => ({ kind: 'text', max });
 const L = (max: number): Field => ({ kind: 'longtext', max });
 export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   // kitImage (2.66): which of the kit's two wide pictures the hero shows while the business has none (CORRECTIONS_HE.md §4)
-  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, kitImage: { kind: 'int', min: 1, max: 2 } },
+  // alt (2.126): the words of the business's own picture, for a screen reader — empty = the section's title
+  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 } },
   collections: { title: T(80), subtitle: L(200) },
   products: { title: T(80), collection: { kind: 'slug' }, limit: { kind: 'int', min: 2, max: 12 }, buttonLabel: T(30) },
-  imageText: { title: T(90), text: L(800), image: { kind: 'image' }, buttonLabel: T(30), buttonHref: { kind: 'href' }, imageSide: { kind: 'choice', values: ['start', 'end'] } },
+  imageText: { title: T(90), text: L(800), image: { kind: 'image' }, alt: T(120), buttonLabel: T(30), buttonHref: { kind: 'href' }, imageSide: { kind: 'choice', values: ['start', 'end'] } },
   steps: { title: T(80), items: { kind: 'list', max: 6, item: { title: T(60), text: L(240) } } },
   faq: { title: T(80), items: { kind: 'list', max: 12, item: { q: T(160), a: L(1200) } } },
   // 2.102: form 'on' — a request form into the business's leads (lib/leads.ts), with the topics it offers ("א, ב, ג")
@@ -85,7 +86,7 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   // 2.101: cards with a picture each — categories (a link), finishes, numbered steps, banners (variants.ts); "label" is the
   // words of a card's link (a banner's button)
   cards: { title: T(80), subtitle: L(300), items: { kind: 'list', max: 8, item: {
-    title: T(60), text: L(240), image: { kind: 'image' }, pic: { kind: 'kitfile' }, href: { kind: 'href' }, label: T(30),
+    title: T(60), text: L(240), image: { kind: 'image' }, alt: T(120), pic: { kind: 'kitfile' }, href: { kind: 'href' }, label: T(30),
   } } },
   // 2.101: a catalog of models to show — never products (no price, no stock, no cart): each one asks for a quote on
   // WhatsApp; filtered by category, handle and material in the browser

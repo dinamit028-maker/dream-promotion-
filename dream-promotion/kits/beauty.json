@@ -61,7 +61,8 @@
           "primaryHref": "booking",
           "secondaryLabel": "שאלה בוואטסאפ",
           "secondaryHref": "whatsapp",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "editorial"
       },
@@ -73,6 +74,7 @@
           "title": "הטיפולים שלנו",
           "text": "כאן כותבים על הטיפולים: מה עושים, למי זה מתאים, וכמה זמן לוקח כל טיפול.",
           "image": "",
+          "alt": "",
           "buttonLabel": "לכל הטיפולים",
           "buttonHref": "/pages/treatments",
           "imageSide": "start"

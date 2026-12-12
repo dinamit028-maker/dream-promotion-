@@ -1,12 +1,18 @@
 import type { Card, LegalNumberKind, Product, Quote, Variant } from './types';
 
-/** ₪ — whole shekels without ".00", agorot when there are any */
+/** the currency shoppers read as "ours" with its sign alone; any other carries its ISO code too ("$5.50 USD") — "$" alone is
+ *  also the Canadian or Australian dollar, and a Hebrew site's shopper should never guess whether a price is in shekels */
+export const LOCAL_CURRENCY = 'ILS';
+
+/** ₪ — whole shekels without ".00", agorot when there are any; any other currency with its code after it ("5.50 $ USD") */
 export function money(n: number | null | undefined, currency = 'ILS', lang = 'he'): string {
   if (n == null || !Number.isFinite(n)) return '';
   const whole = Math.round(n * 100) % 100 === 0;
-  return new Intl.NumberFormat(lang === 'he' ? 'he-IL' : 'en-US', {
-    style: 'currency', currency, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2,
+  const code = (currency || LOCAL_CURRENCY).toUpperCase();
+  const text = new Intl.NumberFormat(lang === 'he' ? 'he-IL' : 'en-US', {
+    style: 'currency', currency: code, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2,
   }).format(n);
+  return code === LOCAL_CURRENCY || text.includes(code) ? text : `${text} ${code}`;
 }
 
 /** "₪12" or "החל מ-₪12" (variants at different prices) */

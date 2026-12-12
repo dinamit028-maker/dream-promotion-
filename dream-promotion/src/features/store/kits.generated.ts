@@ -52,7 +52,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/#catalog",
             "secondaryLabel": "הצעת מחיר בוואטסאפ",
             "secondaryHref": "whatsapp",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "float"
         },
@@ -68,6 +69,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "שקיות נייר יוקרה",
                 "text": "נייר אמנותי עבה, ידיות חבל או סאטן והטבעה.",
                 "image": "",
+                "alt": "",
                 "pic": "site-03.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -76,6 +78,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "שקיות ידית חתוכה",
                 "text": "נקיות, חזקות ובלי ידיות מודבקות.",
                 "image": "",
+                "alt": "",
                 "pic": "site-04.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -84,6 +87,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "קרפט ואקולוגי",
                 "text": "נייר ממוחזר ומראה טבעי וחם.",
                 "image": "",
+                "alt": "",
                 "pic": "site-05.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -92,6 +96,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "קופסאות מתנה",
                 "text": "קרטון קשיח עם מכסה, מגירה או דש.",
                 "image": "",
+                "alt": "",
                 "pic": "site-06.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -100,6 +105,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "בד ופאוצ׳ים",
                 "text": "קנבס, פשתן, קטיפה וסאטן לשימוש חוזר.",
                 "image": "",
+                "alt": "",
                 "pic": "site-07.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -108,6 +114,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "שקיות מיוחדות",
                 "text": "PVC שקוף, הולוגרפיה, חיתוך לייזר ועוד.",
                 "image": "",
+                "alt": "",
                 "pic": "site-08.webp",
                 "href": "/#catalog",
                 "label": "לדגמים"
@@ -981,6 +988,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "בוחרים דגם",
                 "text": "סוג, מידה, חומר וידית. לא בטוחים? נמליץ לפי המוצר והתקציב.",
                 "image": "",
+                "alt": "",
                 "pic": "site-09.webp",
                 "href": "",
                 "label": ""
@@ -989,6 +997,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "עיצוב והדמיה",
                 "text": "שולחים לוגו ומקבלים הדמיה לאישור לפני שמתחילים.",
                 "image": "",
+                "alt": "",
                 "pic": "site-10.webp",
                 "href": "",
                 "label": ""
@@ -997,6 +1006,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "ייצור",
                 "text": "הדפסה, הטבעה וגימור, עם בדיקה בכל שלב.",
                 "image": "",
+                "alt": "",
                 "pic": "site-11.webp",
                 "href": "",
                 "label": ""
@@ -1005,6 +1015,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "משלוח",
                 "text": "ארוז, ספור ומוכן — עד העסק שלכם.",
                 "image": "",
+                "alt": "",
                 "pic": "site-12.webp",
                 "href": "",
                 "label": ""
@@ -1025,6 +1036,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "הטבעת זהב",
                 "text": "רדיד מתכתי שנלחץ בחום לתוך הנייר ומחזיר אור.",
                 "image": "",
+                "alt": "",
                 "pic": "site-13.webp",
                 "href": "",
                 "label": ""
@@ -1033,6 +1045,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "הבלטה עיוורת",
                 "text": "הלוגו בולט מהנייר בלי צבע — יוקרה שקטה.",
                 "image": "",
+                "alt": "",
                 "pic": "site-14.webp",
                 "href": "",
                 "label": ""
@@ -1041,6 +1054,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "לכה בולטת (Spot UV)",
                 "text": "ברק על נייר מט, שמרגישים גם באצבעות.",
                 "image": "",
+                "alt": "",
                 "pic": "site-15.webp",
                 "href": "",
                 "label": ""
@@ -1049,6 +1063,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "הטבעה הולוגרפית",
                 "text": "רדיד בצבעי הקשת שמשתנה עם האור.",
                 "image": "",
+                "alt": "",
                 "pic": "site-16.webp",
                 "href": "",
                 "label": ""
@@ -1057,6 +1072,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "נייר צבעוני ומגע קטיפתי",
                 "text": "נייר צבוע לכל עומקו וציפוי רך למגע.",
                 "image": "",
+                "alt": "",
                 "pic": "site-17.webp",
                 "href": "",
                 "label": ""
@@ -1065,6 +1081,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "ידיות",
                 "text": "חבל, סאטן, גרוגרן, עור, שרשרת או אקריליק.",
                 "image": "",
+                "alt": "",
                 "pic": "site-18.webp",
                 "href": "",
                 "label": ""
@@ -1085,6 +1102,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "כל הדגמים במקום אחד",
                 "text": "אפשר לייצר כל דגם בצבעים, במידות ובחומרים שלכם.",
                 "image": "",
+                "alt": "",
                 "pic": "site-19.webp",
                 "href": "/#catalog",
                 "label": "לקטלוג"
@@ -1093,6 +1111,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "הדמיה לפני שמייצרים",
                 "text": "שלחו לוגו ונחזור עם הדמיה של האריזה שלכם.",
                 "image": "",
+                "alt": "",
                 "pic": "site-22.webp",
                 "href": "whatsapp",
                 "label": "שליחת לוגו בוואטסאפ"
@@ -1109,6 +1128,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "הסטודיו",
             "text": "{{name}} מעצבים ומייצרים שקיות ואריזות ממותגות לבוטיקים, למותגי קוסמטיקה, לאופנה ולאירועים. כל הזמנה מתחילה בשיחה — על המוצר, על הלקוחות ועל התחושה שהאריזה צריכה להשאיר.\n\nאת החומרים והגימורים אפשר לראות ולמשש לפני שמחליטים.",
             "image": "",
+            "alt": "",
             "buttonLabel": "עוד עלינו",
             "buttonHref": "/pages/about",
             "imageSide": "start"
@@ -1302,7 +1322,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/collections/all",
             "secondaryLabel": "שאלה בוואטסאפ",
             "secondaryHref": "whatsapp",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "split"
         },
@@ -1336,6 +1357,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "למה שקית ממותגת?",
             "text": "שקית עם הלוגו ממשיכה ללכת עם הלקוח גם אחרי הקנייה. היא חלק מהחוויה, והיא מזכירה את העסק בכל מקום שהיא מגיעה אליו.",
             "image": "",
+            "alt": "",
             "buttonLabel": "איך מזמינים",
             "buttonHref": "/pages/how-to-order",
             "imageSide": "start"
@@ -1585,7 +1607,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "booking",
             "secondaryLabel": "שאלה בוואטסאפ",
             "secondaryHref": "whatsapp",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "editorial"
         },
@@ -1597,6 +1620,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "הטיפולים שלנו",
             "text": "כאן כותבים על הטיפולים: מה עושים, למי זה מתאים, וכמה זמן לוקח כל טיפול.",
             "image": "",
+            "alt": "",
             "buttonLabel": "לכל הטיפולים",
             "buttonHref": "/pages/treatments",
             "imageSide": "start"
@@ -1847,7 +1871,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/#paths",
             "secondaryLabel": "בקשת הצעת מחיר",
             "secondaryHref": "/#contact",
-            "image": ""
+            "image": "",
+            "alt": ""
           }
         },
         {
@@ -1863,6 +1888,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "לפתח או לייבא מוצר",
                 "text": "מתחילים בצורך של העסק, ומבררים סורסינג, דוגמאות וייצור.",
                 "image": "",
+                "alt": "",
                 "pic": "sourcing-studio.webp",
                 "href": "/#sourcing",
                 "label": "לפרטים"
@@ -1871,6 +1897,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "ליצור אריזה למותג",
                 "text": "שקיות, קופסאות, חומרים וגימורים שמתאימים למוצר שלכם.",
                 "image": "",
+                "alt": "",
                 "pic": "branded-bags.webp",
                 "href": "/#packaging",
                 "label": "לפרטים"
@@ -1897,6 +1924,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "הרושם נשאר. גם אחרי הקנייה.",
             "text": "אריזה היא חלק מהדרך שבה זוכרים מותג.\n\nמשקית עם הלוגו שלכם ועד קופסה למוצר — בוחרים את החומר, המידה והגימור שמתאימים לעסק.",
             "image": "",
+            "alt": "",
             "buttonLabel": "לכל הדגמים",
             "buttonHref": "/collections/all",
             "imageSide": "end"
@@ -1915,6 +1943,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "שקית עם ידית חבל",
                 "text": "",
                 "image": "",
+                "alt": "",
                 "pic": "bag-001.webp",
                 "href": "/collections/handles",
                 "label": "לדגמים"
@@ -1923,6 +1952,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "שקית עם ידית חתוכה",
                 "text": "",
                 "image": "",
+                "alt": "",
                 "pic": "bag-014.webp",
                 "href": "/collections/diecut",
                 "label": "לדגמים"
@@ -1931,6 +1961,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "קופסה קשיחה",
                 "text": "",
                 "image": "",
+                "alt": "",
                 "pic": "bag-032.webp",
                 "href": "/collections/boxes",
                 "label": "לדגמים"
@@ -1951,6 +1982,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "מתחילים בדוגמה.",
                 "text": "בוחנים את החומר, המראה וההתאמה למוצר לפני שמחליטים על הכיוון.",
                 "image": "",
+                "alt": "",
                 "pic": "samples.webp",
                 "href": "/pages/sourcing",
                 "label": "לפרטים על סורסינג וייצור"
@@ -1959,6 +1991,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "מסתכלים על הפרטים.",
                 "text": "מידות, גימור ופרטי אריזה הם חלק מהשיחה על המוצר.",
                 "image": "",
+                "alt": "",
                 "pic": "details.webp",
                 "href": "",
                 "label": ""
@@ -1979,6 +2012,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "הקולקציה והחנות",
                 "text": "המוצרים של העסק מקבלים כאן מקום משלהם, עם כניסה ברורה לחנות.",
                 "image": "",
+                "alt": "",
                 "pic": "collection.webp",
                 "href": "/collections",
                 "label": "לחנות ולקולקציה"
@@ -1999,6 +2033,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "[שם המיזם הראשון]",
                 "text": "[משפט על המיזם: מה הוא עושה ולמי.]",
                 "image": "",
+                "alt": "",
                 "pic": "venture-studio.webp",
                 "href": "/pages/ventures",
                 "label": "לפרטים על המיזם"
@@ -2007,6 +2042,7 @@ export const KIT_FILES: readonly unknown[] = [
                 "title": "[שם המיזם השני]",
                 "text": "[משפט על המיזם: מה הוא עושה ולמי.]",
                 "image": "",
+                "alt": "",
                 "pic": "venture-travel.webp",
                 "href": "/pages/ventures",
                 "label": "לפרטים על המיזם"
@@ -2222,7 +2258,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/collections/new",
             "secondaryLabel": "למבצעים",
             "secondaryHref": "/collections/sale",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "full-image"
         },
@@ -2256,6 +2293,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "הסטייל שלנו",
             "text": "כאן מספרים על הסגנון של החנות: מה אתם אוהבים, איך אתם בוחרים את הפריטים ולמי הם מתאימים.",
             "image": "",
+            "alt": "",
             "buttonLabel": "עוד עלינו",
             "buttonHref": "/pages/about",
             "imageSide": "end"
@@ -2490,7 +2528,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/collections/all",
             "secondaryLabel": "ייעוץ בוואטסאפ",
             "secondaryHref": "whatsapp",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "editorial"
         },
@@ -2524,6 +2563,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "משלוח והרכבה",
             "text": "כל מה שצריך לדעת על המשלוח, על ההרכבה ועל ההגעה לבית — בעמוד אחד.",
             "image": "",
+            "alt": "",
             "buttonLabel": "לפרטים",
             "buttonHref": "/pages/delivery-assembly",
             "imageSide": "start"
@@ -2760,7 +2800,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/collections/all",
             "secondaryLabel": "שאלה בוואטסאפ",
             "secondaryHref": "whatsapp",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "centered"
         },
@@ -2794,6 +2835,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "נעים להכיר",
             "text": "כאן כותבים כמה מילים על העסק: מי אתם, מה אתם מוכרים, ולמה כדאי לקנות דווקא אצלכם.",
             "image": "",
+            "alt": "",
             "buttonLabel": "עוד עלינו",
             "buttonHref": "/pages/about",
             "imageSide": "start"
@@ -2983,7 +3025,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "/collections/all",
             "secondaryLabel": "למבצעים",
             "secondaryHref": "/collections/sale",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "slider"
         },
@@ -3231,7 +3274,8 @@ export const KIT_FILES: readonly unknown[] = [
             "primaryHref": "whatsapp",
             "secondaryLabel": "השירותים שלנו",
             "secondaryHref": "/pages/services",
-            "image": ""
+            "image": "",
+            "alt": ""
           },
           "variant": "split"
         },
@@ -3243,6 +3287,7 @@ export const KIT_FILES: readonly unknown[] = [
             "title": "מה אנחנו עושים",
             "text": "כאן מתארים את השירות: מה אתם עושים, למי, ומה הלקוח מקבל בסוף.",
             "image": "",
+            "alt": "",
             "buttonLabel": "לפירוט השירותים",
             "buttonHref": "/pages/services",
             "imageSide": "start"

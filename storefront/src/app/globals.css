@@ -313,6 +313,7 @@ html.a11y-spacing :is(p, li) { margin-block-end: .8em; }
 .unlock { width: 100%; max-width: 340px; margin-top: 20px; text-align: start; display: grid; gap: 10px; }
 .soon h1 { font-size: clamp(2.4rem, 9vw, 4rem); font-weight: 800; }
 .not-found { padding-block: 64px; text-align: center; }
+.not-found .actions { justify-content: center; }
 
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }

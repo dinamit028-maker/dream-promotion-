@@ -6,6 +6,8 @@ import { editSection } from '@/lib/edit';
 import { styleClasses } from '@/lib/builder-registry';
 import { og, orgJsonLd } from '@/lib/seo';
 import { getSite, hostOf, liveSite } from '@/lib/site';
+import { publishedOf } from '@/lib/links';
+import { shared } from '@/lib/shared-cache';
 import { isFullStore } from '@/lib/types';
 
 type Props = { params: Promise<{ host: string }> };
@@ -21,8 +23,11 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 export default async function Home({ params }: Props) {
-  const site = await liveSite((await params).host);
+  const live = await liveSite((await params).host);
   const nonce = (await headers()).get('x-nonce') ?? undefined;
+  // a section's button to a page shoppers cannot open is not shown (lib/links.ts); the owner's preview shows them all
+  const published = live.preview ? null : publishedOf(live.store, await shared.sitemap(live.storeId).catch(() => null));
+  const site = { ...live, published };
   const sections = site.theme.sections.filter((s) => !s.hidden);
   return (
     <>

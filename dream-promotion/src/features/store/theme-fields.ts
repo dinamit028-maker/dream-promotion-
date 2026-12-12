@@ -50,6 +50,8 @@ export interface Template {
 }
 
 const LINK_HINT = 'כתובת באתר (למשל /collections/all), קישור https, או whatsapp';
+// 2.126: the words a screen reader says for the business's own picture (storefront: components/sections)
+const ALT_HINT = 'מה רואים בתמונה, במשפט קצר. ריק = הכותרת.';
 const KITFILE_HINT = 'למשל bag-007.webp — מוצגת רק כשאין תמונה שלכם. ריק = ציור.';
 export const SECTION_DEFS: Record<SectionType, SectionDef> = {
   hero: { type: 'hero', label: 'פתיח', fields: [
@@ -61,6 +63,7 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'secondaryLabel', label: 'כפתור שני', kind: 'text', max: 30 },
     { key: 'secondaryHref', label: 'לאן הכפתור השני מוביל', kind: 'link', hint: LINK_HINT },
     { key: 'image', label: 'תמונה (בלי תמונה מוצגת התמונה של הערכה, או ציור)', kind: 'image' },
+    { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'kitImage', label: 'איזו תמונה של הערכה', kind: 'kitpick' },
   ] },
   collections: { type: 'collections', label: 'סוגי מוצרים (קולקציות)', fields: [
@@ -77,6 +80,7 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'title', label: 'כותרת', kind: 'text', max: 90 },
     { key: 'text', label: 'טקסט', kind: 'longtext', max: 800 },
     { key: 'image', label: 'תמונה', kind: 'image' },
+    { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'buttonLabel', label: 'כפתור', kind: 'text', max: 30 },
     { key: 'buttonHref', label: 'לאן הכפתור מוביל', kind: 'link', hint: LINK_HINT },
     { key: 'imageSide', label: 'צד התמונה', kind: 'side' },
@@ -109,6 +113,7 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'title', label: 'כותרת', kind: 'text', max: 60 },
     { key: 'text', label: 'טקסט', kind: 'longtext', max: 240 },
     { key: 'image', label: 'תמונה (בלי תמונה מוצגת התמונה של הערכה, או ציור)', kind: 'image' },
+    { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'pic', label: 'תמונה של הערכה (שם הקובץ)', kind: 'kitfile', hint: KITFILE_HINT },
     { key: 'href', label: 'לאן הכרטיס מוביל (לא חובה)', kind: 'link', hint: `${LINK_HINT}, או חלק בעמוד הבית (/#catalog)` },
     { key: 'label', label: 'מילים על הקישור', kind: 'text', max: 30 },

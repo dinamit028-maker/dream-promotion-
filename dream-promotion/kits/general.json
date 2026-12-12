@@ -41,7 +41,8 @@
           "primaryHref": "/collections/all",
           "secondaryLabel": "שאלה בוואטסאפ",
           "secondaryHref": "whatsapp",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "centered"
       },
@@ -75,6 +76,7 @@
           "title": "נעים להכיר",
           "text": "כאן כותבים כמה מילים על העסק: מי אתם, מה אתם מוכרים, ולמה כדאי לקנות דווקא אצלכם.",
           "image": "",
+          "alt": "",
           "buttonLabel": "עוד עלינו",
           "buttonHref": "/pages/about",
           "imageSide": "start"

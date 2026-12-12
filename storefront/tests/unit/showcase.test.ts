@@ -76,7 +76,7 @@ test('what the storefront keeps of a catalog and of cards (resolveTheme): a file
   assert.deepEqual((odd.settings.items as Record<string, unknown>[]).map((r) => [r.pic, r.color, r.minQty]), [['', '', ''], ['', '', ''], ['b.webp', '', 1]]);
   assert.equal((cards.settings.items as unknown[]).length, 8, 'up to 8 cards');
   assert.equal(cards.variant, 'tiles');
-  assert.deepEqual((cards.settings.items as Record<string, unknown>[])[0], { title: 'כרטיס 0', text: '', image: '', pic: 'site-03.webp', href: '/#catalog', label: 'לדגמים' });
+  assert.deepEqual((cards.settings.items as Record<string, unknown>[])[0], { title: 'כרטיס 0', text: '', image: '', alt: '', pic: 'site-03.webp', href: '/#catalog', label: 'לדגמים' });
   assert.equal((badLink.settings.items as Record<string, unknown>[])[0].href, '', 'a link the storefront does not render: dropped');
   assert.equal(badLink.variant, 'tiles', 'a layout that is not one of the list: the first');
 });

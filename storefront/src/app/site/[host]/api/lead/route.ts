@@ -32,7 +32,7 @@ export async function POST(req: Request, { params }: Ctx) {
   let r;
   try {
     r = await data.leadRequest(site.storeId, i.request, i.kind, i.item, { name: i.name, phone: i.phone, email: i.email },
-      { qty: i.qty, topic: i.topic, notes: i.notes, model: i.model, page: i.page }, site.preview);
+      { qty: i.qty, topic: i.topic, notes: i.notes, model: i.model, page: i.page, ...(i.country ? { country: i.country } : {}) }, site.preview);
   } catch {
     return fail('error', 503);
   }

@@ -7,7 +7,7 @@ import { JsonLd } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
 import { parseQuery } from '@/lib/query';
-import { breadcrumbsJsonLd, og } from '@/lib/seo';
+import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore, type ProductQuery, type Sort } from '@/lib/types';
 

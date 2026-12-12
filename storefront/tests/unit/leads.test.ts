@@ -23,7 +23,7 @@ test('a quote request: the product and a request id are required; the rest is cl
   assert.ok(r.ok);
   assert.deepEqual(r.input, {
     kind: 'quote', request: REQ, item: ITEM, name: 'דנה כהן', phone: '050-1234567', email: 'dana@example.com', qty: '1000',
-    topic: '', notes: 'לוגו בזהב\nשתי שורות', model: '', page: '/products/bag-001',
+    topic: '', notes: 'לוגו בזהב\nשתי שורות', model: '', page: '/products/bag-001', country: '',
   });
   assert.deepEqual(readLead(quote({ item: '' })), { ok: false, error: 'bad_request' }, 'a quote names its product');
   assert.deepEqual(readLead(quote({ request: 'x' })), { ok: false, error: 'bad_request' }, 'a request id is a uuid');
@@ -61,17 +61,35 @@ test('every refusal has words for the shopper', () => {
 
 test('a quote\'s "from" price in its own currency, else the store\'s; none without a price', () => {
   assert.match(quotePrice({ from: 3.5, currency: 'USD' }), /3\.50/);
+  assert.match(quotePrice({ from: 3.5, currency: 'USD' }), /USD$/, 'a currency that is not the shekel says its code');
   assert.match(quotePrice({ from: 3.5, currency: 'USD' }), /\$/);
   assert.match(quotePrice({ from: 12, currency: '' }, 'ILS'), /₪/);
   assert.equal(quotePrice({ from: null, currency: 'USD' }), '');
 });
 
-test('the product feed leaves out a product sold by a quote (no price a shopper pays)', () => {
+test('the product feed: a product sold by a quote at its "from" price, in its own currency; without one — left out', () => {
   const p = {
     id: ITEM, slug: 'bag-001', name: 'שקית', kind: 'product', description: '', seo_title: '', seo_description: '', price: 0, price_max: 0,
     compare_at: null, in_stock: true, stock: null, sku: 'bag-001', barcode: '', tags: [], manufacturer: '', country_of_origin: '', updated_at: '',
     images: [{ url: 'https://cdn.test/a.webp', sizes: {}, alt: '' }], options: [], variants: [], fields: [], collection: null, related: [], can_buy: false,
   } satisfies Product;
   assert.equal(feedItems(p, { origin: 'https://shop.test', currency: 'ILS', storeName: 'חנות' }).length, 1, 'sold as before: in the feed');
-  assert.equal(feedItems({ ...p, quote: { from: 3.5, currency: 'USD', min: null } }, { origin: 'https://shop.test', currency: 'ILS', storeName: 'חנות' }).length, 0);
+  const o = { origin: 'https://shop.test', currency: 'ILS', storeName: 'חנות' };
+  const [q] = feedItems({ ...p, quote: { from: 3.5, currency: 'USD', min: null } }, o);
+  assert.equal(q.price, '3.50 USD', 'the "from" price, never the checkout\'s 0'); assert.equal(q.salePrice, null); assert.equal(q.availability, 'in_stock');
+  assert.equal(feedItems({ ...p, quote: { from: 12, currency: '', min: null } }, o)[0].price, '12.00 ILS', 'no currency of its own: the store\'s');
+  assert.equal(feedItems({ ...p, quote: { from: null, currency: 'USD', min: null } }, o).length, 0, 'no "from" price: left out');
+  assert.equal(feedItems({ ...p, quote: { from: 0, currency: 'USD', min: null } }, o).length, 0);
+  assert.equal(feedItems({ ...p, images: [{ url: 'http://x.test/a.png', sizes: {}, alt: '' }], quote: { from: 3, currency: 'USD', min: null } }, o).length, 0, 'still only an https picture');
+});
+
+test('the contact form\'s country (2.126): optional, one line, up to 60 characters; a quote carries none; +1 phones pass', () => {
+  const contact = (o: Record<string, unknown> = {}) => ({ kind: 'contact', request: REQ, name: 'Dana Cohen', phone: '+1 347 555 0123', ...o });
+  const r = readLead(contact({ country: '  United   States ' }));
+  assert.ok(r.ok); assert.equal(r.input.country, 'United States'); assert.equal(r.input.phone, '+1 347 555 0123');
+  assert.ok(phoneOk('+1 347-555-0123') && phoneOk('+1 (347) 555 0123'));
+  assert.deepEqual(readLead(contact({ country: 'x'.repeat(61) })), { ok: false, error: 'details', fields: ['country'] });
+  assert.ok(FIELD_ERRORS.country);
+  assert.equal((readLead(quote({ country: 'Israel' })) as { input: { country: string } }).input.country, '', 'only the contact form asks');
+  assert.equal((readLead(contact()) as { input: { country: string } }).input.country, '');
 });

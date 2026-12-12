@@ -1,0 +1,108 @@
+/**
+ * 2.126: what every store shows the same way — the tab's title without the store's name twice, a shared link's picture, a
+ * quote product for search engines, a currency that is not the shekel, the business's details as tokens in a page, the
+ * policy's own "עודכן", and a section's button to a page shoppers cannot open.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { defaultOgImage, og, pageTitle, productJsonLd, quoteOffer } from '../../src/lib/seo';
+import { fillTokens, hasUpdatedLine } from '../../src/lib/content';
+import { linkOpen, publishedOf } from '../../src/lib/links';
+import { money } from '../../src/lib/format';
+import type { Product, Store } from '../../src/lib/types';
+
+test('a page\'s title: the store\'s name at its end is dropped (the layout adds it) — any separator, case, spaces', () => {
+  for (const t of ['איך מזמינים | Follow Me', 'איך מזמינים - Follow Me', 'איך מזמינים – follow me', 'איך מזמינים — FOLLOW  ME',
+    'איך מזמינים|Follow Me', 'איך מזמינים | FollowMe', 'איך מזמינים | Follow Me | Follow Me']) {
+    assert.equal(pageTitle(t, 'Follow Me'), 'איך מזמינים', t);
+  }
+  assert.equal(pageTitle('A - B | Follow Me', 'Follow Me'), 'A - B', 'only the name at the end');
+  assert.equal(pageTitle('Shop | Follow-Me', 'Follow-Me'), 'Shop', 'a name with a hyphen');
+  assert.equal(pageTitle('I Follow Me', 'Follow Me'), 'I Follow Me', 'no separator: the words stay');
+  assert.equal(pageTitle('משלוחים', 'Follow Me'), 'משלוחים');
+  assert.deepEqual(pageTitle('Follow Me', 'Follow Me'), { absolute: 'Follow Me' }, 'only the name: the name once');
+  assert.deepEqual(pageTitle(' | follow me', 'Follow Me'), { absolute: 'Follow Me' });
+  assert.equal(pageTitle('שקיות (מבצע) | שקיות+', 'שקיות+'), 'שקיות (מבצע)', 'a name with signs a pattern would read');
+});
+
+const store: Store = {
+  id: 's', status: 'published', name: 'חנות', lang: 'he', logo_url: 'https://cdn.test/logo.png', primary_domain: 'shop.test', template: 'kit',
+  currency: 'ILS', country: 'IL', description: '', ga4_id: '', gsc_code: '', show_stock_count: false, theme: { version: 1, settings: {} },
+  contact: { phone: '050-1234567', whatsapp: '972501234567', email: 'hello@shop.test', address: 'הרצל 1, תל אביב' },
+  legal: { name: 'חנות בע״מ', number: '515555555', number_kind: 'company', address: 'הרצל 1\nתל אביב' },
+  menus: { main: [], footer: [] }, policies: [{ policy: 'returns', title: 'החזרות' }], collections: [{ slug: 'שקיות', title: 'שקיות', image_url: '' }],
+  can_buy: false,
+};
+const site = { origin: 'https://shop.test', store } as unknown as Parameters<typeof og>[0];
+
+test('a shared link\'s picture: the page\'s own, else the store\'s logo (never an address that is not https)', () => {
+  assert.deepEqual(og(site, { url: '/pages/a', title: 'א' }).images, ['https://cdn.test/logo.png']);
+  assert.deepEqual(og(site, { url: '/products/a', image: 'https://cdn.test/p.webp' }).images, ['https://cdn.test/p.webp'], 'a product: its picture');
+  assert.equal(og({ ...site, store: { ...store, logo_url: '' } } as typeof site, { url: '/' }).images, undefined);
+  assert.equal(defaultOgImage({ ...store, logo_url: 'javascript:alert(1)' }), null);
+});
+
+const product: Product = {
+  id: 'p', slug: 'bag-001', name: 'שקית', kind: 'product', description: '', seo_title: '', seo_description: '', price: 0, price_max: 0,
+  compare_at: null, in_stock: false, stock: null, sku: 'bag-001', barcode: '', tags: [], manufacturer: '', country_of_origin: '', updated_at: '',
+  images: [], options: [], variants: [], fields: [], collection: null, related: [], can_buy: false,
+};
+
+test('a product sold by a quote: an AggregateOffer from its "from" price, in its own currency — none without one', () => {
+  const ld = productJsonLd(site as never, { ...product, quote: { from: 3.5, currency: 'USD', min: 100 } }) as { offers: Record<string, unknown> };
+  assert.deepEqual(ld.offers, {
+    '@type': 'AggregateOffer', url: 'https://shop.test/products/bag-001', lowPrice: 3.5, priceCurrency: 'USD',
+    availability: 'https://schema.org/InStock', itemCondition: 'https://schema.org/NewCondition',
+  });
+  assert.equal(quoteOffer({ from: 12, currency: '', min: null }, 'ILS', 'u')?.priceCurrency, 'ILS', 'no currency of its own: the store\'s');
+  assert.equal(quoteOffer({ from: null, currency: 'USD', min: null }, 'ILS', 'u'), undefined);
+  assert.equal(quoteOffer({ from: 0, currency: 'USD', min: null }, 'ILS', 'u'), undefined);
+  const plain = productJsonLd(site as never, { ...product, price: 10, in_stock: true }) as { offers: Record<string, unknown> };
+  assert.equal(plain.offers['@type'], 'Offer', 'sold as before: an Offer at its price'); assert.equal(plain.offers.price, 10);
+});
+
+test('a price in another currency says its code; the shekel does not', () => {
+  assert.match(money(5.5, 'USD'), /5\.50/); assert.match(money(5.5, 'USD'), / USD$/);
+  assert.match(money(5.5, 'USD', 'en'), /^\$5\.50 USD$/);
+  assert.match(money(7, 'EUR'), / EUR$/);
+  assert.doesNotMatch(money(12, 'ILS'), /ILS/); assert.match(money(12, 'ILS'), /₪/);
+  assert.doesNotMatch(money(12), /ILS/);
+  assert.equal(money(5, 'CAD').match(/CAD/g)?.length, 1, 'never twice');
+});
+
+test('the business\'s details as tokens: from the settings, one line each, unknown braces stay', () => {
+  const body = 'כתבו ל-{email} או התקשרו {phone}.\nוואטסאפ: {whatsapp}\n{address}\n{legal_name}, {legal_address}\n{price} {EMAIL}';
+  assert.equal(fillTokens(body, store), 'כתבו ל-hello@shop.test או התקשרו 050-1234567.\nוואטסאפ: 972501234567\nהרצל 1, תל אביב\nחנות בע״מ, הרצל 1 תל אביב\n{price} {EMAIL}');
+  assert.equal(fillTokens('מייל: {email}', { ...store, contact: { ...store.contact, email: '' } }), 'מייל: ', 'empty in the settings: nothing, never "{email}"');
+  // a value can never start a heading or a list of the text (RichText): it is one line
+  assert.equal(fillTokens('{address}', { ...store, contact: { ...store.contact, address: 'א\n## כותרת\n- שורה' } }), 'א ## כותרת - שורה');
+  assert.equal(fillTokens('<b>{email}</b>', { ...store, contact: { ...store.contact, email: '<script>x</script>' } }), '<b><script>x</script></b>',
+    'text only — RichText renders it as text (React escapes it), never as markup');
+  assert.equal(fillTokens('', store), '');
+});
+
+test('a policy that says when it was updated itself: no automatic "עודכן" line', () => {
+  assert.equal(hasUpdatedLine('עודכן: 1.12.2026\n\n## החזרות'), true);
+  assert.equal(hasUpdatedLine('## החזרות\n\nעודכן לאחרונה ב-1.12.2026'), true);
+  assert.equal(hasUpdatedLine('**עודכן:** 1.12.2026'), true);
+  assert.equal(hasUpdatedLine('## עודכן בדצמבר'), true);
+  assert.equal(hasUpdatedLine('  - עודכן: היום'), true);
+  assert.equal(hasUpdatedLine('המדיניות עודכנה'), false, 'only a line that starts with it');
+  assert.equal(hasUpdatedLine('הטקסט עודכן ב-1.12'), false);
+  assert.equal(hasUpdatedLine(''), false);
+});
+
+test('a section\'s button to a page shoppers cannot open is not shown; the owner\'s preview shows every one', () => {
+  const pub = publishedOf(store, { pages: [{ kind: 'page', slug: 'about', policy: null, updated_at: '' }, { kind: 'page', slug: 'מי-אנחנו', policy: null, updated_at: '' }] });
+  assert.equal(linkOpen('/pages/how-to-order', pub), false, 'the kit\'s "איך מזמינים" before the business published it');
+  assert.equal(linkOpen('/pages/about', pub), true);
+  assert.equal(linkOpen('/pages/about#team', pub), true);
+  assert.equal(linkOpen(`/pages/${encodeURIComponent('מי-אנחנו')}`, pub), true, 'an encoded Hebrew slug');
+  assert.equal(linkOpen('/policies/returns', pub), true); assert.equal(linkOpen('/policies/privacy', pub), false);
+  assert.equal(linkOpen('/policies/accessibility', pub), true, 'on every site');
+  assert.equal(linkOpen('/collections/all', pub), true); assert.equal(linkOpen('/collections/שקיות', pub), true);
+  assert.equal(linkOpen('/collections/old', pub), false);
+  for (const other of ['/', '/#catalog', '#contact', 'https://instagram.com/x', '/products/a', '/search?q=x']) assert.equal(linkOpen(other, pub), true, other);
+  assert.equal(linkOpen('/pages/how-to-order', null), true, 'a preview: every button');
+  assert.equal(linkOpen('/pages/how-to-order', publishedOf(store, null)), true, 'pages not known (no sitemap): the link stays');
+});

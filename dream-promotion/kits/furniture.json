@@ -54,7 +54,8 @@
           "primaryHref": "/collections/all",
           "secondaryLabel": "ייעוץ בוואטסאפ",
           "secondaryHref": "whatsapp",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "editorial"
       },
@@ -88,6 +89,7 @@
           "title": "משלוח והרכבה",
           "text": "כל מה שצריך לדעת על המשלוח, על ההרכבה ועל ההגעה לבית — בעמוד אחד.",
           "image": "",
+          "alt": "",
           "buttonLabel": "לפרטים",
           "buttonHref": "/pages/delivery-assembly",
           "imageSide": "start"

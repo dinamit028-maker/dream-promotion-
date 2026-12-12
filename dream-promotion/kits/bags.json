@@ -50,7 +50,8 @@
           "primaryHref": "/collections/all",
           "secondaryLabel": "שאלה בוואטסאפ",
           "secondaryHref": "whatsapp",
-          "image": ""
+          "image": "",
+          "alt": ""
         },
         "variant": "split"
       },
@@ -84,6 +85,7 @@
           "title": "למה שקית ממותגת?",
           "text": "שקית עם הלוגו ממשיכה ללכת עם הלקוח גם אחרי הקנייה. היא חלק מהחוויה, והיא מזכירה את העסק בכל מקום שהיא מגיעה אליו.",
           "image": "",
+          "alt": "",
           "buttonLabel": "איך מזמינים",
           "buttonHref": "/pages/how-to-order",
           "imageSide": "start"
