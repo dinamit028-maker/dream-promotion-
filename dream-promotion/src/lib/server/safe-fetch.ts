@@ -196,14 +196,36 @@ export function pinnedLookup(host: string, addrs: { address: string; family: num
 }
 
 const defaultLookup: LookupAll = (host) => lookup(host, { all: true, verbatim: true });
+/**
+ * The body is handed back as a stream (never read whole here): safeFetchPublic's capped reader counts the bytes as they come
+ * and cancels past maxBytes. undici decompresses gzip / br on the fly, so a small compressed answer could be a huge body —
+ * "accept-encoding: identity" asks for none, and the cap counts the decoded bytes anyway. The agent closes when the body ends,
+ * fails or is cancelled.
+ */
 const defaultRequest: Requester = async (url, init) => {
   const { Agent, fetch: uFetch } = await import('undici');
   const agent = new Agent({ connect: { lookup: pinnedLookup(url.hostname.replace(/^\[|\]$/g, '').toLowerCase(), init.pinned) as any }, keepAliveTimeout: 1000, connections: 1 });
+  const close = () => { agent.close().catch(() => {}); };
   try {
-    const res = await uFetch(url, { headers: init.headers, redirect: 'manual', signal: init.signal, dispatcher: agent });
-    const bytes = res.body ? new Uint8Array(await res.arrayBuffer()) : new Uint8Array();
-    return new Response(res.status === 204 || res.status === 304 ? null : bytes as BodyInit, { status: res.status, headers: res.headers as unknown as HeadersInit });
-  } finally { agent.close().catch(() => {}); }
+    const res = await uFetch(url, { headers: { ...init.headers, 'accept-encoding': 'identity' }, redirect: 'manual', signal: init.signal, dispatcher: agent });
+    const headers = res.headers as unknown as HeadersInit;
+    if (res.status === 204 || res.status === 304 || !res.body) {
+      await res.body?.cancel().catch(() => {});
+      close();
+      return new Response(null, { status: res.status, headers });
+    }
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const body = new ReadableStream<Uint8Array>({
+      async pull(c) {
+        try {
+          const { done, value } = await reader.read();
+          if (done) { c.close(); close(); } else c.enqueue(value);
+        } catch (e) { c.error(e); close(); }
+      },
+      async cancel(reason) { await reader.cancel(reason).catch(() => {}); close(); },
+    });
+    return new Response(body, { status: res.status, headers });
+  } catch (e) { close(); throw e; }
 };
 
 async function assertPublic(raw: string, lookupAll: LookupAll): Promise<{ u: URL; pinned: { address: string; family: number }[] }> {

@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { catalogError, uniqueSlug } from '@/features/catalog/catalog';
 import { contrast, draftOf } from '@/features/store/theme-fields';
-import { cleanOptions, hashId, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
+import { CAPS, cleanOptions, hashId, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
 import {
-  COLLECTION_MERGE, DELETED_NOTE, ITEM_MERGE, PAGE_MERGE, mergeColumns, newPath, oldPath, redirectPaths, type ProductPlan, type RowPlan,
+  COLLECTION_MERGE, DELETED_NOTE, ITEM_MERGE, LINKED_NOTE, LINKED_ONLY, PAGE_MERGE, isLinkedOnly, mergeColumns, newPath, oldPath, redirectPaths,
+  type ProductPlan, type RowPlan,
 } from '@/features/site-import/plan';
 import { wooUrls } from '@/features/site-import/woocommerce';
-import { CapReached, RetryLater } from './fetch';
-import { importProductPicture, importStorePicture } from './pictures';
+import { CapReached, FetchProblem, RetryLater } from './fetch';
+import { PictureError, importProductPicture, importStorePicture } from './pictures';
 import { actor, clip, readAll, saveItem, upsertItems, type Item } from './common';
 import { planAll, type StepCtx } from './scan';
 
@@ -27,6 +28,11 @@ import { planAll, type StepCtx } from './scan';
 export const IMPORT_STEPS = ['plan', 'collections', 'products', 'images', 'collection_links', 'pages', 'page_images', 'settings', 'redirects', 'report'] as const;
 const PER_CALL = 25;
 const MAX_ATTEMPTS = 3;
+/** how often (in items) a running import asks whether it was paused / cancelled meanwhile */
+const CHECK_EVERY = 10;
+/** a picture is started only when it can finish (its fetch deadline + 10s) before the request's hard end (maxDuration 60s) */
+export const PICTURE_ROOM_MS = CAPS.imageMs + 10_000;
+const roomForPicture = (c: StepCtx) => (c.hardStop ?? Infinity) - Date.now() >= PICTURE_ROOM_MS;
 
 interface LinkRow { id: string; dest_id: string; dest_table: string; state: 'creating' | 'done'; applied: Record<string, unknown>; first_job_id: string | null }
 /** an item / link key of a redirect (source ids are ≤ 200 characters; a path can be 300) */
@@ -54,7 +60,20 @@ async function finishLink(c: StepCtx, link: LinkRow, applied: Record<string, unk
   const { error } = await c.db.from('site_import_links').update(patch).eq('id', link.id).eq('business_id', c.job.business_id);
   if (error) throw new Error(`site_import_links: ${error.message}`);
 }
-const hasApplied = (l: LinkRow) => l.state === 'done' && l.applied && Object.keys(l.applied).length > 0;
+/** the columns as the import last wrote them — never of a product only linked by SKU (the importer wrote none of it) */
+const hasApplied = (l: LinkRow) => l.state === 'done' && !isLinkedOnly(l) && l.applied && Object.keys(l.applied).length > 0;
+const withoutMarker = (a: Record<string, unknown>) => { const { [LINKED_ONLY]: _m, ...rest } = a; return rest; };
+
+/**
+ * still this runner's job, still running? (a pause / cancel / rescan clears the lease and changes the status). Once false the
+ * step stops; the runner's saves are conditional on its lease, so they then change nothing (the cancel's message stays).
+ */
+async function stillRunning(c: StepCtx): Promise<boolean> {
+  if (c.stopped) return false;
+  if (!c.alive) return true;
+  if (!(await c.alive())) c.stopped = true;
+  return !c.stopped;
+}
 
 /** the pending items of a kind, in the source's order — each at most once per call */
 async function pending(c: StepCtx, kind: ItemKind, tried: Set<string>): Promise<Item[]> {
@@ -63,9 +82,10 @@ async function pending(c: StepCtx, kind: ItemKind, tried: Set<string>): Promise<
   return ((data ?? []) as Item[]).filter((i) => !tried.has(i.id)).slice(0, PER_CALL);
 }
 /** one item, its failures counted (a request the site asked to slow down, or a cap, stops the whole step) */
-async function each(c: StepCtx, kind: ItemKind, work: (it: Item) => Promise<Partial<Item>>): Promise<boolean> {
+async function each(c: StepCtx, kind: ItemKind, work: (it: Item) => Promise<Partial<Item>>, o: { picture?: boolean } = {}): Promise<boolean> {
   const tried = new Set<string>();
   while (Date.now() < c.deadline) {
+    if (!(await stillRunning(c))) return false;
     const list = await pending(c, kind, tried);
     if (!list.length) {
       // only items that failed in this call are left: the next run tries them again (an item fails for good after 3 attempts)
@@ -76,6 +96,9 @@ async function each(c: StepCtx, kind: ItemKind, work: (it: Item) => Promise<Part
     }
     for (const it of list) {
       if (Date.now() >= c.deadline) return false;
+      if (o.picture && !roomForPicture(c)) return false;
+      c.worked = (c.worked ?? 0) + 1;
+      if (c.worked % CHECK_EVERY === 0 && !(await stillRunning(c))) return false;
       tried.add(it.id);
       try {
         const patch = await work(it);
@@ -138,13 +161,16 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
     await skipChildren(c, it.source_id, plan?.reason ?? 'המוצר דולג');
     return { state: 'skipped', reason: plan?.reason ?? 'לא בתוכנית', ...(plan?.destId ? { dest_table: 'catalog_items', dest_id: plan.destId } : {}) };
   }
-  if (plan.action === 'link') {
-    const link = (await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!);
-    if (link.state !== 'done') await finishLink(c, link, {});
+  const linked = async (link: LinkRow) => {
+    // marked link-only (in `applied` — the link's state is creating / done only), so a later run never writes to the owner's product
+    if (link.state !== 'done' || isLinkedOnly(link)) await finishLink(c, link, { [LINKED_ONLY]: true });
     await skipChildren(c, it.source_id, 'המוצר קיים ב-Dream — לא שונה');
-    return { state: 'linked', reason: plan.reason, dest_table: 'catalog_items', dest_id: link.dest_id };
-  }
+    return { state: 'linked' as const, reason: plan.reason ?? LINKED_NOTE, dest_table: 'catalog_items', dest_id: link.dest_id };
+  };
+  if (plan.action === 'link') return linked((await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!));
   const link = (await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!);
+  // an owner's product linked by SKU is never written to (whatever the plan says), unless "update by SKU" is ticked
+  if (isLinkedOnly(link) && !cleanOptions(c.job.options).updateBySku) return linked(link);
   const { data: row } = await c.db.from('catalog_items').select('*').eq('id', link.dest_id).eq('business_id', b).maybeSingle();
   let state: 'created' | 'updated' | 'unchanged';
   let applied: Record<string, unknown>;
@@ -171,7 +197,7 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
     }
     if (m.kept.length) notes.push(`שינויים שנעשו ב-Dream נשמרו (${m.kept.join(', ')})`);
     state = link.first_job_id === c.job.id && link.state === 'creating' ? 'created' : Object.keys(m.write).length ? 'updated' : 'unchanged';
-    applied = m.applied;
+    applied = withoutMarker(m.applied);
   }
   // options: only positions the product does not have yet (an owner's options are never changed)
   if (plan.options.length) {
@@ -185,12 +211,15 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
   let vn = 0;
   for (const v of plan.variants) {
     const vit = await itemOf(c, 'variant', v.sourceId);
-    if (vit && vit.state !== 'pending') continue;
+    if (vit && (vit.state !== 'pending' || vit.attempts >= MAX_ATTEMPTS)) continue;
     try {
       const r = await writeVariant(c, link.dest_id, v, (vit?.plan as any)?.destId ?? randomUUID(), vn++);
       if (vit) await saveItem(c.db, c.job, vit.id, { state: r.state, reason: r.reason, dest_table: 'catalog_variants', dest_id: r.id, attempts: vit.attempts + 1 });
     } catch (e) {
-      if (vit) await saveItem(c.db, c.job, vit.id, { state: 'failed', reason: clip(e, 500), attempts: vit.attempts + 1 });
+      if (e instanceof RetryLater || e instanceof CapReached) throw e;
+      // like each(): pending again, failed for good only on the 3rd attempt (the product step retries it — retryVariants)
+      const attempts = (vit?.attempts ?? 0) + 1;
+      if (vit) await saveItem(c.db, c.job, vit.id, { state: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', reason: clip(e, 500), attempts });
       notes.push(`וריאנט ${v.key.filter(Boolean).join(' / ')}: ${clip(e, 120)}`);
     }
   }

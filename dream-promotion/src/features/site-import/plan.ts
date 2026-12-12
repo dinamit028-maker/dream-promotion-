@@ -36,6 +36,16 @@ export interface DreamState {
   rows: Map<string, Record<string, unknown>>;
 }
 export const linkKey = (kind: ItemKind, sourceId: string) => `${kind}|${sourceId}`;
+/**
+ * A product of the owner's that the import only linked by SKU (no "לעדכן מוצרים קיימים לפי מק״ט"): its link's `applied` carries
+ * { linkedOnly: true } (the link's `state` is creating / done only, in the database), and a later run never writes to it —
+ * not its columns, variants or pictures — unless "update by SKU" is ticked then. A done product link with nothing applied is
+ * one too: before 2.127.1 the link-only marker was an empty `applied`.
+ */
+export const LINKED_ONLY = 'linkedOnly';
+export const isLinkedOnly = (l: { state: string; applied: Record<string, unknown> | null } | null | undefined) =>
+  !!l && (l.applied?.[LINKED_ONLY] === true || (l.state === 'done' && Object.keys(l.applied ?? {}).length === 0));
+export const LINKED_NOTE = 'מוצר עם אותו מק״ט כבר קיים ב-Dream — קושר, לא שונה';
 /** a picture's source id is per product (one WooCommerce media can be the picture of two products) */
 export const imageSourceId = (productId: string, imageId: string) => `${productId}/${imageId}`.slice(0, 200);
 const linkedCache = new WeakMap<DreamState, Set<string>>();
@@ -215,6 +225,14 @@ export function planProduct(p: SrcProduct, ctx: {
   if (p.images.length > MAX_PICTURES) notes.push(`${p.images.length} תמונות — יובאו ${MAX_PICTURES} הראשונות`);
 
   const plan = { ...base, options, variants, images, notes };
+  // a product of the owner's, linked by SKU before: left alone, unless "update by SKU" is ticked now
+  if (link && isLinkedOnly(link)) {
+    if (!current) return { ...plan, action: 'skip', reason: DELETED_NOTE, destId: link.destId, variants: [], images: [] };
+    if (!ctx.options.updateBySku) return { ...plan, action: 'link', reason: LINKED_NOTE, destId: link.destId, variants: [], images: [] };
+    const err = draftError({ ...draft, slug: '' });
+    if (err) return { ...plan, action: 'skip', reason: err };
+    return { ...plan, action: 'update', reason: 'עודכן לפי מק״ט', destId: link.destId, cols: itemColumns({ ...draft, slug: '' }, []) };
+  }
   // a product linked before
   if (link) {
     if (!current) {
@@ -229,7 +247,7 @@ export function planProduct(p: SrcProduct, ctx: {
     return { ...plan, action: Object.keys(m.write).length || newVariants || images.length ? 'update' : 'unchanged', destId: link.destId, cols };
   }
   if (byDreamSku) {
-    if (!ctx.options.updateBySku) return { ...plan, action: 'link', reason: `מוצר עם אותו מק״ט כבר קיים ב-Dream — קושר, לא שונה`, destId: byDreamSku, variants: [], images: [] };
+    if (!ctx.options.updateBySku) return { ...plan, action: 'link', reason: LINKED_NOTE, destId: byDreamSku, variants: [], images: [] };
     const err = draftError(draft);
     if (err) return { ...plan, action: 'skip', reason: err };
     return { ...plan, action: 'update', reason: 'עודכן לפי מק״ט', destId: byDreamSku, cols: itemColumns(draft, []) };

@@ -29,10 +29,10 @@ export function resetPoliteness() { lastAt.clear(); queue.clear(); }
 
 export const userAgent = (appOrigin: string) => `Mozilla/5.0 (compatible; DreamSiteImport/1.0; +${appOrigin || 'https://dream'})`;
 
-/** the fixtures' folder — only outside Vercel, only when set */
+/** the fixtures' folder — only when set, never on Vercel and never in a production build */
 export function fixturesDir(): string | null {
   const d = process.env.SITE_IMPORT_FIXTURES;
-  if (!d || process.env.VERCEL) return null;
+  if (!d || process.env.VERCEL || process.env.NODE_ENV === 'production') return null;
   return path.resolve(d);
 }
 
@@ -55,6 +55,8 @@ export function sniffImport(b: Uint8Array): 'image/jpeg' | 'image/png' | 'image/
 
 async function fromFixtures(dir: string, url: string): Promise<PublicResponse> {
   const u = new URL(url);
+  // the same first rule as safeFetchPublic, so a test sees what production would
+  if (u.protocol !== 'https:') throw new Error('only https is allowed');
   const key = `${u.pathname}${u.search}`;
   const site = path.join(dir, u.hostname.split('.')[0]);
   const routesFile = path.join(site, 'routes.json');

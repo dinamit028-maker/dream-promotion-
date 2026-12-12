@@ -7,6 +7,8 @@
 -- 2. The rules: a job's store is of its business, store_id / business_id never change, one active job per business, an item's
 --    business is its job's, a link's jobs are of its business, the sizes and the lists.
 -- 3. The lease: site_import_claim / site_import_release.
+-- 0b. Migration 20261213007600 (run twice in 0 as well): the two partial indexes on site_import_links.first_job_id / last_job_id,
+--    used by the "on delete set null" lookup; deleting a job keeps its links with the job columns null.
 -- Every check raises "CHECK FAILED: …" when the database does not behave.
 \set ON_ERROR_STOP 1
 set client_min_messages = warning;
@@ -78,6 +80,8 @@ select pg_temp.snap('before');
 begin;
 \ir ../../supabase/migrations/20261213007500_site_import.sql
 \ir ../../supabase/migrations/20261213007500_site_import.sql
+\ir ../../supabase/migrations/20261213007600_site_import_indexes.sql
+\ir ../../supabase/migrations/20261213007600_site_import_indexes.sql
 commit;
 select pg_temp.snap('after');
 select pg_temp.check((select count(*) from t_rows where step = 'before' and k like 'job:%') >= 2
@@ -85,6 +89,50 @@ select pg_temp.check((select count(*) from t_rows where step = 'before' and k li
 select pg_temp.check(not exists (
   (select k, v from t_rows where step = 'before' except select k, v from t_rows where step = 'after')
   union all (select k, v from t_rows where step = 'after' except select k, v from t_rows where step = 'before')), 'no row changed by running it again');
+
+-- ---- 0b. migration 20261213007600: the two indexes of the links' jobs (on delete set null — a deleted job finds its links by them) --
+select pg_temp.check((select count(*) from pg_indexes where schemaname = 'public' and tablename = 'site_import_links'
+                       and indexname in ('site_import_links_first_job_idx', 'site_import_links_last_job_idx')) = 2, '7600: the two indexes are there');
+select pg_temp.check((select indexdef from pg_indexes where schemaname = 'public' and indexname = 'site_import_links_first_job_idx')
+                     = 'CREATE INDEX site_import_links_first_job_idx ON public.site_import_links USING btree (first_job_id) WHERE (first_job_id IS NOT NULL)',
+                     '7600: first_job_id — partial, not null only');
+select pg_temp.check((select indexdef from pg_indexes where schemaname = 'public' and indexname = 'site_import_links_last_job_idx')
+                     = 'CREATE INDEX site_import_links_last_job_idx ON public.site_import_links USING btree (last_job_id) WHERE (last_job_id IS NOT NULL)',
+                     '7600: last_job_id — partial, not null only');
+select pg_temp.check((select bool_and(i.indisvalid and i.indisready and not i.indisunique) from pg_index i
+                       where i.indexrelid in ('public.site_import_links_first_job_idx'::regclass, 'public.site_import_links_last_job_idx'::regclass)),
+                     '7600: both valid, not unique');
+select pg_temp.check((select count(*) from pg_indexes where schemaname = 'public' and tablename = 'site_import_links') = 5,
+                     '7600: the links have 5 indexes (pkey, once, dest, first_job, last_job) — nothing else added or lost');
+-- the lookup of the foreign key's "set null" (a generic plan, "= $1" as the trigger asks) uses each index
+create temp table t_plan (line text);
+do $$
+declare c text; r text;
+begin
+  set local enable_seqscan = off;
+  set local plan_cache_mode = force_generic_plan;
+  foreach c in array array['first_job_id', 'last_job_id'] loop
+    execute format('prepare p_%s(uuid) as update only public.site_import_links set %I = null where $1 = %I', c, c, c);
+    delete from t_plan;
+    for r in execute format('explain execute p_%s(%L)', c, '00000000-0000-0000-0000-000000757001') loop insert into t_plan values (r); end loop;
+    execute format('deallocate p_%s', c);
+    perform pg_temp.check(exists (select 1 from t_plan where line like '%site_import_links_' || replace(c, '_id', '') || '_idx%'),
+                          '7600: the set-null lookup of ' || c || ' uses its index');
+  end loop;
+end $$;
+-- deleting a job: its links stay, their job columns become null (another business's link untouched); rolled back
+begin;
+insert into public.site_import_links (id, business_id, source_origin, platform, kind, source_id, dest_table, dest_id, state, first_job_id, last_job_id) values
+  ('00000000-0000-0000-0000-000000757209', '00000000-0000-0000-0000-00000075b002', 'https://other-b.example.test', 'shopify', 'page', 'g:9',
+   'store_pages', '00000000-0000-0000-0000-000000751009', 'done', '00000000-0000-0000-0000-000000757002', '00000000-0000-0000-0000-000000757002');
+delete from public.site_import_jobs where id = '00000000-0000-0000-0000-000000757001';
+select pg_temp.check((select first_job_id is null and last_job_id is null and dest_id = '00000000-0000-0000-0000-000000751001'
+                        from public.site_import_links where id = '00000000-0000-0000-0000-000000757201'), '7600: a deleted job — its link stays, the job columns null');
+select pg_temp.check((select first_job_id = '00000000-0000-0000-0000-000000757002' and last_job_id = '00000000-0000-0000-0000-000000757002'
+                        from public.site_import_links where id = '00000000-0000-0000-0000-000000757209'), '7600: another business''s link untouched');
+rollback;
+select pg_temp.check((select first_job_id = '00000000-0000-0000-0000-000000757001' from public.site_import_links
+                       where id = '00000000-0000-0000-0000-000000757201'), '7600: the delete was rolled back');
 
 -- ---- 1. the server's only ------------------------------------------------------------------------------------------------------------
 select pg_temp.check((select relrowsecurity from pg_class where oid = ('public.' || t)::regclass), t || ': row-level security on'),
