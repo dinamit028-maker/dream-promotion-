@@ -67,7 +67,13 @@ async function each(c: StepCtx, kind: ItemKind, work: (it: Item) => Promise<Part
   const tried = new Set<string>();
   while (Date.now() < c.deadline) {
     const list = await pending(c, kind, tried);
-    if (!list.length) return true;
+    if (!list.length) {
+      // only items that failed in this call are left: the next run tries them again (an item fails for good after 3 attempts)
+      if (!tried.size) return true;
+      const { data: left } = await c.db.from('site_import_items').select('id').eq('job_id', c.job.id).eq('business_id', c.job.business_id).eq('kind', kind)
+        .eq('state', 'pending').lt('attempts', MAX_ATTEMPTS).limit(1);
+      return !((left ?? []) as unknown[]).length;
+    }
     for (const it of list) {
       if (Date.now() >= c.deadline) return false;
       tried.add(it.id);
@@ -128,7 +134,10 @@ async function writeRow(c: StepCtx, it: Item, table: 'catalog_collections' | 'st
 async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promise<Partial<Item>> {
   const plan = it.plan as ProductPlan | null;
   const b = c.job.business_id;
-  if (!plan || plan.action === 'skip') { await skipChildren(c, it.source_id, plan?.reason ?? 'המוצר דולג'); return { state: 'skipped', reason: plan?.reason ?? 'לא בתוכנית' }; }
+  if (!plan || plan.action === 'skip') {
+    await skipChildren(c, it.source_id, plan?.reason ?? 'המוצר דולג');
+    return { state: 'skipped', reason: plan?.reason ?? 'לא בתוכנית', ...(plan?.destId ? { dest_table: 'catalog_items', dest_id: plan.destId } : {}) };
+  }
   if (plan.action === 'link') {
     const link = (await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!);
     if (link.state !== 'done') await finishLink(c, link, {});
@@ -192,8 +201,10 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
 async function writeVariant(c: StepCtx, itemId: string, v: ProductPlan['variants'][number], destId: string, position: number) {
   const b = c.job.business_id;
   const link = (await getLink(c, 'variant', v.sourceId)) ?? await startLink(c, 'variant', v.sourceId, 'catalog_variants', destId);
-  const { data: same } = await c.db.from('catalog_variants').select('*').eq('item_id', itemId).eq('business_id', b)
-    .eq('option1', v.key[0]).eq('option2', v.key[1]).eq('option3', v.key[2]).maybeSingle();
+  // (item, option1..3) — a missing option is NULL, which only .is() matches
+  let q = c.db.from('catalog_variants').select('*').eq('item_id', itemId).eq('business_id', b);
+  for (const [n, val] of v.key.entries()) q = val == null ? q.is(`option${n + 1}`, null) : q.eq(`option${n + 1}`, val);
+  const { data: same } = await q.maybeSingle();
   const cols = { price: v.cols.price, online_price: v.cols.online_price, sku: v.cols.sku };
   if (same) {
     const m = mergeColumns(cols, hasApplied(link) && link.dest_id === (same as any).id ? link.applied : null, same as Record<string, unknown>);

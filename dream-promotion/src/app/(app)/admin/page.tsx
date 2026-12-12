@@ -6,6 +6,7 @@ import { AdapterNote, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { ConnectionsPanel } from '@/features/admin/ConnectionsPanel';
 import { BusinessesPanel } from '@/features/admin/BusinessesPanel';
+import { SiteImportPanel } from '@/features/admin/SiteImportPanel';
 
 /**
  * Internal admin screen — costs, provider health and the provider benchmark.
@@ -41,7 +42,9 @@ function rangeDates(id: string, custom: { from: string; to: string }) {
 
 export default function AdminPage() {
   const [allowed, setAllowed] = useState<boolean | null>(null);
-  const [tab, setTab] = useState<'businesses' | 'costs' | 'health' | 'bench' | 'connections'>('businesses');
+  const [tab, setTab] = useState<'businesses' | 'costs' | 'health' | 'bench' | 'connections' | 'site-import'>('businesses');
+  // the platform owner (profiles.is_super_admin) — "ייבוא אתר" is theirs only (2.127.0; the API checks again)
+  const [superAdmin, setSuperAdmin] = useState(false);
   // arriving back from Facebook (/admin?tab=connections&meta=…)
   useEffect(() => { if (new URLSearchParams(location.search).get('tab') === 'connections') setTab('connections'); }, []);
   const [range, setRange] = useState<string>('month');
@@ -52,7 +55,11 @@ export default function AdminPage() {
 
   useEffect(() => {
     (async () => {
-      try { const r = await fetch('/api/admin/me', { headers: await authHeaders() }); setAllowed(Boolean((await r.json()).admin)); }
+      try {
+        const j = await (await fetch('/api/admin/me', { headers: await authHeaders() })).json();
+        setAllowed(Boolean(j.admin)); setSuperAdmin(Boolean(j.superAdmin));
+        if (j.superAdmin && new URLSearchParams(location.search).get('tab') === 'site-import') setTab('site-import');
+      }
       catch { setAllowed(false); }
     })();
   }, []);
@@ -87,6 +94,7 @@ export default function AdminPage() {
         <Chip on={tab === 'health'} onClick={() => setTab('health')}>מצב הספקים</Chip>
         <Chip on={tab === 'bench'} onClick={() => setTab('bench')}>השוואת ספקים</Chip>
         <Chip on={tab === 'connections'} onClick={() => setTab('connections')}>חיבורים ונכסים</Chip>
+        {superAdmin && <Chip on={tab === 'site-import'} onClick={() => setTab('site-import')}>ייבוא אתר</Chip>}
       </div>
 
       {tab === 'businesses' && <BusinessesPanel onAssets={() => setTab('connections')} />}
@@ -200,6 +208,7 @@ export default function AdminPage() {
 
       {tab === 'bench' && <Benchmark />}
       {tab === 'connections' && <ConnectionsPanel />}
+      {tab === 'site-import' && superAdmin && <SiteImportPanel />}
     </>
   );
 }
