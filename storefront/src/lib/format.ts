@@ -1,4 +1,4 @@
-import type { Card, LegalNumberKind, Product, Quote, Variant } from './types';
+import type { Card, LegalNumberKind, Product, Quote, QuoteTier, Variant } from './types';
 
 /** the currency shoppers read as "ours" with its sign alone; any other carries its ISO code too ("$5.50 USD") — "$" alone is
  *  also the Canadian or Australian dollar, and a Hebrew site's shopper should never guess whether a price is in shekels */
@@ -22,6 +22,24 @@ export function priceLabel(p: Pick<Card, 'price' | 'price_max'>, currency = 'ILS
 
 /** a product sold by a quote: its "from" price in its own currency (else the store's) — '' when the business gave none */
 export const quotePrice = (q: Pick<Quote, 'from' | 'currency'>, storeCurrency = 'ILS') => (q.from != null ? money(q.from, q.currency || storeCurrency) : '');
+
+/**
+ * a quote's price tiers (2.126, migration 7400) as the shopper reads them: "100+" → the price of one unit, in the quote's own
+ * currency (else the store's) — only well-formed rows (a whole quantity from 1, a price of 0 or more), by quantity, once each
+ */
+export function quoteTierRows(q: Pick<Quote, 'tiers' | 'currency'>, storeCurrency = 'ILS'): { min: number; qty: string; price: string }[] {
+  return validTiers(q.tiers).map((t) => ({ min: t.min, qty: `${t.min.toLocaleString('he-IL')}+`, price: money(t.price, q.currency || storeCurrency) }));
+}
+
+/** the tiers a page shows (and the JSON-LD counts): well-formed, by quantity, the first of a quantity only, up to 10 */
+export function validTiers(tiers: Quote['tiers']): QuoteTier[] {
+  const seen = new Set<number>();
+  return (Array.isArray(tiers) ? tiers : [])
+    .filter((t) => t && Number.isInteger(t.min) && t.min >= 1 && typeof t.price === 'number' && Number.isFinite(t.price) && t.price >= 0)
+    .sort((a, b) => a.min - b.min)
+    .filter((t) => (seen.has(t.min) ? false : (seen.add(t.min), true)))
+    .slice(0, 10);
+}
 
 /** what the shopper reads about availability; a count only when the store chose to show it */
 export function stockLabel(inStock: boolean, stock: number | null): string {

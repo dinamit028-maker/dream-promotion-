@@ -1,4 +1,4 @@
-import { excerpt, variantLabel } from './format';
+import { excerpt, validTiers, variantLabel } from './format';
 import type { Site } from './site';
 import type { Product, Store, StoreAny } from './types';
 
@@ -41,11 +41,17 @@ export function breadcrumbsJsonLd(origin: string, items: { name: string; path: s
 const gtin = (code: string) => (/^(\d{8}|\d{12}|\d{13}|\d{14})$/.test(code) ? code : undefined);
 const availability = (ok: boolean) => (ok ? 'https://schema.org/InStock' : 'https://schema.org/OutOfStock');
 
-/** a product sold by a quote: "from <price>" as an AggregateOffer — only when the business gave a "from" price above 0 */
+/**
+ * a product sold by a quote: "from <price>" as an AggregateOffer — lowPrice the lowest of its "from" price and its tiers'
+ * prices, highPrice the highest (only when they differ); none without a price above 0
+ */
 export function quoteOffer(q: NonNullable<Product['quote']>, storeCurrency: string, url: string) {
-  if (q.from == null || !Number.isFinite(q.from) || q.from <= 0) return undefined;
+  // the tiers the page shows (format.ts quoteTierRows — the same rows), never a malformed one
+  const prices = [q.from, ...validTiers(q.tiers).map((t) => t.price)].filter((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  if (!prices.length) return undefined;
+  const low = Math.min(...prices), high = Math.max(...prices);
   return {
-    '@type': 'AggregateOffer', url, lowPrice: q.from, priceCurrency: q.currency || storeCurrency,
+    '@type': 'AggregateOffer', url, lowPrice: low, ...(high > low ? { highPrice: high } : {}), priceCurrency: q.currency || storeCurrency,
     availability: 'https://schema.org/InStock', itemCondition: 'https://schema.org/NewCondition',
   };
 }
@@ -77,13 +83,20 @@ const https = (v: unknown): string | null =>
   typeof v === 'string' && /^https:\/\/[^\s<>"'\\]+$/.test(v.trim()) && v.trim().length <= 500 ? v.trim() : null;
 
 /**
- * The picture a shared link shows when the page has none of its own (a page, a policy, the catalog…): the store's logo.
- * LATER — stores.og_image_url (the migration being written): the store's own sharing picture comes first, then the logo:
- *   return https((store as { og_image_url?: string }).og_image_url) ?? https(store.logo_url);
+ * The picture a shared link shows when the page has none of its own (a page, a policy, the catalog…): the store's own share
+ * picture (stores.og_image_url, 1200×630 — migration 7400), else its logo.
  */
 export function defaultOgImage(store: StoreAny): string | null {
-  return https(store.logo_url);
+  return https((store as { og_image_url?: string }).og_image_url) ?? https(store.logo_url);
 }
+
+/** the tab's icon: the store's own (stores.favicon_url — migration 7400), else its logo; null = none */
+export function storeIcon(store: StoreAny): string | null {
+  return https(store.favicon_url) ?? https(store.logo_url);
+}
+
+/** the home page's <title>: the store's SEO title when it wrote one, else its name (never the template: it is absolute) */
+export const homeTitle = (store: StoreAny) => ((store as { seo_title?: string }).seo_title ?? '').replace(/\s+/g, ' ').trim() || store.name;
 
 /** Open Graph of a page: a page's own object replaces the layout's (Next merges metadata one key deep), so every page
  *  builds it here, with the store's name — and the store's default picture when the page has none (a product: its first) */

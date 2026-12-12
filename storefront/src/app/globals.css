@@ -191,6 +191,10 @@ input, select, textarea {
 /* 2.102: a product sold by a quote — its "from" price of one unit, the minimum, and the request form (lib/leads.ts) */
 .price-unit { color: var(--c-muted); font-size: .85em; font-weight: 600; }
 .quote-min { margin: 0; font-weight: 700; }
+.quote-tiers { border-collapse: collapse; width: 100%; max-width: 22rem; font-size: .95rem; }
+.quote-tiers th, .quote-tiers td { padding: 6px 10px; border-bottom: 1px solid var(--c-border); text-align: start; }
+.quote-tiers thead th { color: var(--c-muted); font-weight: 600; font-size: .85rem; }
+.quote-tiers tbody th { font-weight: 700; }
 .quote-panel { border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); padding: 16px; }
 .quote-panel[hidden] { display: none; }
 .lead-form { display: grid; gap: 12px; text-align: start; }

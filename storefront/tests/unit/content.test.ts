@@ -5,10 +5,10 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { defaultOgImage, og, pageTitle, productJsonLd, quoteOffer } from '../../src/lib/seo';
+import { defaultOgImage, homeTitle, og, pageTitle, productJsonLd, quoteOffer, storeIcon } from '../../src/lib/seo';
 import { fillTokens, hasUpdatedLine } from '../../src/lib/content';
 import { linkOpen, publishedOf } from '../../src/lib/links';
-import { money } from '../../src/lib/format';
+import { money, quoteTierRows } from '../../src/lib/format';
 import type { Product, Store } from '../../src/lib/types';
 
 test('a page\'s title: the store\'s name at its end is dropped (the layout adds it) — any separator, case, spaces', () => {
@@ -105,4 +105,36 @@ test('a section\'s button to a page shoppers cannot open is not shown; the owner
   for (const other of ['/', '/#catalog', '#contact', 'https://instagram.com/x', '/products/a', '/search?q=x']) assert.equal(linkOpen(other, pub), true, other);
   assert.equal(linkOpen('/pages/how-to-order', null), true, 'a preview: every button');
   assert.equal(linkOpen('/pages/how-to-order', publishedOf(store, null)), true, 'pages not known (no sitemap): the link stays');
+});
+
+test('migration 7400: the home title, the tab icon and the share picture — the store\'s own when set, else the name / the logo', () => {
+  assert.equal(homeTitle(store), 'חנות');
+  assert.equal(homeTitle({ ...store, seo_title: '  שקיות ממותגות   לעסקים ' }), 'שקיות ממותגות לעסקים');
+  assert.equal(homeTitle({ ...store, seo_title: '   ' }), 'חנות');
+  assert.equal(storeIcon(store), 'https://cdn.test/logo.png');
+  assert.equal(storeIcon({ ...store, favicon_url: 'https://cdn.test/fav.png' }), 'https://cdn.test/fav.png');
+  assert.equal(storeIcon({ ...store, favicon_url: 'http://x/fav.png' }), 'https://cdn.test/logo.png', 'https only');
+  assert.equal(storeIcon({ id: 's', status: 'draft', name: 'x', lang: 'he', logo_url: '', primary_domain: null, favicon_url: 'https://cdn.test/f.png' }),
+    'https://cdn.test/f.png', 'also a store not on the air ("בקרוב")');
+  assert.equal(storeIcon({ ...store, logo_url: '' }), null);
+  assert.equal(defaultOgImage({ ...store, og_image_url: 'https://cdn.test/share.jpg' }), 'https://cdn.test/share.jpg', 'its share picture first');
+  assert.deepEqual(og({ ...site, store: { ...store, og_image_url: 'https://cdn.test/share.jpg' } } as typeof site, { url: '/pages/a' }).images, ['https://cdn.test/share.jpg']);
+  assert.deepEqual(og({ ...site, store: { ...store, og_image_url: 'https://cdn.test/share.jpg' } } as typeof site, { url: '/p', image: 'https://cdn.test/p.webp' }).images,
+    ['https://cdn.test/p.webp'], 'a page\'s own picture still wins');
+});
+
+test('price tiers: a row each, by quantity, in the quote\'s currency; the JSON-LD offer spans "from" and the tiers', () => {
+  const q = { from: 3.5, currency: 'USD', min: 500, tiers: [{ min: 5000, price: 2.5 }, { min: 1000, price: 2.9 }, { min: 1000, price: 9 }, { min: 0, price: 1 }] };
+  const rows = quoteTierRows(q, 'ILS');
+  assert.deepEqual(rows.map((r) => r.min), [1000, 5000], 'sorted, once each, only a quantity from 1');
+  assert.match(rows[0].qty, /^1,000\+$/); assert.match(rows[0].price, /2\.90/); assert.match(rows[0].price, /USD$/);
+  assert.match(quoteTierRows({ currency: '', tiers: [{ min: 10, price: 4 }] }, 'ILS')[0].price, /₪/, 'no currency of its own: the store\'s');
+  assert.deepEqual(quoteTierRows({ currency: 'USD' }), [], 'no tiers: no table');
+  const offer = quoteOffer(q, 'ILS', 'u')!;
+  assert.equal(offer.lowPrice, 2.5, 'the lowest of "from" and the tier prices — a row the page does not show does not count');
+  assert.equal((offer as { highPrice?: number }).highPrice, 3.5, 'a second row of the same quantity is not shown, so not counted');
+  const clean = quoteOffer({ from: 3.5, currency: 'USD', min: null, tiers: [{ min: 1000, price: 2.9 }, { min: 5000, price: 2.5 }] }, 'ILS', 'u')!;
+  assert.equal(clean.lowPrice, 2.5); assert.equal((clean as { highPrice?: number }).highPrice, 3.5);
+  assert.equal('highPrice' in quoteOffer({ from: 3, currency: 'USD', min: null }, 'ILS', 'u')!, false, 'one price: no highPrice');
+  assert.equal(quoteOffer({ from: null, currency: 'USD', min: null, tiers: [{ min: 100, price: 2 }] }, 'ILS', 'u')?.lowPrice, 2, 'tiers without "from"');
 });

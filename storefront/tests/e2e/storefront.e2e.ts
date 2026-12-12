@@ -1159,9 +1159,10 @@ async function main() {
     await step('2.102 — a product sold by a quote: "החל מ-$3.50 ליחידה", a request into the leads, no cart; the contact form of "עסק משולב"', async () => {
       const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', ITEM = 'aaaaaaaa-0000-4000-8000-000000000199';
       psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, tags,
-                                              quote_mode, quote_from, quote_currency, quote_min_qty)
+                                              quote_mode, quote_from, quote_currency, quote_min_qty, quote_tiers)
             values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר עם ידית חבל – דגם 001', 0, 'product', 'bag-001', true, true,
-                    'bag-001', 'נייר שחור מט וחבל שזור.\n\nהעיצוב בתמונה להמחשה. השקית מיוצרת עם הלוגו והצבעים שלכם.', '{חבל וסרט}', true, 3.5, 'USD', 500)`);
+                    'bag-001', 'נייר שחור מט וחבל שזור.\n\nהעיצוב בתמונה להמחשה. השקית מיוצרת עם הלוגו והצבעים שלכם.', '{חבל וסרט}', true, 3.5, 'USD', 500,
+                    '[{"min": 1000, "price": 2.9}, {"min": 5000, "price": 2.5}]')`);
       await refreshAll();
       try {
         const { ctx, page } = await phone();
@@ -1173,8 +1174,14 @@ async function main() {
         assert.match(plain(await buy.locator('.buy-price').innerText()), /^החל מ- ?(\$ ?3\.50|3\.50 ?\$) USD ליחידה$/);
         assert.equal((await buy.locator('.quote-min').innerText()).trim(), 'מינימום 500 יח׳');
         assert.equal(await page.getByRole('button', { name: 'הוספה לסל' }).count(), 0, 'no cart');
-        const ld = await page.locator('script[type="application/ld+json"]').first().textContent();
-        assert.ok(ld && !ld.includes('"offers"'), 'no offer to search engines (no price a shopper pays)');
+        // 2.126: the price tiers (migration 7400) — a table of quantity and price of one unit, in the quote's currency
+        const tiers = buy.locator('table.quote-tiers');
+        assert.deepEqual((await tiers.locator('thead th').allInnerTexts()).map(plain), ['כמות', 'מחיר ליחידה']);
+        assert.deepEqual((await tiers.locator('tbody th').allInnerTexts()).map(plain), ['1,000+', '5,000+']);
+        assert.match(plain(await tiers.locator('tbody td').first().innerText()), /2\.90 ?\$ USD|\$ ?2\.90 USD/);
+        // 2.126: search engines read "from" as an AggregateOffer: the lowest of "from" and the tiers, the highest
+        const ld = JSON.parse((await page.locator('script[type="application/ld+json"]').first().textContent()) ?? '{}');
+        assert.deepEqual([ld.offers?.['@type'], ld.offers?.lowPrice, ld.offers?.highPrice, ld.offers?.priceCurrency], ['AggregateOffer', 2.5, 3.5, 'USD']);
         // the form: what to fix comes back from the server, field by field
         await buy.getByRole('button', { name: 'בקשת הצעת מחיר' }).click();
         const form = buy.locator('form.lead-form');
@@ -1950,8 +1957,10 @@ async function main() {
     await step('2.104 — axe on the main pages of every kit, phone and computer: no WCAG A/AA violation', async () => {
       const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
       const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a', ITEM = 'aaaaaaaa-0000-4000-8000-000000000198';
-      psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, quote_mode, quote_from, quote_currency, quote_min_qty)
-            values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר – דגם 077', 0, 'product', 'bag-077', true, true, 'bag-077', 'נייר ממוחזר.', true, 3.5, 'USD', 500)`);
+      // 2.126: with price tiers — their table is checked too
+      psql(`insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, quote_mode, quote_from, quote_currency, quote_min_qty, quote_tiers)
+            values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר – דגם 077', 0, 'product', 'bag-077', true, true, 'bag-077', 'נייר ממוחזר.', true, 3.5, 'USD', 500,
+                    '[{"min": 1000, "price": 2.9}, {"min": 5000, "price": 2.5}]')`);
       await refreshAll();
       type Hit = { page: string; rule: string; impact: string; help: string; tags: string[]; nodes: { target: string; html: string; summary: string }[] };
       const hits: Hit[] = [];

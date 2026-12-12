@@ -4,7 +4,7 @@ import { SectionView } from '@/components/sections';
 import { JsonLd } from '@/components/ui';
 import { editSection } from '@/lib/edit';
 import { styleClasses } from '@/lib/builder-registry';
-import { og, orgJsonLd } from '@/lib/seo';
+import { homeTitle, og, orgJsonLd } from '@/lib/seo';
 import { getSite, hostOf, liveSite } from '@/lib/site';
 import { publishedOf } from '@/lib/links';
 import { shared } from '@/lib/shared-cache';
@@ -16,9 +16,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const site = await getSite(hostOf((await params).host));
   if (!site?.live || !isFullStore(site.store)) return {};
   return {
-    title: { absolute: site.store.name },
+    // the store's SEO title for the home page (migration 7400), else its name; the share picture: og_image_url, else the logo (og)
+    title: { absolute: homeTitle(site.store) },
     alternates: { canonical: '/' },
-    openGraph: og(site, { url: '/', title: site.store.name, description: site.store.description, image: site.store.logo_url || null }),
+    openGraph: og(site, { url: '/', title: homeTitle(site.store), description: site.store.description }),
   };
 }
 

@@ -1,6 +1,6 @@
 'use client';
 import { useId, useState } from 'react';
-import { quotePrice, whatsappHref } from '@/lib/format';
+import { quotePrice, quoteTierRows, whatsappHref } from '@/lib/format';
 import { minQtyLabel } from '@/lib/showcase';
 import type { Product, Quote } from '@/lib/types';
 import { LeadForm } from './LeadForm';
@@ -16,6 +16,7 @@ export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl }: {
   const [open, setOpen] = useState(false);
   const panel = useId();
   const from = quotePrice(quote, currency);
+  const tiers = quoteTierRows(quote, currency);
   const code = product.sku || product.slug;
   const wa = whatsappHref(whatsapp, `היי, אשמח לקבל הצעת מחיר על ${product.name} (${code})\n${pageUrl}`);
   return (
@@ -26,6 +27,14 @@ export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl }: {
           : <span className="price-now">בהצעת מחיר</span>}
       </p>
       {quote.min ? <p className="quote-min">{minQtyLabel(quote.min)}</p> : null}
+      {/* 2.126: the price of one unit by quantity (the business's tiers — shown only, never charged) */}
+      {tiers.length > 0 && (
+        <table className="quote-tiers">
+          <caption className="sr-only">מחיר ליחידה לפי כמות</caption>
+          <thead><tr><th scope="col">כמות</th><th scope="col">מחיר ליחידה</th></tr></thead>
+          <tbody>{tiers.map((t) => <tr key={t.min}><th scope="row"><bdi>{t.qty}</bdi></th><td><bdi>{t.price}</bdi></td></tr>)}</tbody>
+        </table>
+      )}
       <button type="button" className="btn btn-primary btn-wide" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((o) => !o)}>
         בקשת הצעת מחיר
       </button>

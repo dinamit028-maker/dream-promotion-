@@ -19,7 +19,9 @@ import { routeSite, siteDetails, type SiteRequest } from '@/features/crm/site-le
  * Before the migration nothing here runs (no request is ever recorded).
  */
 
-const COLUMNS = 'id, business_id, kind, item_id, model, item_name, lead_id, new_contact, name, phone, email, qty, topic, notes, page, preview, routed_at, created_at';
+const BASE_COLUMNS = 'id, business_id, kind, item_id, model, item_name, lead_id, new_contact, name, phone, email, qty, topic, notes, page, preview, routed_at, created_at';
+/** 2.126: + the contact form's country (migration 20261212007400) — before it, the same read without it */
+const COLUMNS = `${BASE_COLUMNS}, country`;
 
 export type SiteRouted = { status: 'routed' | 'already' | 'not_found' | 'no_contact'; department?: string; staff?: string | null; message?: string | null; sent?: string };
 
@@ -34,7 +36,11 @@ async function siteDepartment(businessId: string, cfg: RoutingConfig | null): Pr
 /** routes one request (the storefront's call, or the cron) — once */
 export async function routeSiteRequest(requestId: string, now = new Date()): Promise<SiteRouted> {
   const db = adminDb();
-  const { data: row, error } = await db.from('site_requests').select(COLUMNS).eq('id', requestId).maybeSingle();
+  let { data: row, error } = await db.from('site_requests').select(COLUMNS).eq('id', requestId).maybeSingle();
+  // a database without 7400: no column "country" (42703) — read the rest, as before
+  if (error && (error.code === '42703' || /country/.test(String(error.message ?? '')))) {
+    ({ data: row, error } = await db.from('site_requests').select(BASE_COLUMNS).eq('id', requestId).maybeSingle());
+  }
   if (error || !row) return { status: 'not_found' };
   const r = row as SiteRequest & { routed_at: string | null };
   if (r.routed_at) return { status: 'already' };

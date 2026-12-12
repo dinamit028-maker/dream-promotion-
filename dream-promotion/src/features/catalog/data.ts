@@ -69,6 +69,15 @@ export async function quoteReady(): Promise<boolean> {
   return quoteCache;
 }
 
+/** is migration 20261212007400 in this database? (a probe of its own: the editor shows "מחיר לפי כמות" and writes quote_tiers only then) */
+let tiersCache: boolean | null = null;
+export async function tiersReady(): Promise<boolean> {
+  if (tiersCache !== null) return tiersCache;
+  const { error } = await supabase().from('catalog_items').select('quote_tiers').limit(1);
+  tiersCache = !error;
+  return tiersCache;
+}
+
 export async function insertItem(userId: string, cols: Record<string, unknown>, sort: number): Promise<Result<CatalogItem>> {
   const { data, error } = await supabase().from('catalog_items').insert({ user_id: userId, sort, ...cols }).select('*').single();
   return error ? fail(error) : { ok: true, data: toCatalogItem(data) };
