@@ -31,5 +31,5 @@ export function fillTokens(text: string, s: BusinessDetails): string {
   return text.replace(TOKEN, (_, k: Token) => v[k]);
 }
 
-/** a line of the body that starts with "עודכן" (also as a heading, a list item or in bold: "## עודכן", "**עודכן לאחרונה:**") */
-export const hasUpdatedLine = (body: string) => /^[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+)?[*_]{0,2}[ \t]*עודכן/m.test(body ?? '');
+/** a line of the body that starts with "עודכן:" / "עודכן לאחרונה:" or "עודכן <date>" — the whole word, not "עודכנו המחירים" (also as a heading, a list item or in bold: "## עודכן", "**עודכן לאחרונה:**") */
+export const hasUpdatedLine = (body: string) => /^[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+)?[*_]{0,2}[ \t]*עודכן(?![\u0590-\u05FF])/m.test(body ?? '');

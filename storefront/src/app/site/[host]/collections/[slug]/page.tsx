@@ -31,7 +31,7 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const c = l?.collection;
   if (!c) return {};
   return {
-    title: c.seo_title || c.title,
+    title: pageTitle(c.seo_title || c.title, site.store.name),
     description: c.seo_description || excerpt(c.description) || undefined,
     alternates: { canonical: path },
     openGraph: og(site, { url: path, title: c.seo_title || c.title, description: c.seo_description || excerpt(c.description), image: c.image_url || null }),

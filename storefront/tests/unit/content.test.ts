@@ -89,6 +89,8 @@ test('a policy that says when it was updated itself: no automatic "עודכן" l
   assert.equal(hasUpdatedLine('  - עודכן: היום'), true);
   assert.equal(hasUpdatedLine('המדיניות עודכנה'), false, 'only a line that starts with it');
   assert.equal(hasUpdatedLine('הטקסט עודכן ב-1.12'), false);
+  assert.equal(hasUpdatedLine('עודכנו המחירים לשנת 2027'), false, 'the whole word only');
+  assert.equal(hasUpdatedLine('- עודכנה רשימת המוצרים'), false);
   assert.equal(hasUpdatedLine(''), false);
 });
 

@@ -323,8 +323,9 @@ export function draftError(d: ItemDraft): string | null {
   if (!QUOTE_CURRENCIES.some((c) => c.id === d.quoteCurrency)) return 'המטבע של "החל מ-" לא מוכר.';
   const min = d.quoteMinQty.replace(/[,\s]/g, '');
   if (min && !(/^\d{1,8}$/.test(min) && Number(min) >= 1 && Number(min) <= QUOTE_LIMITS.minQty)) return 'כמות מינימום: מספר שלם, 1 ומעלה — או ריק.';
-  const tiers = quoteTiersOf(d.quoteTiers);
-  if (!tiers.ok) return tiers.error;
+  // the rows are on screen only while quote mode is on — never block a save on rows the owner cannot see
+  const tiers = d.quoteMode ? quoteTiersOf(d.quoteTiers) : null;
+  if (tiers && !tiers.ok) return tiers.error;
   return null;
 }
 

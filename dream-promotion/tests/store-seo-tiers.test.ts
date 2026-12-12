@@ -43,6 +43,8 @@ test('the editor: a bad tier stops the save; quote_tiers is written only with th
   assert.equal('quote_tiers' in itemColumns(d, [], { quote: true }), false, 'a database without 7400: never written');
   assert.equal((itemColumns({ ...d, quoteTiers: [] }, [], { quote: true, tiers: true }) as Record<string, unknown>).quote_tiers, null);
   assert.match(draftError({ ...d, quoteTiers: [{ min: '1000', price: '2.9' }, { min: '500', price: '3' }] }) ?? '', /שורה 2/);
+  // the rows are hidden while quote mode is off — a half-filled row there never blocks the save
+  assert.equal(draftError({ ...d, quoteMode: false, quoteTiers: [{ min: '1000', price: '' }] }), null);
   // the round trip: a saved item opens and saves unchanged
   const item = toCatalogItem({ id: 'i', name: 'שקית', kind: 'product', price: 0, quote_mode: true, quote_from: 3.5, quote_currency: 'USD', quote_min_qty: null,
     quote_tiers: [{ min: 1000, price: 2.9 }, { min: 5000, price: 2.5 }] });
