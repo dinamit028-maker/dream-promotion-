@@ -7,7 +7,7 @@ import { LIMITS, MAX_OPTIONS, uniqueClean } from '@/features/catalog/catalog';
 import { decimalToPrice, isSale, lowestPrice, priceCents } from './money';
 import { collectImages, detectForms, escapeTokens, htmlToText, plainLine } from './html';
 import { policyLike } from './woocommerce';
-import { decodeSegment, hashId, type SrcCollection, type SrcImage, type SrcPage, type SrcProduct, type SrcVariant } from './types';
+import { decodeSegment, hashId, uniqueImages, type SrcCollection, type SrcImage, type SrcPage, type SrcProduct, type SrcVariant } from './types';
 
 export const SHOPIFY_LIMIT = 250;
 export const shopifyUrls = {
@@ -43,10 +43,10 @@ const tagsOf = (x: Record<string, any>) => {
 export function shopifyProduct(raw: unknown, origin: string, currency: string): SrcProduct {
   const x = obj(raw);
   const handle = decodeSegment(str(x.handle));
-  const images: SrcImage[] = arr(x.images).map(obj).filter((i) => /^https?:\/\//i.test(str(i.src))).map((i) => ({
+  const images: SrcImage[] = uniqueImages(arr(x.images).map(obj).filter((i) => /^https?:\/\//i.test(str(i.src))).map((i) => ({
     id: i.id ? `i${str(i.id)}` : `u${hashId(str(i.src))}`, src: str(i.src), alt: plainLine(str(i.alt), LIMITS.alt),
     variantIds: arr(i.variant_ids).map((v) => `sv:${str(v)}`),
-  }));
+  })));
   const single = isDefaultOnly(x);
   const options = single ? [] : arr(x.options).map(obj).slice(0, MAX_OPTIONS + 1)
     .map((o) => ({ name: plainLine(str(o.name), LIMITS.option), values: arr(o.values).map((v) => plainLine(str(v), LIMITS.choice)).filter(Boolean) }));

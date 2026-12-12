@@ -78,7 +78,11 @@ export async function saveItem(db: Db, job: Job, id: string, patch: Partial<Item
   if (error) throw new Error(`site_import_items: ${error.message}`);
 }
 /** add or refresh items of the job (once per kind + source id) */
-export async function upsertItems(db: Db, job: Job, rows: Partial<Item>[]) {
+export async function upsertItems(db: Db, job: Job, input: Partial<Item>[]) {
+  // one row per (kind, source_id): Postgres refuses an upsert that touches the same row twice — the last one wins
+  const byKey = new Map<string, Partial<Item>>();
+  for (const r of input) { const k = `${r.kind}|${r.source_id}`; byKey.delete(k); byKey.set(k, r); }
+  const rows = [...byKey.values()];
   for (let i = 0; i < rows.length; i += 200) {
     const batch = rows.slice(i, i + 200).map((r) => ({ ...r, job_id: job.id, business_id: job.business_id }));
     const { error } = await db.from('site_import_items').upsert(batch, { onConflict: 'job_id,kind,source_id' });

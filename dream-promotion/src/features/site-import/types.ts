@@ -155,3 +155,9 @@ export function sourcePath(url: string, origin: string): string | null {
     return parts.length ? `/${parts.join('/')}` : null;
   } catch { return null; }
 }
+
+/** one picture once: a WooCommerce gallery can list the main picture again (same id) — two items with one key would fail the upsert */
+export function uniqueImages<T extends { id: string }>(list: T[]): T[] {
+  const seen = new Set<string>();
+  return list.filter((i) => (seen.has(i.id) ? false : (seen.add(i.id), true)));
+}

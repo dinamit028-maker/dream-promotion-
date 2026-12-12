@@ -7,7 +7,7 @@
 import { LIMITS, uniqueClean } from '@/features/catalog/catalog';
 import { lowestPrice, minorToPrice } from './money';
 import { collectImages, detectForms, escapeTokens, htmlToText, plainLine, shortcodeOnly } from './html';
-import { decodeSegment, hashId, type ProductType, type SrcCollection, type SrcImage, type SrcPage, type SrcProduct, type SrcVariant } from './types';
+import { decodeSegment, hashId, uniqueImages, type ProductType, type SrcCollection, type SrcImage, type SrcPage, type SrcProduct, type SrcVariant } from './types';
 
 export const WOO_PER_PAGE = 100;
 export const wooUrls = {
@@ -87,7 +87,7 @@ export function wooProduct(raw: unknown, origin: string): SrcProduct {
     price: prices.price, regular: prices.regular, currency: prices.currency, manufacturer: '',
     tags: uniqueClean(arr(x.tags).map((t) => plainLine(str(obj(t).name), LIMITS.tag)), LIMITS.tag),
     collectionIds: arr(x.categories).map((c) => `c:${str(obj(c).id)}`).filter((c) => c !== 'c:'),
-    images: arr(x.images).map(image).filter((i): i is SrcImage => !!i),
+    images: uniqueImages(arr(x.images).map(image).filter((i): i is SrcImage => !!i)),
     options, variants: [], variationRefs, stock: stockText(x), notes,
   };
 }
@@ -112,7 +112,7 @@ export function wooVariation(raw: unknown, parent: Pick<SrcProduct, 'options'>, 
 }
 /** the pictures of a variation (added to its parent's, each once) */
 export function wooVariationImages(raw: unknown): SrcImage[] {
-  return arr(obj(raw).images).map(image).filter((i): i is SrcImage => !!i);
+  return uniqueImages(arr(obj(raw).images).map(image).filter((i): i is SrcImage => !!i));
 }
 
 /** a variable product's price: its lowest variation's */

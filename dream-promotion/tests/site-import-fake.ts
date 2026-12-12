@@ -133,6 +133,11 @@ export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<
       }
       if (op === 'upsert') {
         const made: Row[] = [];
+        // as Postgres: one statement may not touch the same conflict key twice (ON CONFLICT DO UPDATE … a second time)
+        if (Array.isArray(payload) && !ignoreDup) {
+          const keys = payload.map((r0: Row) => JSON.stringify(conflict.map((k) => r0[k] ?? null)));
+          if (new Set(keys).size !== keys.length) return { data: null, error: { message: 'ON CONFLICT DO UPDATE command cannot affect row a second time', code: '21000' } as Err };
+        }
         for (const r0 of Array.isArray(payload) ? payload : [payload]) {
           const same = rows.find((x) => conflict.every((k) => (x[k] ?? null) === (r0[k] ?? null)));
           if (same) {
