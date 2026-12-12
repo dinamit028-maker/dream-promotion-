@@ -191,7 +191,7 @@ export async function checkTerminal(business: string, origin: string, deps: Payl
       orderId: `check-${business}`.slice(0, 60), number: 0, amount: 1, currency: 'ILS',
       customer: { name: account.business_name.slice(0, 80), email: '', phone: '' },
       successUrl: origin, failureUrl: origin, callbackUrl: `${origin}/api/paylink/${provider.id}/webhook`,
-      storeName: account.business_name, itemName: 'בדיקת חיבור',
+      storeName: account.business_name, itemName: 'בדיקת חיבור', check: true,
     });
   } catch (e) {
     if (!(e instanceof ProviderError)) { console.error('[paylink] check', e); return { ok: false, error: 'provider' }; }

@@ -32,26 +32,41 @@ function about(body: string): { page: string; orderId: string } {
   return { page: str(t.payment_page_request_uid ?? j?.payment_page_request_uid ?? j?.page_request_uid), orderId: str(t.more_info ?? j?.more_info) };
 }
 
-/** the kind of a refusal, from PayPlus's own words (its description / code) and the HTTP status */
+/** the kind of a refusal, from PayPlus's own words (its description / code) and the HTTP status — a key named wins */
 export function answerKind(http: number, text: string): ProviderAnswer['kind'] {
   const t = text.toLowerCase();
+  if (/api[_ -]?key|secret[_ -]?key|\bsecret\b|unauthori[sz]ed|authenticat|credential|invalid key|מפתח/.test(t)) return 'keys';
   if (/payment[_ ]?page|page[_ ]?uid|page not found|עמוד תשלום/.test(t)) return 'page';
-  if (/\bip\b|ip address|domain|refurl|origin|not allowed|forbidden|דומיין|כתובת ip/.test(t)) return 'origin';
-  if (http === 401 || /api[_ -]?key|secret|unauthori[sz]ed|authenticat|credential|invalid key|token|מפתח/.test(t)) return 'keys';
+  if (/\bip\b|ip address|domain|refurl|origin|דומיין|כתובת ip/.test(t) || /not allowed|forbidden/.test(t) && http !== 401) return 'origin';
+  if (http === 401 || /token/.test(t)) return 'keys';
   return 'other';
 }
-/** PayPlus's answer, without the keys (a description that echoes a key is cut there) — for the log and the owner's screen */
-export function payplusAnswer(http: number, json: any, text: string, k: PaymentKeys): ProviderAnswer {
+/** cut every secret (and the first 8 characters of a key — a shortened echo) out of a text */
+function scrub(text: string, secrets: string[]): string {
+  let out = text;
+  for (const v of secrets) {
+    if (!v || v.length < 4) continue;
+    out = out.split(v).join('***');
+    try { out = out.split(encodeURIComponent(v)).join('***'); } catch { /* not encodable: kept as it is */ }
+    if (v.length >= 12) out = out.split(v.slice(0, 8)).join('***');
+  }
+  return out;
+}
+/**
+ * PayPlus's answer for the log and the owner's screen: never a key, never the customer's name / email / phone (a validation
+ * error may quote them) — scrubbed BEFORE it is cut, code and status too.
+ */
+export function payplusAnswer(http: number, json: any, text: string, k: PaymentKeys, test: boolean, hide: string[] = []): ProviderAnswer {
   const r = json?.results ?? {};
-  let description = str(r.description ?? json?.message ?? json?.error ?? '') || (json ? '' : text.slice(0, 200));
-  for (const secret of [k.api_key, k.secret_key]) if (secret && secret.length >= 4) description = description.split(secret).join('***');
-  description = description.replace(/\s+/g, ' ').trim().slice(0, 300);
-  const code = str(r.code ?? json?.code ?? '');
-  return { http, status: str(r.status ?? ''), code, description, kind: answerKind(http, `${description} ${code}`) };
+  const secrets = [k.api_key, k.secret_key, ...hide];
+  const clean = (v: string, n: number) => scrub(v, secrets).replace(/\s+/g, ' ').trim().slice(0, n);
+  const description = clean(str(r.description ?? json?.message ?? json?.error ?? '') || (json ? '' : text.slice(0, 4000)), 300);
+  const code = clean(str(r.code ?? json?.code ?? ''), 40), status = clean(str(r.status ?? ''), 40);
+  return { http, status, code, description, kind: answerKind(http, `${description} ${code}`), env: test ? 'staging' : 'production' };
 }
 
 export function payplus(fetchImpl: Fetch = fetch): Provider {
-  async function post(test: boolean, path: string, k: PaymentKeys, body: unknown): Promise<any> {
+  async function post(test: boolean, path: string, k: PaymentKeys, body: unknown, hide: string[] = []): Promise<any> {
     const res = await fetchImpl(`${test ? BASE.test : BASE.live}${path}`, {
       method: 'POST', headers: headers(k), body: JSON.stringify(body), cache: 'no-store', signal: AbortSignal.timeout(12_000),
     });
@@ -59,7 +74,7 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
     let json: any = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* not JSON */ }
     if (!res.ok || !json) {
-      const answer = payplusAnswer(res.status, json, text, k);
+      const answer = payplusAnswer(res.status, json, text, k, test, hide);
       // the raw answer, for the Vercel log of the storefront — no key, no customer, no amount
       console.warn('[payplus]', test ? 'staging' : 'production', path, JSON.stringify(answer));
       throw new ProviderError(`payplus ${path}: ${res.status}`, answer);
@@ -71,17 +86,19 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
     id: 'payplus',
     async createPage(k, pageUid, test, r: PageRequest) {
       if (!pageUid) throw new ProviderError('payplus: no payment page uid');
+      const who = [r.customer.name, r.customer.email, r.customer.phone].filter((v) => v && v.length >= 4);
+      const empty = (v: string) => r.check && !v;
       const j = await post(test, '/PaymentPages/generateLink', k, {
         payment_page_uid: pageUid, charge_method: 1, amount: r.amount, currency_code: r.currency,
         refURL_success: r.successUrl, refURL_failure: r.failureUrl, refURL_cancel: r.failureUrl, refURL_callback: r.callbackUrl,
         more_info: r.orderId, initial_invoice: false, sendEmailApproval: false, sendEmailFailure: false,
-        customer: { customer_name: r.customer.name, ...(r.customer.email ? { email: r.customer.email } : {}), ...(r.customer.phone ? { phone: r.customer.phone } : {}) },
+        customer: { customer_name: r.customer.name, ...(empty(r.customer.email) ? {} : { email: r.customer.email }), ...(empty(r.customer.phone) ? {} : { phone: r.customer.phone }) },
         items: [{ name: (r.itemName || `הזמנה ${r.number} — ${r.storeName}`).slice(0, 100), quantity: 1, price: r.amount }],
-      });
+      }, who);
       const url = str(j?.data?.payment_page_link), page = str(j?.data?.page_request_uid);
       if (str(j?.results?.status) !== 'success') {
         // HTTP 200 with a refusal inside (PayPlus answers so for a wrong page uid, a blocked IP, …)
-        const answer = payplusAnswer(200, j, '', k);
+        const answer = payplusAnswer(200, j, '', k, test, who);
         console.warn('[payplus]', test ? 'staging' : 'production', '/PaymentPages/generateLink', JSON.stringify(answer));
         throw new ProviderError('payplus: no payment page', answer);
       }

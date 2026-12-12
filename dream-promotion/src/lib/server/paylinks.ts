@@ -317,8 +317,10 @@ export async function storefrontPaylink(body: Record<string, unknown>): Promise<
  * production terminal (payment_accounts_live), on PayPlus's production address; the test terminal as before otherwise.
  */
 /** 2.128.1: what PayPlus answered "בדיקת חיבור" — by kind, with its own words (the storefront strips any key from them) */
-export function providerRefusal(a: { http?: unknown; code?: unknown; description?: unknown; kind?: unknown }, env: 'test' | 'live' = 'test'): string {
-  const where = env === 'live' ? 'המסוף האמיתי (restapi.payplus.co.il)' : 'מסוף הבדיקה (restapidev.payplus.co.il — סביבת הבדיקה של PayPlus; מפתחות של מסוף אמיתי לא עובדים בה)';
+export function providerRefusal(a: { http?: unknown; code?: unknown; description?: unknown; kind?: unknown; env?: unknown }, env: 'test' | 'live' = 'test'): string {
+  // the address the storefront really asked (a link terminal may be a live one too) — else by which terminal was checked
+  const production = a.env === 'production' || (a.env !== 'staging' && env === 'live');
+  const where = production ? 'מסוף אמיתי (restapi.payplus.co.il)' : 'מסוף הבדיקה (restapidev.payplus.co.il — סביבת הבדיקה של PayPlus; מפתחות של מסוף אמיתי לא עובדים בה)';
   const head = a.kind === 'keys' ? `PayPlus דחה את המפתחות ב${where} — בדקו את מפתח ה-API ואת המפתח הסודי.`
     : a.kind === 'page' ? `PayPlus לא מצא את עמוד התשלום ב${where} — בדקו את מזהה עמוד התשלום (Payment Page UID).`
     : a.kind === 'origin' ? `PayPlus חסם את הבקשה ב${where} — כנראה הגבלת IP או דומיין במסוף. צריך לאשר את השרת שלנו ב-PayPlus.`

@@ -168,9 +168,33 @@ test('2.128.1 — PayPlus refuses "בדיקת חיבור": its answer (status, c
 
 test('2.128.1 — the check page sends no empty customer email / phone (PayPlus may refuse an empty one)', async () => {
   const ok = fakeFetch({ results: { status: 'success' }, data: { payment_page_link: 'https://p.test/y', page_request_uid: 'pr-2' } });
-  await payplus(ok.f).createPage(keys, 'page-uid', false, { ...pageReq, customer: { name: 'בדיקה', email: '', phone: '' } });
+  await payplus(ok.f).createPage(keys, 'page-uid', false, { ...pageReq, customer: { name: 'בדיקה', email: '', phone: '' }, check: true });
   const body = JSON.parse(String(ok.calls[0].init.body));
   assert.deepEqual(body.customer, { customer_name: 'בדיקה' });
+  // an order / a payment link: as before (the fields are sent, even empty)
+  const order = fakeFetch({ results: { status: 'success' }, data: { payment_page_link: 'https://p.test/y', page_request_uid: 'pr-3' } });
+  await payplus(order.f).createPage(keys, 'page-uid', false, { ...pageReq, customer: { name: 'דנה', email: '', phone: '' } });
+  assert.deepEqual(JSON.parse(String(order.calls[0].init.body)).customer, { customer_name: 'דנה', email: '', phone: '' });
   const h = ok.calls[0].init.headers as Record<string, string>;
   assert.deepEqual(JSON.parse(h.Authorization), { api_key: keys.api_key, secret_key: keys.secret_key }, 'the Authorization JSON, as PayPlus\'s own plugin sends it');
+});
+
+test('2.128.1 — the logged answer: no customer detail PayPlus quotes, a key cut across a non-JSON page, code and status cleaned, the real host', async () => {
+  const warn = console.warn; const logs: string[] = [];
+  console.warn = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  try {
+    const cust = { name: 'דנה כהן', email: 'dana@example.test', phone: '050-0000001' };
+    const v = await payplus(fakeFetch({ results: { status: 'error', code: 'E1', description: `customer email ${cust.email} / phone ${cust.phone} is invalid` } }).f)
+      .createPage(keys, 'u', false, { ...pageReq, customer: cust }).catch((e) => e);
+    assert.ok(!v.answer.description.includes(cust.email) && !v.answer.description.includes(cust.phone), 'the customer is cut out');
+    assert.equal(v.answer.env, 'production');
+    const longKeys = { api_key: 'live-api-key-abcdefghijklmnop', secret_key: 'live-secret-qrstuvwxyz012345' };
+    const html = `${'x'.repeat(190)} Authorization: {"api_key":"${longKeys.api_key}"} ${longKeys.secret_key.slice(0, 10)}`;
+    const f = (async () => new Response(html, { status: 502 })) as unknown as typeof fetch;
+    const w = await payplus(f).createPage(longKeys, 'u', true, pageReq).catch((e) => e);
+    assert.equal(w.answer.env, 'staging');
+    for (const part of [longKeys.api_key, longKeys.api_key.slice(0, 8), longKeys.secret_key.slice(0, 8)]) assert.ok(!w.answer.description.includes(part), `no ${part.length} characters of a key`);
+    assert.equal((await payplus(fakeFetch({ results: { status: 'error', description: 'api key not allowed' } }, 403).f).createPage(keys, 'u', false, pageReq).catch((e) => e)).answer.kind, 'keys', 'a key named: keys, not IP');
+    for (const l of logs) for (const x of [cust.email, cust.phone, longKeys.api_key, longKeys.api_key.slice(0, 8)]) assert.ok(!l.includes(x));
+  } finally { console.warn = warn; }
 });

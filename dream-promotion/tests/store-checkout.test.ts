@@ -251,4 +251,6 @@ test('2.128.1 — "בדיקת חיבור" refused: the owner sees what kind of r
   assert.match(providerRefusal({ kind: 'origin', description: 'IP not allowed', http: 403 }, 'live'), /הגבלת IP או דומיין/);
   assert.match(providerRefusal({ kind: 'keys' }, 'test'), /restapidev.*מפתחות של מסוף אמיתי לא עובדים בה/, 'the test terminal: real keys never work on staging');
   assert.doesNotMatch(providerRefusal({ kind: 'other', description: '<b>x</b>' }, 'live'), /\n/);
+  assert.match(providerRefusal({ kind: 'keys', env: 'production' }, 'test'), /restapi\.payplus/, 'a link terminal in live mode: the address really asked');
+  assert.doesNotMatch(providerRefusal({ kind: 'keys', env: 'production' }, 'test'), /restapidev/);
 });
