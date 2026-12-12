@@ -554,3 +554,12 @@ test('2.127.2: products without SKUs, Hebrew slugs and a picture listed twice sc
     assert.equal(new Set(paths).size, paths.length, `no picture twice on ${p.name}`);
   }
 });
+
+test('2.127.2: two long page-picture addresses that differ only at the end keep two keys', async () => {
+  const { pageImageSourceId } = await import('../src/features/site-import/plan');
+  const base = 'https://x.example-shop.test/wp-content/uploads/' + '%d7%a9'.repeat(40);
+  const a = pageImageSourceId('pg:1', `${base}-1.jpg`), b = pageImageSourceId('pg:1', `${base}-2.jpg`);
+  assert.notEqual(a, b);
+  assert.ok(a.length <= 200 && b.length <= 200);
+  assert.equal(pageImageSourceId('pg:1', 'https://x.example-shop.test/a.jpg'), 'pg:1/https://x.example-shop.test/a.jpg', 'a short address keeps its key');
+});

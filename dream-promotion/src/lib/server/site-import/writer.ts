@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { catalogError, uniqueSlug } from '@/features/catalog/catalog';
 import { contrast, draftOf } from '@/features/store/theme-fields';
-import { CAPS, cleanOptions, hashId, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
+import { CAPS, cleanOptions, hashId, uniqueImages, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
 import {
   COLLECTION_MERGE, DELETED_NOTE, ITEM_MERGE, LINKED_NOTE, LINKED_ONLY, PAGE_MERGE, isLinkedOnly, mergeColumns, newPath, oldPath, redirectPaths,
   type ProductPlan, type RowPlan,
@@ -504,7 +504,7 @@ async function report(c: StepCtx): Promise<boolean> {
       if (r.publish_online) mism.push('מפורסם באתר');
     }
     const pictures = ((media ?? []) as unknown[]).length, variants = ((vars ?? []) as unknown[]).length;
-    const wantPics = Math.min(src.images.length, 12);
+    const wantPics = Math.min(uniqueImages(src.images).length, 12);
     if (pictures < wantPics) mism.push(`תמונות ${pictures}/${wantPics}`);
     if (variants < plan.variants.length) mism.push(`וריאנטים ${variants}/${plan.variants.length}`);
     await saveItem(c.db, c.job, p.id, { compare: {
