@@ -6,10 +6,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { defaultOgImage, homeTitle, og, pageTitle, productJsonLd, quoteOffer, storeIcon } from '../../src/lib/seo';
-import { fillTokens, hasUpdatedLine } from '../../src/lib/content';
+import { dirOf, fillTokens, hasUpdatedLine, isolate } from '../../src/lib/content';
 import { linkOpen, publishedOf } from '../../src/lib/links';
 import { money, quoteTierRows } from '../../src/lib/format';
 import type { Product, Store } from '../../src/lib/types';
+
+/** a token's value, isolated (2.126.1): Hebrew → RLI … PDI, anything else → LRI … PDI */
+const I = (v: string) => `${/[\u0590-\u05FF]/.test(v) ? '\u2067' : '\u2066'}${v}\u2069`;
 
 test('a page\'s title: the store\'s name at its end is dropped (the layout adds it) — any separator, case, spaces', () => {
   for (const t of ['איך מזמינים | Follow Me', 'איך מזמינים - Follow Me', 'איך מזמינים – follow me', 'איך מזמינים — FOLLOW  ME',
@@ -72,13 +75,33 @@ test('a price in another currency says its code; the shekel does not', () => {
 
 test('the business\'s details as tokens: from the settings, one line each, unknown braces stay', () => {
   const body = 'כתבו ל-{email} או התקשרו {phone}.\nוואטסאפ: {whatsapp}\n{address}\n{legal_name}, {legal_address}\n{price} {EMAIL}';
-  assert.equal(fillTokens(body, store), 'כתבו ל-hello@shop.test או התקשרו 050-1234567.\nוואטסאפ: 972501234567\nהרצל 1, תל אביב\nחנות בע״מ, הרצל 1 תל אביב\n{price} {EMAIL}');
-  assert.equal(fillTokens('מייל: {email}', { ...store, contact: { ...store.contact, email: '' } }), 'מייל: ', 'empty in the settings: nothing, never "{email}"');
+  assert.equal(fillTokens(body, store), `כתבו ל-${I('hello@shop.test')} או התקשרו ${I('050-1234567')}.\nוואטסאפ: ${I('972501234567')}\n${I('הרצל 1, תל אביב')}\n${I('חנות בע״מ')}, ${I('הרצל 1 תל אביב')}\n{price} {EMAIL}`);
+  assert.equal(fillTokens('מייל: {email}', { ...store, contact: { ...store.contact, email: '' } }), 'מייל: ', 'empty in the settings: nothing, never "{email}" and no marks');
   // a value can never start a heading or a list of the text (RichText): it is one line
-  assert.equal(fillTokens('{address}', { ...store, contact: { ...store.contact, address: 'א\n## כותרת\n- שורה' } }), 'א ## כותרת - שורה');
-  assert.equal(fillTokens('<b>{email}</b>', { ...store, contact: { ...store.contact, email: '<script>x</script>' } }), '<b><script>x</script></b>',
+  assert.equal(fillTokens('{address}', { ...store, contact: { ...store.contact, address: 'א\n## כותרת\n- שורה' } }), I('א ## כותרת - שורה'));
+  assert.equal(fillTokens('<b>{email}</b>', { ...store, contact: { ...store.contact, email: '<script>x</script>' } }), `<b>${I('<script>x</script>')}</b>`,
     'text only — RichText renders it as text (React escapes it), never as markup');
   assert.equal(fillTokens('', store), '');
+});
+
+test('2.126.1: each value is its own direction run — Latin LTR, Hebrew (also mixed) RTL', () => {
+  const us = { contact: { phone: '+1 347-597-2904', whatsapp: '', email: 'info@shop.test', address: '221 Rutgers St, Maplewood, NJ 07040, USA' }, legal: { name: 'Good Luck Forever Inc.', address: '221 Rutgers St, Maplewood, NJ 07040' } };
+  const L = '\u2066', R = '\u2067', P = '\u2069';
+  assert.equal(fillTokens('כתובת: {address}.', us), `כתובת: ${L}221 Rutgers St, Maplewood, NJ 07040, USA${P}.`, 'the number stays at the start of its address');
+  assert.equal(fillTokens('טלפון: {phone}', us), `טלפון: ${L}+1 347-597-2904${P}`, 'the "+" first');
+  assert.equal(fillTokens('{legal_name} · {legal_address}', us), `${L}Good Luck Forever Inc.${P} · ${L}221 Rutgers St, Maplewood, NJ 07040${P}`);
+  assert.equal(fillTokens('{address}', store), `${R}הרצל 1, תל אביב${P}`, 'a Hebrew address reads right-to-left');
+  assert.equal(fillTokens('{legal_name}', { ...us, legal: { ...us.legal, name: 'ZARA ישראל בע״מ' } }), `${R}ZARA ישראל בע״מ${P}`, 'mixed, Latin first: still RTL');
+  assert.equal(fillTokens('{phone}', { ...us, contact: { ...us.contact, phone: '03-5551234 שלוחה 2' } }), `${R}03-5551234 שלוחה 2${P}`, 'a phone with Hebrew text: RTL');
+  // the value's own marks are dropped, then it is wrapped once (never twice, never a stray PDI)
+  for (const mark of [L, R, '\u2068']) {
+    assert.equal(fillTokens('{phone}', { ...us, contact: { ...us.contact, phone: `${mark}+1 347${P}` } }), `${L}+1 347${P}`);
+  }
+  assert.equal(isolate(`+1${P} ext 5`), `${L}+1 ext 5${P}`, 'a stray PDI inside the value is dropped');
+  assert.equal(isolate(''), '', 'empty: nothing');
+  assert.equal(fillTokens('{whatsapp}', us), '', 'empty in the settings: no marks either');
+  assert.equal(dirOf('221 Rutgers St'), 'ltr');
+  assert.equal(dirOf('הרצל 10'), 'rtl');
 });
 
 test('a policy that says when it was updated itself: no automatic "עודכן" line', () => {
@@ -139,4 +162,9 @@ test('price tiers: a row each, by quantity, in the quote\'s currency; the JSON-L
   assert.equal(clean.lowPrice, 2.5); assert.equal((clean as { highPrice?: number }).highPrice, 3.5);
   assert.equal('highPrice' in quoteOffer({ from: 3, currency: 'USD', min: null }, 'ILS', 'u')!, false, 'one price: no highPrice');
   assert.equal(quoteOffer({ from: null, currency: 'USD', min: null, tiers: [{ min: 100, price: 2 }] }, 'ILS', 'u')?.lowPrice, 2, 'tiers without "from"');
+});
+
+test('excerpt drops the bidi isolate marks that fillTokens adds', async () => {
+  const { excerpt } = await import('../../src/lib/format');
+  assert.equal(excerpt('טלפון: \u2068+1 347-597-2904\u2069'), 'טלפון: +1 347-597-2904');
 });

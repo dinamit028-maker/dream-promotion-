@@ -65,9 +65,9 @@ export function whatsappHref(number: string, text: string): string | null {
 export const productMessage = (p: Pick<Product, 'name'>, v?: Pick<Variant, 'options'> | null, url?: string) =>
   [`היי, אשמח לפרטים על ${p.name}${v && variantLabel(v) ? ` (${variantLabel(v)})` : ''}`, url].filter(Boolean).join('\n');
 
-/** a description for search engines: the first sentence-ish 160 characters of a text */
+/** a description for search engines: the first sentence-ish 160 characters of a text (bidi isolate marks dropped — meta text is plain) */
 export function excerpt(text: string, max = 160): string {
-  const flat = text.replace(/^#+\s*/gm, '').replace(/^[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
+  const flat = text.replace(/[\u2066-\u2069]/g, '').replace(/^#+\s*/gm, '').replace(/^[-*]\s+/gm, '').replace(/\s+/g, ' ').trim();
   if (flat.length <= max) return flat;
   const cut = flat.slice(0, max - 1);
   return `${cut.slice(0, Math.max(cut.lastIndexOf(' '), max - 30))}…`;
