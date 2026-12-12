@@ -312,9 +312,12 @@ export async function storefrontPaylink(body: Record<string, unknown>): Promise<
   }
 }
 
-/** "בדיקת חיבור": the storefront makes a page of ₪1 with the terminal's keys → verified */
-export async function checkTerminalLink(businessId: string): Promise<{ ok: true } | { ok: false; message: string }> {
-  const r = await storefrontPaylink({ action: 'check', business: businessId });
+/**
+ * "בדיקת חיבור": the storefront makes a page of ₪1 with the terminal's keys → verified. 2.128: env 'live' — the store's own
+ * production terminal (payment_accounts_live), on PayPlus's production address; the test terminal as before otherwise.
+ */
+export async function checkTerminalLink(businessId: string, env: 'test' | 'live' = 'test'): Promise<{ ok: true } | { ok: false; message: string }> {
+  const r = await storefrontPaylink(env === 'live' ? { action: 'check', business: businessId, env: 'live' } : { action: 'check', business: businessId });
   if (r.ok && r.json.ok === true) return { ok: true };
   const e = String(r.json.error ?? '');
   const message = e === 'not_configured' ? 'השרת עוד לא מוכן לבדיקה (חסרים STOREFRONT_URL או COMMERCE_SECRET ב-Vercel).'

@@ -10,7 +10,7 @@ import { documentRow, financeError, issueDocumentRow, logEvent } from './api';
 import { LEDGER_SOURCE_HE, ledgerTotals, payLabel, toLedgerRow, type LedgerRow } from './payments';
 import { ledgerCsv } from './reports';
 import { LOAD_FAILED, LoadFailed, Note, PeriodPicker, Stat, ddmmyyyy, download, ils, periodNow, todayIL, type Period } from './ui';
-import { periodFromQuery } from './overview-lists';
+import { periodFromQuery, salesWithoutDocument } from './overview-lists';
 import { israelToIso } from '@/lib/il-time';
 import { PaylinkList, usePaylinks } from './Paylinks';
 
@@ -21,6 +21,8 @@ import { PaylinkList, usePaylinks } from './Paylinks';
  * — a receipt waiting for the owner's approval is issued from there.
  * 2.97 (T7): the money in and out are finance_summary's (the overview's card) for the whole period; the sales without a document
  * are counted by the days of the period in Israel (they were by +03:00 — a winter evening's sale fell into the next day).
+ * 2.128 (migration 7700): a site order whose invoice is issued in יש חשבונית is not "without a document" (`salesWithoutDocument`) —
+ * the bulk button never issues it one; a card counts them (and how many still have no number) and links to their report.
  */
 interface Paid { id: string; customer: string; total: number; at: string; raw: any }
 const LEDGER_MAX = 500;
@@ -33,6 +35,8 @@ export function Income() {
   const [s, setS] = useState<Summary | null>(null);
   const [ledger, setLedger] = useState<LedgerRow[] | null>(null);
   const [missing, setMissing] = useState<Paid[]>([]);
+  // 2.128: the period's site sales whose invoice is in יש חשבונית (null — before migration 7700, or none were read)
+  const [external, setExternal] = useState<{ count: number; noNumber: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const links = usePaylinks({ recent: 20 });
@@ -49,9 +53,15 @@ export function Income() {
     setS(sum.s);
     setLedger(led.error ? [] : ((led.data ?? []) as any[]).map(toLedgerRow));
     const ids = ((sales.data ?? []) as any[]).map((x) => x.id);
-    const docs = ids.length ? await sb.from('documents').select('sale_id').in('sale_id', ids).in('doc_type', [305, 320, 400]) : { data: [] as any[] };
-    const has = new Set(((docs.data ?? []) as any[]).map((d) => d.sale_id));
-    setMissing(((sales.data ?? []) as any[]).filter((x) => !has.has(x.id)).map((x) => ({ id: x.id, customer: x.customer_name ?? '', total: Number(x.total), at: x.paid_at ?? x.created_at, raw: x })));
+    const [docs, ext] = ids.length ? await Promise.all([
+      sb.from('documents').select('sale_id').in('sale_id', ids).in('doc_type', [305, 320, 400]),
+      // 2.128: a site order whose invoice is issued in יש חשבונית — never "without a document" here (an error = before 7700: none)
+      sb.from('orders').select('sale_id, external_invoice_number').eq('invoice_external', true).in('sale_id', ids),
+    ]) : [{ data: [] as any[] }, { data: [] as any[], error: null }];
+    const extRows = ext.error ? [] : ((ext.data ?? []) as any[]);
+    setExternal(ext.error ? null : { count: extRows.length, noNumber: extRows.filter((x) => !String(x.external_invoice_number ?? '').trim()).length });
+    setMissing(salesWithoutDocument(((sales.data ?? []) as any[]), ((docs.data ?? []) as any[]).map((d) => d.sale_id), extRows.map((x) => x.sale_id))
+      .map((x) => ({ id: x.id, customer: x.customer_name ?? '', total: Number(x.total), at: x.paid_at ?? x.created_at, raw: x })));
   } catch { setLoadError(LOAD_FAILED); } }, [period]);
   useEffect(() => { void load(); }, [load]);
 
@@ -96,6 +106,13 @@ export function Income() {
             <p className="mb-2 text-sm text-muted">כל מכירה ששולמה צריכה {vat ? 'חשבונית מס / קבלה' : 'קבלה'}. בדרך כלל זה קורה כשפרטי העסק עוד לא היו מלאים בזמן המכירה.</p>
             <ul className="mb-3 grid gap-1 text-sm">{missing.slice(0, 8).map((m) => <li key={m.id} className="flex justify-between gap-2"><span className="truncate">{m.customer || 'לקוח מזדמן'} · {ddmmyyyy(m.at.slice(0, 10))}</span><strong className="tabular-nums">{ils(m.total)}</strong></li>)}</ul>
             <Button variant="primary" disabled={busy} onClick={() => void issueMissing()}>{busy ? 'מפיק…' : `הפקת ${missing.length} המסמכים החסרים`}</Button>
+          </Card>
+        )}
+        {external && external.count > 0 && (
+          <Card className="p-4">
+            <p className="mb-1 font-bold">מכירות באתר — חשבונית ב&apos;יש חשבונית&apos; ({external.count}{external.noNumber ? `, ${external.noNumber} בלי מספר` : ''})</p>
+            <p className="mb-2 text-sm text-muted">החשבוניות של ההזמנות האלה מופקות ידנית ב&apos;יש חשבונית&apos; — Dream לא מפיקה להן מסמך, ולכן הן לא נספרות כאן בהכנסות (שהן לפי מסמכים).</p>
+            <a className="text-sm font-semibold underline underline-offset-2" href={`/finance/reports?view=external&from=${period.from}&to=${period.to}`}>לדוח החשבוניות ב&apos;יש חשבונית&apos;</a>
           </Card>
         )}
         <Card className="p-4">

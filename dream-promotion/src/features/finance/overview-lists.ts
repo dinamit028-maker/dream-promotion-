@@ -141,3 +141,16 @@ export function allocationMissingDocs<T extends AllocDoc>(docs: T[], rules: Allo
     return !real.has(d.id);
   });
 }
+
+// ---- the paid sales without a document: finance_summary's "nodoc" (posWithoutDocument) ------------------------------------------
+/**
+ * 2.128 (migration 7700): a paid sale with no 305/320/400 document — except a site order's sale whose invoice is issued in
+ * יש חשבונית (orders.invoice_external): the database's nodoc excludes it, and so does the Income list (and its "הפקת N המסמכים
+ * החסרים" button, which must never give such a sale a Dream document — the database refuses it too: sale_invoiced_externally).
+ * Before 7700 there is no such column: externalSaleIds is empty, and the list is what it was.
+ */
+export function salesWithoutDocument<T extends { id: string }>(sales: T[], documentedSaleIds: Iterable<string>, externalSaleIds: Iterable<string>): T[] {
+  const has = new Set(documentedSaleIds);
+  const external = new Set(externalSaleIds);
+  return sales.filter((s) => !has.has(s.id) && !external.has(s.id));
+}

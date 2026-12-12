@@ -16,7 +16,9 @@ type Msg = { tone: 'ok' | 'error' | 'warn' | 'info'; text: string } | null;
  * "בדיקת חיבור" (2.88): the storefront's server makes a payment page of ₪1 with the keys (nobody pays it) — accepted →
  * "מאומת"; new keys are checked again. A payment link is sent only from a verified terminal.
  */
-export function PaymentTerminal({ terminal, error, onChange }: { terminal: TerminalInfo | null; error: string; onChange: (t: TerminalInfo) => void }) {
+export function PaymentTerminal({ terminal, error, onChange, external }: { terminal: TerminalInfo | null; error: string; onChange: (t: TerminalInfo) => void;
+  /** 2.128: the store's invoices are issued in יש חשבונית — the block says so (the terminal itself is the same) */
+  external?: boolean }) {
   const [f, setF] = useState({ apiKey: '', secretKey: '', pageUid: '' });
   const [live, setLive] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,9 @@ export function PaymentTerminal({ terminal, error, onChange }: { terminal: Termi
     setMsg({ tone: 'ok', text: 'PayPlus קיבל את המפתחות — המסוף מאומת. אפשר לשלוח לינקים לתשלום.' });
   };
   return (
-    <Block title={`מסוף סליקה — PayPlus${terminal?.liveOpen ? '' : ' (סביבת בדיקה)'}`} id="terminal" sub="הקונה מזין את הכרטיס בעמוד של PayPlus, לא אצלנו. PayPlus לא מפיק חשבונית — המסמכים יוצאים מהמערכת.">
+    <Block title={`מסוף סליקה — PayPlus${terminal?.liveOpen ? '' : ' (סביבת בדיקה)'}`} id="terminal"
+      sub={external ? "הקונה מזין את הכרטיס בעמוד של PayPlus, לא אצלנו. PayPlus לא מפיק חשבונית — החשבוניות מופקות ב'יש חשבונית'."
+        : 'הקונה מזין את הכרטיס בעמוד של PayPlus, לא אצלנו. PayPlus לא מפיק חשבונית — המסמכים יוצאים מהמערכת.'}>
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       {error && <Notice tone="error">{error}</Notice>}
       {!terminal && !error ? <p className="flex items-center gap-2 text-muted"><Spinner /> בודק…</p> : terminal?.connected ? (

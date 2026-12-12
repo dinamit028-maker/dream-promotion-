@@ -69,8 +69,10 @@ export interface EmailStore { name: string; phone: string; email: string; addres
 export interface EmailOrder {
   number: number; isTest: boolean; currency: string; subtotal: number; discount: number; shipping: number; total: number;
   customerName: string; deliveryMethod: 'pickup' | 'delivery'; address: Record<string, string>;
-  lines: { name: string; variantLabel: string; qty: number; lineTotal: number }[];
+  lines: { name: string; variantLabel: string; qty: number; lineTotal: number; unitPrice?: number }[];
   trackingNumber: string; trackingUrl: string;
+  /** 2.128 (migration 7700): the invoice is issued outside (יש חשבונית) — the emails carry no document and no link to one */
+  invoiceExternal?: boolean;
 }
 export interface Email { subject: string; html: string; text: string }
 
@@ -80,6 +82,7 @@ export interface Email { subject: string; html: string; text: string }
  * (NEEDS_LEGAL_VERIFICATION: the exact content is the lawyer's). A test order says so in the subject and on top.
  */
 export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number }): Email {
+  if (o.invoiceExternal && !o.isTest) return externalOrderEmail(kind, s, o, x);
   const test = o.isTest ? ' (הזמנת בדיקה)' : '';
   const hi = `שלום ${o.customerName},`;
   const link = x.orderUrl ? `לצפייה בהזמנה ובמסמך: ${x.orderUrl}` : '';
@@ -116,11 +119,136 @@ export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { o
         'הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.', '', link, '', `פרטי המוכר: ${seller}`];
       break;
   }
+  return emailOf(subject, lines);
+}
+/** the lines of an email as its text and its HTML (every value escaped; an https address becomes a link) */
+function emailOf(subject: string, lines: string[]): Email {
   const kept = lines.filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''));
   const text = kept.join('\n').trim();
   const html = `<!doctype html><html lang="he" dir="rtl"><body style="font-family:Arial,sans-serif;line-height:1.6;color:#111">`
     + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${linkify(l)}</p>`)).join('') + `</body></html>`;
   return { subject: subject.slice(0, 200), html, text };
+}
+
+/**
+ * The owner's sentence (12.12.2026), word for word: an order whose invoice is issued in יש חשבונית tells the customer the invoice
+ * comes by email after the order is sent — Dream never sends it (the business does, from יש חשבונית).
+ */
+export const EXTERNAL_INVOICE_SENTENCE = 'החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה';
+
+/**
+ * 2.128: the customer's emails of an order whose invoice is issued outside (יש חשבונית). "תודה שקנית": the products, their quantities
+ * and prices, the delivery or pickup, the total — and NO document and no link to one (there is none in Dream), with the owner's
+ * sentence. "ready" / "shipped" are the same as for every order, except the link reads "לצפייה בהזמנה" (no document there).
+ */
+function externalOrderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number }): Email {
+  const hi = `שלום ${o.customerName},`;
+  const link = x.orderUrl ? `לצפייה בהזמנה: ${x.orderUrl}` : '';
+  const seller = [s.name, s.phone && `טלפון ${s.phone}`, s.email && `מייל ${s.email}`, s.address].filter(Boolean).join(' · ');
+  const policies = s.baseUrl ? `מדיניות ביטולים והחזרות: ${s.baseUrl}/policies/returns` : '';
+  switch (kind) {
+    case 'order_confirmation': {
+      const items = o.lines.map((l) => `${l.name}${l.variantLabel ? ` — ${l.variantLabel}` : ''} × ${l.qty}`
+        + `${l.unitPrice != null ? ` · ${money(l.unitPrice, o.currency)} ליחידה` : ''} · ${money(l.lineTotal, o.currency)}`);
+      const sums = [
+        `סכום המוצרים: ${money(o.subtotal, o.currency)}`,
+        o.discount > 0 ? `הנחה: −${money(o.discount, o.currency)}` : '',
+        o.deliveryMethod === 'delivery' ? `משלוח: ${o.shipping > 0 ? money(o.shipping, o.currency) : 'חינם'}` : 'איסוף עצמי',
+        `סה״כ ששולם: ${money(o.total, o.currency)}`,
+      ].filter(Boolean);
+      const where = o.deliveryMethod === 'delivery'
+        ? `כתובת למשלוח: ${[o.address.street, o.address.house, o.address.apartment && `דירה ${o.address.apartment}`, o.address.city].filter(Boolean).join(' ')}`
+        : `איסוף: ${s.pickupNote || s.address || 'נעדכן כשההזמנה מוכנה'}`;
+      return emailOf(`תודה שקנית — הזמנה #${o.number} — ${s.name}`, [hi, `תודה שקנית! קיבלנו את ההזמנה שלך (#${o.number}) והתשלום אושר.`, '',
+        ...items, '', ...sums, where, '', EXTERNAL_INVOICE_SENTENCE, '', link, '', `פרטי המוכר: ${seller}`, policies]);
+    }
+    case 'order_ready':
+      return emailOf(`ההזמנה #${o.number} מוכנה לאיסוף — ${s.name}`,
+        [hi, `ההזמנה שלך (#${o.number}) מוכנה לאיסוף.`, s.pickupNote || s.address, '', link, '', `פרטי המוכר: ${seller}`]);
+    case 'order_shipped':
+      return emailOf(`ההזמנה #${o.number} נשלחה — ${s.name}`, [hi, `ההזמנה שלך (#${o.number}) יצאה אלייך.`, o.trackingNumber ? `מספר מעקב: ${o.trackingNumber}` : '',
+        o.trackingUrl ? `מעקב: ${o.trackingUrl}` : '', '', link, '', `פרטי המוכר: ${seller}`]);
+    case 'order_refunded':
+      return emailOf(`החזר כספי להזמנה #${o.number} — ${s.name}`, [hi, `ביצענו החזר של ${money(x.refundAmount ?? 0, o.currency)} להזמנה #${o.number}, לכרטיס שבו שילמת.`,
+        'הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.', 'חשבונית זיכוי תישלח אלייך במייל בנפרד.', '', link, '', `פרטי המוכר: ${seller}`]);
+  }
+}
+
+// ---- 2.128: the business's copy of an order (email_outbox kind 'order_owner_copy') -------------------------------------------------
+/** what order_owner_copy(order) answers (migration 7700) — everything the business needs to issue the invoice in יש חשבונית */
+export interface OwnerCopy {
+  id: string; number: number; test: boolean; invoiceExternal: boolean; currency: string; createdAt: string; paidAt: string | null; status: string;
+  customer: { name: string; email: string; phone: string };
+  deliveryMethod: 'pickup' | 'delivery'; address: { city: string; street: string; house: string; apartment: string }; notes: string;
+  lines: { name: string; variant: string; sku: string; qty: number; unitPrice: number; lineTotal: number }[];
+  subtotal: number; discount: number; coupon: string; shipping: number; total: number;
+  payment: { provider: string; method: string; methodLabel: string; transactionId: string };
+  externalInvoiceNumber: string; store: { id: string; name: string; email: string; phone: string };
+}
+const txt = (v: unknown) => (v == null ? '' : String(v));
+const n0 = (v: unknown) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+export function toOwnerCopy(j: any): OwnerCopy | null {
+  if (!j || typeof j !== 'object' || !j.id) return null;
+  const a = j.address ?? {};
+  return {
+    id: txt(j.id), number: n0(j.number), test: j.test === true, invoiceExternal: j.invoiceExternal === true, currency: txt(j.currency) || 'ILS',
+    createdAt: txt(j.createdAt), paidAt: j.paidAt ? txt(j.paidAt) : null, status: txt(j.status),
+    customer: { name: txt(j.customer?.name), email: txt(j.customer?.email), phone: txt(j.customer?.phone) },
+    deliveryMethod: j.deliveryMethod === 'delivery' ? 'delivery' : 'pickup',
+    address: { city: txt(a.city), street: txt(a.street), house: txt(a.house), apartment: txt(a.apartment) }, notes: txt(j.notes),
+    lines: (Array.isArray(j.lines) ? j.lines : []).map((l: any) => ({ name: txt(l?.name), variant: txt(l?.variant), sku: txt(l?.sku), qty: n0(l?.qty),
+      unitPrice: n0(l?.unitPrice), lineTotal: n0(l?.lineTotal) })),
+    subtotal: n0(j.subtotal), discount: n0(j.discount), coupon: txt(j.coupon), shipping: n0(j.shipping), total: n0(j.total),
+    payment: { provider: txt(j.payment?.provider), method: txt(j.payment?.method), methodLabel: txt(j.payment?.methodLabel), transactionId: txt(j.payment?.transactionId) },
+    externalInvoiceNumber: txt(j.externalInvoiceNumber), store: { id: txt(j.store?.id), name: txt(j.store?.name), email: txt(j.store?.email), phone: txt(j.store?.phone) },
+  };
+}
+/** a moment in Israel's time, "12.12.2026, 14:05" */
+const whenIL = (iso: string | null) => (iso ? new Date(iso).toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' }) : '');
+
+/**
+ * The business's copy of an order whose invoice is issued in יש חשבונית: the customer (name, email, phone, address), the products
+ * and their prices, the shipping fee (₪0 when none), the total paid, the way it was paid and the payment company's transaction
+ * number — what the invoice there needs. Never a card number or a key (the database sends none). Every value is escaped (emailOf).
+ * A test order of a store whose setting is on (to try the email) says so at the top: nothing to issue.
+ */
+export function ownerCopyEmail(c: OwnerCopy, x: { orderUrl?: string | null } = {}): Email {
+  const m = (v: number) => money(v, c.currency);
+  const addr = c.deliveryMethod === 'delivery'
+    ? `כתובת למשלוח: ${[c.address.street, c.address.house, c.address.apartment && `דירה ${c.address.apartment}`, c.address.city].filter(Boolean).join(' ') || '—'}`
+    : 'איסוף עצמי';
+  const lines = [
+    c.test ? 'הזמנת בדיקה: לא חויב כסף — אין להפיק לה חשבונית. ככה ייראה ההעתק של הזמנה אמיתית.'
+      : "הזמנה חדשה מהאתר שולמה. החשבונית שלה מופקת ב'יש חשבונית' — המערכת לא הפיקה לה שום מסמך.",
+    '',
+    `מספר הזמנה: #${c.number}`,
+    c.paidAt ? `שולם ב: ${whenIL(c.paidAt)}` : '',
+    '',
+    'פרטי הלקוח:',
+    `שם: ${c.customer.name}`,
+    `אימייל: ${c.customer.email}`,
+    `טלפון: ${c.customer.phone}`,
+    addr,
+    c.notes ? `הערה של הלקוח: ${c.notes}` : '',
+    '',
+    'מוצרים:',
+    ...c.lines.map((l) => `${l.name}${l.variant ? ` — ${l.variant}` : ''}${l.sku ? ` (מק״ט ${l.sku})` : ''} × ${l.qty} · ${m(l.unitPrice)} ליחידה · ${m(l.lineTotal)}`),
+    '',
+    `סכום המוצרים: ${m(c.subtotal)}`,
+    c.discount > 0 ? `הנחה${c.coupon ? ` (קופון ${c.coupon})` : ''}: −${m(c.discount)}` : '',
+    `דמי משלוח: ${m(c.shipping)}`,
+    `סה״כ ששולם: ${m(c.total)}`,
+    '',
+    `אמצעי תשלום: ${c.payment.methodLabel || 'כרטיס אשראי'}`,
+    `מספר עסקה ב-PayPlus: ${c.payment.transactionId || '—'}`,
+    '',
+    ...(c.test ? [] : ["מה עושים עכשיו: מפיקים חשבונית ב'יש חשבונית' עם הפרטים האלה, ושולחים אותה ללקוח אחרי שההזמנה נשלחה.",
+      `ואז רושמים את מספר החשבונית בהזמנה — בשדה "מספר חשבונית ב'יש חשבונית'".`]),
+    x.orderUrl ? `ההזמנה במערכת: ${x.orderUrl}` : '',
+  ];
+  const subject = c.test ? `העתק הזמנה #${c.number} (בדיקה — לא להפיק חשבונית) — ${c.store.name}`
+    : `העתק הזמנה #${c.number} — להפקת חשבונית ב'יש חשבונית' — ${c.store.name}`;
+  return emailOf(subject, lines);
 }
 /** a line with one https address in it: the address becomes a link (both escaped) */
 export function linkify(line: string): string {

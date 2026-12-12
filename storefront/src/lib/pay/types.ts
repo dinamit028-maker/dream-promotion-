@@ -31,5 +31,10 @@ export interface Provider {
   createPage(keys: PaymentKeys, pageUid: string, test: boolean, req: PageRequest): Promise<{ url: string; page: string }>;
   verify(keys: PaymentKeys, test: boolean, page: string): Promise<Verified>;
   readNotice(keys: PaymentKeys, body: string, headers: Headers): Notice;
+  /**
+   * 2.128: which order (and page) a notice says it is about — NOT verified. Only to choose whose terminal's keys check its
+   * signature (readNotice); nothing else is ever done with it.
+   */
+  peekNotice?(body: string): { page: string; orderId: string };
 }
 export class ProviderError extends Error {}

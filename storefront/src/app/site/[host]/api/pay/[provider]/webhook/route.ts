@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { confirmOrder } from '@/lib/checkout';
+import { confirmOrder, noticeAccount } from '@/lib/checkout';
 import { data } from '@/lib/data';
 import { providerOf } from '@/lib/pay';
 import { openKeys } from '@/lib/seal';
@@ -8,7 +8,9 @@ import { getSite, hostOf } from '@/lib/site';
 /**
  * The provider's notice about a payment (refURL_callback). It never marks anything paid by itself:
  *   1. the store is the host's; the order must be of this store and of this provider;
- *   2. the signature is checked (PayPlus signs: HMAC of the body with the terminal's secret) — a wrong one is logged and refused;
+ *   2. the signature is checked (PayPlus signs: HMAC of the body with the terminal's secret) — a wrong one is logged and refused.
+ *      2.128: with the secret of the terminal the order was made on (sf_order_account — a test order's test terminal, a real
+ *      one's production terminal); the order id is read from the body unverified only to pick that terminal;
  *   3. the notice is logged once (payment_events: a repeated or replayed notice changes nothing);
  *   4. the provider is asked directly about the order's page (confirmOrder), and only its answer counts.
  * The answer is 200 for anything the provider should not send again.
@@ -24,11 +26,11 @@ export async function POST(req: Request, { params }: Ctx) {
   const body = await req.text().catch(() => '');
   if (!body || body.length > 64_000) return ok(400);
   if (!(await data.rateHit(`webhook:${site.storeId}`, 60, 300).catch(() => true))) return ok(429);
-  const account = await data.paymentAccount(site.storeId);
+  let provider;
+  try { provider = providerOf(pid); } catch { return ok(404); }
+  const account = await noticeAccount(site.storeId, provider, body);
   if (!account || account.provider !== pid) return ok(404);
   const keys = openKeys(account.sealed);
-  let provider;
-  try { provider = providerOf(account.provider); } catch { return ok(404); }
   if (!keys) return ok(503);
   const notice = provider.readNotice(keys, body, req.headers);
   const orderId = UUID.test(notice.orderId) ? notice.orderId : null;

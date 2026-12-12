@@ -5,6 +5,7 @@ import {
   type CheckoutPatch, type Coupon, type CouponRow, type OrderEvent, type OrderLine, type OrderRow, type TerminalInfo,
 } from './checkout';
 import { kitPayload, planBlocked, type KitChoices, type KitPlan } from './kits';
+import { externalInvoiceDue, liveError, missingRpc, toLiveState, LIVE_ACK_HE, type LiveState } from './live';
 import {
   missingFromError, toCollection, toDomain, toPage, toStore, toVersion,
   type CollectionRow, type DomainRow, type MenuLink, type Missing, type PageRow, type PolicyKind, type StoreRow, type ThemeVersion,
@@ -310,6 +311,53 @@ export const connectTerminal = (apiKey: string, secretKey: string, pageUid: stri
 export const disconnectTerminal = () => api<TerminalInfo>('/api/store/payments', { action: 'disconnect' });
 /** "בדיקת חיבור" (2.88): the storefront's server makes a page of ₪1 with the keys → verified */
 export const checkTerminalNow = () => api<TerminalInfo>('/api/store/payments', { action: 'check' });
+// 2.128 (migration 7700): the store's own PRODUCTION terminal (payment_accounts_live) — beside the test one, which stays as it is.
+// The keys go to the server (owner only) and are sealed there; this screen never sees them again — only "מחובר" and 4 characters.
+export const connectLiveTerminal = (apiKey: string, secretKey: string, pageUid: string) =>
+  api<TerminalInfo>('/api/store/payments', { action: 'connect', env: 'live', apiKey, secretKey, pageUid });
+export const checkLiveTerminal = () => api<TerminalInfo>('/api/store/payments', { action: 'check', env: 'live' });
+export const disconnectLiveTerminal = () => api<TerminalInfo>('/api/store/payments', { action: 'disconnect', env: 'live' });
+
+// ---- 2.128: "חשבוניות במערכת חיצונית (יש חשבונית)" and real selling per store ------------------------------------------------
+/**
+ * The store's invoicing and real-selling state (store_live_state). null: nothing to show — the migration is not in the database
+ * yet, or this person may not see the business's money (a cashier): the screens then stay exactly as before.
+ */
+export async function loadLiveState(): Promise<Result<LiveState | null>> {
+  try {
+    const { data, error } = await supabase().rpc('store_live_state');
+    if (error) return missingRpc(error) || /42501|not allowed/.test(`${error.code ?? ''} ${error.message ?? ''}`) ? { ok: true, data: null } : { ok: false, error: liveError(error, 'מצב החשבוניות לא נטען — נסו שוב.') };
+    return { ok: true, data: data ? toLiveState(data) : null };
+  } catch { return { ok: false, error: 'אין חיבור לשרת. בדקו את האינטרנט ונסו שוב.' }; }
+}
+async function liveRpc<T>(fn: string, args: Record<string, unknown>, general: string): Promise<Result<T>> {
+  try {
+    const { data, error } = await supabase().rpc(fn, args);
+    if (error) return { ok: false, error: missingRpc(error) ? 'צריך קודם להריץ את מיגרציה 20261214007700_external_invoices_live_store.sql.' : liveError(error, general) };
+    return { ok: true, data: data as T };
+  } catch { return { ok: false, error: 'אין חיבור לשרת. בדקו את האינטרנט ונסו שוב.' }; }
+}
+/** the owner's switch (owner only — the database refuses anyone else); off also clears the confirmation of real selling */
+export const setExternalInvoices = (on: boolean) =>
+  liveRpc<{ external: boolean; confirmedAt: string | null; changed: boolean }>('store_external_invoices_set', { p_on: on }, 'ההגדרה לא נשמרה — נסו שוב.');
+/** the owner confirms real selling with the exact text (LIVE_ACK_HE — the database's own, compared in the tests) */
+export const confirmLive = () => liveRpc<{ confirmedAt: string; open: boolean; changed: boolean }>('store_live_confirm', { p_ack: LIVE_ACK_HE }, 'האישור לא נשמר — נסו שוב.');
+/** "כיבוי מכירה אמיתית" — back to the test terminal (anyone who writes the business's money) */
+export const liveOff = () => liveRpc<{ changed: boolean }>('store_live_off', {}, 'לא כובה — נסו שוב.');
+/** "מספר חשבונית ב'יש חשבונית'" of an order: { changed, number, previous, duplicateOf } — duplicateOf: another order with this number */
+export const setOrderExternalInvoice = (orderId: string, number: string) =>
+  liveRpc<{ changed: boolean; number: string; previous: string; duplicateOf: number | null }>('order_external_invoice_set', { p_order: orderId, p_number: number },
+    'המספר לא נשמר — נסו שוב.');
+/**
+ * "הזמנות שנשלחו ועוד אין להן מספר חשבונית": every external order without a number (paid or partly refunded), then the rule of
+ * external_invoice_due() (externalInvoiceDue) — not just the latest 200 of the list. null: before the migration (no such column).
+ */
+export async function loadExternalDue(): Promise<Result<OrderRow[] | null>> {
+  const { data, error } = await supabase().from('orders').select('*').eq('invoice_external', true).eq('external_invoice_number', '')
+    .in('payment_status', ['paid', 'partially_refunded']).order('paid_at', { ascending: true }).limit(500);
+  if (error) return missingRpc(error) ? { ok: true, data: null } : fail(error, 'רשימת ההזמנות בלי מספר חשבונית לא נטענה.');
+  return { ok: true, data: ((data ?? []) as any[]).map(toOrder).filter(externalInvoiceDue) };
+}
 
 export async function loadCoupons(): Promise<Result<Coupon[]>> {
   const { data, error } = await supabase().from('store_coupons').select('*').order('created_at', { ascending: false });

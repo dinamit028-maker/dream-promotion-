@@ -165,6 +165,8 @@ export interface OrderView {
   fulfillment?: 'unfulfilled' | 'processing' | 'ready' | 'shipped' | 'delivered' | 'returned'; tracking?: string; tracking_url?: string;
   document?: 'not_required' | 'pending' | 'issued' | 'blocked'; doc_token?: string | null; doc_awaiting?: boolean; request?: '' | 'cancel' | 'return';
   refunded?: number; state?: string;
+  /** 2.128 (migration 7700): the invoice is issued outside (the business sends it by email) — never a document link here */
+  invoice_external?: boolean;
 }
 /** sf_lead_request: a request of the site recorded (the same request again: already) — or why not (lib/leads.ts) */
 export type LeadRequestResult = { ok: true; request: string; already?: boolean } | { ok: false; error: string; fields?: string[] };

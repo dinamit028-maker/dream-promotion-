@@ -41,6 +41,11 @@ export const mock: Provider = {
     if (!p) return { status: 'pending', txn: '', amount: null, currency: '', orderId: '', detail: 'unknown page' };
     return { status: p.status, txn: p.txn, amount: p.req.amount, currency: p.req.currency, orderId: p.req.orderId, detail: p.status };
   },
+  peekNotice(body) {
+    let j: any = {};
+    try { j = JSON.parse(body); } catch { /* nothing */ }
+    return { page: String(j?.transaction?.payment_page_request_uid ?? ''), orderId: String(j?.transaction?.more_info ?? '') };
+  },
   readNotice(k, body, h): Notice {
     let j: any = {};
     try { j = JSON.parse(body); } catch { /* nothing */ }

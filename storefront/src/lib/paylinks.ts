@@ -19,7 +19,8 @@ export type PaylinkError = 'not_found' | 'paid' | 'closed' | 'too_many' | 'no_te
 export type PageResult = { ok: true; url: string } | { ok: false; error: PaylinkError };
 
 export interface PaylinkDeps {
-  data: Pick<typeof data, 'paylink' | 'paylinkPage' | 'paylinkEvent' | 'paylinkPaid' | 'paylinkFailed' | 'paylinkAccount' | 'paylinkVerified' | 'rateHit'>;
+  data: Pick<typeof data, 'paylink' | 'paylinkPage' | 'paylinkEvent' | 'paylinkPaid' | 'paylinkFailed' | 'paylinkAccount' | 'paylinkVerified' | 'rateHit'>
+    & Partial<Pick<typeof data, 'liveAccount' | 'liveVerified'>>;
   provider: (id: string) => Provider;
   open: (sealed: string) => PaymentKeys | null;
   /** a link was paid: the dashboard alerts the owner and issues a real payment's receipt (after the answer went out) */
@@ -174,8 +175,12 @@ export async function paylinkNotice(pid: string, body: string, headers: Headers,
  * The owner's check of the terminal: a page of ₪1 is created with these very keys (never shown, never paid). The provider
  * accepted them → the terminal is verified (sf_paylink_verified — only while the keys are still the ones checked).
  */
-export async function checkTerminal(business: string, origin: string, deps: PaylinkDeps = LIVE): Promise<{ ok: true } | { ok: false; error: PaylinkError }> {
-  const account = await deps.data.paylinkAccount(business);
+export async function checkTerminal(business: string, origin: string, deps: PaylinkDeps = LIVE, env: 'test' | 'live' = 'test')
+  : Promise<{ ok: true } | { ok: false; error: PaylinkError }> {
+  // 2.128: env 'live' — the store's own production terminal (payment_accounts_live): a page on PayPlus's production address
+  const live = env === 'live';
+  if (live && (!deps.data.liveAccount || !deps.data.liveVerified)) return { ok: false, error: 'no_terminal' };
+  const account = live ? await deps.data.liveAccount!(business) : await deps.data.paylinkAccount(business);
   if (!account) return { ok: false, error: 'no_terminal' };
   const keys = deps.open(account.sealed);
   if (!keys) return { ok: false, error: 'payment' };
@@ -192,7 +197,8 @@ export async function checkTerminal(business: string, origin: string, deps: Payl
     if (!(e instanceof ProviderError)) console.error('[paylink] check', e);
     return { ok: false, error: 'provider' };
   }
-  return (await deps.data.paylinkVerified(business, account.sealed)) ? { ok: true } : { ok: false, error: 'terminal_changed' };
+  const verified = live ? await deps.data.liveVerified!(business, account.sealed) : await deps.data.paylinkVerified(business, account.sealed);
+  return verified ? { ok: true } : { ok: false, error: 'terminal_changed' };
 }
 
 /** after the answer went out (the customer does not wait); outside a request (tests, scripts) it simply runs */

@@ -22,6 +22,14 @@ const headers = (k: PaymentKeys) => ({
 const str = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' ? String(v) : '');
 const num = (v: unknown) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(n) ? n : null; };
 
+/** the page and our order id a notice names (unverified — readNotice checks the signature) */
+function about(body: string): { page: string; orderId: string } {
+  let j: any = {};
+  try { j = JSON.parse(body); } catch { /* not JSON: no page, nothing to ask about */ }
+  const t = j?.transaction ?? j?.data ?? j ?? {};
+  return { page: str(t.payment_page_request_uid ?? j?.payment_page_request_uid ?? j?.page_request_uid), orderId: str(t.more_info ?? j?.more_info) };
+}
+
 export function payplus(fetchImpl: Fetch = fetch): Provider {
   async function post(test: boolean, path: string, k: PaymentKeys, body: unknown): Promise<any> {
     const res = await fetchImpl(`${test ? BASE.test : BASE.live}${path}`, {
@@ -56,12 +64,9 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
       const status: Verified['status'] = code === '000' && txn ? 'approved' : code && code !== '000' ? 'declined' : 'pending';
       return { status, txn, amount: num(d.amount), currency: str(d.currency_code).toUpperCase(), orderId: str(d.more_info), detail: `${code} ${str(d.status)}`.trim() };
     },
+    peekNotice(body) { return about(body); },
     readNotice(k, body, h): Notice {
-      let j: any = {};
-      try { j = JSON.parse(body); } catch { /* not JSON: no page, nothing to ask about */ }
-      const t = j?.transaction ?? j?.data ?? j ?? {};
-      const page = str(t.payment_page_request_uid ?? j?.payment_page_request_uid ?? j?.page_request_uid);
-      const orderId = str(t.more_info ?? j?.more_info);
+      const { page, orderId } = about(body);
       const hash = h.get('hash');
       if (!hash) return { signature: null, page, orderId };
       const want = Buffer.from(createHmac('sha256', k.secret_key).update(body, 'utf8').digest('base64'));

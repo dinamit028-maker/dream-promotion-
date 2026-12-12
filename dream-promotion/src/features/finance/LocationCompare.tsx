@@ -40,7 +40,7 @@ export function LocationCompare({ period }: { period: { from: string; to: string
         <p className="font-bold">השוואת סניפים · {period.label}</p>
         <Button size="sm" variant="ghost" onClick={() => download(`השוואת-סניפים-${c.from}-${c.to}.csv`, compareCsv(c))}>ייצוא CSV</Button>
       </div>
-      <div className="-mx-1 overflow-x-auto px-1">
+      <div className="-mx-1 overflow-x-auto px-1" tabIndex={0} role="region" aria-label="השוואת סניפים">
         <table className="w-full min-w-[640px] text-sm" aria-label="השוואת סניפים">
           <thead>
             <tr className="border-b border-line text-xs text-muted">

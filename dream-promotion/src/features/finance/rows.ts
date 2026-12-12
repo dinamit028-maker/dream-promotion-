@@ -22,6 +22,8 @@ export function financeError(e: unknown): string {
   // 2.123 (stage 4ד — the books' screens): the chart, the manual double entry, the opening balances, the ledger
   const books = booksError(m);
   if (books) return books;
+  // 2.128 (migration 20261214007700): a site order's sale whose invoice is issued in יש חשבונית gets no Dream document (b_documents_external_sale)
+  if (/sale_invoiced_externally/.test(m)) return "החשבונית של המכירה הזו מופקת ב'יש חשבונית' (הזמנה מהאתר) — המערכת לא מפיקה לה מסמך.";
   if (/business_details_missing/.test(m)) return 'חסרים פרטי העסק למסמכים (מספר עוסק בן 9 ספרות) — ממלאים ב"הגדרות".';
   if (/doc_type_not_allowed/.test(m)) return 'סוג המסמך הזה לא מתאים לסוג העסק (עוסק פטור לא מפיק חשבונית מס).';
   if (/period_locked/.test(m)) return 'הספרים סגורים לתקופה הזו — אי אפשר להפיק או לשנות בה מסמכים והוצאות.';

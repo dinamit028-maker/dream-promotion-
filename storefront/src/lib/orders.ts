@@ -13,6 +13,9 @@ export async function orderOfRef(storeId: string, ref: string): Promise<OrderVie
   return id ? data.orderById(storeId, id) : null;
 }
 
+/** 2.128: an order whose invoice the business issues and emails itself — the same words as its "thank you" email */
+export const EXTERNAL_INVOICE_TEXT = 'החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה.';
+
 export const FULFILLMENT_TEXT: Record<string, string> = {
   unfulfilled: 'ההזמנה התקבלה ומחכה לטיפול.', processing: 'ההזמנה בהכנה.', ready: 'ההזמנה מוכנה לאיסוף.',
   shipped: 'ההזמנה נשלחה.', delivered: 'ההזמנה נמסרה.', returned: 'ההזמנה הוחזרה.',

@@ -361,3 +361,50 @@ export function advanceEstimate(revenueNet: number, pct: number | null, withheld
   const off = Math.min(Math.max(0, w), Math.max(0, g));
   return { base: revenueNet, pct, gross: sh(g), withheld: sh(w), offset: sh(off), left: sh(Math.max(0, w) - off), amount: sh(g - off) };
 }
+
+// ---- 2.128 (migration 7700): the site orders whose invoice is issued in יש חשבונית ------------------------------------------
+/**
+ * report_external_invoices: the period's paid site orders of a store whose invoices are issued in יש חשבונית (not tests) — the
+ * accountant's monthly list to match against what was issued there. Dream issued no document for them, so they are not in the
+ * income of the money screens (which are by documents); the number is the one the business typed in ("מספר חשבונית ב'יש חשבונית'").
+ */
+export interface ExternalInvoiceRow {
+  orderId: string; number: number; paidAt: string; paidOn: string; customerName: string; customerPhone: string; customerEmail: string; currency: string;
+  total: number; shipping: number; vat: number | null; refunded: number; status: string; fulfillment: string; shippedAt: string | null; deliveryMethod: string;
+  externalNumber: string; externalAt: string | null; transactionId: string; due: boolean; docLabel: string;
+}
+export interface ExternalInvoices {
+  from: string; to: string; docLabel: string; count: number; total: number; vat: number; refunded: number; missing: number; due: number; rows: ExternalInvoiceRow[];
+}
+export const EXTERNAL_DOC_LABEL_DEFAULT = "מופק ב'יש חשבונית'";
+export const toExternalInvoices = (j: any): ExternalInvoices => ({
+  from: str(j?.from), to: str(j?.to), docLabel: str(j?.docLabel) || EXTERNAL_DOC_LABEL_DEFAULT, count: num(j?.count), total: num(j?.total), vat: num(j?.vat),
+  refunded: num(j?.refunded), missing: num(j?.missing), due: num(j?.due),
+  rows: arr(j?.rows).map((r) => ({
+    orderId: str(r.orderId), number: num(r.number), paidAt: str(r.paidAt), paidOn: str(r.paidOn), customerName: str(r.customerName), customerPhone: str(r.customerPhone),
+    customerEmail: str(r.customerEmail), currency: str(r.currency) || 'ILS', total: num(r.total), shipping: num(r.shipping), vat: numOrNull(r.vat), refunded: num(r.refunded),
+    status: str(r.status), fulfillment: str(r.fulfillment), shippedAt: strOrNull(r.shippedAt), deliveryMethod: str(r.deliveryMethod),
+    externalNumber: str(r.externalNumber), externalAt: strOrNull(r.externalAt), transactionId: str(r.transactionId), due: r.due === true,
+    docLabel: str(r.docLabel) || EXTERNAL_DOC_LABEL_DEFAULT,
+  })),
+});
+const EXT_STATUS_HE: Record<string, string> = { paid: 'שולם', partially_refunded: 'הוחזר חלקית', refunded: 'הוחזר' };
+const EXT_FULFILLMENT_HE: Record<string, string> = {
+  unfulfilled: 'טרם טופל', processing: 'בהכנה', ready: 'מוכן לאיסוף', shipped: 'נשלח', delivered: 'נמסר', returned: 'הוחזר',
+};
+/** the number column: the typed number; none yet — "חסר" (sent and still none: "חסר — נשלח") */
+export const externalNumberCell = (r: Pick<ExternalInvoiceRow, 'externalNumber' | 'due'>) => r.externalNumber || (r.due ? 'חסר — ההזמנה נשלחה' : 'חסר');
+export function externalInvoicesTable(r: ExternalInvoices): ReportTable {
+  return {
+    title: "הזמנות מהאתר — חשבוניות ב'יש חשבונית'",
+    columns: [{ label: 'תאריך תשלום', type: 'date' }, { label: 'הזמנה', type: 'text' }, { label: 'לקוח', type: 'text' }, { label: 'טלפון', type: 'text' },
+      { label: 'אימייל', type: 'text' }, { label: 'סה״כ', type: 'money' }, { label: 'מתוכו משלוח', type: 'money' }, { label: 'מע״מ (לפי המכירה)', type: 'money' },
+      { label: 'הוחזר', type: 'money' }, { label: 'מצב תשלום', type: 'text' }, { label: 'מצב משלוח', type: 'text' }, { label: 'מסמך', type: 'text' },
+      { label: "מספר חשבונית ב'יש חשבונית'", type: 'text' }, { label: 'מספר עסקה ב-PayPlus', type: 'text' }],
+    rows: r.rows.map((x) => [x.paidOn, `#${x.number}`, x.customerName, x.customerPhone, x.customerEmail, x.total, x.shipping, x.vat, x.refunded || null,
+      EXT_STATUS_HE[x.status] ?? x.status, EXT_FULFILLMENT_HE[x.fulfillment] ?? x.fulfillment, x.docLabel, externalNumberCell(x), x.transactionId]),
+    total: ['סה״כ', String(r.count), '', '', '', r.total, null, r.vat, r.refunded || null, '', '', '', r.missing ? `${r.missing} בלי מספר` : '', ''],
+    note: `המסמכים של ההזמנות האלה ${r.docLabel} — Dream לא הפיקה להן מסמך, ולכן הן לא בהכנסות של מסכי הכספים (שהן לפי מסמכים). `
+      + 'המספר הוא מה שהעסק רשם. החזר — חשבונית זיכוי ב\'יש חשבונית\'. לפי יום התשלום בשעון ישראל.',
+  };
+}
