@@ -26,11 +26,16 @@ export function tokenValues(s: BusinessDetails): Record<Token, string> {
 
 const TOKEN = new RegExp(`\\{(${TOKENS.join('|')})\\}`, 'g');
 /**
- * 2.126.1: a value inside the text is its own direction run (FSI … PDI), so a Latin address or a "+1 …" phone inside a
+ * 2.126.1: a value inside the text is its own direction run (RLI/LRI … PDI), so a Latin address or a "+1 …" phone inside a
  * Hebrew line keeps its order ("221 Rutgers St, …" — never "Rutgers St, … 221"), and a Hebrew address stays natural. A
- * value that already starts with an isolate mark (LRI / RLI / FSI) is left as it is; an empty value stays empty.
+ * value's own isolate marks are dropped first; a value with Hebrew is RTL (RLI), any other LTR (LRI); an empty value stays empty.
  */
-export const isolate = (v: string) => (!v || /^[\u2066-\u2068]/.test(v) ? v : `\u2068${v}\u2069`);
+/** 'rtl' when the value has any Hebrew letter ("ZARA ישראל בע״מ", "הרצל 10"), else 'ltr' ("221 Rutgers St", "+1 347…") */
+export const dirOf = (v: string): 'rtl' | 'ltr' => (/[\u0590-\u05FF]/.test(v) ? 'rtl' : 'ltr');
+export const isolate = (v: string) => {
+  const t = (v ?? '').replace(/[\u2066-\u2069]/g, '');
+  return t ? `${dirOf(t) === 'rtl' ? '\u2067' : '\u2066'}${t}\u2069` : '';
+};
 /** every known token → the store's value ('' when the business left it empty); anything else in braces stays as written */
 export function fillTokens(text: string, s: BusinessDetails): string {
   if (!text || !text.includes('{')) return text ?? '';

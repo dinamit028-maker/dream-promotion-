@@ -13,6 +13,7 @@ import { showcaseItems } from '@/lib/showcase-items';
 import { Showcase } from '../Showcase';
 import { LeadForm } from '../LeadForm';
 import { linkOpen, type Published } from '@/lib/links';
+import { dirOf } from '@/lib/content';
 
 type S = Record<string, unknown>;
 const str = (s: S, k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
@@ -245,7 +246,7 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
         {(wa || c.phone || c.email) && (
           <div className="actions center">
             {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a>}
-            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi dir="ltr">{c.phone}</bdi></a>}
+            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi dir={dirOf(c.phone)}>{c.phone}</bdi></a>}
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}
