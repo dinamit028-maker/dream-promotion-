@@ -54,10 +54,10 @@ export async function finalizeOrder(orderId: string): Promise<FinalizeResult> {
     if (error) { console.error('[commerce] record sale', o.id, error.message); return { order: o.id, sale: 'error', document: 'waiting', error: error.message }; }
     sale = (data as any)?.result === 'ok' ? 'recorded' : 'already';
   }
-  const { data: fresh } = await db.from('orders').select('id, business_id, sale_id, document_status, customer_email').eq('id', o.id).maybeSingle();
+  const { data: fresh } = await db.from('orders').select('id, business_id, sale_id, document_status, customer_email, invoice_external').eq('id', o.id).maybeSingle();
   if (!fresh?.sale_id) return { order: o.id, sale: 'error', document: 'waiting' };
   // 2.128: the invoice is issued in יש חשבונית — the sale is recorded (stock, customer), and no document is ever issued here
-  if (o.invoice_external === true) return { order: o.id, sale, document: 'external' };
+  if (o.invoice_external === true || (fresh as { invoice_external?: boolean }).invoice_external === true) return { order: o.id, sale, document: 'external' };
   if (fresh.document_status !== 'pending') return { order: o.id, sale, document: fresh.document_status === 'issued' ? 'issued' : fresh.document_status === 'blocked' ? 'blocked' : 'none' };
   // a locked business issues nothing (the order stays "שולם — מסמך ממתין" until it is open again)
   if (!(await businessOpen(fresh.business_id))) return { order: o.id, sale, document: 'waiting', error: 'business_locked' };
@@ -66,7 +66,7 @@ export async function finalizeOrder(orderId: string): Promise<FinalizeResult> {
 
 async function issueOrderDocument(db: Db, o: { id: string; business_id: string; sale_id: string; customer_email: string; invoice_external?: boolean }, licensed: boolean)
   : Promise<{ document: FinalizeResult['document']; error?: string }> {
-  // 2.128: never for an order whose invoice is issued outside (finalizeOrder does not ask; this is the second lock, the database the third)
+  // 2.128: never for an order whose invoice is issued outside (finalizeOrder checks first and passes the fresh row with invoice_external; this is the second lock, the database the third)
   if (o.invoice_external === true) return { document: 'external' };
   const key = `sale:${o.sale_id}`;
   const done = async (docId: string) => {

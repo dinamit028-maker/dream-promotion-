@@ -7,7 +7,7 @@ import { cx } from '@/lib/utils';
 import { DOC_LABEL, docNumberLabel } from '@/features/documents/documents';
 import { DOCUMENT_STATUS_HE, EMAIL_KIND_HE, FULFILLMENT_HE, eventText, ORDER_FILTERS, orderLabel, stockShortText, type OrderRow } from './checkout';
 import { packingSlip } from './commerce';
-import { alertsSeen, loadExternalDue, loadOrder, loadOrders, refundOrder, retryOrderDocument, setFulfillment, setOrderExternalInvoice, type OrderDetail } from './data';
+import { alertsSeen, loadExternalDue, loadLiveState, loadOrder, loadOrders, refundOrder, retryOrderDocument, setFulfillment, setOrderExternalInvoice, type OrderDetail } from './data';
 import { EXTERNAL_DOC_LABEL, externalNumberError, needsExternalNumber, orderDocLabel } from './live';
 import { formatIL } from '@/lib/il-time';
 import { orderHref, storeHref } from './routes';
@@ -184,6 +184,9 @@ function ExternalInvoiceBlock({ o, onChange }: { o: OrderRow; onChange: () => vo
   const [num, setNum] = useState(o.externalInvoiceNumber);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'warn' | 'error'; text: string } | null>(null);
+  // a viewer sees the number but cannot save one (the database refuses anyway)
+  const [canWrite, setCanWrite] = useState(true);
+  useEffect(() => { let alive = true; void loadLiveState().then((r) => { if (alive && r.ok && r.data) setCanWrite(r.data.canWrite); }); return () => { alive = false; }; }, []);
   const save = async () => {
     const bad = externalNumberError(num);
     if (bad) { setMsg({ tone: 'error', text: bad }); return; }
@@ -200,13 +203,14 @@ function ExternalInvoiceBlock({ o, onChange }: { o: OrderRow; onChange: () => vo
     <Block title="מסמך" sub={orderDocLabel(o) ?? ''}>
       <p className="mb-2 text-sm">מסמך: {EXTERNAL_DOC_LABEL}. המערכת לא מפיקה מסמך להזמנה הזו — את החשבונית מפיקים ב&apos;יש חשבונית&apos; ושולחים ללקוח משם, אחרי שההזמנה נשלחה.</p>
       {o.providerTxn && <p className="mb-2 text-sm text-muted">מספר עסקה ב-PayPlus: <bdi dir="ltr">{o.providerTxn}</bdi></p>}
+      {!canWrite ? <p className="text-sm">מספר חשבונית ב&apos;יש חשבונית&apos;: {o.externalInvoiceNumber ? <bdi dir="ltr">{o.externalInvoiceNumber}</bdi> : 'עוד לא נרשם'}</p> : (
       <form className="stack-y-1" onSubmit={(e) => { e.preventDefault(); void save(); }}>
         <Field label="מספר חשבונית ב'יש חשבונית'">
           <Input value={num} onChange={(e) => setNum(e.target.value)} maxLength={40} dir="ltr" inputMode="text" autoComplete="off" />
         </Field>
         {o.externalInvoiceAt && <p className="text-xs text-muted">נרשם ב-{formatIL(o.externalInvoiceAt)}. אפשר לתקן — הקודם נשמר בציר הזמן.</p>}
         <Button type="submit" variant="primary" disabled={busy || !num.trim()}>{busy ? 'שומר…' : 'שמירת המספר'}</Button>
-      </form>
+      </form>)}
       {msg && <p className={cx('mt-2 text-sm', msg.tone === 'ok' ? 'text-ok' : msg.tone === 'warn' ? 'text-warn' : 'text-red-600')} role="status">{msg.text}</p>}
     </Block>
   );

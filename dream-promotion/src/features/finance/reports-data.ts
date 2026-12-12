@@ -47,8 +47,10 @@ export const loadSupplierLedger = (key: string, p: Period): Promise<Res<Supplier
  */
 let externalReady: Promise<boolean> | null = null;
 export function externalInvoicesReady(): Promise<boolean> {
-  externalReady ??= Promise.resolve(supabase().from('orders').select('invoice_external').limit(1)).then(({ error }) => !error, () => false);
-  return externalReady;
+  // only a "yes" is kept: a passing network error must not hide the report until the page reloads
+  const p = externalReady ?? Promise.resolve(supabase().from('orders').select('invoice_external').limit(1)).then(({ error }) => !error, () => false);
+  externalReady = p;
+  return p.then((ok) => { if (!ok && externalReady === p) externalReady = null; return ok; });
 }
 export function useExternalInvoicesReady(): boolean {
   const [ok, setOk] = useState(false);

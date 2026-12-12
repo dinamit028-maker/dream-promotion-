@@ -87,7 +87,7 @@ test('2. issueOrderDocument is called from one place only (finalizeOrder), after
   assert.equal(defs.length, 1, 'one definition');
   assert.deepEqual(uses.map((u) => u.p), ['lib/server/commerce.ts'], 'one caller: finalizeOrder (the cron, the owner\'s retry and the storefront call all end in it)');
   const src = read(join(SRC, 'lib/server/commerce.ts'));
-  assert.ok(src.indexOf("if (o.invoice_external === true) return { order: o.id, sale, document: 'external' }") < src.indexOf('await issueOrderDocument(db, fresh'),
+  assert.ok(src.indexOf("if (o.invoice_external === true || (fresh as { invoice_external?: boolean }).invoice_external === true) return { order: o.id, sale, document: 'external' }") < src.indexOf('await issueOrderDocument(db, fresh'),
     'the external check comes before the document is asked for');
   const fn = /async function issueOrderDocument[\s\S]*?\n}\n/.exec(src)![0];
   assert.ok(/if \(o\.invoice_external === true\) return \{ document: 'external' \}/.test(fn.split('const key')[0]), 'the second lock is the first line of issueOrderDocument');
