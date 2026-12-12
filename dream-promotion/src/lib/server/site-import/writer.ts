@@ -217,7 +217,7 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
       if (vit) await saveItem(c.db, c.job, vit.id, { state: r.state, reason: r.reason, dest_table: 'catalog_variants', dest_id: r.id, attempts: vit.attempts + 1 });
     } catch (e) {
       if (e instanceof RetryLater || e instanceof CapReached) throw e;
-      // like each(): pending again, failed for good only on the 3rd attempt (the product step retries it — retryVariants)
+      // like each(): pending again, failed for good only on the 3rd attempt (the 'variants' step tries it again — retryVariant)
       const attempts = (vit?.attempts ?? 0) + 1;
       if (vit) await saveItem(c.db, c.job, vit.id, { state: attempts >= MAX_ATTEMPTS ? 'failed' : 'pending', reason: clip(e, 500), attempts });
       notes.push(`וריאנט ${v.key.filter(Boolean).join(' / ')}: ${clip(e, 120)}`);

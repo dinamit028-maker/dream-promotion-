@@ -242,7 +242,7 @@ test('#6 a pause takes the lease: the runner mid-run no longer writes its cursor
   // the admin pauses while the runner is in its run (right after its first write of items)
   let armed = true;
   db.faults.push((table, op) => {
-    if (armed && table === 'site_import_items' && op === 'upsert') {
+    if (armed && table === 'site_import_items' && (op === 'upsert' || op === 'insert')) {
       armed = false;
       const j = job(id);
       Object.assign(j, { status: 'paused', lease_token: null, progress: { ...j.progress, pausedFrom: 'scanning', message: 'מושהה' } });
@@ -258,9 +258,8 @@ test('#6 a pause takes the lease: the runner mid-run no longer writes its cursor
   assert.deepEqual(j.cursor, before, 'the runner\'s later cursor was not saved over the pause');
 
   // the route: pause / cancel clear the token, keep the lease's end at most 60s; a rescan of the same job refuses while it lasts
-  Object.assign(j, { status: 'scanning' });
+  Object.assign(j, { status: 'scanning', next_run_at: new Date(0).toISOString(), lease_until: null });
   await db.rpc('site_import_claim', { p_job: id, p_token: 'runner-x', p_seconds: 300 });
-  j.next_run_at = new Date(0).toISOString();
   assert.equal(j.lease_token, 'runner-x');
   assert.equal((await patch(id, { action: 'pause' })).status, 200);
   assert.equal(job(id).lease_token, null);
@@ -319,8 +318,10 @@ test('#9 no picture without its time before the 60s end; #14 a variant that fail
   assert.equal(of('catalog_media', B(9)).length, 0, 'no picture started without its time');
   assert.equal(job(id).status, 'importing');
   assert.equal(job(id).cursor.step, 'images');
-  const failedOnce = items(id, 'variant').find((v) => v.attempts === 1 && v.state === 'pending');
-  assert.ok(failedOnce, `the variant that failed is pending again: ${JSON.stringify(items(id, 'variant').map((v) => [v.state, v.attempts]))}`);
+  // the variant that failed with its product was kept pending (not failed at once) and the variants step created it
+  const failedOnce = items(id, 'variant').find((v) => v.attempts === 2);
+  assert.ok(failedOnce, `tried twice: ${JSON.stringify(items(id, 'variant').map((v) => [v.state, v.attempts]))}`);
+  assert.equal(failedOnce!.state, 'created');
 
   job(id).lease_until = null;
   const j = await drive(id, ['done', 'failed']);
