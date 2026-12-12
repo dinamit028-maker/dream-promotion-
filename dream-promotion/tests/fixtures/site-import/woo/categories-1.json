@@ -1,0 +1,35 @@
+[
+  {
+    "id": 15,
+    "name": "טיפוח",
+    "slug": "%d7%98%d7%99%d7%a4%d7%95%d7%97",
+    "description": "<p>מוצרי טיפוח שלנו</p>",
+    "parent": 0,
+    "count": 3,
+    "image": null,
+    "review_count": 0,
+    "permalink": "https://woo.example-shop.test/product-category/%d7%98%d7%99%d7%a4%d7%95%d7%97/"
+  },
+  {
+    "id": 16,
+    "name": "קרמים",
+    "slug": "%d7%a7%d7%a8%d7%9e%d7%99%d7%9d",
+    "description": "<p>מוצרי קרמים שלנו</p>",
+    "parent": 15,
+    "count": 1,
+    "image": null,
+    "review_count": 0,
+    "permalink": "https://woo.example-shop.test/product-category/%d7%a7%d7%a8%d7%9e%d7%99%d7%9d/"
+  },
+  {
+    "id": 1,
+    "name": "Uncategorized",
+    "slug": "uncategorized",
+    "description": "",
+    "parent": 0,
+    "count": 0,
+    "image": null,
+    "review_count": 0,
+    "permalink": "https://woo.example-shop.test/product-category/uncategorized/"
+  }
+]

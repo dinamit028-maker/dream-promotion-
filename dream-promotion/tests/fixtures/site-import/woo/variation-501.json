@@ -1,0 +1,59 @@
+{
+  "id": 501,
+  "name": "חולצת כותנה",
+  "slug": "%d7%97%d7%95%d7%9c%d7%a6%d7%aa-%d7%9b%d7%95%d7%aa%d7%a0%d7%94-501",
+  "parent": 202,
+  "type": "variation",
+  "variation": "",
+  "permalink": "https://woo.example-shop.test/product/%d7%97%d7%95%d7%9c%d7%a6%d7%aa-%d7%9b%d7%95%d7%aa%d7%a0%d7%94-501/",
+  "sku": "TEE-S-BLUE",
+  "short_description": "",
+  "description": "",
+  "on_sale": false,
+  "prices": {
+    "price": "8900",
+    "regular_price": "8900",
+    "sale_price": "8900",
+    "price_range": null,
+    "currency_code": "ILS",
+    "currency_symbol": "₪",
+    "currency_minor_unit": 2,
+    "currency_decimal_separator": ".",
+    "currency_thousand_separator": ",",
+    "currency_prefix": "₪",
+    "currency_suffix": ""
+  },
+  "price_html": "",
+  "average_rating": "0",
+  "review_count": 0,
+  "images": [
+    {
+      "id": 402,
+      "src": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue.jpg",
+      "thumbnail": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue-300x300.jpg",
+      "srcset": "https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue-300x300.jpg 300w, https://woo.example-shop.test/wp-content/uploads/2026/05/tee-blue.jpg 1200w",
+      "sizes": "(max-width: 1200px) 100vw, 1200px",
+      "name": "tee-blue",
+      "alt": ""
+    }
+  ],
+  "categories": [],
+  "tags": [],
+  "attributes": [],
+  "variations": [],
+  "has_options": false,
+  "is_purchasable": true,
+  "is_in_stock": true,
+  "is_on_backorder": false,
+  "low_stock_remaining": null,
+  "sold_individually": false,
+  "add_to_cart": {
+    "text": "הוספה לסל",
+    "description": "",
+    "url": "",
+    "minimum": 1,
+    "maximum": 9999,
+    "multiple_of": 1
+  },
+  "extensions": {}
+}

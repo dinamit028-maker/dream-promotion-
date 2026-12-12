@@ -127,3 +127,122 @@ export async function safeFetch(raw: string, opts: { maxBytes?: number; timeoutM
     throw e;
   }
 }
+
+// ---- 2.127.0: any public site (the site import) ----------------------------------------------------------------------------
+/**
+ * safeFetchPublic — for the site import, which reads a site the platform owner names (not on the allowlist above). The same
+ * rules as safeFetch, minus the allowlist, plus:
+ *  - DNS pinning: the host is resolved once, every address checked, and the connection made only to those addresses (an undici
+ *    Agent whose connect.lookup answers with them) — a second, different answer of the DNS (rebinding) is never used
+ *  - the deadline covers the body too (a server that sends the headers and then drips the body is cut at timeoutMs)
+ *  - the whole body is read here, capped at maxBytes, and handed back as bytes
+ * Never for a URL of our own systems; never with credentials (no cookies, no auth headers from the caller).
+ */
+export interface PublicResponse { status: number; url: string; headers: Headers; bytes: Uint8Array }
+type LookupAll = (host: string) => Promise<{ address: string; family: number }[]>;
+type Requester = (url: URL, init: { headers: Record<string, string>; signal: AbortSignal; pinned: { address: string; family: number }[] }) => Promise<Response>;
+export interface PublicFetchDeps { lookup?: LookupAll; request?: Requester }
+
+/** an address the site import may connect to: public, also when written as an IPv4-mapped IPv6 in hex (::ffff:7f00:1) */
+export function publicAddress(ip: string): boolean {
+  const x = ip.toLowerCase();
+  const hexMapped = /^(?:0{0,4}:){0,5}:?ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(x.replace(/^::/, ''));
+  if (isIP(x) === 6 && hexMapped && !x.includes('.')) {
+    const hi = parseInt(hexMapped[1], 16), lo = parseInt(hexMapped[2], 16);
+    return !ipIsPrivate(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
+  }
+  return !ipIsPrivate(x);
+}
+
+/** the lookup the connection uses: the addresses checked before, for that host only */
+export function pinnedLookup(host: string, addrs: { address: string; family: number }[]) {
+  return (hostname: string, options: any, cb?: any) => {
+    const callback = typeof options === 'function' ? options : cb;
+    const opts = typeof options === 'object' && options ? options : {};
+    if (hostname.toLowerCase().replace(/\.$/, '') !== host || !addrs.length) {
+      callback(Object.assign(new Error(`not the pinned host: ${hostname}`), { code: 'ENOTFOUND' }));
+      return;
+    }
+    const fam = Number(opts.family) || 0;
+    const list = fam ? addrs.filter((a) => a.family === fam) : addrs;
+    if (!list.length) { callback(Object.assign(new Error('no pinned address of that family'), { code: 'ENOTFOUND' })); return; }
+    if (opts.all) callback(null, list);
+    else callback(null, list[0].address, list[0].family);
+  };
+}
+
+const defaultLookup: LookupAll = (host) => lookup(host, { all: true, verbatim: true });
+const defaultRequest: Requester = async (url, init) => {
+  const { Agent, fetch: uFetch } = await import('undici');
+  const agent = new Agent({ connect: { lookup: pinnedLookup(url.hostname.replace(/^\[|\]$/g, '').toLowerCase(), init.pinned) as any }, keepAliveTimeout: 1000, connections: 1 });
+  try {
+    const res = await uFetch(url, { headers: init.headers, redirect: 'manual', signal: init.signal, dispatcher: agent });
+    const bytes = res.body ? new Uint8Array(await res.arrayBuffer()) : new Uint8Array();
+    return new Response(res.status === 204 || res.status === 304 ? null : bytes as BodyInit, { status: res.status, headers: res.headers as unknown as HeadersInit });
+  } finally { agent.close().catch(() => {}); }
+};
+
+async function assertPublic(raw: string, lookupAll: LookupAll): Promise<{ u: URL; pinned: { address: string; family: number }[] }> {
+  let u: URL;
+  try { u = new URL(raw); } catch { throw new BlockedUrlError('invalid url'); }
+  if (u.protocol !== 'https:') throw new BlockedUrlError('only https is allowed');
+  if (u.username || u.password) throw new BlockedUrlError('credentials in url');
+  if (u.port && u.port !== '443') throw new BlockedUrlError('non-standard port');
+  const host = u.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, '');
+  if (isIP(host)) throw new BlockedUrlError('ip addresses are not allowed');
+  if (!host.includes('.') || /(^|\.)(localhost|local|localdomain|internal)$/.test(host)) throw new BlockedUrlError(`internal host: ${host}`);
+  const addrs = await lookupAll(host).catch(() => []);
+  if (!addrs.length) throw new BlockedUrlError(`cannot resolve ${host}`);
+  if (addrs.some((a) => !publicAddress(a.address))) throw new BlockedUrlError(`${host} resolves to a private address`);
+  return { u, pinned: addrs };
+}
+
+export async function safeFetchPublic(raw: string, opts: { maxBytes: number; timeoutMs: number; headers?: Record<string, string>; accept?: string },
+  deps: PublicFetchDeps = {}): Promise<PublicResponse> {
+  const lookupAll = deps.lookup ?? defaultLookup, request = deps.request ?? defaultRequest;
+  const ctrl = new AbortController();
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; ctrl.abort(); }, opts.timeoutMs);
+  const headers: Record<string, string> = {};
+  for (const [k, v] of Object.entries(opts.headers ?? {})) if (!/^(cookie|authorization|proxy-authorization)$/i.test(k)) headers[k] = v;
+  if (opts.accept) headers.accept = opts.accept;
+  try {
+    let url = raw;
+    for (let hop = 0; hop < 4; hop++) {
+      const { u, pinned } = await assertPublic(url, lookupAll);
+      const res = await request(u, { headers, signal: ctrl.signal, pinned });
+      if (res.status >= 300 && res.status < 400 && res.status !== 304) {
+        const loc = res.headers.get('location');
+        await res.body?.cancel().catch(() => {});
+        if (!loc) throw new BlockedUrlError('redirect without location');
+        if (hop === 3) throw new BlockedUrlError('too many redirects');
+        url = new URL(loc, u).toString();
+        continue;
+      }
+      const len = Number(res.headers.get('content-length') || 0);
+      if (len > opts.maxBytes) { await res.body?.cancel().catch(() => {}); throw new BlockedUrlError(`file too large (${Math.round(len / 1e6)} MB)`); }
+      const chunks: Uint8Array[] = []; let seen = 0;
+      if (res.body) {
+        const reader = res.body.getReader();
+        const aborted = new Promise<never>((_, rej) => ctrl.signal.addEventListener('abort', () => rej(new BlockedUrlError('timeout')), { once: true }));
+        for (;;) {
+          const { done, value } = await Promise.race([reader.read(), aborted]);
+          if (done) break;
+          seen += value.byteLength;
+          if (seen > opts.maxBytes) { await reader.cancel().catch(() => {}); throw new BlockedUrlError('file too large'); }
+          chunks.push(value);
+        }
+      }
+      const bytes = new Uint8Array(seen);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.byteLength; }
+      return { status: res.status, url: u.toString(), headers: res.headers, bytes };
+    }
+    throw new BlockedUrlError('too many redirects');
+  } catch (e) {
+    if (timedOut) throw new BlockedUrlError('timeout');
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
+}

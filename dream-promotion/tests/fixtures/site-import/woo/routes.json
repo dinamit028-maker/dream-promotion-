@@ -1,0 +1,15 @@
+{
+  "/": "home.html",
+  "/wp-json/wc/store/v1/products?per_page=1": "probe.json",
+  "/wp-json/wc/store/v1/products?per_page=100&page=1": "products-1.json",
+  "/wp-json/wc/store/v1/products?per_page=100&page=2": "[]",
+  "/wp-json/wc/store/v1/products/categories?per_page=100&page=1": "categories-1.json",
+  "/wp-json/wc/store/v1/products/categories?per_page=100&page=2": "[]",
+  "/wp-json/wc/store/v1/products/501": "variation-501.json",
+  "/wp-json/wc/store/v1/products/502": "variation-502.json",
+  "/wp-json/wp/v2/pages?per_page=100&page=1&_fields=id,slug,link,title,content,parent,menu_order": "pages-1.json",
+  "/wp-json/wp/v2/pages?per_page=100&page=2&_fields=id,slug,link,title,content,parent,menu_order": "[]",
+  "/wp-json/wp/v2/media/77?_fields=id,source_url,alt_text": "media-77.json",
+  "/meta.json": 404,
+  "/products.json?limit=1": 404
+}

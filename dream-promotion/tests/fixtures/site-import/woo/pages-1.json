@@ -1,0 +1,86 @@
+[
+  {
+    "id": 11,
+    "slug": "%d7%90%d7%95%d7%93%d7%95%d7%aa",
+    "link": "https://woo.example-shop.test/%d7%90%d7%95%d7%93%d7%95%d7%aa/",
+    "title": {
+      "rendered": "אודות &#8211; הסיפור שלנו"
+    },
+    "content": {
+      "rendered": "[section bg=\"77\"]<h1>מי אנחנו</h1><p>מכינים סבונים בעבודת יד מאז 2019.</p><p><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" data-src=\"https://woo.example-shop.test/wp-content/uploads/2026/05/team.jpg\" alt=\"הצוות\"></p>[ux_image id=\"77\"]<div class=\"wpcf7\"><form action=\"/about/#wpcf7-f1\"><input name=\"your-name\"></form></div>[/section]",
+      "protected": false
+    },
+    "parent": 0,
+    "menu_order": 0
+  },
+  {
+    "id": 12,
+    "slug": "cart",
+    "link": "https://woo.example-shop.test/cart/",
+    "title": {
+      "rendered": "סל קניות"
+    },
+    "content": {
+      "rendered": "<!-- wp:shortcode -->[woocommerce_cart]<!-- /wp:shortcode -->",
+      "protected": false
+    },
+    "parent": 0,
+    "menu_order": 0
+  },
+  {
+    "id": 13,
+    "slug": "%d7%9e%d7%93%d7%99%d7%a0%d7%99%d7%95%d7%aa-%d7%a4%d7%a8%d7%98%d7%99%d7%95%d7%aa",
+    "link": "https://woo.example-shop.test/%d7%9e%d7%93%d7%99%d7%a0%d7%99%d7%95%d7%aa-%d7%a4%d7%a8%d7%98%d7%99%d7%95%d7%aa/",
+    "title": {
+      "rendered": "מדיניות פרטיות"
+    },
+    "content": {
+      "rendered": "<p>אנו שומרים על פרטיותך.</p>",
+      "protected": false
+    },
+    "parent": 0,
+    "menu_order": 0
+  },
+  {
+    "id": 14,
+    "slug": "gallery",
+    "link": "https://woo.example-shop.test/gallery/",
+    "title": {
+      "rendered": "גלריה"
+    },
+    "content": {
+      "rendered": "[gallery ids=\"1,2,3\"]",
+      "protected": false
+    },
+    "parent": 0,
+    "menu_order": 0
+  },
+  {
+    "id": 15,
+    "slug": "empty-page",
+    "link": "https://woo.example-shop.test/empty-page/",
+    "title": {
+      "rendered": "ריק"
+    },
+    "content": {
+      "rendered": "<p> </p>",
+      "protected": false
+    },
+    "parent": 0,
+    "menu_order": 0
+  },
+  {
+    "id": 16,
+    "slug": "%d7%a6%d7%95%d7%95%d7%aa",
+    "link": "https://woo.example-shop.test/%d7%a6%d7%95%d7%95%d7%aa/",
+    "title": {
+      "rendered": "הצוות"
+    },
+    "content": {
+      "rendered": "<p>נעים להכיר.</p>",
+      "protected": false
+    },
+    "parent": 11,
+    "menu_order": 0
+  }
+]
