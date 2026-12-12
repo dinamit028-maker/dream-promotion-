@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { wooCategory, wooPage, wooProduct, wooUrls, wooVariation, wooVariationImages, skipCategory } from '@/features/site-import/woocommerce';
+import { WOO_PER_PAGE, wooCategory, wooPage, wooProduct, wooUrls, wooVariation, wooVariationImages, skipCategory } from '@/features/site-import/woocommerce';
 import { memberIds, shopifyCollection, shopifyCurrency, shopifyPage, shopifyProduct, shopifyUrls } from '@/features/site-import/shopify';
 import { homeFacts } from '@/features/site-import/home';
 import { lowestPrice, priceCents } from '@/features/site-import/money';
@@ -8,7 +8,7 @@ import {
   type Counts, type DreamState, type LinkInfo, type ProductPlan, type RowPlan,
 } from '@/features/site-import/plan';
 import { CAPS, cleanOptions, type Finding, type HomeFacts, type ItemKind, type SrcCollection, type SrcPage, type SrcProduct } from '@/features/site-import/types';
-import { CapReached, type SiteFetcher } from './fetch';
+import { CapReached, FetchProblem, type SiteFetcher } from './fetch';
 import { readAll, upsertItems, type Cursor, type Db, type Item, type Job } from './common';
 
 /**
@@ -71,6 +71,18 @@ const next = (c: StepCtx) => {
   c.cursor.step = list[list.indexOf(c.cursor.step) + 1] ?? 'finish';
   c.cursor.page = 1; c.cursor.i = 0; c.cursor.j = 0;
 };
+/** a paged list: WordPress answers 400 (rest_post_invalid_page_number) for a page past the last one — that is the end, not a problem */
+export async function pageJson(c: Pick<StepCtx, 'fetcher' | 'cursor' | 'job'>, url: string): Promise<{ status: number; body: unknown }> {
+  try { return await c.fetcher.json(url); } catch (e) {
+    if (e instanceof FetchProblem && e.status === 400 && c.job.platform === 'woocommerce' && c.cursor.page! > 1) {
+      (c.cursor.findings ??= []).push({ level: 'info', text: `האתר החזיר 400 בעמוד ${c.cursor.page} של הרשימה — נחשב סוף הרשימה (כך WordPress עונה על עמוד שאחרי האחרון)` });
+      return { status: 200, body: [] };
+    }
+    throw e;
+  }
+}
+/** WooCommerce / WordPress: a page shorter than per_page is the last one — no request for the page after it */
+const lastWooPage = (c: StepCtx, n: number) => c.job.platform === 'woocommerce' && n < WOO_PER_PAGE;
 const finding = (c: StepCtx, f: Finding) => { (c.cursor.findings ??= []).push(f); };
 const time = (c: StepCtx) => Date.now() < c.deadline;
 
@@ -92,12 +104,13 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
     }
     if (step === 'categories' || step === 'collections') {
       const url = c.job.platform === 'woocommerce' ? wooUrls.categories(o, c.cursor.page!) : shopifyUrls.collections(o, c.cursor.page!);
-      const r = await c.fetcher.json(url);
+      const r = await pageJson(c, url);
       const list: unknown[] = c.job.platform === 'woocommerce' ? (Array.isArray(r.body) ? r.body : []) : ((r.body as any)?.collections ?? []);
       if (!list.length || c.cursor.page! > 50) { next(c); continue; }
       const rows = list.map((x) => (c.job.platform === 'woocommerce' ? wooCategory(x) : shopifyCollection(x, o)));
       if (c.job.platform === 'shopify') for (const col of rows) (c.cursor.colls ??= []).push([col.id, decodeURIComponent(col.url.split('/collections/')[1] ?? col.slug)]);
       await upsertItems(c.db, c.job, rows.map((col) => ({ kind: 'collection', source_id: col.id, source_url: col.url || null, position: c.cursor.pos!++, source: col as any, state: 'pending' })));
+      if (lastWooPage(c, list.length)) { next(c); continue; }
       c.cursor.page!++; continue;
     }
     if (step === 'members') {
@@ -120,7 +133,7 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
       if (c.cursor.products! >= CAPS.products) { finding(c, { level: 'warn', text: `באתר יותר מ-${CAPS.products} מוצרים — יובאו ${CAPS.products} הראשונים` }); next(c); continue; }
       let list: unknown[];
       if (c.job.platform === 'woocommerce') {
-        const r = await c.fetcher.json(wooUrls.products(o, c.cursor.page!));
+        const r = await pageJson(c, wooUrls.products(o, c.cursor.page!));
         list = Array.isArray(r.body) ? r.body : [];
       } else {
         const url = c.cursor.mode === 'since' ? shopifyUrls.productsSince(o, c.cursor.since ?? '0') : shopifyUrls.products(o, c.cursor.page!);
@@ -146,6 +159,7 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
       }
       await upsertItems(c.db, c.job, rows);
       c.cursor.products! += mapped.length;
+      if (lastWooPage(c, list.length)) { next(c); continue; }
       c.cursor.page!++; continue;
     }
     if (step === 'variations') {
@@ -182,7 +196,7 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
     if (step === 'pages') {
       if (c.cursor.pages! >= CAPS.pages) { finding(c, { level: 'warn', text: `באתר יותר מ-${CAPS.pages} עמודים — יובאו ${CAPS.pages} הראשונים` }); next(c); continue; }
       const url = c.job.platform === 'woocommerce' ? wooUrls.pages(o, c.cursor.page!) : shopifyUrls.pages(o, c.cursor.page!);
-      const r = await c.fetcher.json(url);
+      const r = await pageJson(c, url);
       if (r.status !== 200) {
         finding(c, { level: 'info', text: `העמודים לא זמינים באתר המקור (${r.status}) — לא יובאו עמודים` });
         next(c); continue;
@@ -197,6 +211,7 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
       }
       await upsertItems(c.db, c.job, rows);
       c.cursor.pages! += pages.length;
+      if (lastWooPage(c, list.length)) { next(c); continue; }
       c.cursor.page!++; continue;
     }
     if (step === 'finish') {
