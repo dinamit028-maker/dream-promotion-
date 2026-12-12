@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { appOrigin } from '@/lib/server/paylinks';
-import { bad, businessJobs, createJob, migrationReady, noMigration, superAdminOnly } from '@/lib/server/site-import/api';
+import { bad, businessJobs, createJob, isUuid, migrationReady, noMigration, superAdminOnly } from '@/lib/server/site-import/api';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -16,6 +16,7 @@ export async function GET(req: Request) {
   const businessId = new URL(req.url).searchParams.get('businessId') ?? '';
   // no business: is the feature ready (migration 7500)? — the tab asks this when it opens
   if (!businessId) return (await migrationReady(adminDb())) ? NextResponse.json({ ready: true }) : noMigration();
+  if (!isUuid(businessId)) return bad('מזהה עסק לא תקין');
   const out = await businessJobs(adminDb(), businessId);
   return out ? NextResponse.json(out) : noMigration();
 }

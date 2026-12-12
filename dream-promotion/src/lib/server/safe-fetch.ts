@@ -227,6 +227,8 @@ const defaultRequest: Requester = async (url, init) => {
     return new Response(body, { status: res.status, headers });
   } catch (e) { close(); throw e; }
 };
+/** the real requester, for a test against a local server (tests/site-import-review.test.ts) */
+export const undiciRequest = defaultRequest;
 
 async function assertPublic(raw: string, lookupAll: LookupAll): Promise<{ u: URL; pinned: { address: string; family: number }[] }> {
   let u: URL;

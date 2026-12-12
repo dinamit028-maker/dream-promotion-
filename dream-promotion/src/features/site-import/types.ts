@@ -126,6 +126,9 @@ export const CAPS = {
   jsonBytes: 8 * 1024 * 1024, jsonMs: 20_000, htmlBytes: 3 * 1024 * 1024, htmlMs: 20_000, imageBytes: 15 * 1024 * 1024, imageMs: 30_000,
   pictures: 12, pageImages: 20,
 } as const;
+/** the screen's step loop: after a step that did not run (another runner holds the job, or it is not due), wait this long */
+export const STEP_IDLE_MS = 5_000;
+export const stepPause = (run: { ran?: boolean } | null | undefined) => (run?.ran ? 0 : STEP_IDLE_MS);
 /** a consent note ("מי אישר ואיך") — the migration's limit */
 export const CONSENT_NOTE_MAX = 200;
 /** a scan older than this is scanned again before an import */

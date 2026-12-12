@@ -6,7 +6,7 @@ import { cx } from '@/lib/utils';
 import { Button, Card, Chip, Field, Input, Select } from '@/components/ui/primitives';
 import { AdapterNote, Spinner } from '@/components/ui/feedback';
 import {
-  ACTIVE_STATUSES, CONSENT_NOTE_MAX, DEFAULT_OPTIONS, JOB_STATUS_HE, PLATFORM_HE, type ImportOptions, type JobStatus, type Platform,
+  ACTIVE_STATUSES, CONSENT_NOTE_MAX, DEFAULT_OPTIONS, JOB_STATUS_HE, PLATFORM_HE, stepPause, type ImportOptions, type JobStatus, type Platform,
 } from '@/features/site-import/types';
 import { SiteImportReport, type JobDetails } from './SiteImportReport';
 
@@ -174,8 +174,12 @@ function JobView({ id, storeStatus, onChanged, onClose }: { id: string; storeSta
       let j = await load();
       while (on && j && (j.job.status === 'scanning' || j.job.status === 'importing')) {
         release ??= keepAwake();
-        try { await api(`/api/admin/site-import/${id}/step`, { method: 'POST' }); }
-        catch { await new Promise((r) => setTimeout(r, 15_000)); }
+        try {
+          const s = await api(`/api/admin/site-import/${id}/step`, { method: 'POST' });
+          // another runner (the cron) holds the job, or it is not due yet: wait a little before asking again — never a tight loop
+          const pause = stepPause(s?.run);
+          if (pause) await new Promise((r) => setTimeout(r, pause));
+        } catch { await new Promise((r) => setTimeout(r, 15_000)); }
         if (!on) break;
         j = await load();
         const wait = j ? Date.parse(j.job.next_run_at) - Date.now() : 0;

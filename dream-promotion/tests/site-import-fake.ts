@@ -41,8 +41,14 @@ const UNIQUE: Record<string, [string[], ((r: Row) => boolean)?][]> = {
   store_redirects: [[['store_id', 'from_path']]],
 };
 
+/** a read: the table, the columns asked for, and how many rows came back (a head count returns none) */
+export interface Read { table: string; cols: string; rows: number; head: boolean }
+/** tables whose select(cols) returns only those columns (as PostgREST does), so a too-narrow select shows in a test */
+const PROJECTED = new Set(['site_import_items']);
+
 export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<string, string> } = {}) {
   const log: Write[] = [];
+  const reads: Read[] = [];
   const faults: Fault[] = [];
   const fault = (table: string, op: Write['op'], raw: Row): Err => { for (const f of faults) { const e = f(table, op, raw); if (e) return e; } return null; };
   const files = new Map<string, { type: string; size: number }>();
@@ -72,8 +78,9 @@ export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<
     let op: 'select' | 'insert' | 'update' | 'upsert' | 'delete' = 'select';
     let payload: any = null; let conflict = ['id']; let ignoreDup = false;
     let single = false, maybe = false, lim = Infinity, rng: [number, number] | null = null;
+    let cols = '*'; let counted = false, head = false;
     const q: any = {
-      select() { return q; },
+      select(c?: string, opt: { count?: string; head?: boolean } = {}) { if (op === 'select') { cols = c ?? '*'; counted = !!opt.count; head = !!opt.head; } return q; },
       eq(k: string, v: any) { filters.push((r) => r[k] === v); return q; },
       neq(k: string, v: any) { filters.push((r) => r[k] !== v); return q; },
       is(k: string, v: any) { filters.push((r) => (r[k] ?? null) === v); return q; },
@@ -92,8 +99,13 @@ export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<
       delete() { op = 'delete'; return q; },
       then(res: any, rej: any) { return Promise.resolve().then(run).then(res, rej); },
     };
+    const project = (r: Row) => {
+      if (op !== 'select' || !PROJECTED.has(table) || cols.trim() === '*') return r;
+      return Object.fromEntries(cols.split(',').map((x) => x.trim()).filter(Boolean).map((k) => [k, r[k]]));
+    };
     const out = (list: Row[]) => {
-      const copy = list.map((r) => structuredClone(r));
+      const copy = list.map((r) => structuredClone(project(r)));
+      if (op === 'select') reads.push({ table, cols, rows: head ? 0 : copy.length, head });
       if (single) return copy[0] ? { data: copy[0], error: null } : { data: null, error: { code: 'PGRST116', message: 'no rows' } };
       if (maybe) return { data: copy[0] ?? null, error: null };
       return { data: copy, error: null };
@@ -149,9 +161,12 @@ export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<
         return out(hit);
       }
       if (op === 'delete') { tables[table] = rows.filter((r) => !hit.includes(r)); hit.forEach((r) => log.push({ table, op: 'delete', row: r, raw: {} })); return out(hit); }
+      if (head) { reads.push({ table, cols, rows: 0, head: true }); return { data: null, count: hit.length, error: null }; }
+      const total = hit.length;
       if (orders.length) hit = [...hit].sort((a, b) => { for (const [k, asc] of orders) { const x = a[k] ?? null, y = b[k] ?? null; if (x === y) continue; const c = x === null ? 1 : y === null ? -1 : x < y ? -1 : 1; return asc ? c : -c; } return 0; });
       if (rng) hit = hit.slice(rng[0], rng[1] + 1);
-      return out(hit.slice(0, lim));
+      const r: any = out(hit.slice(0, lim));
+      return counted ? { ...r, count: total } : r;
     };
     return q;
   };
@@ -194,5 +209,5 @@ export function siteImportDb(tables: Record<string, Row[]>, o: { users?: Record<
   };
   const users = o.users ?? {};
   const auth = { getUser: async (t: string) => ({ data: { user: users[t] ? { id: t, email: users[t] } : null } }) };
-  return { from, rpc, storage, auth, log, files, faults };
+  return { from, rpc, storage, auth, log, reads, files, faults };
 }

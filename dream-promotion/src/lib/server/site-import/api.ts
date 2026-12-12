@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/server/admin-auth';
 import { isSuperAdmin } from '@/lib/server/business';
 import { csvCell } from '@/lib/csv-safe';
+import { isUuid } from '@/features/catalog/images';
 import type { PublicFetchDeps } from '@/lib/server/safe-fetch';
 import { detectPlatform, siteOrigin, type Probe } from '@/features/site-import/detect';
 import { wooUrls } from '@/features/site-import/woocommerce';
@@ -39,7 +40,8 @@ export function jobView(j: Job) {
   return { ...rest, stage: cursor?.stage ?? null, step: cursor?.step ?? null };
 }
 
-/** the store of a business (one per business), and the jobs of it */
+export { isUuid };
+/** the store of a business (one per business), and the jobs of it (the caller checks isUuid first — else it is a 400) */
 export async function businessJobs(db: Db, businessId: string) {
   const { data: store } = await db.from('stores').select('id, status, slug, currency').eq('business_id', businessId).limit(1).maybeSingle();
   const { data: jobs, error } = await db.from('site_import_jobs').select(JOB_LIST).eq('business_id', businessId).order('created_at', { ascending: false }).limit(20);
@@ -76,6 +78,7 @@ export async function createJob(db: Db, admin: string, body: any, o: { appOrigin
   if (!(await migrationReady(db))) return noMigration();
   const businessId = typeof body?.businessId === 'string' ? body.businessId : '';
   if (!businessId) return bad('צריך לבחור עסק');
+  if (!isUuid(businessId)) return bad('מזהה עסק לא תקין');
   if (body?.consent !== true) return bad('צריך לאשר שבעל האתר הסכים להעתקת התוכן');
   const note = typeof body?.consentNote === 'string' ? body.consentNote.trim() : '';
   if (!note) return bad('צריך לכתוב מי אישר ואיך');
@@ -107,11 +110,24 @@ export async function createJob(db: Db, admin: string, body: any, o: { appOrigin
   return NextResponse.json({ job: jobView(data as Job) }, { status: 201 });
 }
 
-/** counts of the items by kind and state (the progress and the report) */
+/**
+ * counts of the items by kind and state (the progress and the report) — counted by the database (count: 'exact', head: true: no
+ * rows come back), never by reading the items: first per kind, then per state only for the kinds that have items
+ */
 export async function itemCounts(db: Db, job: Job) {
-  const rows = await readAll<{ kind: ItemKind; state: ItemState }>(() => db.from('site_import_items').select('kind, state').eq('job_id', job.id).eq('business_id', job.business_id));
+  const count = async (kind: ItemKind, state?: ItemState) => {
+    let q = db.from('site_import_items').select('id', { count: 'exact', head: true }).eq('job_id', job.id).eq('business_id', job.business_id).eq('kind', kind);
+    if (state) q = q.eq('state', state);
+    const { count: n, error } = await q;
+    if (error) throw new Error(error.message);
+    return n ?? 0;
+  };
+  const totals = await Promise.all(KINDS.map(async (k) => [k, await count(k)] as const));
   const out: Record<string, Record<string, number>> = {};
-  for (const r of rows) { out[r.kind] ||= {}; out[r.kind][r.state] = (out[r.kind][r.state] ?? 0) + 1; }
+  await Promise.all(totals.filter(([, n]) => n > 0).map(async ([k]) => {
+    const by = await Promise.all(STATES.map(async (st) => [st, await count(k, st)] as const));
+    out[k] = Object.fromEntries(by.filter(([, n]) => n > 0));
+  }));
   return out;
 }
 
@@ -142,6 +158,18 @@ export function itemName(i: Pick<Item, 'kind' | 'source' | 'source_id'>): string
   return String(s.name ?? s.title ?? i.source_id).slice(0, 200);
 }
 
+/**
+ * A pause / cancel / rescan takes the lease from a runner that may be mid-run: its token is cleared (every save of the runner is
+ * conditional on it, so nothing it does later is written), and lease_until is kept — at most until that run's hard end (60s) —
+ * so no second runner claims the job while the first one may still be working.
+ */
+const LEASE_HOLD_MS = 60_000;
+function dropLease(j: Job): Pick<Job, 'lease_token' | 'lease_until'> {
+  const until = j.lease_until ? Math.min(Date.parse(j.lease_until), Date.now() + LEASE_HOLD_MS) : NaN;
+  return { lease_token: null, lease_until: Number.isFinite(until) && until > Date.now() ? new Date(until).toISOString() : null };
+}
+const leaseLive = (j: Job) => !!j.lease_until && Date.parse(j.lease_until) > Date.now();
+
 const fresh = (j: Job) => {
   const at = Date.parse(String(j.scan?.scannedAt ?? ''));
   return Number.isFinite(at) && Date.now() - at < SCAN_FRESH_MS;
@@ -169,7 +197,7 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
   }
   if (action === 'pause') {
     if (job.status !== 'scanning' && job.status !== 'importing') return bad('אין מה להשהות', 409, 'state');
-    return change({ status: 'paused', progress: { ...(job.progress ?? {}), pausedFrom: job.status, message: 'מושהה' } });
+    return change({ status: 'paused', ...dropLease(job), progress: { ...(job.progress ?? {}), pausedFrom: job.status, message: 'מושהה' } });
   }
   if (action === 'resume') {
     if (job.status !== 'paused') return bad('הייבוא לא מושהה', 409, 'state');
@@ -179,21 +207,23 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
   }
   if (action === 'cancel') {
     if (!ACTIVE_STATUSES.includes(job.status)) return bad('הייבוא כבר הסתיים', 409, 'state');
-    return change({ status: 'cancelled', finished_at: now, progress: { ...(job.progress ?? {}), message: 'בוטל' } });
+    return change({ status: 'cancelled', finished_at: now, ...dropLease(job), progress: { ...(job.progress ?? {}), message: 'בוטל' } });
   }
   if (action === 'rescan') {
     if (job.status === 'importing') return bad('צריך להשהות את הייבוא קודם', 409, 'state');
     // nothing written to Dream yet (a scan only): the same job, its items cleared
     const scanOnly = job.status === 'scanned' || job.status === 'scanning' || (job.status === 'paused' && job.cursor?.stage !== 'import');
     if (scanOnly) {
+      // the same job: never while a runner may still be in its run (it would write its old scan's items and cursor back)
+      if (leaseLive(job)) return bad('הסריקה עוד רצה ברגע זה — נסו שוב בעוד דקה', 409, 'busy');
       const { error } = await db.from('site_import_items').delete().eq('job_id', job.id).eq('business_id', job.business_id);
       if (error) return bad(error.message, 500, 'db');
-      return change({ status: 'scanning', scan: null, cursor: { stage: 'scan', step: 'home' }, progress: {}, next_run_at: now, last_error: null, attempts: 0 },
+      return change({ status: 'scanning', scan: null, cursor: { stage: 'scan', step: 'home' }, progress: {}, next_run_at: now, last_error: null, attempts: 0, lease_token: null, lease_until: null },
         ['scanned', 'scanning', 'paused']);
     }
     // the import began (or ended): a new job for the same site; the old one is closed first (one active job per business)
     if (job.status === 'paused') {
-      const { error } = await db.from('site_import_jobs').update({ status: 'cancelled', finished_at: now }).eq('id', job.id).eq('business_id', job.business_id).eq('status', 'paused');
+      const { error } = await db.from('site_import_jobs').update({ status: 'cancelled', finished_at: now, ...dropLease(job) }).eq('id', job.id).eq('business_id', job.business_id).eq('status', 'paused');
       if (error) return bad(error.message, 500, 'db');
     }
     const row = {
