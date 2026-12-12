@@ -31,6 +31,17 @@ export interface StepCtx {
   worked?: number;
 }
 
+/**
+ * still this runner's job, still running? (a pause / cancel / rescan clears the lease and changes the status). Once false the
+ * step stops; the runner's saves are conditional on its lease, so they then change nothing (the cancel's message stays).
+ */
+export async function stillRunning(c: StepCtx): Promise<boolean> {
+  if (c.stopped) return false;
+  if (!c.alive) return true;
+  if (!(await c.alive())) c.stopped = true;
+  return !c.stopped;
+}
+
 /** the plan step made no progress in 3 calls in a row (its reads alone take the whole budget): the job fails, it never loops */
 export class PlanStalled extends CapReached {}
 export const PLAN_STALLED = 'התכנון של הייבוא לא התקדם בשלושה צעדים ברצף (יותר מדי פריטים לצעד אחד) — העבודה נעצרה. אפשר לנסות "סריקה מחדש", ואם זה חוזר — לפנות לתמיכה.';
@@ -68,6 +79,8 @@ export async function scanStep(c: StepCtx): Promise<boolean> {
   const o = c.job.source_origin;
   c.cursor.page ??= 1; c.cursor.pos ??= 0; c.cursor.products ??= 0; c.cursor.pages ??= 0;
   while (time(c)) {
+    // between requests: a pause / rescan stops this runner, so it never writes the old scan's items into the new one
+    if (!(await stillRunning(c))) return false;
     const step = c.cursor.step;
     if (step === 'home') {
       const h = await c.fetcher.html(`${o}/`);

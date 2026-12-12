@@ -15,6 +15,13 @@
  *   #13 a bad businessId → 400
  *   #14 a variant that fails once is tried again (failed only on the 3rd attempt)
  *   #15 the logo's upload id is kept in the setting's plan (a retry reuses it)
+ * Second review:
+ *   R1  the link of an owner's product is marked link-only from its first write (a run that dies before "done" cannot unmark it)
+ *   R3  after an "update by SKU" run the owner's product stays link-only: a later run without the tick never writes to it
+ *   R4  an owner's product updated by SKU is reported 'updated', never 'created'
+ *   R5  a cancel stops the import before the settings (no logo / contacts / colours)
+ *   R6  a pause during the scan stops the old runner: it never writes its items into the new scan
+ *   R7  pause / cancel clear only the lease's token (lease_until is the database's); a resume waits for it, and the screen says so
  */
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -40,6 +47,11 @@ const AVIV = 'a0000000-0000-4000-8000-000000000001', SAGIT = 'a0000000-0000-4000
 const B = (n: number) => `${n}${n}${n}${n}${n}${n}${n}${n}-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`;
 const S = (n: number) => `bbbbbbbb-${n}${n}${n}${n}-4${n}${n}${n}-8${n}${n}${n}-${String(n).repeat(12)}`;
 const OWN = 'cccccccc-0000-4000-8000-000000000001';
+// the second review's businesses (10 and up: a uuid of their own shape)
+const BX = (n: number) => `eeeeeeee-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const SX = (n: number) => `ffffffff-0000-4000-8000-${String(n).padStart(12, '0')}`;
+const OWN10 = 'cccccccc-0000-4000-8000-000000000010', OWN11 = 'cccccccc-0000-4000-8000-000000000011';
+const SKU2 = 'https://skutwo.example-shop.test';
 const HTTPIMG = 'https://httpimg.example-shop.test', NOCUR = 'https://nocur.example-shop.test', WOO = 'https://woo.example-shop.test';
 
 const store = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -49,10 +61,11 @@ const owner = { id: OWN, business_id: B(5), user_id: SAGIT, name: 'חולצה ש
   description: 'תיאור של הבעלים', seo_description: '', tags: 'שלי', manufacturer: '', sort: 1, publish_online: true, active: true };
 const tables: Record<string, any[]> = {
   profiles: [{ id: AVIV, is_super_admin: true }, { id: SAGIT, is_super_admin: false }],
-  businesses: [5, 6, 7, 8, 9].map((n) => ({ id: B(n) })),
-  stores: [5, 6, 7, 8, 9].map((n) => store(n)),
-  store_theme_versions: [],
-  catalog_items: [structuredClone(owner)],
+  businesses: [...[5, 6, 7, 8, 9].map((n) => ({ id: B(n) })), ...[10, 11, 12, 13].map((n) => ({ id: BX(n) }))],
+  stores: [...[5, 6, 7, 8, 9].map((n) => store(n)), ...[10, 11, 12, 13].map((n) => ({ ...store(n), id: SX(n), business_id: BX(n) }))],
+  store_theme_versions: [{ id: 'tv12', business_id: BX(12), store_id: SX(12), status: 'draft', template: 'bags', settings: { colors: { primary: '#111111' } } }],
+  catalog_items: [structuredClone(owner), { ...structuredClone(owner), id: OWN10, business_id: BX(10), slug: 'owner-tee-10' },
+    { ...structuredClone(owner), id: OWN11, business_id: BX(11), slug: 'owner-soap', sku: 'SOAP-01', name: 'סבון של הבעלים', price: 50 }],
 };
 const db = siteImportDb(tables, { users: { [AVIV]: 'aviv@x.com', [SAGIT]: 'sagit@x.com' } });
 let tmp = '';
@@ -72,6 +85,8 @@ before(() => {
   prods[0].images[0].src = 'http://woo.example-shop.test/wp-content/uploads/2026/05/soap-1.jpg';
   prods[0].images[1].src = 'http://woo.example-shop.test/wp-content/uploads/2026/05/soap-2.missing';
   writeFileSync(path.join(tmp, 'httpimg/products-1.json'), JSON.stringify(prods));
+  // skutwo: the WooCommerce site again (its prices change between two runs of R3)
+  cpSync(path.join(tmp, 'woo'), path.join(tmp, 'skutwo'), { recursive: true });
 
   process.env.SITE_IMPORT_FIXTURES = tmp;
   delete process.env.VERCEL;
@@ -102,7 +117,7 @@ async function drive(id: string, until: string[], o: { hardStop?: () => number }
 }
 async function create(n: number, url: string) {
   resetRateLimits();
-  const r = await list.POST(call('POST', '/api/admin/site-import', { businessId: B(n), url, consent: true, consentNote: 'בעלת האתר, בוואטסאפ' }));
+  const r = await list.POST(call('POST', '/api/admin/site-import', { businessId: n >= 10 ? BX(n) : B(n), url, consent: true, consentNote: 'בעלת האתר, בוואטסאפ' }));
   const body = await r.json() as any;
   assert.equal(r.status, 201, JSON.stringify(body));
   return body.job.id as string;
@@ -256,15 +271,26 @@ test('#6 a pause takes the lease: the runner mid-run no longer writes its cursor
   assert.equal(j.status, 'paused');
   assert.equal(j.progress.message, 'מושהה', 'the pause\'s message is not overwritten');
   assert.deepEqual(j.cursor, before, 'the runner\'s later cursor was not saved over the pause');
+  // R6: the old runner stopped between requests — none of its later items (categories, products) were written
+  assert.deepEqual([...new Set(items(id).map((i) => i.kind))].sort(), ['form', 'setting'].filter((k) => items(id).some((i) => i.kind === k)).sort());
+  assert.equal(items(id, 'product').length + items(id, 'collection').length, 0, 'no items of the old run after the pause');
 
   // the route: pause / cancel clear the token, keep the lease's end at most 60s; a rescan of the same job refuses while it lasts
   Object.assign(j, { status: 'scanning', next_run_at: new Date(0).toISOString(), lease_until: null });
   await db.rpc('site_import_claim', { p_job: id, p_token: 'runner-x', p_seconds: 300 });
   assert.equal(j.lease_token, 'runner-x');
+  const leaseEnd = job(id).lease_until;
   assert.equal((await patch(id, { action: 'pause' })).status, 200);
-  assert.equal(job(id).lease_token, null);
-  const left = Date.parse(job(id).lease_until) - Date.now();
-  assert.ok(left > 0 && left <= 60_000, `lease kept ≤ 60s (${left})`);
+  assert.equal(job(id).lease_token, null, 'R7: the token is cleared');
+  assert.equal(job(id).lease_until, leaseEnd, 'R7: lease_until is not touched (never recomputed from a row read earlier)');
+  // R7: a resume while that lease lasts: no runner takes it yet, and the screen says it is waiting (not stuck)
+  assert.equal((await patch(id, { action: 'resume' })).status, 200);
+  assert.equal((await runJob(db as any, id, { appOrigin: 'https://app.test', ms: 5_000 })).ran, false);
+  resetRateLimits();
+  const view = await (await one.GET(call('GET', `/api/admin/site-import/${id}`), ctx(id))).json() as any;
+  assert.match(view.job.waiting ?? '', /ממתינים שהצעד הקודם יסתיים/);
+  assert.equal(view.job.lease_until, undefined, 'the lease itself is never shown');
+  assert.equal((await patch(id, { action: 'pause' })).status, 200);
   const busy = await patch(id, { action: 'rescan' });
   assert.equal(busy.status, 409);
   assert.equal(busy.body.code, 'busy');
@@ -404,4 +430,91 @@ test('#2 the undici requester streams the body: a gzip bomb is cut at maxBytes; 
     const none = await safeFetchPublic('https://bomb.example-shop.test/empty', { maxBytes: 1024, timeoutMs: 5_000 }, deps('/empty'));
     assert.deepEqual([none.status, none.bytes.byteLength], [204, 0]);
   } finally { server.close(); }
+});
+
+// ---- second review ---------------------------------------------------------------------------------------------------------------
+test('R1 a run that dies before the link\'s "done": the owner\'s product is still link-only, and the next run leaves it alone', async () => {
+  const id = await scanned(10, WOO);
+  assert.equal((await patch(id, { action: 'start', confirm: true })).status, 200);
+  // every "done" of the link-only link of this job fails (the function is killed between the two writes) — the item ends failed
+  const fault = (table: string, op: string, raw: any) => (table === 'site_import_links' && op === 'update' && raw.last_job_id === id && raw.applied?.[LINKED_ONLY]
+    ? { code: '57P01', message: 'terminating connection' } : null);
+  db.faults.push(fault);
+  try { assert.equal((await drive(id, ['done', 'failed'])).status, 'done', job(id).last_error); }
+  finally { db.faults.splice(db.faults.indexOf(fault), 1); }
+  const own = items(id, 'product').find((i) => i.plan?.destId === OWN10)!;
+  assert.equal(own.state, 'failed');
+  const link = tables.site_import_links.find((l) => l.business_id === BX(10) && l.kind === 'product' && l.dest_id === OWN10)!;
+  assert.equal(link.state, 'creating', 'never marked done');
+  assert.deepEqual(link.applied, { [LINKED_ONLY]: true }, 'marked link-only from its first write');
+
+  const id2 = (await patch(id, { action: 'rescan' })).body.job.id;
+  assert.equal((await drive(id2, ['scanned', 'failed'])).status, 'scanned');
+  assert.equal((await patch(id2, { action: 'start', confirm: true })).status, 200);
+  assert.equal((await drive(id2, ['done', 'failed'])).status, 'done', job(id2).last_error);
+  const p = of('catalog_items', BX(10)).find((x) => x.id === OWN10)!;
+  for (const k of ['name', 'price', 'description', 'tags', 'sku']) assert.deepEqual(p[k], (owner as any)[k], `${k} unchanged`);
+  assert.equal(of('catalog_variants', BX(10)).filter((v) => v.item_id === OWN10).length, 0);
+  assert.equal(of('catalog_media', BX(10)).filter((m) => m.item_id === OWN10).length, 0);
+  assert.equal(items(id2, 'product').find((i) => i.dest_id === OWN10)!.state, 'linked');
+});
+
+test('R3 + R4 an "update by SKU" run reports "updated" and keeps the product link-only: a later plain run does not sync the new price', async () => {
+  const id = await scanned(11, SKU2);
+  assert.equal((await patch(id, { action: 'start', confirm: true, options: { updateBySku: true } })).status, 200);
+  assert.equal((await drive(id, ['done', 'failed'])).status, 'done', job(id).last_error);
+  const own = () => of('catalog_items', BX(11)).find((x) => x.id === OWN11)!;
+  assert.equal(Number(own().price), 29.9, 'updated by SKU: the source\'s price');
+  const it = items(id, 'product').find((i) => i.dest_id === OWN11)!;
+  assert.equal(it.state, 'updated', 'R4: an owner\'s product is never reported "created"');
+  const link = tables.site_import_links.find((l) => l.business_id === BX(11) && l.kind === 'product' && l.dest_id === OWN11)!;
+  assert.equal(link.applied[LINKED_ONLY], true, 'still link-only after the update');
+
+  // the source's price changes; a run without the tick
+  const file = path.join(tmp, 'skutwo/products-1.json');
+  const prods = JSON.parse(readFileSync(file, 'utf8'));
+  Object.assign(prods[0].prices, { price: '1990', regular_price: '1990', sale_price: '1990' });
+  writeFileSync(file, JSON.stringify(prods));
+  const id2 = (await patch(id, { action: 'rescan' })).body.job.id;
+  assert.equal((await drive(id2, ['scanned', 'failed'])).status, 'scanned');
+  assert.equal((await patch(id2, { action: 'start', confirm: true })).status, 200);
+  assert.equal((await drive(id2, ['done', 'failed'])).status, 'done', job(id2).last_error);
+  assert.equal(Number(own().price), 29.9, 'the price stays — the owner\'s product is not synced without the tick');
+  assert.equal(items(id2, 'product').find((i) => i.dest_id === OWN11)!.state, 'linked');
+});
+
+test('R5 a cancel just before the settings step: no logo, contacts or colours are written', async () => {
+  const id = await scanned(12, WOO);
+  assert.equal((await patch(id, { action: 'start', confirm: true, options: { applyLogo: true, applyContact: true, applyColors: true } })).status, 200);
+  const j = job(id);
+  j.cursor = { stage: 'import', step: 'settings' };
+  // the admin cancels right after the runner took the job (once it loaded it): the next step must not run
+  let loaded = false;
+  const racing = { ...db, from: (t: string) => {
+    const q = db.from(t);
+    if (t !== 'site_import_jobs' || loaded) return q;
+    const then = q.then.bind(q);
+    q.then = (res: any, rej: any) => then((r: any) => {
+      if (r?.data?.id === id) { loaded = true; Object.assign(j, { status: 'cancelled', lease_token: null, progress: { ...j.progress, message: 'בוטל' } }); }
+      return res(r);
+    }, rej);
+    return q;
+  } };
+  resetPoliteness();
+  await runJob(racing as any, id, { appOrigin: 'https://app.test', ms: 30_000 });
+  assert.equal(loaded, true);
+  const st = tables.stores.find((x) => x.id === SX(12))!;
+  assert.deepEqual([st.logo_url, st.phone, st.whatsapp, st.email], ['', '', '', ''], 'no store details written after the cancel');
+  assert.deepEqual(tables.store_theme_versions.find((t) => t.id === 'tv12')!.settings, { colors: { primary: '#111111' } }, 'no colours');
+  assert.equal(items(id, 'setting')[0].state, 'pending');
+  assert.deepEqual([job(id).status, job(id).progress.message], ['cancelled', 'בוטל']);
+});
+
+test('R7 the "waiting" text: only for a running job whose lease has not ended', async () => {
+  const { waitingText } = await import('../src/lib/server/site-import/api');
+  const soon = new Date(Date.now() + 30_000).toISOString();
+  assert.match(waitingText({ status: 'importing', lease_until: soon }) ?? '', /ממתינים.*30 שניות/);
+  assert.equal(waitingText({ status: 'paused', lease_until: soon }), null);
+  assert.equal(waitingText({ status: 'scanning', lease_until: null }), null);
+  assert.equal(waitingText({ status: 'scanning', lease_until: new Date(Date.now() - 1000).toISOString() }), null);
 });

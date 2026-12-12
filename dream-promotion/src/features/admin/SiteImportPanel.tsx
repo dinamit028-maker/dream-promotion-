@@ -215,6 +215,7 @@ function JobView({ id, storeStatus, onChanged, onClose }: { id: string; storeSta
       </div>
       <p className="mt-1 text-xs text-muted">אישור: {job.consent_note} · {when(job.consent_at)}</p>
       {job.progress?.message && <p className="mt-2 text-sm text-muted">{job.progress.message}</p>}
+      {job.waiting && <p className="mt-2 text-sm text-muted" role="status">{job.waiting}</p>}
       {job.last_error && job.status === 'failed' && <p className="mt-2 text-sm text-(--danger)">{job.last_error}</p>}
 
       {running && (

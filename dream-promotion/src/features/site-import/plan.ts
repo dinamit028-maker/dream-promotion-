@@ -40,7 +40,7 @@ export const linkKey = (kind: ItemKind, sourceId: string) => `${kind}|${sourceId
  * A product of the owner's that the import only linked by SKU (no "לעדכן מוצרים קיימים לפי מק״ט"): its link's `applied` carries
  * { linkedOnly: true } (the link's `state` is creating / done only, in the database), and a later run never writes to it —
  * not its columns, variants or pictures — unless "update by SKU" is ticked then. A done product link with nothing applied is
- * one too: before 2.127.1 the link-only marker was an empty `applied`.
+ * one too: a link written by an early build of 2.127.0 marked link-only by an empty `applied`.
  */
 export const LINKED_ONLY = 'linkedOnly';
 export const isLinkedOnly = (l: { state: string; applied: Record<string, unknown> | null } | null | undefined) =>

@@ -34,10 +34,17 @@ export async function migrationReady(db: Db): Promise<boolean> {
 }
 
 const JOB_LIST = 'id, platform, source_origin, status, created_at, started_at, finished_at, progress, last_error, consent_note';
-/** a job as the screen sees it — never the lease */
+/** a job as the screen sees it — never the lease (only `waiting`: a running job whose earlier step still holds it) */
 export function jobView(j: Job) {
   const { lease_token: _t, lease_until: _u, cursor, ...rest } = j;
-  return { ...rest, stage: cursor?.stage ?? null, step: cursor?.step ?? null };
+  return { ...rest, stage: cursor?.stage ?? null, step: cursor?.step ?? null, waiting: waitingText(j) };
+}
+/** "ממתינים לסיום הצעד הקודם" — a running job that no runner can take yet because an earlier run's lease has not ended */
+export function waitingText(j: Pick<Job, 'status' | 'lease_until'>, now = Date.now()): string | null {
+  if (j.status !== 'scanning' && j.status !== 'importing') return null;
+  const left = j.lease_until ? Date.parse(j.lease_until) - now : 0;
+  if (!(left > 0)) return null;
+  return `ממתינים שהצעד הקודם יסתיים ברקע — ממשיכים לבד בעוד כ-${Math.ceil(left / 1000)} שניות`;
 }
 
 export { isUuid };
@@ -159,15 +166,12 @@ export function itemName(i: Pick<Item, 'kind' | 'source' | 'source_id'>): string
 }
 
 /**
- * A pause / cancel / rescan takes the lease from a runner that may be mid-run: its token is cleared (every save of the runner is
- * conditional on it, so nothing it does later is written), and lease_until is kept — at most until that run's hard end (60s) —
- * so no second runner claims the job while the first one may still be working.
+ * A pause / cancel / rescan takes the lease from a runner that may be mid-run: only its token is cleared (every save of the
+ * runner is conditional on it, so nothing it does later is written). lease_until is not touched — it is the database's, never
+ * recomputed from a row read earlier — so no second runner claims the job until it passes (site_import_release does nothing
+ * without the token; the lease simply expires). A resume meanwhile waits, and the screen says so (jobView `waiting`).
  */
-const LEASE_HOLD_MS = 60_000;
-function dropLease(j: Job): Pick<Job, 'lease_token' | 'lease_until'> {
-  const until = j.lease_until ? Math.min(Date.parse(j.lease_until), Date.now() + LEASE_HOLD_MS) : NaN;
-  return { lease_token: null, lease_until: Number.isFinite(until) && until > Date.now() ? new Date(until).toISOString() : null };
-}
+const DROP_LEASE = { lease_token: null } as const;
 const leaseLive = (j: Job) => !!j.lease_until && Date.parse(j.lease_until) > Date.now();
 
 const fresh = (j: Job) => {
@@ -197,7 +201,7 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
   }
   if (action === 'pause') {
     if (job.status !== 'scanning' && job.status !== 'importing') return bad('אין מה להשהות', 409, 'state');
-    return change({ status: 'paused', ...dropLease(job), progress: { ...(job.progress ?? {}), pausedFrom: job.status, message: 'מושהה' } });
+    return change({ status: 'paused', ...DROP_LEASE, progress: { ...(job.progress ?? {}), pausedFrom: job.status, message: 'מושהה' } });
   }
   if (action === 'resume') {
     if (job.status !== 'paused') return bad('הייבוא לא מושהה', 409, 'state');
@@ -207,7 +211,7 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
   }
   if (action === 'cancel') {
     if (!ACTIVE_STATUSES.includes(job.status)) return bad('הייבוא כבר הסתיים', 409, 'state');
-    return change({ status: 'cancelled', finished_at: now, ...dropLease(job), progress: { ...(job.progress ?? {}), message: 'בוטל' } });
+    return change({ status: 'cancelled', finished_at: now, ...DROP_LEASE, progress: { ...(job.progress ?? {}), message: 'בוטל' } });
   }
   if (action === 'rescan') {
     if (job.status === 'importing') return bad('צריך להשהות את הייבוא קודם', 409, 'state');
@@ -223,7 +227,7 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
     }
     // the import began (or ended): a new job for the same site; the old one is closed first (one active job per business)
     if (job.status === 'paused') {
-      const { error } = await db.from('site_import_jobs').update({ status: 'cancelled', finished_at: now, ...dropLease(job) }).eq('id', job.id).eq('business_id', job.business_id).eq('status', 'paused');
+      const { error } = await db.from('site_import_jobs').update({ status: 'cancelled', finished_at: now, ...DROP_LEASE }).eq('id', job.id).eq('business_id', job.business_id).eq('status', 'paused');
       if (error) return bad(error.message, 500, 'db');
     }
     const row = {

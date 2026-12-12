@@ -10,7 +10,7 @@ import { wooUrls } from '@/features/site-import/woocommerce';
 import { CapReached, FetchProblem, RetryLater } from './fetch';
 import { PictureError, importProductPicture, importStorePicture } from './pictures';
 import { actor, clip, readAll, saveItem, upsertItems, type Item } from './common';
-import { planAll, type StepCtx } from './scan';
+import { planAll, stillRunning, type StepCtx } from './scan';
 
 /**
  * Site import (2.127.0) — the import: every write of Dream the importer makes is here, in this order:
@@ -44,10 +44,14 @@ async function getLink(c: StepCtx, kind: ItemKind, sid: string): Promise<LinkRow
     .eq('kind', kind).eq('source_id', sid).maybeSingle();
   return (data as LinkRow | null) ?? null;
 }
-/** the link first ('creating'), then the row it names */
-async function startLink(c: StepCtx, kind: ItemKind, sid: string, destTable: string, destId: string): Promise<LinkRow> {
+/**
+ * the link first ('creating'), then the row it names. `applied` is what the link says from its first write: an owner's product
+ * (linked by SKU, or updated by SKU) is marked link-only already here — if the run dies before finishLink, a later run still
+ * never treats it as the importer's own product.
+ */
+async function startLink(c: StepCtx, kind: ItemKind, sid: string, destTable: string, destId: string, applied: Record<string, unknown> = {}): Promise<LinkRow> {
   const row = { business_id: c.job.business_id, source_origin: c.job.source_origin, platform: c.job.platform, kind, source_id: sid, dest_table: destTable,
-    dest_id: destId, state: 'creating', applied: {}, first_job_id: c.job.id, last_job_id: c.job.id };
+    dest_id: destId, state: 'creating', applied, first_job_id: c.job.id, last_job_id: c.job.id };
   const { data, error } = await c.db.from('site_import_links').insert(row).select('*').single();
   if (!error && data) return data as LinkRow;
   const had = await getLink(c, kind, sid);
@@ -62,18 +66,7 @@ async function finishLink(c: StepCtx, link: LinkRow, applied: Record<string, unk
 }
 /** the columns as the import last wrote them — never of a product only linked by SKU (the importer wrote none of it) */
 const hasApplied = (l: LinkRow) => l.state === 'done' && !isLinkedOnly(l) && l.applied && Object.keys(l.applied).length > 0;
-const withoutMarker = (a: Record<string, unknown>) => { const { [LINKED_ONLY]: _m, ...rest } = a; return rest; };
-
-/**
- * still this runner's job, still running? (a pause / cancel / rescan clears the lease and changes the status). Once false the
- * step stops; the runner's saves are conditional on its lease, so they then change nothing (the cancel's message stays).
- */
-async function stillRunning(c: StepCtx): Promise<boolean> {
-  if (c.stopped) return false;
-  if (!c.alive) return true;
-  if (!(await c.alive())) c.stopped = true;
-  return !c.stopped;
-}
+const MARKED = { [LINKED_ONLY]: true } as const;
 
 /** the pending items of a kind, in the source's order — each at most once per call */
 async function pending(c: StepCtx, kind: ItemKind, tried: Set<string>): Promise<Item[]> {
@@ -167,8 +160,10 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
     await skipChildren(c, it.source_id, 'המוצר קיים ב-Dream — לא שונה');
     return { state: 'linked' as const, reason: plan.reason ?? LINKED_NOTE, dest_table: 'catalog_items', dest_id: link.dest_id };
   };
-  if (plan.action === 'link') return linked((await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!));
-  const link = (await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!);
+  if (plan.action === 'link') return linked((await getLink(c, 'product', it.source_id)) ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!, { ...MARKED }));
+  // a new link of an 'update' is an owner's product found by SKU ("update by SKU"): link-only from its first write
+  const link = (await getLink(c, 'product', it.source_id))
+    ?? await startLink(c, 'product', it.source_id, 'catalog_items', plan.destId!, plan.action === 'create' ? {} : { ...MARKED });
   // an owner's product linked by SKU is never written to (whatever the plan says), unless "update by SKU" is ticked
   if (isLinkedOnly(link) && !cleanOptions(c.job.options).updateBySku) return linked(link);
   const { data: row } = await c.db.from('catalog_items').select('*').eq('id', link.dest_id).eq('business_id', b).maybeSingle();
@@ -196,8 +191,12 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
       if (error) throw new Error(catalogError(error) ?? error.message);
     }
     if (m.kept.length) notes.push(`שינויים שנעשו ב-Dream נשמרו (${m.kept.join(', ')})`);
-    state = link.first_job_id === c.job.id && link.state === 'creating' ? 'created' : Object.keys(m.write).length ? 'updated' : 'unchanged';
-    applied = withoutMarker(m.applied);
+    // 'created' only for a row this import inserted: here, a retry of this job's own create whose insert went in before a crash.
+    // An owner's product (updated by SKU) is never 'created'.
+    const ownCreate = plan.action === 'create' && !isLinkedOnly(link) && link.first_job_id === c.job.id && link.state === 'creating';
+    state = ownCreate ? 'created' : Object.keys(m.write).length ? 'updated' : 'unchanged';
+    // an owner's product stays link-only after an "update by SKU" run: a later run without the tick never writes to it (owner decision)
+    applied = isLinkedOnly(link) ? { ...m.applied, ...MARKED } : m.applied;
   }
   // options: only positions the product does not have yet (an owner's options are never changed)
   if (plan.options.length) {
@@ -287,6 +286,8 @@ async function skipChildren(c: StepCtx, parent: string, reason: string) {
 export async function importStep(c: StepCtx): Promise<boolean> {
   const b = c.job.business_id;
   while (Date.now() < c.deadline) {
+    // every step (also settings, collection_links, redirects, report) first asks: still this runner's, still importing?
+    if (!(await stillRunning(c))) return false;
     const step = c.cursor.step;
     const advance = () => { c.cursor.step = IMPORT_STEPS[IMPORT_STEPS.indexOf(step as any) + 1] ?? 'report'; c.cursor.i = 0; };
     if (step === 'plan') { if (!(await planAll(c, 'import'))) return false; advance(); continue; }
@@ -322,7 +323,7 @@ export async function importStep(c: StepCtx): Promise<boolean> {
       const prods = (await readAll<Item>(() => c.db.from('site_import_items').select('source_id, state, dest_id, plan').eq('job_id', c.job.id).eq('business_id', b).eq('kind', 'product')))
         .filter((x) => x.dest_id && DONE_STATES.includes(x.state));
       for (let i = c.cursor.i ?? 0; i < colls.length; i++) {
-        if (Date.now() >= c.deadline) { c.cursor.i = i; return false; }
+        if (Date.now() >= c.deadline || !(await stillRunning(c))) { c.cursor.i = i; return false; }
         const col = colls[i];
         const rows = prods.filter((p) => ((p.plan as ProductPlan | null)?.collections ?? []).includes(col.source_id))
           .map((p, n) => ({ collection_id: col.dest_id, item_id: p.dest_id, business_id: b, position: n }));

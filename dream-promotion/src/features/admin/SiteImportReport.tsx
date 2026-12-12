@@ -14,6 +14,8 @@ export interface JobDetails {
   job: {
     id: string; platform: Platform; source_origin: string; status: JobStatus; consent_note: string; consent_at: string; created_at: string;
     started_at: string | null; finished_at: string | null; next_run_at: string; last_error: string | null; progress: any; scan: any; stage: string | null; step: string | null;
+    /** a running job waiting for an earlier step's lease to end (the server says so in Hebrew) */
+    waiting?: string | null;
   };
   counts: Record<string, Record<string, number>>;
   items: { id: string; kind: string; name: string; source_url: string | null; state: ItemState; reason: string | null; compare: any }[];
