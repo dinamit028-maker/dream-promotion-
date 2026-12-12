@@ -44,7 +44,9 @@ export function waitingText(j: Pick<Job, 'status' | 'lease_until'>, now = Date.n
   if (j.status !== 'scanning' && j.status !== 'importing') return null;
   const left = j.lease_until ? Date.parse(j.lease_until) - now : 0;
   if (!(left > 0)) return null;
-  return `ממתינים שהצעד הקודם יסתיים ברקע — ממשיכים לבד בעוד כ-${Math.ceil(left / 1000)} שניות`;
+  // a working run frees the lease within 60s; a stopped one waits for the lease itself to end (up to ~2 minutes)
+  return left > 60_000 ? 'ממתינים שהצעד הקודם יסתיים ברקע — ממשיכים לבד תוך כשתי דקות'
+    : `ממתינים שהצעד הקודם יסתיים ברקע — ממשיכים לבד בעוד כ-${Math.ceil(left / 1000)} שניות`;
 }
 
 export { isUuid };
@@ -219,7 +221,7 @@ export async function patchJob(db: Db, admin: string, job: Job, body: any): Prom
     const scanOnly = job.status === 'scanned' || job.status === 'scanning' || (job.status === 'paused' && job.cursor?.stage !== 'import');
     if (scanOnly) {
       // the same job: never while a runner may still be in its run (it would write its old scan's items and cursor back)
-      if (leaseLive(job)) return bad('הסריקה עוד רצה ברגע זה — נסו שוב בעוד דקה', 409, 'busy');
+      if (leaseLive(job)) return bad('הסריקה עוד רצה ברגע זה — נסו שוב בעוד כשתי דקות', 409, 'busy');
       const { error } = await db.from('site_import_items').delete().eq('job_id', job.id).eq('business_id', job.business_id);
       if (error) return bad(error.message, 500, 'db');
       return change({ status: 'scanning', scan: null, cursor: { stage: 'scan', step: 'home' }, progress: {}, next_run_at: now, last_error: null, attempts: 0, lease_token: null, lease_until: null },

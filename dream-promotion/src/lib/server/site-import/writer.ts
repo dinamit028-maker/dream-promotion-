@@ -171,7 +171,8 @@ async function writeProduct(c: StepCtx, it: Item, sort: { next: number }): Promi
   let applied: Record<string, unknown>;
   const notes = [...plan.notes];
   if (!row) {
-    if (link.state === 'done' && link.first_job_id !== c.job.id) { await skipChildren(c, it.source_id, DELETED_NOTE); return { state: 'skipped', reason: DELETED_NOTE, dest_table: 'catalog_items', dest_id: link.dest_id }; }
+    // an owner's product (link-only, found by SKU) that is gone from Dream is never re-created by the import
+    if (isLinkedOnly(link) || (link.state === 'done' && link.first_job_id !== c.job.id)) { await skipChildren(c, it.source_id, DELETED_NOTE); return { state: 'skipped', reason: DELETED_NOTE, dest_table: 'catalog_items', dest_id: link.dest_id }; }
     let cols = { ...plan.cols! };
     const ins = () => c.db.from('catalog_items').insert({ ...cols, id: link.dest_id, business_id: b, user_id: actor(c.job), sort: sort.next });
     let { error } = await ins();

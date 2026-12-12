@@ -515,6 +515,7 @@ test('R7 the "waiting" text: only for a running job whose lease has not ended', 
   const soon = new Date(Date.now() + 30_000).toISOString();
   assert.match(waitingText({ status: 'importing', lease_until: soon }) ?? '', /ממתינים.*30 שניות/);
   assert.equal(waitingText({ status: 'paused', lease_until: soon }), null);
+  assert.match(waitingText({ status: 'importing', lease_until: new Date(Date.now() + 120_000).toISOString() }) ?? '', /תוך כשתי דקות/);
   assert.equal(waitingText({ status: 'scanning', lease_until: null }), null);
   assert.equal(waitingText({ status: 'scanning', lease_until: new Date(Date.now() - 1000).toISOString() }), null);
 });
