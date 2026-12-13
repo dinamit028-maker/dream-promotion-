@@ -508,6 +508,10 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   [dir="rtl"] .hero--full-image.hero-safe-start::after, [dir="ltr"] .hero--full-image.hero-safe-end::after { background: linear-gradient(to left, rgba(0, 0, 0, .58), transparent 62%); }
   [dir="rtl"] .hero--full-image.hero-safe-end::after, [dir="ltr"] .hero--full-image.hero-safe-start::after { background: linear-gradient(to right, rgba(0, 0, 0, .58), transparent 62%); }
 }
+/* 2.130.1: a long title (.hero--long-title — over 30 characters, a whole sentence): smaller, so it takes two or three lines on a
+   computer instead of four giant ones; a short title keeps its size (every kit's) */
+.hero--full-image.hero--long-title .hero-title { font-size: clamp(1.9rem, 5vw, 3.2rem); line-height: 1.12; }
+.v-hs-display .hero--full-image.hero--long-title .hero-title { font-size: clamp(2.05rem, 5.4vw, 3.8rem); line-height: 1.08; }
 /* the hero: a large title, the picture wide below it */
 .hero--editorial .hero-grid { display: flex; flex-direction: column; gap: 28px; }
 .hero--editorial .hero-text { max-width: 46rem; margin-inline: auto; text-align: center; }
@@ -648,9 +652,11 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .v-f-multi-column .footer-grid { padding-block: 48px 24px; }
 .v-f-multi-column .footer-title { display: inline-block; padding-bottom: 6px; border-bottom: 2px solid var(--c-accent); }
 .v-f-multi-column .legal { border-top-color: color-mix(in srgb, var(--c-text) 12%, transparent); }
-.v-f-dark .site-footer { background: var(--c-text); color: var(--c-bg); border-top: 0; }
-.v-f-dark .site-footer .muted, .v-f-dark .legal { color: color-mix(in srgb, var(--c-bg) 72%, transparent); }
-.v-f-dark .legal { border-top-color: color-mix(in srgb, var(--c-bg) 16%, transparent); }
+/* dark: the page's colours swapped on a light site; on a dark one (darkVars — theme-tokens.ts) the surface with the text colour,
+   since the swap would paint a white footer there (2.130.1) */
+.v-f-dark .site-footer { background: var(--c-foot-dark, var(--c-text)); color: var(--c-on-foot-dark, var(--c-bg)); border-top: 0; }
+.v-f-dark .site-footer .muted, .v-f-dark .legal { color: color-mix(in srgb, var(--c-on-foot-dark, var(--c-bg)) 72%, transparent); }
+.v-f-dark .legal { border-top-color: color-mix(in srgb, var(--c-on-foot-dark, var(--c-bg)) 16%, transparent); }
 
 /* the hero: the text in a box in the middle, on the picture */
 .hero--centered .hero-grid { display: grid; grid-template-columns: 1fr; grid-template-areas: "stack"; place-items: center; }
@@ -995,7 +1001,7 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 /* 2.130: the hero's top picture ("layer" — heroLayer in lib/theme.ts): a cut-out with no background (the owner's photo) over the
    picture behind it, standing on the bottom edge on its physical side (left / right — the same in RTL), never wider than half
    the hero. Designed for full-image (the whole hero): the words go to the other side, with the dark gradient behind them; on a
-   phone the layer is smaller and the words sit over its lower part, on the gradient. Absolute — it moves nothing (no shift). */
+   phone the words go above it (2.130.1, below). Absolute — it moves nothing (no shift). */
 /* every other variant: the frame is its own stacking context (isolation), so the layer stays inside it — under the words of
    "centered" (on top of the frame, raised over it) and never over a button; the layer never takes a click (its transparent
    part would swallow one) except in the live editor, where clicking it opens its field */
@@ -1014,6 +1020,22 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   .hero--full-image.hero-has-layer .hero-text { max-width: min(34rem, 50%); }
   :is([dir]) .hero--full-image.hero-has-layer.hero-layer-left::after { background: linear-gradient(to left, rgba(0, 0, 0, .6), transparent 75%); }
   :is([dir]) .hero--full-image.hero-has-layer.hero-layer-right::after { background: linear-gradient(to right, rgba(0, 0, 0, .6), transparent 75%); }
+}
+
+/* 2.130.1: a phone (under 700) with a layer on full-image: the owner big and the words readable — the words at the top, under
+   the header (a see-through header lies over the hero), on a gradient that is light under the header (its logo) and darkest
+   behind them; the layer stands below them, 60% of the hero high and
+   up to 88% wide (a portrait cut-out is about as wide as it is tall: 60% across would make her small), on its side. The picture
+   behind turns its own side toward her (a wide banner cropped to a phone keeps its middle, which can be empty). The hero is at
+   least 600px high, so a short phone keeps the words above her; the words stay over the layer in any case (z-index), and the
+   layer never takes a click. */
+@media (max-width: 699.98px) {
+  .hero--full-image.hero-has-layer { align-items: flex-start; min-height: max(82vh, 600px); min-height: max(82svh, 600px); }
+  .hero--full-image.hero-has-layer .hero-grid { padding-block: 88px 24px; }
+  .hero--full-image.hero-has-layer .hero-layer { height: 60%; max-width: 88%; }
+  .hero--full-image.hero-has-layer::after { background: linear-gradient(to bottom, rgba(0, 0, 0, .1), rgba(0, 0, 0, .55) 17%, rgba(0, 0, 0, .42) 36%, rgba(0, 0, 0, 0) 54%); }
+  .hero--full-image.hero-layer-left .hero-img { object-position: left center; }
+  .hero--full-image.hero-layer-right .hero-img { object-position: right center; }
 }
 
 /* 2.130: the hero's opening animation ("reveal", only when the business turned it on — heroReveal in lib/theme.ts). Once, on load,

@@ -1046,7 +1046,7 @@ async function main() {
       assert.doesNotMatch((await raw('followme.test', '/')).body, /hero--reveal/);
     });
 
-    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280', async () => {
+    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280; 2.130.1: on a phone the words above a big cut-out, a long title smaller, the dark footer dark on a dark site', async () => {
       const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
       const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
       const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
@@ -1090,7 +1090,7 @@ async function main() {
         const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
         const t = document.querySelector('.hero-text')!.getBoundingClientRect();
         return { left: l.left - hero.left, right: hero.right - l.right, bottom: hero.bottom - l.bottom, h: l.height / hero.height, w: l.width / hero.width,
-          textMid: (t.left + t.right) / 2 - hero.left, heroW: hero.width };
+          textMid: (t.left + t.right) / 2 - hero.left, heroW: hero.width, textBottom: t.bottom - hero.top, top: l.top - hero.top };
       });
       const noSideways = async (page: any, what: string) => {
         const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
@@ -1125,7 +1125,11 @@ async function main() {
             if (width >= 700) {
               assert.ok(Math.abs(m.h - 0.92) < 0.02 && m.w <= 0.481, `${what}: 92% high, at most half wide (${JSON.stringify(m)})`);
               assert.ok(side === 'left' ? m.textMid > m.heroW / 2 : m.textMid < m.heroW / 2, `${what}: the words on the other side (${JSON.stringify(m)})`);
-            } else assert.ok(Math.abs(m.h - 0.46) < 0.02 && m.w <= 0.601, `${what}: smaller on a phone (${JSON.stringify(m)})`);
+            } else {
+              // 2.130.1: on a phone the owner stands big under the words — 60% high, up to 88% wide — and the words are above her
+              assert.ok(Math.abs(m.h - 0.6) < 0.02 && m.w <= 0.881, `${what}: 60% high on a phone, at most 88% wide (${JSON.stringify(m)})`);
+              assert.ok(m.textBottom <= m.top + 1, `${what}: the words above the layer (${JSON.stringify(m)})`);
+            }
             await noSideways(page, what);
             if (from === side) {
               await page.screenshot({ path: path.join(SHOTS, `hero-layer-fashion-${side}-${width < 700 ? 'phone' : 'desktop'}.png`) });
@@ -1226,6 +1230,91 @@ async function main() {
             await noSideways(page, what);
             await ctx.close();
           }
+        }
+        // 2.130.1 — phones 375 / 390 / 430, a long title (a whole sentence, the hardest case): the words at the top, both buttons
+        // take their click and stand above the owner; the picture behind turns its own side toward her (a wide banner keeps its
+        // middle otherwise — an empty strip on a phone); the top gradient behind the words
+        const LONG = 'ברוכים הבאים לעולם הטיפוח ומרכז ההכשרה של דנה כהן';
+        for (const side of ['left', 'right'] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT, layerSide: side, layerFrom: side, title: LONG }))}' where id = '${DRAFT}'`);
+          for (const width of [375, 390, 430]) {
+            const what = `phone ${width}, ${side}, long title`;
+            const ctx = await context(width);
+            const page = await open(ctx);
+            await settle(page);
+            assert.ok(((await page.getAttribute('section.hero', 'class')) ?? '').split(' ').includes('hero--long-title'), `${what}: marked long`);
+            const m = await measure(page);
+            assert.ok(Math.abs(m.h - 0.6) < 0.02 && m[side] <= 1 && Math.abs(m.bottom) <= 1, `${what}: 60% high, on its side, on the bottom edge (${JSON.stringify(m)})`);
+            const hit = await page.evaluate(() => {
+              const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
+              return ['.btn-primary', '.btn-ghost'].map((b) => {
+                const r = document.querySelector(`section.hero .actions ${b}`)!.getBoundingClientRect();
+                const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return { b, takes: Boolean(at?.closest(b)), above: r.bottom <= l.top + 1, at: at ? `${at.tagName}.${at.className}` : null };
+              });
+            });
+            for (const h of hit) assert.ok(h.takes && h.above, `${what}: ${h.b} takes the click, above the owner (${JSON.stringify(hit)})`);
+            const look = await page.evaluate(() => ({ pos: getComputedStyle(document.querySelector('.hero-media img.hero-img')!).objectPosition,
+              gradient: getComputedStyle(document.querySelector('section.hero')!, '::after').backgroundImage,
+              text: document.querySelector('.hero-text')!.getBoundingClientRect().top - document.querySelector('section.hero')!.getBoundingClientRect().top }));
+            assert.equal(look.pos, side === 'left' ? '0% 50%' : '100% 50%', `${what}: the picture behind turned to her side`);
+            assert.match(look.gradient, /^linear-gradient\(rgba\(0, 0, 0, 0\.1\), rgba\(0, 0, 0, 0\.55\) 17%/, `${what}: the top gradient (${look.gradient})`);
+            assert.ok(look.text < m.top / 2, `${what}: the words at the top (${look.text}, ${JSON.stringify(m)})`);
+            await noSideways(page, what);
+            if (width === 390) {
+              await page.screenshot({ path: path.join(SHOTS, `hero-layer-phone-long-${side}.png`) });
+              await axe(page, what);
+            }
+            await ctx.close();
+          }
+        }
+        // 2.130.1 — a long title on a computer: two or three lines, not four giant ones; the words still beside the layer (1024);
+        // a short title (the kit's own) is not marked and keeps its size
+        for (const [hero, width] of [[{ layer: LAYER_WIDE, layerAlt: ALT, layerSide: 'left', title: LONG }, 1024], [{ layer: LAYER_WIDE, layerAlt: ALT, layerSide: 'left', title: LONG }, 1280],
+          [{ layer: LAYER, layerAlt: ALT }, 1280]] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion(hero))}' where id = '${DRAFT}'`);
+          const long = 'title' in hero;
+          const what = `computer ${width}, ${long ? 'long' : 'short'} title`;
+          const ctx = await context(width);
+          const page = await open(ctx);
+          const t = await page.evaluate(() => {
+            const h = document.querySelector('.hero-title')!, r = h.getBoundingClientRect(), cs = getComputedStyle(h);
+            const l = document.querySelector('img.hero-layer')!.getBoundingClientRect(), x = document.querySelector('.hero-text')!.getBoundingClientRect();
+            return { lines: Math.round(r.height / parseFloat(cs.lineHeight)), size: parseFloat(cs.fontSize), cls: document.querySelector('section.hero')!.className,
+              apart: x.left >= l.right - 1 };
+          });
+          assert.equal(t.cls.split(' ').includes('hero--long-title'), long, `${what}: ${t.cls}`);
+          if (long) {
+            assert.ok(t.lines >= 2 && t.lines <= 3, `${what}: two or three lines (${JSON.stringify(t)})`);
+            assert.ok(t.apart, `${what}: the words beside the layer (${JSON.stringify(t)})`);
+          } else assert.ok(t.size >= 57, `${what}: a short title keeps its size (${JSON.stringify(t)})`);
+          if (long && width === 1280) await page.screenshot({ path: path.join(SHOTS, 'hero-long-title-1280.png') });
+          await ctx.close();
+        }
+        // 2.130.1 — the dark footer: dark on a dark site too (the swap of the page's colours made it white there) — the surface
+        // with the text colour; on a light site still the swap; axe clean on both
+        const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+        for (const dark of [true, false]) {
+          const base = fashion({});
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...base, ...(dark ? { colors: DARK } : {}), chrome: { footer: 'dark' } })}' where id = '${DRAFT}'`);
+          const what = `the dark footer on a ${dark ? 'dark' : 'light'} site`;
+          const ctx = await context(1280);
+          const page = await ctx.newPage();
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          await page.locator('footer.site-footer').waitFor();
+          const f = await page.evaluate(() => {
+            const cs = getComputedStyle(document.querySelector('.site-footer')!), root = getComputedStyle(document.documentElement);
+            const rgb = (hex: string) => { const n = parseInt(hex.trim().slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+            return { bg: cs.backgroundColor, fg: cs.color, body: document.body.className, text: rgb(root.getPropertyValue('--c-text')), page: rgb(root.getPropertyValue('--c-bg')),
+              surface: rgb(root.getPropertyValue('--c-surface')) };
+          });
+          assert.ok(f.body.split(' ').includes('v-f-dark'), `${what}: ${f.body}`);
+          if (dark) assert.deepEqual([f.bg, f.fg], [f.surface, f.text], `${what}: the surface, the text colour (${JSON.stringify(f)})`);
+          else assert.deepEqual([f.bg, f.fg], [f.text, f.page], `${what}: the page's colours swapped, as before (${JSON.stringify(f)})`);
+          await page.locator('footer.site-footer').scrollIntoViewIfNeeded();
+          await page.locator('footer.site-footer').screenshot({ path: path.join(SHOTS, `footer-dark-on-${dark ? 'dark' : 'light'}.png`) });
+          await axe(page, what);
+          await ctx.close();
         }
       } finally {
         const [tpl, ...rest] = before.split('|');
