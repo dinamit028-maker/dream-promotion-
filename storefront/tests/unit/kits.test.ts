@@ -25,7 +25,7 @@ test('the open template takes the kit\'s sections — known types only, every va
   const hero = t.sections[0].settings;
   assert.equal(hero.title, 'הזמן שלך'); assert.equal(hero.primaryHref, 'https://d.example/book/x');
   assert.equal(hero.image, '', 'a picture that is not https is not taken (the template\'s value: empty)');
-  assert.deepEqual(t.sections[1].settings.items, [{ image: 'https://cdn.test/1.webp', caption: 'גבות' }], 'a row whose picture is not https is dropped');
+  assert.deepEqual(t.sections[1].settings.items, [{ image: 'https://cdn.test/1.webp', caption: 'גבות', alt: '', href: '' }], 'a row whose picture is not https is dropped (2.129: with its empty alt and link)');
   assert.equal(t.sections[1].settings.buttonHref, 'whatsapp');
   assert.ok(!('script' in t.sections[3].settings), 'a setting the type does not have is not taken');
   assert.equal(t.font, 'rubik'); assert.equal(t.art, 'plain'); assert.equal(t.colors.accent, '#9c5f6b');

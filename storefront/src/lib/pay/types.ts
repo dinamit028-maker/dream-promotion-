@@ -40,7 +40,7 @@ export interface Provider {
   peekNotice?(body: string): { page: string; orderId: string };
 }
 /** what the provider answered, safe to log and to show the owner: never a key, never a customer's detail */
-export interface ProviderAnswer { http: number; status: string; code: string; description: string; kind: 'keys' | 'page' | 'origin' | 'other'; env: 'staging' | 'production' }
+export interface ProviderAnswer { http: number; status: string; code: string; description: string; kind: 'keys' | 'page' | 'origin' | 'permission' | 'other'; env: 'staging' | 'production' }
 export class ProviderError extends Error {
   constructor(message: string, readonly answer?: ProviderAnswer) { super(message); }
 }

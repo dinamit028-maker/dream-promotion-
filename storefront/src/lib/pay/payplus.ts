@@ -36,6 +36,9 @@ function about(body: string): { page: string; orderId: string } {
 export function answerKind(http: number, text: string): ProviderAnswer['kind'] {
   const t = text.toLowerCase();
   if (/api[_ -]?key|secret[_ -]?key|\bsecret\b|unauthori[sz]ed|authenticat|credential|invalid key|מפתח/.test(t)) return 'keys';
+  // 2.129: the company's account has no API permission ("THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API", HTTP 422) —
+  // the keys are fine; only PayPlus's support can open it
+  if (/permission to use the api|הרשאת api|הרשאה ל-?api/.test(t)) return 'permission';
   if (/payment[_ ]?page|page[_ ]?uid|page not found|עמוד תשלום/.test(t)) return 'page';
   if (/\bip\b|ip address|domain|refurl|origin|דומיין|כתובת ip/.test(t) || /not allowed|forbidden/.test(t) && http !== 401) return 'origin';
   if (http === 401 || /token/.test(t)) return 'keys';

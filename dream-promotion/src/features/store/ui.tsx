@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useId, useRef, useState, type ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { cx } from '@/lib/utils';
 import { Button, Input } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
@@ -94,14 +94,19 @@ export function TextRow({ label, value, onChange, placeholder, hint, max, type =
 
 /** a text area with its label above and a line under it (a count, a hint) that is read after it — the label is not
  *  wrapped around the field: a text area's text would become part of the label's text */
-export function AreaRow({ label, value, onChange, rows = 3, max, hint, placeholder }: {
+export function AreaRow({ label, value, onChange, rows = 3, max, hint, placeholder, textareaRef, before, plaintext }: {
   label: string; value: string; onChange: (v: string) => void; rows?: number; max?: number; hint?: string; placeholder?: string;
+  /** 2.129: the editor of a page inserts at the cursor (selectionStart); before: a toolbar between the label and the field */
+  textareaRef?: Ref<HTMLTextAreaElement>; before?: ReactNode;
+  /** each line takes its own direction (the page editor's ::: marker lines) — off everywhere else */
+  plaintext?: boolean;
 }) {
   const fieldId = useId();
   return (
     <div className="mb-4">
       <label htmlFor={fieldId} className="mb-2 block text-sm font-semibold text-ink-2">{label}</label>
-      <textarea id={fieldId} className="w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed" rows={rows} maxLength={max}
+      {before}
+      <textarea ref={textareaRef} id={fieldId} className={`w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed${plaintext ? ' [unicode-bidi:plaintext]' : ''}`} rows={rows} maxLength={max}
         placeholder={placeholder} value={value} aria-describedby={hint ? `${fieldId}-hint` : undefined} onChange={(e) => onChange(e.target.value)} />
       {hint && <span id={`${fieldId}-hint`} className="mt-1 block text-xs text-muted">{hint}</span>}
     </div>

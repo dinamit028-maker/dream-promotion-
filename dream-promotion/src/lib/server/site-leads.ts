@@ -4,6 +4,10 @@ import { whatsappConfigured } from './whatsapp';
 import { claim, deliver, loadRouting, queueMessage, type RoutingConfig } from './lead-routing';
 import { NO_DEPARTMENT, isFresh, leadTemplateParams } from '@/features/crm/lead-routing';
 import { routeSite, siteDetails, type SiteRequest } from '@/features/crm/site-leads';
+import { leadRecipients, siteLeadMail } from '@/features/crm/site-lead-mail';
+import { emailFrom } from '@/features/store/commerce';
+import { emailConfigured, sendEmail } from './email';
+import { dashboardOrigin } from './reminders';
 
 /**
  * A request of the site (2.102, migration 20261017005400) — "בקשת הצעת מחיר" of a product sold by a quote, or the contact form —
@@ -14,7 +18,8 @@ import { routeSite, siteDetails, type SiteRequest } from '@/features/crm/site-le
  *  - the contact gets the department and the person (a new contact always; a known one only when it has no person yet);
  *  - one WhatsApp message (the team's template, NEW_LEAD_TEMPLATE) to that person only — never twice ('site:<request>:<person>'),
  *    sent now;
- *  - the business's owners get a push about it either way;
+ *  - the business's owners get a push about it either way, and (2.129, for every store) an email — to the store's email, else
+ *    the owners' own (mailOwners);
  *  - the request is marked routed (routed_at): the storefront's call and the cron never route it twice.
  * Before the migration nothing here runs (no request is ever recorded).
  */
@@ -51,6 +56,7 @@ export async function routeSiteRequest(requestId: string, now = new Date()): Pro
   try {
     const out = await routeTaken(r, now);
     await pushOwners(r);
+    await mailOwners(r);
     return out;
   } catch (e) {
     await db.from('site_requests').update({ routed_at: null }).eq('id', r.id);
@@ -101,6 +107,47 @@ async function pushOwners(r: SiteRequest) {
       });
     }
   } catch { /* the request is on the card either way */ }
+}
+
+/**
+ * 2.129 (the owner's decision, 12.12.2026 — on for every store): an email about the request to the store's email, else to the
+ * business's owners' own emails. Sent once — this runs only after the request's routed_at claim, and Resend's idempotency key
+ * (dp-site-lead-<request>-<n>) holds a retry. From the store's verified domain, else RESEND_FALLBACK_FROM, else nothing.
+ * Never throws: the request is on the contact's card either way.
+ */
+export async function mailOwners(r: SiteRequest): Promise<number> {
+  try {
+    if (!emailConfigured()) return 0;
+    const db = adminDb();
+    const { data: st } = await db.from('stores').select('id, name, email').eq('business_id', r.business_id).order('created_at').limit(1).maybeSingle();
+    const store = (st ?? null) as { id: string; name: string; email: string } | null;
+    let to = leadRecipients(store?.email, []);
+    if (!to.length) {
+      const { data: owners } = await db.from('business_members').select('user_id').eq('business_id', r.business_id).eq('role', 'owner');
+      const emails: string[] = [];
+      for (const o of (owners ?? []) as { user_id: string }[]) {
+        const { data } = await db.auth.admin.getUserById(o.user_id).catch(() => ({ data: null as any }));
+        if (data?.user?.email) emails.push(data.user.email);
+      }
+      to = leadRecipients('', emails);
+    }
+    if (!to.length) return 0;
+    let domain: { domain: string; status: string; fromName: string } | null = null;
+    if (store) {
+      const { data: dom } = await db.from('store_email_domains').select('domain, status, from_name').eq('store_id', store.id).maybeSingle();
+      if (dom) domain = { domain: (dom as any).domain, status: (dom as any).status, fromName: (dom as any).from_name ?? '' };
+    }
+    const from = emailFrom(store?.name || 'האתר', domain, process.env.RESEND_FALLBACK_FROM);
+    if (!from) return 0;
+    const origin = dashboardOrigin();
+    const mail = siteLeadMail(r, { store: store?.name ?? '', link: origin ? `${origin}${r.lead_id ? `/leads?lead=${r.lead_id}` : '/leads'}` : null });
+    // all at once, so a slow mail service never holds the timer past its time (each send has its own timeout)
+    const res = await Promise.allSettled(to.map((addr, n) => sendEmail({ from, to: addr, subject: mail.subject, html: mail.html, text: mail.text, replyTo: r.email || undefined, key: `dp-site-lead-${r.id}-${n}` })));
+    const sent = res.filter((x) => x.status === 'fulfilled' && 'id' in x.value).length;
+    // a lost email leaves a trace — the request's id only: no address, no words of the lead
+    if (sent < to.length) console.error('[site-leads] mail', JSON.stringify({ request: r.id, sent, of: to.length }));
+    return sent;
+  } catch { console.error('[site-leads] mail', JSON.stringify({ request: r.id, failed: true })); return 0; }
 }
 
 /** the cron: requests the storefront's call missed (the last 3 days), oldest first, while there is time */

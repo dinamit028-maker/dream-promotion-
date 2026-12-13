@@ -1,0 +1,126 @@
+import type { ReactNode } from 'react';
+import { mediaBase } from '@/lib/content';
+import { whatsappHref } from '@/lib/format';
+import { linkOpen, publishedOf, type Published } from '@/lib/links';
+import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
+import { shared } from '@/lib/shared-cache';
+import type { Site } from '@/lib/site';
+import type { Store } from '@/lib/types';
+import { resolveHref } from './chrome';
+import { LeadForm } from './LeadForm';
+
+/**
+ * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
+ * Headings, lists, paragraphs and links inside the "prose" column; on a content page (rich) also pictures, and — at the full
+ * width of the page — cards and the contact form. A link to a page shoppers cannot open (not published) stays its words.
+ * Never HTML: React escapes every value.
+ */
+export interface RichCtx { store: Store; published: Published | null }
+
+/** what a page's links may open: in a preview every link; else only what is published (read only when the text has a link) */
+export async function richCtx(site: Site & { store: Store }, text: string): Promise<RichCtx> {
+  if (site.preview || !/\]\(/.test(text)) return { store: site.store, published: null };
+  return { store: site.store, published: publishedOf(site.store, await shared.sitemap(site.storeId).catch(() => null)) };
+}
+
+const ext = (href: string) => (/^https:\/\//.test(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {});
+function go(href: string, ctx: RichCtx | null): string | null {
+  const to = ctx ? resolveHref(href, ctx.store) : href === 'whatsapp' ? null : href;
+  return to && linkOpen(to, ctx?.published ?? null) ? to : null;
+}
+
+function Line({ parts, ctx }: { parts: Inline[]; ctx: RichCtx | null }) {
+  return <>{parts.map((x, i) => {
+    if (typeof x === 'string') return x;
+    const to = go(x.href, ctx);
+    return to ? <a key={i} href={to} {...ext(to)}>{x.text}</a> : x.text;
+  })}</>;
+}
+
+function Img({ image, sizes, alt, eager = false }: { image: RichImage; sizes: string; alt: string; eager?: boolean }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={image.src} srcSet={srcsetOf(image)} sizes={sizes} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async"
+    {...(eager ? { fetchPriority: 'high' as const } : {})} />;
+}
+
+/** level: the card titles' heading — h3 under a section heading of the text (##), else h2 (right under the page's h1) */
+function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; level: 'h2' | 'h3' }) {
+  const Title = level;
+  return (
+    <ul className="rt-cards" role="list">
+      {cards.map((c, i) => {
+        const to = c.link ? go(c.link.href, ctx) : null;
+        // a linked card: its title names the link, so its picture is decoration (alt "")
+        const media = c.image ? <span className="card3-media"><Img image={c.image} alt={to ? '' : c.image.alt} sizes="(min-width: 960px) 33vw, (min-width: 600px) 50vw, 100vw" /></span> : null;
+        const body = (
+          <div className="card3-body">
+            <Title className="card3-title">{c.title}</Title>
+            {c.text && <p className="card3-text">{c.text}</p>}
+            {to && <span className="card3-cta">{c.link!.label || 'לפרטים'}</span>}
+          </div>
+        );
+        return <li key={i} className="card3 rt-card">{to ? <a className="card3-link" href={to} {...ext(to)}>{media}{body}</a> : <>{media}{body}</>}</li>;
+      })}
+    </ul>
+  );
+}
+
+function Form({ subject, store }: { subject: string; store: Store }) {
+  const wa = whatsappHref(store.contact.whatsapp, subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
+  return (
+    <section className="rt-form" aria-labelledby="rt-form-t">
+      <h2 id="rt-form-t" className="rt-form-title">השאירו פרטים</h2>
+      {subject && <p className="muted rt-form-sub">בנושא: {subject}</p>}
+      <div className="rt-form-row">
+        <div className="rt-form-main"><LeadForm kind="contact" subject={subject} country={false} /></div>
+        {wa && (
+          <div className="rt-form-aside">
+            <p className="muted">מעדיפים לכתוב לנו?</p>
+            <a className="btn btn-ghost rt-wa" href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function prose(nodes: RichNode[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
+  return nodes.map((n, k) => {
+    switch (n.t) {
+      case 'h2': return <h2 key={k}>{n.text}</h2>;
+      case 'h3': return <h3 key={k}>{n.text}</h3>;
+      case 'p': return <p key={k}>{n.lines.map((l, j) => <span key={j}>{j > 0 && <br />}<Line parts={l} ctx={ctx} /></span>)}</p>;
+      case 'ul': return <ul key={k}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
+      case 'img': {
+        // the first picture of a page is its main one (its largest paint): at once; every other one when it is near
+        const eager = !firstImage.done;
+        firstImage.done = true;
+        return <figure key={k} className="rt-img"><Img image={n.image} alt={n.image.alt} sizes="(min-width: 960px) 760px, 100vw" eager={eager} /></figure>;
+      }
+      default: return null;
+    }
+  });
+}
+
+/**
+ * rich: a content page (pictures, cards, the form); title: the page's — the form's subject when its line names none.
+ * ctx: the store and what is published (richCtx) — without it, a link is shown as checked by the parser (never "whatsapp").
+ */
+export function RichText({ text, rich = false, title = '', ctx = null }: { text: string; rich?: boolean; title?: string; ctx?: RichCtx | null }) {
+  const nodes = parseRich(text, { mediaBase: rich ? mediaBase() : null, rich, title });
+  if (!rich) return <div className="prose">{prose(nodes, ctx, { done: false })}</div>;
+  // runs: text in the prose column; cards and the form at the page's full width
+  const out: ReactNode[] = [];
+  const first = { done: false };
+  let run: RichNode[] = [];
+  const close = () => { if (run.length) out.push(<div key={out.length} className="prose">{prose(run, ctx, first)}</div>); run = []; };
+  let h2 = false;
+  for (const n of nodes) {
+    if (n.t === 'h2') h2 = true;
+    if (n.t === 'cards') { close(); out.push(<Cards key={out.length} cards={n.cards} ctx={ctx} level={h2 ? 'h3' : 'h2'} />); }
+    else if (n.t === 'form') { close(); if (ctx) out.push(<Form key={out.length} subject={n.subject} store={ctx.store} />); }
+    else run.push(n);
+  }
+  close();
+  return out.length ? <>{out}</> : <div className="prose" />;
+}

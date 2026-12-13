@@ -15,6 +15,9 @@ import {
   type PageRow, type PolicyKind, type StoreRow,
 } from './store';
 import { AreaRow, Block, NeedsStore, Notice, TextRow } from './ui';
+import { CardsDialog, type PageLink } from './CardsDialog';
+import { cardsBlockAt, formCount, formatCards, insertBlock, mediaBaseOf, richProblems, type CardDraft } from './rich-text';
+import { uploadStorePicture } from '@/features/catalog/upload';
 import { useStoreData } from './useStoreData';
 
 /**
@@ -67,7 +70,8 @@ function Pages() {
   if (!store) return <><PageHead title="עמודים" /><NeedsStore /></>;
 
   if (edit) {
-    return <Editor draft={edit} store={store} taken={pages.filter((g) => g.id !== edit.id).map((g) => g.slug)} onClose={() => setEdit(null)}
+    return <Editor draft={edit} store={store} taken={pages.filter((g) => g.id !== edit.id).map((g) => g.slug)}
+      links={pages.filter((g) => g.kind === 'page' && g.id !== edit.id).map((g) => ({ title: g.title, slug: g.slug }))} onClose={() => setEdit(null)}
       onSaved={async (text) => { await reload(); setEdit(null); setMsg(text); }} />;
   }
 
@@ -118,8 +122,9 @@ function Pages() {
   );
 }
 
-function Editor({ draft, store, taken, onClose, onSaved }: { draft: Draft; store: StoreRow; taken: string[]; onClose: () => void; onSaved: (text: string) => Promise<void> }) {
+function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft; store: StoreRow; taken: string[]; links: PageLink[]; onClose: () => void; onSaved: (text: string) => Promise<void> }) {
   const [d, setD] = useState<Draft>(draft);
+  const body = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [ack, setAck] = useState(false);
@@ -161,8 +166,10 @@ function Editor({ draft, store, taken, onClose, onSaved }: { draft: Draft; store
           onChange={(v) => set({ title: v, ...(d.slugTouched ? {} : { slug: suggestSlug(v, taken, 'עמוד') }) })} />
         {!policy && <TextRow label="כתובת באתר" value={d.slug} max={LIMITS.slug} dir="ltr" onChange={(v) => set({ slug: v.toLowerCase().replace(/\s+/g, '-'), slugTouched: true })}
           hint={`/pages/${d.slug || '…'}${d.id && draft.published ? ' · שינוי הכתובת משאיר הפניה מהכתובת הישנה' : ''}`} />}
-        <AreaRow label="טקסט" value={d.body} onChange={(v) => set({ body: v })} rows={16} max={STORE_LIMITS.pageBody}
-          hint="שורה ריקה = פסקה חדשה · ## בתחילת שורה = כותרת · - בתחילת שורה = רשימה · פרטי העסק מההגדרות: {email} {phone} {whatsapp} {address} {legal_name} {legal_address}" />
+        <AreaRow label="טקסט" value={d.body} onChange={(v) => set({ body: v })} rows={16} max={STORE_LIMITS.pageBody} textareaRef={body} plaintext
+          before={!policy ? <RichTools text={d.body} title={d.title} area={body} links={links} onChange={(v) => set({ body: v })} /> : undefined}
+          hint={`שורה ריקה = פסקה חדשה · ## בתחילת שורה = כותרת · - בתחילת שורה = רשימה · [טקסט](/pages/…) = קישור${policy ? '' : ' · ![תיאור](כתובת) = תמונה · :::cards / :::form = כרטיסים / טופס'} · פרטי העסק מההגדרות: {email} {phone} {whatsapp} {address} {legal_name} {legal_address}`} />
+        {!policy && <RichWarnings text={d.body} />}
         {policy && hasPlaceholders(d.body) && <Notice tone="warn">יש בטקסט סימונים בסוגריים [ … ] שעוד לא הושלמו. אפשר לשמור כטיוטה; לפרסם — רק אחרי שהם מושלמים.</Notice>}
         {!policy && hasPlaceholders(d.body) && <Notice tone="warn">יש בטקסט סימונים בסוגריים [ … ] — מקומות להשלים. אם תפרסמו כך, הלקוחות יראו אותם.</Notice>}
         <label className="flex min-h-11 items-center justify-between gap-3">
@@ -185,7 +192,7 @@ function Editor({ draft, store, taken, onClose, onSaved }: { draft: Draft; store
 
       <div className="sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4">
         {d.id && (
-          <Button variant="ghost" className="me-auto text-red-700" disabled={busy} onClick={async () => {
+          <Button variant="ghost" className="me-auto text-red-700 dark:text-red-300" disabled={busy} onClick={async () => {
             const live = leavesLive(false) ? ' החנות באוויר, והעמוד הזה נדרש בה.' : '';
             if (!window.confirm(`למחוק את "${d.title}"?${live}`)) return;
             setBusy(true); const r = await deletePage(d.id!); setBusy(false);
@@ -254,6 +261,125 @@ function AiProposal({ ai, policy, onUse }: { ai: PageAi; policy: boolean; onUse:
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+// ---- 2.129: pictures, cards, the form and links in a page's text (rich-text.ts) ---------------------------------------------
+/** the public folder of the store's pictures (the storefront shows a picture of the text only from there) */
+const MEDIA_BASE = mediaBaseOf(null, process.env.NEXT_PUBLIC_SUPABASE_URL);
+
+function RichWarnings({ text }: { text: string }) {
+  const list = richProblems(text, MEDIA_BASE);
+  if (!list.length) return null;
+  return (
+    <Notice tone="warn">
+      <span className="block font-semibold">יש שורות שלא יוצגו באתר כמו שנכתבו:</span>
+      <ul className="mt-1 list-disc ps-5">{list.slice(0, 8).map((p, i) => <li key={i}>שורה {p.line}: {p.message}</li>)}</ul>
+      {list.length > 8 && <span className="block">ועוד {list.length - 8}.</span>}
+    </Notice>
+  );
+}
+
+/**
+ * The toolbar above a page's text: "הוספת תמונה" (uploads as every picture of the store — sizes made in the browser,
+ * /api/store/media — then asks for its words, and puts the line at the cursor), "כרטיסים" (a new block, or the block the cursor
+ * is in), "טופס יצירת קשר" (one per page) and "קישור" (to a page of the store). Markers stay English; the buttons write them.
+ */
+function RichTools({ text, title, area, links, onChange }: {
+  text: string; title: string; area: React.RefObject<HTMLTextAreaElement | null>; links: PageLink[]; onChange: (v: string) => void;
+}) {
+  const file = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [note, setNote] = useState('');
+  const [pic, setPic] = useState<{ url: string; alt: string; at: number } | null>(null);
+  const [cards, setCards] = useState<{ open: boolean; initial: CardDraft[] | null; range: { start: number; end: number } | null }>({ open: false, initial: null, range: null });
+  const [link, setLink] = useState<{ slug: string; words: string; at: number } | null>(null);
+  const cursor = () => area.current?.selectionStart ?? text.length;
+  const put = (next: { text: string; caret: number }) => {
+    onChange(next.text);
+    requestAnimationFrame(() => { const t = area.current; if (t) { t.focus(); t.setSelectionRange(next.caret, next.caret); } });
+  };
+  const upload = async (files: FileList | null) => {
+    const f = files?.[0];
+    if (file.current) file.current.value = '';
+    if (!f) return;
+    const at = cursor();
+    setBusy(true); setError(''); setNote('');
+    const r = await uploadStorePicture(f);
+    setBusy(false);
+    if (!r.ok) { setError(r.error); return; }
+    // the largest size there is: the storefront makes the smaller ones from its name (400 / 800 / 1600)
+    const sizes = Object.keys(r.data.sizes).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+    setPic({ url: sizes.length ? r.data.sizes[String(sizes[sizes.length - 1])] : r.data.url, alt: '', at });
+  };
+  const openCards = () => {
+    setError(''); setNote('');
+    const b = cardsBlockAt(text, cursor());
+    setCards({ open: true, initial: b?.cards ?? null, range: b ? { start: b.start, end: b.end } : null });
+  };
+  const addForm = () => {
+    setError('');
+    if (formCount(text) > 0) { setNote('יש כבר טופס בעמוד — באתר מוצג טופס אחד בלבד.'); return; }
+    setNote('');
+    put(insertBlock(text, cursor(), `:::form ${title.replace(/\s+/g, ' ').trim().slice(0, 60)}`.trim()));
+  };
+  return (
+    <div className="mb-2">
+      <div className="flex flex-wrap gap-2" role="toolbar" aria-label="הוספה לטקסט">
+        <input ref={file} type="file" accept="image/*" className="sr-only" aria-label="הוספת תמונה" tabIndex={-1} onChange={(e) => void upload(e.target.files)} />
+        <Button type="button" size="sm" variant="soft" disabled={busy} onClick={() => file.current?.click()}>{busy ? <><Spinner /> מעלה…</> : 'הוספת תמונה'}</Button>
+        <Button type="button" size="sm" variant="soft" onClick={openCards}>כרטיסים</Button>
+        <Button type="button" size="sm" variant="soft" onClick={addForm}>טופס יצירת קשר</Button>
+        <Button type="button" size="sm" variant="soft" onClick={() => { setError(''); setNote(''); setLink({ slug: links[0]?.slug ?? '', words: '', at: cursor() }); }}>קישור</Button>
+      </div>
+      {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
+      {note && <p role="status" className="mt-2 text-sm text-warn">{note}</p>}
+      {pic && (
+        <div className="mt-3 rounded-md border border-line p-3">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={pic.url} alt="" className="mb-2 h-20 w-32 rounded-md border border-line object-cover" />
+          <TextRow label="תיאור התמונה (חובה)" value={pic.alt} max={200} onChange={(v) => setPic({ ...pic, alt: v })}
+            hint="מה רואים בתמונה, במשפט קצר — כך מי שמשתמש בקורא מסך יודע מה יש בה." />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="primary" disabled={!pic.alt.trim()} onClick={() => {
+              put(insertBlock(text, Math.min(cursor(), text.length), `![${pic.alt.replace(/[\[\]<>\n]/g, ' ').replace(/\s+/g, ' ').trim()}](${pic.url})`));
+              setPic(null);
+            }}>הוספה לטקסט</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setPic(null)}>ביטול</Button>
+          </div>
+        </div>
+      )}
+      {link && (
+        <div className="mt-3 rounded-md border border-line p-3">
+          {links.length ? (
+            <div className="mb-4">
+              <label htmlFor="rt-link-page" className="mb-2 block text-sm font-semibold text-ink-2">לאיזה עמוד</label>
+              <select id="rt-link-page" className="min-h-11 w-full rounded-md border-[1.5px] border-line bg-surface px-3" value={link.slug} onChange={(e) => setLink({ ...link, slug: e.target.value })}>
+                {links.map((p) => <option key={p.slug} value={p.slug}>{p.title}</option>)}
+              </select>
+            </div>
+          ) : <p className="mb-3 text-sm text-muted">עוד אין עמודים אחרים לקשר אליהם. אפשר לכתוב קישור ביד: [טקסט](/pages/…)</p>}
+          <TextRow label="המילים של הקישור" value={link.words} max={80} onChange={(v) => setLink({ ...link, words: v })} />
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" size="sm" variant="primary" disabled={!link.slug || !link.words.trim()} onClick={() => {
+              const words = link.words.replace(/[\[\]()\n]/g, ' ').replace(/\s+/g, ' ').trim();
+              const piece = `[${words}](/pages/${link.slug})`;
+              { const at = Math.min(cursor(), text.length); put({ text: text.slice(0, at) + piece + text.slice(at), caret: at + piece.length }); }
+              setLink(null);
+            }}>הוספה לטקסט</Button>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setLink(null)}>ביטול</Button>
+          </div>
+        </div>
+      )}
+      <CardsDialog open={cards.open} initial={cards.initial} pages={links} onClose={() => setCards({ open: false, initial: null, range: null })}
+        onSave={(list) => {
+          const block = formatCards(list);
+          const r = cards.range;
+          put(r ? { text: text.slice(0, r.start) + block + text.slice(r.end), caret: r.start + block.length } : insertBlock(text, cursor(), block));
+          setCards({ open: false, initial: null, range: null });
+        }} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 import { cache } from 'react';
 import { editLink } from '@/lib/edit';
 import type { Metadata } from 'next';
-import { RichText } from '@/components/ui';
+import { RichText, richCtx } from '@/components/RichText';
 import { shared } from '@/lib/shared-cache';
 import { excerpt } from '@/lib/format';
 import { og, pageTitle } from '@/lib/seo';
@@ -51,7 +51,7 @@ export default async function PolicyPage({ params }: Props) {
         {/* a text that says when it was updated itself ("עודכן: …") — not a second date beside it */}
         {!hasUpdatedLine(body) && <p className="muted">עודכן: <time dateTime={g.updated_at}>{new Date(g.updated_at).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}</time></p>}
       </header>
-      <RichText text={body} />
+      <RichText text={body} ctx={await richCtx(site, body)} />
     </div>
   );
 }

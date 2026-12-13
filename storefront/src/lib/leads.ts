@@ -87,3 +87,14 @@ export function readLead(body: Record<string, unknown>): LeadRead {
 
 /** the topics a contact form offers ("סורסינג ומוצרים, אריזה למותג, אחר" in the section's settings), at most 6 */
 export const topicsOf = (s: string) => [...new Set(s.split(/[,\n]/).map((t) => t.replace(/\s+/g, ' ').trim()).filter((t) => t && t.length <= 60))].slice(0, 6);
+
+/**
+ * 2.129: the topic and country a form sends — a page's form (":::form לייזר") sends its subject as the topic (cut to 60, the
+ * rule of readLead) and no country; any other contact form what the shopper chose; a quote neither a country nor a topic choice
+ */
+export function formTopic(f: { kind: LeadKind; subject?: string; country: boolean; chosenTopic: string; chosenCountry: string }): { topic: string; country: string } {
+  return {
+    topic: f.subject === undefined ? f.chosenTopic : f.subject.replace(/\s+/g, ' ').trim().slice(0, 60),
+    country: f.kind === 'contact' && f.country ? f.chosenCountry : '',
+  };
+}

@@ -1,7 +1,7 @@
 import { cache } from 'react';
 import { editLink } from '@/lib/edit';
 import type { Metadata } from 'next';
-import { RichText } from '@/components/ui';
+import { RichText, richCtx } from '@/components/RichText';
 import { shared } from '@/lib/shared-cache';
 import { excerpt } from '@/lib/format';
 import { og, pageTitle } from '@/lib/seo';
@@ -30,11 +30,13 @@ export default async function ContentPage({ params }: Props) {
   const s = decodeSlug(slug);
   const g = await page(site.storeId, s, site.preview);
   if (!g) return movedOr404(site, `/pages/${s}`);
+  const body = fillTokens(g.body, site.store);
   return (
     <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:page:${g.slug ?? s}`)}>
       <header className="page-head"><h1 className="page-title">{g.title}</h1></header>
-      {/* the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts) */}
-      <RichText text={fillTokens(g.body, site.store)} />
+      {/* the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts); 2.129: pictures, cards
+          and the contact form (lib/rich-text.ts) */}
+      <RichText text={body} rich title={g.title} ctx={await richCtx(site, body)} />
     </div>
   );
 }
