@@ -9,7 +9,8 @@ import { publishVersion, saveDraft, type KitApplied, type StoreBundle } from './
 import { DesignChoices, SectionLayout } from './StoreVariants';
 import { kitById, kitPictureShown, kitSettings, type Kit } from './kits';
 import { currentKit, KitGallery, KitReady, useKitContext } from './StoreKits';
-import { contrast, draftErrors, draftOf, FONTS, SECTION_DEFS, settingsOf, TEMPLATES, type Draft, type FieldDef, type Section } from './theme-fields';
+import { contrast, draftErrors, draftOf, fieldShown, FONTS, SECTION_DEFS, settingsOf, TEMPLATES, type Draft, type FieldDef, type Section } from './theme-fields';
+import { jpegStorePicture } from '@/features/catalog/images';
 import type { CollectionRow, ThemeVersion } from './store';
 import { PreviewButton } from './StoreSettings';
 import { AreaRow, Block, NeedsStore, Notice, PicturePicker, TextRow } from './ui';
@@ -186,7 +187,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
                     {def.soon && <Notice tone="info">{def.soon}</Notice>}
                     <SectionLayout d={d} section={s} change={change} />
                     <SectionStyle d={d} section={s} device="base" change={(next) => change(next)} />
-                    {def.fields.map((f) => <FieldInput key={f.key} f={f} value={s.settings[f.key]} collections={collections} kitPicture={kitPictureShown(d.kit, s.type, f.key) && !(f.kind === 'kitpick' && s.settings.image)}
+                    {def.fields.filter((f) => fieldShown(f, s.settings)).map((f) => <FieldInput key={f.key} f={f} value={s.settings[f.key]} collections={collections} kitPicture={kitPictureShown(d.kit, s.type, f.key) && !(f.kind === 'kitpick' && s.settings.image)}
                       onChange={(v) => setSection(s.id, { settings: { ...s.settings, [f.key]: v } })} />)}
                     {s.type === 'custom' && <ColumnsField columns={s.columns ?? []} onChange={(columns) => setSection(s.id, { columns })} />}
                     {def.list && <ListInput def={def.list} rows={(Array.isArray(s.settings.items) ? s.settings.items : []) as Record<string, unknown>[]}
@@ -229,7 +230,9 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
 
 export function FieldInput({ f, value, onChange, collections, kitPicture }: { f: FieldDef; value: unknown; onChange: (v: unknown) => void; collections: CollectionRow[]; kitPicture?: boolean }) {
   const v = typeof value === 'string' ? value : value == null ? '' : String(value);
-  if (f.kind === 'image') return <PicturePicker label={f.label} value={v} onChange={onChange} kitPicture={kitPicture} />;
+  // 2.130: a cut-out saved as JPEG by this browser (no WebP) lost its transparency — say so (the bucket takes WebP / JPEG only)
+  if (f.kind === 'image') return <PicturePicker label={f.label} value={v} onChange={onChange} kitPicture={kitPicture}
+    warning={f.cutout && jpegStorePicture(v) ? 'הדפדפן הזה שומר את התמונה עם רקע לבן — נסו Chrome' : undefined} />;
   // 2.66: the kit's two wide pictures — only while the business has no picture of its own (kitPicture), else nothing to choose
   if (f.kind === 'kitpick') {
     if (!kitPicture) return null;
@@ -256,6 +259,18 @@ export function FieldInput({ f, value, onChange, collections, kitPicture }: { f:
       <label className="mb-4 block max-w-48">
         <span className="mb-2 block text-sm font-semibold text-ink-2">{f.label}</span>
         <Select value={v || 'start'} onChange={(e) => onChange(e.target.value)}><option value="start">ימין</option><option value="end">שמאל</option></Select>
+      </label>
+    );
+  }
+  // 2.130: one of a fixed list (the top picture's side and way in); empty = the first
+  if (f.kind === 'choice' && f.options?.length) {
+    return (
+      <label className="mb-4 block max-w-[16rem]">
+        <span className="mb-2 block text-sm font-semibold text-ink-2">{f.label}</span>
+        <Select value={v || f.options[0].value} onChange={(e) => onChange(e.target.value)} aria-describedby={f.hint ? `choice-${f.key}-hint` : undefined}>
+          {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </Select>
+        {f.hint && <span id={`choice-${f.key}-hint`} className="mt-1 block text-xs text-muted">{f.hint}</span>}
       </label>
     );
   }

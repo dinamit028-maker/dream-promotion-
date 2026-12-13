@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BAGS, SECTION_DEFS, contrast, draftErrors, draftOf, fieldError, settingsOf, type Draft } from '../src/features/store/theme-fields';
+import { BAGS, SECTION_DEFS, contrast, draftErrors, draftOf, fieldError, fieldShown, settingsOf, type Draft } from '../src/features/store/theme-fields';
 import { makePreviewToken, previewUrl, PREVIEW_SECONDS } from '../src/features/store/preview-token';
 import { recordsFor, vercelEnv, wwwRecord } from '../src/features/store/vercel';
 
@@ -32,7 +32,7 @@ test('the template: the dashboard\'s copy is the storefront\'s "שקיות ממ�
 
 test('every field the editor offers is one the storefront accepts — same kind, same length — and none is missing', () => {
   const schema = inStorefront(`import { SCHEMA } from './src/lib/theme.ts'; console.log(JSON.stringify(SCHEMA));`) as Record<string, Record<string, any>>;
-  const kindOf: Record<string, (f: any) => boolean> = {
+  const kindOf: Record<string, (f: any, d?: any) => boolean> = {
     text: (f) => f.kind === 'text', longtext: (f) => f.kind === 'longtext', link: (f) => f.kind === 'href', image: (f) => f.kind === 'image',
     number: (f) => f.kind === 'int' && f.min === 2 && f.max === 12, side: (f) => f.kind === 'choice' && f.values.join() === 'start,end',
     collection: (f) => f.kind === 'slug', kitpick: (f) => f.kind === 'int' && f.min === 1 && f.max === 2,
@@ -40,6 +40,8 @@ test('every field the editor offers is one the storefront accepts — same kind,
     kitfile: (f) => f.kind === 'kitfile', color: (f) => f.kind === 'hex', qty: (f) => f.kind === 'int' && f.min === 1 && f.max === 1_000_000,
     // 2.102: a switch
     toggle: (f) => f.kind === 'choice' && f.values.join() === 'on',
+    // 2.130: a fixed list — the editor's options are exactly the storefront's values, in order
+    choice: (f, d) => f.kind === 'choice' && f.values.join() === (d?.options ?? []).map((o: any) => o.value).join(),
   };
   assert.deepEqual(Object.keys(SECTION_DEFS).sort(), Object.keys(schema).sort(), 'the same kinds of sections');
   for (const [type, def] of Object.entries(SECTION_DEFS)) {
@@ -47,7 +49,7 @@ test('every field the editor offers is one the storefront accepts — same kind,
     const ours = [...def.fields.map((f) => f.key), ...(def.list ? [def.list.key] : [])];
     assert.deepEqual(ours.sort(), Object.keys(theirs).sort(), `${type}: the same fields`);
     for (const f of def.fields) {
-      assert.ok(kindOf[f.kind](theirs[f.key]), `${type}.${f.key}: ${f.kind} vs ${JSON.stringify(theirs[f.key])}`);
+      assert.ok(kindOf[f.kind](theirs[f.key], f), `${type}.${f.key}: ${f.kind} vs ${JSON.stringify(theirs[f.key])}`);
       if (f.kind === 'text' || f.kind === 'longtext') assert.equal(f.max, theirs[f.key].max, `${type}.${f.key}: the same length`);
     }
     if (def.list) {
@@ -144,4 +146,51 @@ test('DNS records: what Vercel answers; its documented defaults only when it ans
   ]);
   assert.deepEqual(wwwRecord(config), { type: 'CNAME', name: 'www', value: 'abc.vercel-dns-017.com', fromVercel: true });
   assert.deepEqual(wwwRecord(), { type: 'CNAME', name: 'www', value: 'cname.vercel-dns.com', fromVercel: false });
+});
+
+test('2.130: the hero\'s opening animation — a switch, off unless turned on ("on"), and only "on" or empty is saved', () => {
+  const f = SECTION_DEFS.hero.fields.find((x) => x.key === 'reveal')!;
+  assert.deepEqual([f.kind, f.label], ['toggle', 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען']);
+  assert.equal(BAGS.sections.find((s) => s.type === 'hero')!.settings.reveal, undefined, 'the template does not turn it on');
+  for (const ok of [undefined, '', 'on']) assert.equal(fieldError(f, ok), null, String(ok));
+  for (const bad of ['yes', 'ON', true, 1]) assert.ok(fieldError(f, bad), String(bad));
+});
+
+test('2.130: the hero\'s top picture — a picture, its words (required once there is a picture), its side and its way in, in Hebrew', () => {
+  const by = (k: string) => SECTION_DEFS.hero.fields.find((x) => x.key === k)!;
+  assert.deepEqual([by('layer').kind, by('layer').label], ['image', 'תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע']);
+  assert.deepEqual([by('layerAlt').kind, by('layerAlt').max, by('layerAlt').requiredWith], ['text', 120, 'layer']);
+  assert.deepEqual(by('layerSide').options!.map((o) => [o.value, o.label]), [['left', 'שמאל'], ['right', 'ימין']]);
+  assert.deepEqual(by('layerFrom').options!.map((o) => [o.value, o.label]),
+    [['left', 'משמאל'], ['right', 'מימין'], ['bottom', 'מלמטה'], ['top', 'מלמעלה'], ['fade', 'הופעה הדרגתית']]);
+  for (const ok of [undefined, '', 'left', 'right']) assert.equal(fieldError(by('layerSide'), ok), null, String(ok));
+  for (const ok of ['bottom', 'top', 'fade']) assert.equal(fieldError(by('layerFrom'), ok), null, ok);
+  for (const bad of ['start', 'center', 'LEFT', 1]) { assert.ok(fieldError(by('layerSide'), bad), String(bad)); assert.ok(fieldError(by('layerFrom'), bad), String(bad)); }
+  assert.ok(fieldError(by('layer'), 'http://x.co/a.png'), 'https only, like the picture behind it');
+  // the words: required once there is a top picture — and only then
+  const d = draftOf('bags', null);
+  const withHero = (settings: Record<string, unknown>): Draft => ({ ...d, sections: d.sections.map((s) => (s.type === 'hero' ? { ...s, settings: { ...s.settings, ...settings } } : s)) });
+  assert.deepEqual(draftErrors(withHero({ layerAlt: '' })), [], 'no picture, no words needed');
+  assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: '  ' })), ['פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.']);
+  assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: 'דנה, הבעלים', layerSide: 'right', layerFrom: 'bottom' })), []);
+});
+
+test('2.130: the top picture\'s side, way in and words are shown only once there is a top picture; the picture itself always; the side says the words move', () => {
+  const by = (k: string) => SECTION_DEFS.hero.fields.find((x) => x.key === k)!;
+  const shown = (settings: Record<string, unknown>) => SECTION_DEFS.hero.fields.filter((f) => fieldShown(f, settings)).map((f) => f.key);
+  for (const none of [{}, { layer: '' }, { layer: '   ' }, { layer: undefined }]) {
+    const keys = shown(none);
+    assert.ok(keys.includes('layer'), 'the picture field itself — always');
+    for (const k of ['layerAlt', 'layerSide', 'layerFrom']) assert.ok(!keys.includes(k), `${k} hidden without a picture (${JSON.stringify(none)})`);
+  }
+  const keys = shown({ layer: 'https://x.co/owner.webp' });
+  for (const k of ['layer', 'layerAlt', 'layerSide', 'layerFrom']) assert.ok(keys.includes(k), `${k} shown with a picture`);
+  // every other field of every section: always shown (only these three depend on another)
+  for (const def of Object.values(SECTION_DEFS)) for (const f of def.fields) {
+    if (!['layerAlt', 'layerSide', 'layerFrom'].includes(f.key)) assert.equal(fieldShown(f, {}), true, `${def.type}.${f.key}`);
+    if (f.showWith) assert.ok(def.fields.some((x) => x.key === f.showWith), `${def.type}.${f.key}: shown with a field of the same section`);
+  }
+  assert.equal(by('layerSide').hint, 'הטקסט של הפתיח עובר לצד השני.');
+  assert.equal(by('layer').cutout, true, 'the editor warns when this browser flattened it to JPEG');
+  assert.equal(SECTION_DEFS.hero.fields.filter((f) => f.cutout).length, 1, 'only the top picture');
 });

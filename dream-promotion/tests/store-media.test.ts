@@ -6,7 +6,7 @@
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeDb } from './fakedb';
-import { cleanSizes, fitWithin, inBusiness, pickSize, plannedSizes } from '../src/features/catalog/images';
+import { cleanSizes, cleanType, fitWithin, inBusiness, jpegStorePicture, pickSize, plannedSizes, sizeFile, storeFolder } from '../src/features/catalog/images';
 import { resetRateLimits } from '../src/lib/server/rate-limit';
 
 const OWN = 'user-own', CASH = 'user-cash', VIEW = 'user-view', OTHER = 'user-other';
@@ -74,6 +74,19 @@ test('the sizes: 400 always, bigger only when the picture is bigger — never en
   for (const bad of [[800], [400, 400], [400, 999], [], 'x', [400, 800, 1600, 1600]]) assert.equal(cleanSizes(bad), null, JSON.stringify(bad));
   assert.ok(inBusiness(`${B1}/${SHIRT}/x`, B1));
   assert.ok(!inBusiness(`${B2}/${MASK}/x`, B1) && !inBusiness(`${B1}/../${B2}/x`, B1) && !inBusiness('x/y', 'not-a-uuid'));
+});
+
+test('2.130: a store picture this browser saved as JPEG (no WebP — a cut-out lost its transparency) is recognised by its address; the bucket takes WebP and JPEG only', () => {
+  const up = '0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e';
+  const at = (type: 'image/webp' | 'image/jpeg', size = 800) => `https://media.example.co/storage/v1/object/public/store-media/${storeFolder(B1, up)}/${sizeFile(size, type)}`;
+  assert.equal(jpegStorePicture(at('image/jpeg')), true);
+  assert.equal(jpegStorePicture(at('image/jpeg', 1600)), true);
+  assert.equal(jpegStorePicture(`https://cdn.test/${B1}/store/${up}/400.jpg`), true, 'any host — the folder decides');
+  for (const no of [at('image/webp'), `https://x.co/owner.jpg`, `https://x.co/${B1}/store/not-an-upload/800.jpg`, `${at('image/jpeg')}?v=1`, '', null, undefined, 1]) {
+    assert.equal(jpegStorePicture(no), false, String(no));
+  }
+  // what the server accepts did not change (the bucket store-media: webp / jpeg — migration 3300)
+  assert.deepEqual([cleanType('image/webp'), cleanType('image/jpeg'), cleanType('image/png')], ['image/webp', 'image/jpeg', null]);
 });
 
 test('who may upload: a signed-in member who writes, in the business they work in', async () => {

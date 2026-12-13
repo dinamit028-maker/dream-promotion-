@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
 import { buildCsp } from '../../src/lib/csp';
 import { dashboardOrigin, makePreviewToken } from '../../src/lib/preview';
-import { editField, editLink, editSection } from '../../src/lib/edit';
+import { editField, editLink, editSection, heroReplays } from '../../src/lib/edit';
 import { proxy } from '../../src/proxy';
 
 const SECRET = 'unit-preview-secret-0123456789abcdef';
@@ -62,4 +62,19 @@ test('the marks exist only when editing', () => {
   assert.deepEqual(editField(true, 'text', false), { 'data-edit-field': 'text' });
   assert.deepEqual(editLink(true, 'menus:main'), { 'data-edit-link': 'menus:main' });
   assert.deepEqual(editSection(false, 'hero', 'hero'), {});
+});
+
+test('2.130: the live editor plays the hero\'s opening again only when it was turned on, or the top picture came, went or changed its way in', () => {
+  const base = 'hero hero--full-image hero-safe-start hero--reveal';
+  const layered = (from: string, side = 'left') => `${base} hero-has-layer hero-layer-${side} hero-from-${from}`;
+  assert.equal(heroReplays(null, base), true, 'just turned on');
+  assert.equal(heroReplays(base, null), false, 'turned off');
+  assert.equal(heroReplays(null, null), false, 'no opening at all');
+  assert.equal(heroReplays(base, base), false, 'any other edit: still');
+  assert.equal(heroReplays(base, layered('left')), true, 'a top picture added');
+  assert.equal(heroReplays(layered('left'), base), true, 'the top picture removed');
+  assert.equal(heroReplays(layered('left'), layered('bottom')), true, 'its way in changed');
+  assert.equal(heroReplays(layered('bottom'), layered('bottom')), false, 'the same way in');
+  assert.equal(heroReplays(layered('left', 'left'), layered('left', 'right')), false, 'only its side changed: still');
+  assert.equal(heroReplays(layered('left'), `hero-from-left hero-layer-left ${base} hero-has-layer`), false, 'the order of the classes does not matter');
 });

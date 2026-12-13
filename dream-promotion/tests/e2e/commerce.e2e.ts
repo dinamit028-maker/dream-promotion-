@@ -176,6 +176,17 @@ async function main() {
         if (lostAnswers.delete(b.alt)) return r.abort('connectionclosed');   // saved — and the browser never hears it
         return r.fulfill({ json: { media } });
       }
+      // 2.130: a picture of the store itself (the hero's top picture): <business>/store/<upload>/, no row — the setting keeps its address
+      if (b.action === 'store-sign') {
+        const up = randomUUID();
+        return r.fulfill({ json: { uploadId: up, uploads: b.sizes.map((s: number) => ({ size: s, path: `${BIZ}/store/${up}/${s}.${ext}`, token: `tok-${s}` })) } });
+      }
+      if (b.action === 'store-register') {
+        const folder = `${BIZ}/store/${b.uploadId}`;
+        if (!b.sizes.every((s: number) => fake.files.has(`store-media/${folder}/${s}.${ext}`))) return r.fulfill({ status: 400, json: { message: 'התמונה לא הועלתה במלואה' } });
+        const sizes = Object.fromEntries(b.sizes.map((s: number) => [String(s), `https://cdn.test/${folder}/${s}.${ext}`]));
+        return r.fulfill({ json: { url: sizes[String(b.sizes[b.sizes.length - 1])], sizes } });
+      }
       return r.fulfill({ status: 400, json: { message: 'unknown' } });
     });
     // the store's server routes (src/app/api/store/domains and preview-token — tested on their own in tests/store-routes.test.ts):
@@ -738,6 +749,29 @@ async function main() {
       await st.getByText(/עוד לא פורסם עיצוב/).waitFor({ timeout: 60_000 });
       const hero = st.locator('li', { has: st.getByRole('button', { name: 'פתיח', exact: true }) });
       await hero.getByLabel('כותרת', { exact: true }).fill('השקית שלכם, הלוגו שלכם');
+      // 2.130: the opening animation — off until the business turns it on, a checkbox with its Hebrew name
+      const reveal = hero.getByRole('checkbox', { name: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען' });
+      assert.equal(await reveal.isChecked(), false, 'off by default');
+      await reveal.check();
+      // 2.130: a top picture (a cut-out over the picture): uploaded like any picture; its words are required once it is there;
+      // its side and its way in — physical, with Hebrew names; all three shown only once there is a top picture
+      const side = hero.getByLabel('באיזה צד התמונה העליונה'), from = hero.getByLabel('מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)');
+      const layerAlt = hero.getByLabel('תיאור התמונה העליונה (לקוראי מסך)');
+      assert.deepEqual([await side.count(), await from.count(), await layerAlt.count()], [0, 0, 0], 'hidden until there is a top picture');
+      await hero.locator('input[type=file][aria-label="תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע"]').setInputFiles({ name: 'owner.png', mimeType: 'image/png', buffer: picture });
+      await hero.getByRole('button', { name: 'הסרה' }).last().waitFor({ timeout: 60_000 });
+      await side.waitFor();
+      assert.deepEqual([await side.inputValue(), await from.inputValue()], ['left', 'left'], 'left by default');
+      assert.deepEqual(await from.locator('option').allInnerTexts(), ['משמאל', 'מימין', 'מלמטה', 'מלמעלה', 'הופעה הדרגתית']);
+      assert.equal(await side.evaluate((el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent), 'הטקסט של הפתיח עובר לצד השני.', 'the side says the words move');
+      // this browser writes WebP: the cut-out keeps its transparency, no warning
+      assert.equal(await hero.getByText('הדפדפן הזה שומר את התמונה עם רקע לבן — נסו Chrome').count(), 0);
+      await st.getByRole('button', { name: 'שמירת טיוטה' }).click();
+      await st.getByText('פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.').waitFor();
+      assert.equal((fake.tables.store_theme_versions ?? []).length, 0, 'not saved without the words');
+      await layerAlt.fill('דנה, בעלת העסק');
+      await side.selectOption('right');
+      await from.selectOption({ label: 'מלמטה' });
       await st.getByRole('switch', { name: 'להציג: תמונה וטקסט' }).click();
       await st.getByRole('button', { name: 'להזיז למעלה: יצירת קשר' }).click();
       await st.getByLabel('כפתורים').fill('#123456');
@@ -748,6 +782,10 @@ async function main() {
       const saved = versions()[0].settings;
       assert.equal(saved.colors.primary, '#123456');
       assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.title, 'השקית שלכם, הלוגו שלכם');
+      assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.reveal, 'on', '2.130: saved as "on"');
+      const top = saved.sections.find((x: any) => x.id === 'hero').settings;
+      assert.match(top.layer, /^https:\/\//, '2.130: the top picture, from our storage');
+      assert.deepEqual([top.layerAlt, top.layerSide, top.layerFrom], ['דנה, בעלת העסק', 'right', 'bottom']);
       assert.equal(saved.sections.find((x: any) => x.id === 'about').hidden, true);
       assert.deepEqual(saved.sections.map((x: any) => x.id).slice(-2), ['contact', 'faq'], 'contact moved above the questions');
       const refreshesBefore = refreshes;

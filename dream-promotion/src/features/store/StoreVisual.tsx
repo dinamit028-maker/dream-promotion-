@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishVersion, saveDraft, type StoreBundle } from './data';
-import { DEVICES, draftErrors, draftOf, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
+import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, OneChoice, SectionLayout } from './StoreVariants';
 import { kitPictureShown } from './kits';
@@ -293,7 +293,7 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
             change(next, 'none', key);
             if (s) post({ type: 'sectionStyle', id: s.id, classes: sectionStyleClasses(s) });
           }} />
-          {SECTION_DEFS[section.type].fields.map((f) => (
+          {SECTION_DEFS[section.type].fields.filter((f) => fieldShown(f, section.settings)).map((f) => (
             <div key={f.key} className={cx(sel && 'field' in sel && sel.field === f.key && 'rounded-md ring-2 ring-primary/50')} ref={(el) => { if (el && sel && 'field' in sel && sel.field === f.key) el.scrollIntoView({ block: 'nearest' }); }}>
               <FieldInput f={f} value={section.settings[f.key]} collections={bundle.collections} kitPicture={kitPictureShown(d.kit, section.type, f.key) && !(f.kind === 'kitpick' && section.settings.image)}
                 onChange={(v) => setSection({ settings: { ...section.settings, [f.key]: v } }, 'rerender', `field:${section.id}:${f.key}`)} />

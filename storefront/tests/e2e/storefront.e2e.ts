@@ -132,6 +132,28 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
+/** 2.130: a cut-out (RGBA): a figure — a head and shoulders — on a transparent background, like an owner's photo with no background */
+function cutout(w: number, h: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, d: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(d.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const rows = Array.from({ length: h }, (_, y) => {
+    const row = Buffer.alloc(1 + w * 4);
+    for (let x = 0; x < w; x++) {
+      const head = ((x - w / 2) / (w * 0.2)) ** 2 + ((y - h * 0.24) / (h * 0.17)) ** 2 <= 1;
+      const body = y >= h * 0.44 && ((x - w / 2) / (w * 0.48)) ** 2 + ((y - h) / (h * 0.56)) ** 2 <= 1;
+      if (head || body) { row[1 + x * 4] = head ? 214 : 122; row[2 + x * 4] = head ? 170 : 31; row[3 + x * 4] = head ? 140 : 52; row[4 + x * 4] = 255; }
+    }
+    return row;
+  });
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
   prepareDatabase();
@@ -940,6 +962,276 @@ async function main() {
       const shopper = await raw('followme.test', '/');
       assert.match(shopper.body, /class="v-sp-normal v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-classic v-f-classic v-pc-classic v-cc-grid v-pp-classic"/);
       assert.match(shopper.body, /class="hero hero--split/);
+    });
+
+    await step('the hero\'s opening animation (2.130): only when turned on ("on" — junk is off); the picture eager; axe clean once it played; nothing for reduced motion', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      // the fashion kit (its hero: the picture across the page — "full-image"), as the dashboard writes it, the hero's reveal set to `reveal`
+      const fashion = (reveal?: unknown) => {
+        const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+        const { design: _d, chrome: _c, commerceDesign: _m, ...theme } = kit.theme;
+        theme.sections = theme.sections.map(({ variant: _v, ...sec }: any) => (sec.type === 'hero' && reveal !== undefined ? { ...sec, settings: { ...sec.settings, reveal } } : sec));
+        return JSON.parse(JSON.stringify({ kit: kit.id, ...theme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      };
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const open = async (ctx: any) => {
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+        await page.locator('section.hero--full-image').waitFor();
+        return page;
+      };
+      const revealed = (page: any) => page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal'));
+      try {
+        for (const [reveal, on] of [[undefined, false], ['', false], ['yes', false], [true, false], ['on', true]] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion(reveal))}' where id = '${DRAFT}'`);
+          const { ctx, page: first } = await phone();
+          await first.close();
+          const page = await open(ctx);
+          assert.equal(await revealed(page), on, `reveal ${JSON.stringify(reveal)}: ${on ? 'on' : 'off'}`);
+          if (on) {
+            // the picture: eager, high priority, in the page at once (no display: none, no lazy)
+            const img = page.locator('.hero-media img').first();
+            assert.deepEqual([await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], ['eager', 'high']);
+            assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-media img', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).animationName)),
+              ['hero-reveal-media-clip', 'hero-reveal-zoom', 'hero-reveal-up', 'hero-reveal-up'], 'it plays: the picture (a full-image one opens without a slide), then the words');
+            assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).display), 'none');
+            // once: every animation of the hero ends (nothing infinite), and then everything is fully shown
+            const ends = await page.evaluate(async () => {
+              const list = document.querySelector('section.hero')!.getAnimations({ subtree: true });
+              await Promise.all(list.map((a) => a.finished));
+              return { count: list.length, longest: Math.max(...list.map((a) => Number(a.effect!.getComputedTiming().endTime))) };
+            });
+            assert.ok(ends.count >= 3 && ends.longest < 1400, `played once, under 1.4s (${JSON.stringify(ends)})`);
+            assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).opacity)), ['1', '1', '1']);
+            const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+            assert.ok(sw <= iw, `nothing sideways (${sw} > ${iw})`);
+            await page.screenshot({ path: path.join(SHOTS, 'hero-reveal-fashion-phone.png') });
+            // axe on it, WCAG 2.2 A/AA: not one violation
+            await page.evaluate(AXE);
+            const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+              runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+            assert.deepEqual(bad, [], bad.join('\n'));
+          }
+          await ctx.close();
+        }
+        // a computer: the same on the wide picture
+        {
+          const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'he-IL' });
+          const page = await open(ctx);
+          assert.equal(await revealed(page), true);
+          await page.evaluate(async () => { await Promise.all(document.querySelector('section.hero')!.getAnimations({ subtree: true }).map((a) => a.finished)); });
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `computer: nothing sideways (${sw} > ${cw})`);
+          await page.screenshot({ path: path.join(SHOTS, 'hero-reveal-fashion-desktop.png') });
+          await ctx.close();
+        }
+        // whoever asked for less motion: the class is there, the motion is not — and everything is shown from the start
+        const calm = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, locale: 'he-IL', reducedMotion: 'reduce' });
+        const still = await open(calm);
+        assert.equal(await revealed(still), true);
+        assert.deepEqual(await still.evaluate(() => ['.hero-media', '.hero-media img', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).animationName)),
+          ['none', 'none', 'none', 'none']);
+        assert.deepEqual(await still.evaluate(() => ['.hero-media', '.hero-title'].map((s) => getComputedStyle(document.querySelector(s)!).opacity)), ['1', '1']);
+        assert.equal(await still.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length), 0);
+        await calm.close();
+      } finally {
+        const [tpl, ...rest] = before.split('|');
+        psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
+      }
+      // the shoppers (the published version, no reveal saved): no animation
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /hero--reveal/);
+    });
+
+    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const LAYER = 'https://cdn.test/owner-cutout.png';
+      const figure = cutout(360, 520);
+      const ALT = 'דנה, בעלת העסק';
+      // a wide cut-out: as wide as the layer may be (48% / 60% on a phone) — the hardest case for the words and the buttons
+      const LAYER_WIDE = 'https://cdn.test/owner-cutout-wide.png';
+      const wideFigure = cutout(1100, 520);
+      // variant: the hero's own layout (else the kit's — full-image)
+      const fashion = (hero: Record<string, unknown>, variant?: string) => {
+        const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+        const { design: _d, chrome: _c, commerceDesign: _m, ...theme } = kit.theme;
+        theme.sections = theme.sections.map(({ variant: _v, ...sec }: any) => (sec.type === 'hero' ? { ...sec, ...(variant ? { variant } : {}), settings: { ...sec.settings, ...hero } } : sec));
+        return JSON.parse(JSON.stringify({ kit: kit.id, ...theme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      };
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const context = async (width: number, more: Record<string, unknown> = {}) => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL', ...more }
+          : { viewport: { width, height: 860 }, locale: 'he-IL', ...more });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        await ctx.route(LAYER, (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: figure }));
+        await ctx.route(LAYER_WIDE, (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: wideFigure }));
+        return ctx;
+      };
+      const open = async (ctx: any, hero = 'section.hero--full-image') => {
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+        await page.locator(hero).waitFor();
+        await page.locator('img.hero-layer').waitFor();
+        await page.waitForFunction(() => (document.querySelector('img.hero-layer') as HTMLImageElement).complete);
+        return page;
+      };
+      const settle = (page: any) => page.evaluate(async () => { await Promise.all(document.querySelector('section.hero')!.getAnimations({ subtree: true }).map((a) => a.finished)); });
+      // where the layer stands, measured: its picture's side, its bottom, its height and width, and where the words are
+      const measure = (page: any) => page.evaluate(() => {
+        const hero = document.querySelector('section.hero')!.getBoundingClientRect();
+        const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
+        const t = document.querySelector('.hero-text')!.getBoundingClientRect();
+        return { left: l.left - hero.left, right: hero.right - l.right, bottom: hero.bottom - l.bottom, h: l.height / hero.height, w: l.width / hero.width,
+          textMid: (t.left + t.right) / 2 - hero.left, heroW: hero.width };
+      });
+      const noSideways = async (page: any, what: string) => {
+        const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw})`);
+      };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      try {
+        // each way in, on both sides, on a phone and a computer
+        for (const [side, from] of [['left', 'left'], ['right', 'right'], ['left', 'bottom'], ['right', 'top'], ['left', 'fade']] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT, layerSide: side, layerFrom: from }))}' where id = '${DRAFT}'`);
+          for (const width of [390, 1280]) {
+            const what = `${side} / from ${from} / ${width}`;
+            const ctx = await context(width);
+            const page = await open(ctx);
+            const cls = (await page.getAttribute('section.hero', 'class')) ?? '';
+            for (const c of ['hero--reveal', 'hero-has-layer', `hero-layer-${side}`, `hero-from-${from}`]) assert.ok(cls.split(' ').includes(c), `${what}: ${c} (${cls})`);
+            const img = page.locator('img.hero-layer');
+            assert.deepEqual([await img.getAttribute('alt'), await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], [ALT, 'eager', null], `${what}: its words; eager, not "high"`);
+            assert.equal(await page.locator('.hero-media img.hero-img').first().getAttribute('fetchpriority'), 'high', 'the picture behind it keeps the priority');
+            assert.equal(await img.evaluate((el: Element) => getComputedStyle(el).animationName), `hero-layer-${from}`, `${what}: its way in`);
+            assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).animationName), 'none', 'the frame itself stands still (the layer enters on its own)');
+            await settle(page);
+            assert.equal(await img.evaluate((el: Element) => getComputedStyle(el).opacity), '1');
+            const m = await measure(page);
+            assert.ok(m[side] <= 1, `${what}: on the ${side} (${JSON.stringify(m)})`);
+            assert.ok(m.bottom <= 1 && m.bottom >= -1, `${what}: on the bottom edge (${JSON.stringify(m)})`);
+            if (width >= 700) {
+              assert.ok(Math.abs(m.h - 0.92) < 0.02 && m.w <= 0.481, `${what}: 92% high, at most half wide (${JSON.stringify(m)})`);
+              assert.ok(side === 'left' ? m.textMid > m.heroW / 2 : m.textMid < m.heroW / 2, `${what}: the words on the other side (${JSON.stringify(m)})`);
+            } else assert.ok(Math.abs(m.h - 0.46) < 0.02 && m.w <= 0.601, `${what}: smaller on a phone (${JSON.stringify(m)})`);
+            await noSideways(page, what);
+            if (from === side) {
+              await page.screenshot({ path: path.join(SHOTS, `hero-layer-fashion-${side}-${width < 700 ? 'phone' : 'desktop'}.png`) });
+              await axe(page, what);
+            }
+            await ctx.close();
+          }
+        }
+        // without the opening: the layer is simply there, still
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ layer: LAYER, layerAlt: ALT }))}' where id = '${DRAFT}'`);
+        {
+          const ctx = await context(390);
+          const page = await open(ctx);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal')), false);
+          assert.deepEqual([await page.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length),
+            await page.locator('img.hero-layer').evaluate((el: Element) => getComputedStyle(el).opacity)], [0, '1'], 'no animation, fully shown');
+          const m = await measure(page);
+          assert.ok(m.left <= 1, `the default side: left (${JSON.stringify(m)})`);
+          await axe(page, 'still, phone');
+          await ctx.close();
+        }
+        // whoever asked for less motion: the opening is on, the layer and everything else stand still
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT, layerSide: 'right', layerFrom: 'top' }))}' where id = '${DRAFT}'`);
+        for (const width of [390, 1280]) {
+          const ctx = await context(width, { reducedMotion: 'reduce' });
+          const page = await open(ctx);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal')), true);
+          assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-media > :not(.hero-layer)', '.hero-media img.hero-img', 'img.hero-layer', '.hero-title']
+            .map((x) => getComputedStyle(document.querySelector(x)!).animationName)), ['none', 'none', 'none', 'none', 'none'], `reduced motion ${width}`);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length), 0);
+          await noSideways(page, `reduced motion ${width}`);
+          await ctx.close();
+        }
+        // a tablet and a small laptop (768, 1024): the words keep to their own half — never over the owner's photo — on the
+        // dark side gradient; the widest layer there may be, on both sides
+        for (const side of ['left', 'right'] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ layer: LAYER_WIDE, layerAlt: ALT, layerSide: side }))}' where id = '${DRAFT}'`);
+          for (const width of [768, 1024]) {
+            const what = `full-image, ${side}, ${width}`;
+            const ctx = await context(width);
+            const page = await open(ctx);
+            const box = await page.evaluate(() => {
+              const t = document.querySelector('.hero-text')!.getBoundingClientRect(), l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
+              return { text: [Math.round(t.left), Math.round(t.right)], layer: [Math.round(l.left), Math.round(l.right)], gradient: getComputedStyle(document.querySelector('section.hero')!, '::after').backgroundImage };
+            });
+            assert.ok(box.text[1] <= box.layer[0] || box.text[0] >= box.layer[1], `${what}: the words and the layer side by side, never over each other (${JSON.stringify(box)})`);
+            assert.ok(side === 'left' ? box.text[0] >= box.layer[1] : box.text[1] <= box.layer[0], `${what}: the words on the other side (${JSON.stringify(box)})`);
+            assert.match(box.gradient, new RegExp(`linear-gradient\\(${side === 'left' ? '270deg' : '90deg'}, rgba\\(0, 0, 0, 0\\.6\\), rgba\\(0, 0, 0, 0\\) 75%\\)`), `${what}: the side gradient behind the words (${box.gradient})`);
+            await noSideways(page, what);
+            await page.screenshot({ path: path.join(SHOTS, `hero-layer-fashion-${side}-${width}.png`) });
+            if (width === 768) await axe(page, what);
+            await ctx.close();
+          }
+        }
+        // centered: the layer stays inside its frame, under the box of words — the buttons take the click, also where the layer's
+        // (transparent) box lies over them
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER_WIDE, layerAlt: ALT, layerSide: 'right', layerFrom: 'fade' }, 'centered'))}' where id = '${DRAFT}'`);
+        for (const width of [390, 1280]) {
+          const what = `centered ${width}`;
+          const ctx = await context(width);
+          const page = await open(ctx, 'section.hero--centered');
+          await settle(page);
+          const primary = page.locator('section.hero .actions .btn-primary');
+          await primary.scrollIntoViewIfNeeded();
+          const hit = await page.evaluate(() => {
+            const b = document.querySelector('section.hero .actions .btn-primary')!.getBoundingClientRect();
+            const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
+            const x = b.left + b.width / 2, y = b.top + b.height / 2;
+            const at = document.elementFromPoint(x, y);
+            return { button: Boolean(at?.closest('.btn-primary')), at: at ? `${at.tagName}.${at.className}` : null, under: x >= l.left && x <= l.right && y >= l.top && y <= l.bottom,
+              events: getComputedStyle(document.querySelector('img.hero-layer')!).pointerEvents };
+          });
+          assert.ok(hit.button, `${what}: the primary button takes the click (${JSON.stringify(hit)})`);
+          assert.equal(hit.events, 'none', `${what}: the layer never takes a click`);
+          await primary.click({ trial: true, timeout: 5_000 });
+          await noSideways(page, what);
+          await page.screenshot({ path: path.join(SHOTS, `hero-layer-centered-${width < 700 ? 'phone' : 'desktop'}.png`) });
+          await axe(page, what);
+          assert.ok(hit.under, `${what}: the case that matters — the layer's box lies over the button (${JSON.stringify(hit)})`);
+          await ctx.close();
+        }
+        // float: the picture opens, then floats as always; slider and float — the frame never clips (the slider's bleed, float's
+        // turn and shadow)
+        for (const variant of ['float', 'slider'] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT }, variant))}' where id = '${DRAFT}'`);
+          for (const width of [390, 1280]) {
+            const what = `${variant} ${width}`;
+            const ctx = await context(width);
+            const page = await open(ctx, `section.hero--${variant}`);
+            assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('section.hero .hero-media')!).overflowX), 'clip', `${what}: the frame does not clip`);
+            if (variant === 'float') {
+              const img = page.locator('section.hero .hero-media > .hero-img');
+              assert.match(await img.evaluate((el: Element) => getComputedStyle(el).animationName), /^hero-reveal-media, hero-float$/, `${what}: opens, then floats`);
+              await page.waitForTimeout(1300);
+              const running = await img.evaluate((el: Element) => el.getAnimations().map((a: any) => `${a.animationName}:${a.playState}`));
+              assert.ok(running.includes('hero-float:running'), `${what}: still floating after the opening (${running})`);
+            }
+            await noSideways(page, what);
+            await ctx.close();
+          }
+        }
+      } finally {
+        const [tpl, ...rest] = before.split('|');
+        psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
+      }
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /hero-layer/, 'the shoppers: the published version, no layer');
     });
 
     await step('a kit\'s preview (2.64): FollowMe — its products, prices and details — on three kits and in full, with the token only; nothing in the database changes', async () => {

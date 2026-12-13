@@ -1,7 +1,7 @@
 'use client';
 import { useEffect } from 'react';
 import { STYLE_CLASS } from '@/lib/builder-registry';
-import type { EditMessage } from '@/lib/edit';
+import { heroReplays, type EditMessage } from '@/lib/edit';
 import { darkVars, LIGHT_VARS, tokenVars } from '@/lib/theme-tokens';
 
 /**
@@ -61,6 +61,7 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
       const others = list.filter((x) => x !== el);
       const ref = others[to];
       if (ref) ref.before(el); else others[others.length - 1]?.after(el);
+      document.documentElement.classList.add('edit-swapped');   // the moved hero must not replay its opening (2.130)
       say(`החלק הוזז למקום ${sections().indexOf(el) + 1} מתוך ${sections().length}`);
     };
     let rev = 0;
@@ -81,6 +82,10 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
           cur.replaceChildren(...Array.from(fresh.childNodes).map((n) => document.importNode(n, true)));
           return true;
         };
+        // 2.130: the hero's opening plays again only when it was just turned on, or its top picture came, went or changed its way
+        // in (lib/edit.ts heroReplays); any other edit keeps the page still
+        const replay = heroReplays(document.querySelector('.hero--reveal')?.className ?? null, doc.querySelector('.hero--reveal')?.className ?? null);
+        document.documentElement.classList.toggle('edit-swapped', !replay);
         if (!swap('main')) { location.reload(); return; }
         swap('header.site-header'); swap('footer.site-footer');
         document.body.className = doc.body.className;
