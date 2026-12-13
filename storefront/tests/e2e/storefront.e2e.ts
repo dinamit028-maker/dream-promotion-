@@ -1305,12 +1305,14 @@ async function main() {
           const page = await ctx.newPage();
           await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
           await page.locator('footer.site-footer').waitFor();
-          const f = await page.evaluate(() => {
+          // (no named function inside evaluate: tsx would wrap it in a helper the page does not have)
+          const raw0 = await page.evaluate(() => {
             const cs = getComputedStyle(document.querySelector('.site-footer')!), root = getComputedStyle(document.documentElement);
-            const rgb = (hex: string) => { const n = parseInt(hex.trim().slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
-            return { bg: cs.backgroundColor, fg: cs.color, body: document.body.className, text: rgb(root.getPropertyValue('--c-text')), page: rgb(root.getPropertyValue('--c-bg')),
-              surface: rgb(root.getPropertyValue('--c-surface')) };
+            return { bg: cs.backgroundColor, fg: cs.color, body: document.body.className, text: root.getPropertyValue('--c-text'), page: root.getPropertyValue('--c-bg'),
+              surface: root.getPropertyValue('--c-surface') };
           });
+          const rgb = (hex: string) => { const n = parseInt(hex.trim().slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+          const f = { ...raw0, text: rgb(raw0.text), page: rgb(raw0.page), surface: rgb(raw0.surface) };
           assert.ok(f.body.split(' ').includes('v-f-dark'), `${what}: ${f.body}`);
           assert.ok(f.body.split(' ').includes(dark ? 'v-logo-white' : 'v-logo-original'), `${what}: the logo's choice (${f.body})`);
           assert.equal(await page.locator('header .brand-logo').evaluate((el: Element) => getComputedStyle(el).filter), dark ? 'brightness(0) invert(1)' : 'none', `${what}: the logo white only when picked`);
