@@ -4,13 +4,16 @@
 --   'ig_posts'       pull every Instagram post and reel of the business's connected Instagram accounts into its media library
 --                    (the same as the "משיכת פוסטים ורילס" button). days = how far back (null = the whole profile). state holds
 --                    the resume cursor ({account, after}); the runner gives the job back as 'queued' with the new state until
---                    it is finished, and puts the counts in result.
+--                    it is finished, and puts the counts in result. A job given back waits (not_before: 50 seconds by default,
+--                    or the runner's back-off after a rate limit), so it never takes the next minute from the other jobs.
 --   'copy_to_store'  copy one media-library file (media_id) into the business's store pictures (store_id; the store-media
 --                    bucket, the same 400/800/1600 webp|jpg sizes as an upload). result_url = the /800 url. One copy per
 --                    (store, media) — a request script run twice copies once. The media file and the store are of the job's
 --                    business (refused at insert; a job that somehow is not is failed by the claim, never copied).
 --   admin_media_jobs_claim(p_limit)                                   the timer takes due jobs (FOR UPDATE SKIP LOCKED).
---   admin_media_jobs_finish(p_id, p_status, p_state, p_result, p_result_url, p_error)   the timer reports back.
+--   admin_media_jobs_finish(p_id, p_status, p_state, p_result, p_result_url, p_error, p_not_before, p_permanent)
+--                                                                     the timer reports back (back-off, permanent failure).
+-- Fairness: the claim takes the least recently touched job first (updated_at — round-robin), and never a job before not_before.
 --   admin_media_request_copy(p_business, p_store, p_media, p_label)   the owner's SQL convenience: the job's id (new or existing).
 -- The table and the functions are the server's only: row-level security on with no policy, nothing granted to anon /
 -- authenticated; executable by service_role (the SQL Editor runs as postgres — fine).
@@ -52,6 +55,7 @@ create table if not exists public.admin_media_jobs (
   result      jsonb not null default '{}'::jsonb check (octet_length(result::text) <= 65536),
   result_url  text check (result_url is null or length(result_url) <= 2000),
   label       text check (label is null or length(label) <= 200),                  -- a free note, e.g. 'before-after-1'
+  not_before  timestamptz,                                                          -- not claimed before this (back-off / resume)
   constraint admin_media_jobs_copy_needs check (kind <> 'copy_to_store' or (media_id is not null and store_id is not null)),
   constraint admin_media_jobs_ig_alone check (kind <> 'ig_posts' or (media_id is null and store_id is null)),
   constraint admin_media_jobs_days_ig check (days is null or kind = 'ig_posts')
@@ -62,7 +66,9 @@ create unique index if not exists admin_media_jobs_copy_once on public.admin_med
 -- one Instagram pull at a time per business (queued or running)
 create unique index if not exists admin_media_jobs_ig_one_active on public.admin_media_jobs (business_id)
   where kind = 'ig_posts' and status in ('queued', 'running');
-create index if not exists admin_media_jobs_due_idx on public.admin_media_jobs (status, created_at);
+-- (a database that ran an earlier draft of this file: the column is added here)
+alter table public.admin_media_jobs add column if not exists not_before timestamptz;
+create index if not exists admin_media_jobs_due_idx on public.admin_media_jobs (status, updated_at);
 create index if not exists admin_media_jobs_business_idx on public.admin_media_jobs (business_id, created_at desc);
 create index if not exists admin_media_jobs_media_idx on public.admin_media_jobs (media_id) where media_id is not null;
 create index if not exists admin_media_jobs_label_idx on public.admin_media_jobs (business_id, label) where label is not null;
@@ -100,8 +106,9 @@ revoke all on public.admin_media_jobs from anon, authenticated;
 grant select, insert, update, delete on public.admin_media_jobs to service_role;
 
 -- ---- 3. the timer takes due jobs -------------------------------------------------------------------------------------------------
--- due: queued; failed with attempts < 3 and untouched for 2 minutes; running untouched for 5 minutes (a runner that died) with
--- attempts < 3. A stale running job at 3 attempts is failed here ("timed out"). A copy whose file or store is not of the job's
+-- due (and not_before null or reached): queued; failed with attempts < 3 and untouched for 2 minutes; running untouched for
+-- 5 minutes (a runner that died) with attempts < 3. The least recently touched first (updated_at, then id) — round-robin: an
+-- Instagram pull given back to the queue goes behind the others. A stale running job at 3 attempts is failed here ("timed out"). A copy whose file or store is not of the job's
 -- business is failed here (attempts 3 — never retried) and not returned. Each returned job: running, attempts + 1.
 -- Rows another claim holds are skipped (two timers at once never take the same job).
 create or replace function public.admin_media_jobs_claim(p_limit int) returns setof public.admin_media_jobs
@@ -122,10 +129,11 @@ begin
               not exists (select 1 from public.media m where m.id = x.media_id and m.business_id = x.business_id)
               or not exists (select 1 from public.stores s where s.id = x.store_id and s.business_id = x.business_id))) as bad
       from public.admin_media_jobs x
-     where x.status = 'queued'
-        or (x.status = 'failed' and x.attempts < 3 and x.updated_at < now() - interval '2 minutes')
-        or (x.status = 'running' and x.attempts < 3 and x.updated_at < now() - interval '5 minutes')
-     order by (x.status = 'queued') desc, x.created_at, x.id
+     where (x.not_before is null or x.not_before <= now())
+       and (x.status = 'queued'
+            or (x.status = 'failed' and x.attempts < 3 and x.updated_at < now() - interval '2 minutes')
+            or (x.status = 'running' and x.attempts < 3 and x.updated_at < now() - interval '5 minutes'))
+     order by x.updated_at, x.id
      limit p_limit
      for update of x skip locked
   ), done as (
@@ -137,20 +145,31 @@ begin
      where j.id = p.id
     returning j.*
   )
-  select d.* from done d where d.status = 'running' order by d.created_at, d.id;
+  select d.* from done d where d.status = 'running' order by d.id;
 end $$;
 
 -- ---- 4. the timer reports back ---------------------------------------------------------------------------------------------------
--- only a running job. p_status: 'done' | 'failed' | 'queued' (ig_posts only — not finished, resume next minute with p_state;
--- attempts go back to 0: progress was made). null p_state / p_result / p_result_url keep the job's. A done copy needs its url.
+-- only a running job. p_status: 'done' | 'failed' | 'queued' (ig_posts only — not finished, resume with p_state; attempts go
+-- back to 0: progress was made). null p_state / p_result / p_result_url keep the job's. A done copy needs its url.
 -- 'done' clears the error. false = no running job with this id (nothing changed).
+-- p_not_before: not claimed before then — 'queued' without it waits 50 seconds (the next minute goes to the other jobs first);
+--   'failed' with it waits until then (and the 2 minutes); 'done' refuses it.
+-- p_permanent: only with 'failed' — attempts become 3, never retried by the claim.
 create or replace function public.admin_media_jobs_finish(p_id uuid, p_status text, p_state jsonb, p_result jsonb,
-                                                          p_result_url text, p_error text) returns boolean
+                                                          p_result_url text, p_error text,
+                                                          p_not_before timestamptz default null, p_permanent boolean default false)
+returns boolean
 language plpgsql security definer set search_path = public as $$
 declare k text;
 begin
   if p_id is null or p_status is null or p_status not in ('done', 'failed', 'queued') then
     raise exception 'admin_media_jobs_finish: a job and a status (done, failed or queued)' using errcode = '22023';
+  end if;
+  if coalesce(p_permanent, false) and p_status <> 'failed' then
+    raise exception 'admin_media_jobs_finish: only a failure is permanent' using errcode = '22023';
+  end if;
+  if p_not_before is not null and p_status = 'done' then
+    raise exception 'admin_media_jobs_finish: a done job has no not_before' using errcode = '22023';
   end if;
   select j.kind into k from public.admin_media_jobs j where j.id = p_id and j.status = 'running' for update;
   if not found then return false; end if;
@@ -166,14 +185,17 @@ begin
          result     = coalesce(p_result, j.result),
          result_url = coalesce(p_result_url, j.result_url),
          error      = case when p_status = 'done' then null else left(coalesce(p_error, j.error), 2000) end,
-         attempts   = case when p_status = 'queued' then 0 else j.attempts end
+         attempts   = case when p_status = 'queued' then 0
+                           when coalesce(p_permanent, false) then greatest(j.attempts, 3) else j.attempts end,
+         not_before = case when p_status = 'queued' then coalesce(p_not_before, now() + interval '50 seconds')
+                           else p_not_before end
    where j.id = p_id;
   return true;
 end $$;
 
 -- ---- 5. the owner's SQL convenience: ask for one copy -------------------------------------------------------------------------
 -- the job's id: a new one, or the existing copy of this (store, media) — a copy that failed for good (3 attempts) is queued
--- again (attempts 0). The label is set only on a new job, or on an existing one without a label.
+-- again (attempts 0, no not_before). The label is set only on a new job, or on an existing one without a label.
 -- Refused (23514) when the file or the store is not of the business.
 create or replace function public.admin_media_request_copy(p_business uuid, p_store uuid, p_media uuid, p_label text)
 returns uuid
@@ -196,6 +218,7 @@ begin
   update public.admin_media_jobs j
      set status = case when j.status = 'failed' and j.attempts >= 3 then 'queued' else j.status end,
          attempts = case when j.status = 'failed' and j.attempts >= 3 then 0 else j.attempts end,
+         not_before = case when j.status = 'failed' and j.attempts >= 3 then null else j.not_before end,
          label = coalesce(j.label, nullif(btrim(p_label), ''))
    where j.id = v
      and ((j.status = 'failed' and j.attempts >= 3) or (j.label is null and nullif(btrim(p_label), '') is not null));
@@ -206,7 +229,7 @@ do $$
 declare f text;
 begin
   foreach f in array array['public.admin_media_jobs_claim(int)',
-                           'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text)',
+                           'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text, timestamptz, boolean)',
                            'public.admin_media_request_copy(uuid, uuid, uuid, text)'] loop
     execute format('revoke execute on function %s from public, anon, authenticated', f);
     execute format('grant execute on function %s to service_role', f);
@@ -221,7 +244,7 @@ end $$;
 --
 -- Rollback (by hand, in the SQL Editor; it removes the jobs' history — the media files and store pictures they made stay):
 --   drop function if exists public.admin_media_request_copy(uuid, uuid, uuid, text);
---   drop function if exists public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text);
+--   drop function if exists public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text, timestamptz, boolean);
 --   drop function if exists public.admin_media_jobs_claim(int);
 --   drop table if exists public.admin_media_jobs;
 --   drop function if exists public.admin_media_jobs_guard();

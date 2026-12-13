@@ -7,7 +7,9 @@
 --    change, one copy per (store, media) — admin_media_request_copy twice = one job, one Instagram pull at a time per business.
 -- 3. The claim: queued, failed (attempts < 3, 2 minutes), stale running (5 minutes); a stale running at 3 attempts → failed;
 --    a copy whose media is not of its business → failed, never returned; two claims at once (dblink) never take the same job.
--- 4. The finish: ig_posts back to queued with its state (attempts 0), copy done needs the url, only a running job.
+-- 4. The finish: ig_posts back to queued with its state (attempts 0) and waits (not_before: 50 seconds, or the back-off);
+--    fairness — a just-resumed pull does not starve a new copy; round-robin by updated_at; a permanent failure (attempts 3)
+--    is never claimed again; copy done needs the url, only a running job.
 -- Every check raises "CHECK FAILED: …" when the database does not behave.
 \set ON_ERROR_STOP 1
 set client_min_messages = warning;
@@ -28,6 +30,19 @@ begin
   set local session_replication_role = replica;
   update public.admin_media_jobs set status = p_status, attempts = p_attempts, updated_at = now() - make_interval(mins => p_minutes)
    where id = p_id;
+  set local session_replication_role = origin;
+end $$;
+-- set a job's updated_at / not_before as they are (triggers off)
+create or replace function pg_temp.touched(p_id uuid, p_minutes int) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update public.admin_media_jobs set updated_at = now() - make_interval(mins => p_minutes) where id = p_id;
+  set local session_replication_role = origin;
+end $$;
+create or replace function pg_temp.nb(p_id uuid, p_at timestamptz) returns void language plpgsql as $$
+begin
+  set local session_replication_role = replica;
+  update public.admin_media_jobs set not_before = p_at where id = p_id;
   set local session_replication_role = origin;
 end $$;
 
@@ -91,18 +106,18 @@ select pg_temp.check(has_table_privilege('service_role', 'public.admin_media_job
 select pg_temp.check(not has_function_privilege(r, f, 'execute') and has_function_privilege('service_role', f, 'execute'),
                      f || ': service_role only (not ' || r || ')')
   from unnest(array['anon', 'authenticated', 'public']) r,
-       unnest(array['public.admin_media_jobs_claim(int)', 'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text)',
+       unnest(array['public.admin_media_jobs_claim(int)', 'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text, timestamptz, boolean)',
                     'public.admin_media_request_copy(uuid, uuid, uuid, text)']) f
  where r <> 'public';
 select pg_temp.check(not exists (select 1 from pg_proc p, aclexplode(p.proacl) a
                                   where p.oid in ('public.admin_media_jobs_claim(int)'::regprocedure,
-                                                  'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text)'::regprocedure,
+                                                  'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text, timestamptz, boolean)'::regprocedure,
                                                   'public.admin_media_request_copy(uuid, uuid, uuid, text)'::regprocedure,
                                                   'public.admin_media_jobs_guard()'::regprocedure)
                                     and a.grantee = 0 and a.privilege_type = 'EXECUTE'), 'no function executable by public');
 select pg_temp.check((select bool_and(prosecdef and proconfig::text like '%search_path=public%') from pg_proc
                        where oid in ('public.admin_media_jobs_claim(int)'::regprocedure,
-                                     'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text)'::regprocedure,
+                                     'public.admin_media_jobs_finish(uuid, text, jsonb, jsonb, text, text, timestamptz, boolean)'::regprocedure,
                                      'public.admin_media_request_copy(uuid, uuid, uuid, text)'::regprocedure)),
                      'the three functions: security definer, search_path set');
 -- the browser's roles are refused
@@ -221,10 +236,9 @@ insert into public.media (id, user_id, business_id, url, name, kind, source) val
 insert into t_ids values ('bad', public.admin_media_request_copy('00000000-0000-0000-a7e8-00000078b001', '00000000-0000-0000-a7e8-000000785001',
                                                                  '00000000-0000-0000-a7e8-00000078600a', 'bad'));
 update public.media set business_id = '00000000-0000-0000-a7e8-00000078b002' where id = '00000000-0000-0000-a7e8-00000078600a';
--- created_at order: igA, copyA1 … — give the queued ones a known order
-update public.admin_media_jobs j set created_at = now() - make_interval(mins => o.n)
-  from (values ('igA', 50), ('copyA1', 40), ('igB', 30), ('copyA2', 20), ('bad', 10)) o(k, n), t_ids t
- where t.k = o.k and j.id = t.id;
+-- the claim goes by updated_at (least recently touched first): igA, copyA1 … — give the queued ones a known order
+select pg_temp.touched(t.id, o.n) from (values ('igA', 50), ('copyA1', 40), ('igB', 30), ('copyA2', 20), ('bad', 10)) o(k, n)
+  join t_ids t on t.k = o.k;
 
 -- two claims at once: connection 1 takes 1 (the oldest queued: igA) and holds it; this session's claim skips it
 create extension if not exists dblink;
@@ -270,10 +284,45 @@ select pg_temp.check((select status = 'queued' and attempts = 0 and state = '{"a
 select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'done', null, null, null, null) = false,
                      'finish of a job that is not running: false');
 select pg_temp.check((select status from public.admin_media_jobs where id = (select id from t_ids where k = 'igA')) = 'queued', '… and nothing changed');
--- the next minute: taken again (attempts 1), and finished
-select pg_temp.check((select array_agg(id) from public.admin_media_jobs_claim(5)) = array[(select id from t_ids where k = 'igA')], 'the resumed pull is taken again');
-select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'done', null, '{"posts": 30, "reels": 5}', null, null), 'pull done');
-select pg_temp.check((select status = 'done' and attempts = 1 and state = '{"account": "acc-1", "after": "c-2"}' and result = '{"posts": 30, "reels": 5}' and error is null
+select pg_temp.check((select not_before between now() + interval '49 seconds' and now() + interval '51 seconds'
+                        from public.admin_media_jobs where id = (select id from t_ids where k = 'igA')), 'a resumed pull waits 50 seconds (not_before)');
+-- fairness: the pull just given back (older, queued) + a new copy → the copy is taken, not the pull
+insert into public.media (id, user_id, business_id, url, name, kind, source) values
+  ('00000000-0000-0000-a7e8-00000078600b', '00000000-0000-0000-a7e8-0000000780a1', '00000000-0000-0000-a7e8-00000078b001', 'https://files.example.test/ab.jpg', 'ab', 'image', 'upload');
+insert into t_ids values ('fairCopy', public.admin_media_request_copy('00000000-0000-0000-a7e8-00000078b001', '00000000-0000-0000-a7e8-000000785001',
+                                                                      '00000000-0000-0000-a7e8-00000078600b', 'fair'));
+select pg_temp.touched((select id from t_ids where k = 'igA'), 10);   -- the pull is the older one
+select pg_temp.check((select array_agg(id) from public.admin_media_jobs_claim(1)) = array[(select id from t_ids where k = 'fairCopy')],
+                     'fairness: a just-resumed pull does not starve a new copy — the copy is claimed');
+select pg_temp.check(not exists (select 1 from public.admin_media_jobs_claim(5)), '… and the pull is not taken before its 50 seconds');
+-- its 50 seconds passed: taken again
+select pg_temp.nb((select id from t_ids where k = 'igA'), now() - interval '1 second');
+select pg_temp.check((select array_agg(id) from public.admin_media_jobs_claim(5)) = array[(select id from t_ids where k = 'igA')], 'its 50 seconds passed: the pull is taken again');
+-- back-off: given back with not_before in 5 minutes → not taken until then
+select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'queued', '{"account": "acc-1", "after": "c-2", "rateLimited": 1}',
+                       null, null, 'rate limited', now() + interval '5 minutes'), 'rate limited: back to the queue with a back-off');
+select pg_temp.check((select status = 'queued' and attempts = 0 and not_before > now() + interval '4 minutes' and error = 'rate limited'
+                        and state ->> 'rateLimited' = '1' and result = '{"posts": 25, "reels": 4}'
+                        from public.admin_media_jobs where id = (select id from t_ids where k = 'igA')), 'the back-off stored; the counts kept');
+select pg_temp.touched((select id from t_ids where k = 'igA'), 60);
+select pg_temp.check(not exists (select 1 from public.admin_media_jobs_claim(5)), 'not_before honoured (even when it is the oldest)');
+select pg_temp.nb((select id from t_ids where k = 'igA'), now() - interval '1 second');
+select pg_temp.check((select array_agg(id) from public.admin_media_jobs_claim(5)) = array[(select id from t_ids where k = 'igA')], 'not_before reached: taken');
+select pg_temp.refused($$select public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'done', null, null, null, null, now())$$, '22023',
+                       'done with a not_before');
+select pg_temp.refused($$select public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'queued', null, null, null, null, null, true)$$, '22023',
+                       'a permanent queued');
+select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'igA'), 'done', null, '{"posts": 30, "reels": 5}', null, null), 'pull done (the 6-argument call)');
+-- permanent failure: attempts 3, never claimed again
+select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'fairCopy'), 'failed', null, null, null, 'not an image',
+                       null, true), 'a permanent failure');
+select pg_temp.check((select status = 'failed' and attempts = 3 and error = 'not an image' and not_before is null
+                        from public.admin_media_jobs where id = (select id from t_ids where k = 'fairCopy')), 'permanent: failed, attempts 3');
+select pg_temp.touched((select id from t_ids where k = 'fairCopy'), 30);
+select pg_temp.check(not exists (select 1 from public.admin_media_jobs_claim(100) c where c.id = (select id from t_ids where k = 'fairCopy')),
+                     'a permanent failure is never claimed again');
+select pg_temp.check((select status = 'done' and attempts = 1 and state ->> 'after' = 'c-2' and result = '{"posts": 30, "reels": 5}' and error is null
+                             and not_before is null
                         from public.admin_media_jobs where id = (select id from t_ids where k = 'igA')), 'done: null state kept, the new counts');
 -- now a new pull of A may be queued
 insert into public.admin_media_jobs (business_id, kind) values ('00000000-0000-0000-a7e8-00000078b001', 'ig_posts');
@@ -282,12 +331,16 @@ select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where 
                        'https://files.example.test/store/a1/800.webp', 'ignored'), 'copy done');
 select pg_temp.check((select status = 'done' and result_url = 'https://files.example.test/store/a1/800.webp' and error is null
                         from public.admin_media_jobs where id = (select id from t_ids where k = 'copyA1')), 'done copy: the url, no error');
-select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'copyA2'), 'failed', null, null, null, repeat('x', 3000)), 'copy failed');
+select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'copyA2'), 'failed', null, null, null, repeat('x', 3000),
+                       now() + interval '10 minutes'), 'copy failed (retry not before 10 minutes)');
 select pg_temp.check((select status = 'failed' and attempts = 1 and length(error) = 2000 from public.admin_media_jobs where id = (select id from t_ids where k = 'copyA2')),
                      'failed: attempts kept, the error cut to 2000');
 select pg_temp.check(not exists (select 1 from public.admin_media_jobs_claim(100) c where c.id = (select id from t_ids where k = 'copyA2')),
                      'a failed job is not retried before 2 minutes');
 select pg_temp.age((select id from t_ids where k = 'copyA2'), 'failed', 1, 3);
+select pg_temp.check(not exists (select 1 from public.admin_media_jobs_claim(100) c where c.id = (select id from t_ids where k = 'copyA2')),
+                     'a failed job with not_before: not retried before it, even after 2 minutes');
+select pg_temp.nb((select id from t_ids where k = 'copyA2'), null);
 select pg_temp.check(exists (select 1 from public.admin_media_jobs_claim(100) c where c.id = (select id from t_ids where k = 'copyA2') and c.attempts = 2),
                      'after 2 minutes it is retried (attempts 2)');
 select pg_temp.check(public.admin_media_jobs_finish((select id from t_ids where k = 'copyA2'), 'failed', null, null, null, 'boom'), 'failed again');
