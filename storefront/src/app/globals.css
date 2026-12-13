@@ -992,6 +992,22 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   [dir="rtl"] .hero--float .hero-img { transform: rotateY(8deg) rotateX(2deg); }
 }
 
+/* 2.130: the hero's top picture ("layer" — heroLayer in lib/theme.ts): a cut-out with no background (the owner's photo) over the
+   picture behind it, standing on the bottom edge on its physical side (left / right — the same in RTL), never wider than half
+   the hero. Designed for full-image (the whole hero): the words go to the other side, with the dark gradient behind them; on a
+   phone the layer is smaller and the words sit over its lower part, on the gradient. Absolute — it moves nothing (no shift). */
+.hero-has-layer:not(.hero--full-image) .hero-media { position: relative; }
+.hero-layer { position: absolute; bottom: 0; z-index: 1; width: auto; height: 70%; max-width: 72%; object-fit: contain; }
+.hero-layer-left .hero-layer { left: 0; object-position: left bottom; }
+.hero-layer-right .hero-layer { right: 0; object-position: right bottom; }
+.hero--full-image.hero-has-layer .hero-text { margin-inline-start: 0; }
+[dir="rtl"] .hero--full-image.hero-layer-right .hero-text, [dir="ltr"] .hero--full-image.hero-layer-left .hero-text { margin-inline-start: auto; }
+@media (min-width: 700px) { .hero-layer { height: 92%; max-width: 48%; } }
+@media (min-width: 900px) {
+  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-left::after { background: linear-gradient(to left, rgba(0, 0, 0, .58), transparent 62%); }
+  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-right::after { background: linear-gradient(to right, rgba(0, 0, 0, .58), transparent 62%); }
+}
+
 /* 2.130: the hero's opening animation ("reveal", only when the business turned it on — heroReveal in lib/theme.ts). Once, on load,
    under 1.3s: the picture opens from the physical left (clip-path and translate are physical, so in RTL too — like a curtain
    drawn from behind the scenes), the full-image picture settles from a slight zoom, then the words fade up one after the other.
@@ -1021,8 +1037,31 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 }
 @keyframes hero-reveal-zoom { from { scale: 1.06; } to { scale: 1; } }
 @keyframes hero-reveal-up { from { opacity: .15; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
-/* the dashboard's live editor swaps the page after each save: play once when the owner turns it on, not after every edit */
-html.edit-swapped .hero--reveal :is(.hero-media, .hero-img, .hero-text > *) { animation: none; }
+/* with a top picture: the picture behind it opens as above (its own element, not the frame — the layer enters on its own), then
+   the layer comes in from its direction (physical — the same in RTL), then the words, a little later. The frame clips the
+   layer's way in (it comes from behind its edge), and nothing ever widens the page. */
+.hero--reveal.hero-has-layer .hero-media { animation-name: none; }
+.hero--reveal.hero-has-layer:not(.hero--full-image) .hero-media { overflow: clip; }
+.hero--reveal.hero-has-layer .hero-media > :not(.hero-layer) { animation: hero-reveal-media .95s cubic-bezier(.22, .61, .36, 1) backwards; }
+.hero--reveal.hero--full-image.hero-has-layer .hero-media > :not(.hero-layer) { animation-name: hero-reveal-media-clip; }
+.hero--reveal.hero--full-image.hero-has-layer .hero-media > .hero-img { animation: hero-reveal-media-clip .95s cubic-bezier(.22, .61, .36, 1) backwards, hero-reveal-zoom 1.25s cubic-bezier(.22, .61, .36, 1) backwards; }
+.hero--reveal .hero-layer { animation: hero-layer-left .9s cubic-bezier(.22, .61, .36, 1) .25s backwards; }
+.hero--reveal.hero-from-right .hero-layer { animation-name: hero-layer-right; }
+.hero--reveal.hero-from-bottom .hero-layer { animation-name: hero-layer-bottom; }
+.hero--reveal.hero-from-top .hero-layer { animation-name: hero-layer-top; }
+.hero--reveal.hero-from-fade .hero-layer { animation-name: hero-layer-fade; }
+.hero--reveal.hero-has-layer .hero-text > .eyebrow { animation-delay: .45s; }
+.hero--reveal.hero-has-layer .hero-text > .hero-title { animation-delay: .5s; }
+.hero--reveal.hero-has-layer .hero-text > .hero-sub { animation-delay: .6s; }
+.hero--reveal.hero-has-layer .hero-text > .actions { animation-delay: .7s; }
+@keyframes hero-layer-left { from { translate: -30% 0; opacity: .15; } to { translate: 0 0; opacity: 1; } }
+@keyframes hero-layer-right { from { translate: 30% 0; opacity: .15; } to { translate: 0 0; opacity: 1; } }
+@keyframes hero-layer-bottom { from { translate: 0 30%; opacity: .15; } to { translate: 0 0; opacity: 1; } }
+@keyframes hero-layer-top { from { translate: 0 -30%; opacity: .15; } to { translate: 0 0; opacity: 1; } }
+@keyframes hero-layer-fade { from { opacity: .15; scale: .97; } to { opacity: 1; scale: 1; } }
+/* the dashboard's live editor swaps the page after each save: play once when the owner turns it on, not after every edit;
+   whoever asked for less motion: none at all (!important — over the more precise rules above) */
+html.edit-swapped .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .hero-layer, .hero-text > *) { animation: none !important; }
 @media (prefers-reduced-motion: reduce) {
-  .hero--reveal .hero-media, .hero--reveal .hero-img, .hero--reveal .hero-text > * { animation: none; }
+  .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .hero-layer, .hero-text > *) { animation: none !important; }
 }

@@ -11,8 +11,10 @@
 /** 2.101: kitfile — one of the kit's pictures by its file (bag-007.webp), shown while the row has no picture of its own;
  *  color — #rrggbb (a model's brand colour, for its drawing); qty — a whole number from 1 (a minimum order), or empty */
 /** toggle (2.102): a switch — 'on' or '' (the contact section's request form) */
-export type FieldKind = 'text' | 'longtext' | 'link' | 'image' | 'number' | 'side' | 'collection' | 'kitpick' | 'kitfile' | 'color' | 'qty' | 'toggle';
-export interface FieldDef { key: string; label: string; kind: FieldKind; max?: number; hint?: string }
+/** choice (2.130): one of a fixed list (options — the storefront's values, with Hebrew labels); empty = the first */
+/** requiredWith (2.130): the field must be filled when that field of the same section has a value (a picture's words) */
+export type FieldKind = 'text' | 'longtext' | 'link' | 'image' | 'number' | 'side' | 'collection' | 'kitpick' | 'kitfile' | 'color' | 'qty' | 'toggle' | 'choice';
+export interface FieldDef { key: string; label: string; kind: FieldKind; max?: number; hint?: string; options?: { value: string; label: string }[]; requiredWith?: string }
 /** fold (2.101): a long list — each row closed under its "fold" field (a catalog's 60 models), opened one at a time */
 export interface ListDef { key: 'items'; label: string; max: number; fields: FieldDef[]; add: string; fold?: string }
 import { CHROME_OPTIONS, cleanGroup, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type Overrides } from './variants';
@@ -53,6 +55,12 @@ const LINK_HINT = 'כתובת באתר (למשל /collections/all), קישור h
 // 2.126: the words a screen reader says for the business's own picture (storefront: components/sections)
 const ALT_HINT = 'מה רואים בתמונה, במשפט קצר. ריק = הכותרת.';
 const KITFILE_HINT = 'למשל bag-007.webp — מוצגת רק כשאין תמונה שלכם. ריק = ציור.';
+// 2.130: the same values as the storefront (lib/theme.ts LAYER_SIDES / LAYER_FROM) — physical sides, the same in RTL
+export const LAYER_SIDE_OPTIONS = [{ value: 'left', label: 'שמאל' }, { value: 'right', label: 'ימין' }];
+export const LAYER_FROM_OPTIONS = [
+  { value: 'left', label: 'משמאל' }, { value: 'right', label: 'מימין' }, { value: 'bottom', label: 'מלמטה' },
+  { value: 'top', label: 'מלמעלה' }, { value: 'fade', label: 'הופעה הדרגתית' },
+];
 export const SECTION_DEFS: Record<SectionType, SectionDef> = {
   hero: { type: 'hero', label: 'פתיח', fields: [
     { key: 'eyebrow', label: 'שורה קטנה מעל הכותרת', kind: 'text', max: 60 },
@@ -67,6 +75,11 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'kitImage', label: 'איזו תמונה של הערכה', kind: 'kitpick' },
     // 2.130: the opening animation (storefront: .hero--reveal) — off unless turned on
     { key: 'reveal', label: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען', kind: 'toggle' },
+    // 2.130: a second picture over the first (a cut-out — the owner's photo), its side and its way in (storefront: heroLayer)
+    { key: 'layer', label: 'תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע', kind: 'image' },
+    { key: 'layerAlt', label: 'תיאור התמונה העליונה (לקוראי מסך)', kind: 'text', max: 120, hint: 'מה רואים בתמונה, במשפט קצר. חובה כשיש תמונה עליונה.', requiredWith: 'layer' },
+    { key: 'layerSide', label: 'באיזה צד התמונה העליונה', kind: 'choice', options: LAYER_SIDE_OPTIONS },
+    { key: 'layerFrom', label: 'מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)', kind: 'choice', options: LAYER_FROM_OPTIONS },
   ] },
   collections: { type: 'collections', label: 'סוגי מוצרים (קולקציות)', fields: [
     { key: 'title', label: 'כותרת', kind: 'text', max: 80 },
@@ -328,6 +341,7 @@ export function fieldError(f: FieldDef, v: unknown): string | null {
   if (f.kind === 'color') return v === undefined || v === '' || (typeof v === 'string' && HEX.test(v)) ? null : `"${f.label}": צבע כמו #1f2a40.`;
   if (f.kind === 'qty') return v === undefined || v === '' || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1_000_000) ? null : `"${f.label}": מספר שלם מ-1 עד 1,000,000.`;
   if (f.kind === 'toggle') return v === undefined || v === '' || v === 'on' ? null : `"${f.label}": מופעל או כבוי.`;
+  if (f.kind === 'choice') return v === undefined || v === '' || (f.options ?? []).some((o) => o.value === v) ? null : `"${f.label}": ${(f.options ?? []).map((o) => o.label).join(' / ')}.`;
   if ((f.kind === 'text' || f.kind === 'longtext') && f.max && String(v ?? '').length > f.max) return `"${f.label}": עד ${f.max} תווים.`;
   return null;
 }
@@ -336,6 +350,10 @@ export function draftErrors(d: Draft): string[] {
   for (const s of d.sections) {
     const def = SECTION_DEFS[s.type];
     for (const f of def.fields) { const e = fieldError(f, s.settings[f.key]); if (e) out.push(`${def.label} — ${e}`); }
+    // 2.130: a field that must be filled once another one is (the top picture's words)
+    for (const f of def.fields) {
+      if (f.requiredWith && String(s.settings[f.requiredWith] ?? '').trim() && !String(s.settings[f.key] ?? '').trim()) out.push(`${def.label} — "${f.label}": חובה.`);
+    }
     if (def.list) for (const row of (Array.isArray(s.settings.items) ? s.settings.items : []) as Record<string, unknown>[]) {
       for (const f of def.list.fields) { const e = fieldError(f, row[f.key]); if (e) out.push(`${def.label} — ${e}`); }
     }

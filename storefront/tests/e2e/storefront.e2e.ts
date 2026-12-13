@@ -132,6 +132,28 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
   return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
+/** 2.130: a cut-out (RGBA): a figure — a head and shoulders — on a transparent background, like an owner's photo with no background */
+function cutout(w: number, h: number): Buffer {
+  const table = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
+  const crc = (b: Buffer) => { let c = 0xffffffff; for (const x of b) c = table[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; };
+  const chunk = (type: string, d: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(d.length);
+    const td = Buffer.concat([Buffer.from(type, 'ascii'), d]); const c = Buffer.alloc(4); c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const rows = Array.from({ length: h }, (_, y) => {
+    const row = Buffer.alloc(1 + w * 4);
+    for (let x = 0; x < w; x++) {
+      const head = ((x - w / 2) / (w * 0.2)) ** 2 + ((y - h * 0.24) / (h * 0.17)) ** 2 <= 1;
+      const body = y >= h * 0.44 && ((x - w / 2) / (w * 0.48)) ** 2 + ((y - h) / (h * 0.56)) ** 2 <= 1;
+      if (head || body) { row[1 + x * 4] = head ? 214 : 122; row[2 + x * 4] = head ? 170 : 31; row[3 + x * 4] = head ? 140 : 52; row[4 + x * 4] = 255; }
+    }
+    return row;
+  });
+  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(Buffer.concat(rows))), chunk('IEND', Buffer.alloc(0))]);
+}
+
 async function main() {
   mkdirSync(SHOTS, { recursive: true });
   prepareDatabase();
@@ -1022,6 +1044,121 @@ async function main() {
       }
       // the shoppers (the published version, no reveal saved): no animation
       assert.doesNotMatch((await raw('followme.test', '/')).body, /hero--reveal/);
+    });
+
+    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const LAYER = 'https://cdn.test/owner-cutout.png';
+      const figure = cutout(360, 520);
+      const ALT = 'דנה, בעלת העסק';
+      const fashion = (hero: Record<string, unknown>) => {
+        const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+        const { design: _d, chrome: _c, commerceDesign: _m, ...theme } = kit.theme;
+        theme.sections = theme.sections.map(({ variant: _v, ...sec }: any) => (sec.type === 'hero' ? { ...sec, settings: { ...sec.settings, ...hero } } : sec));
+        return JSON.parse(JSON.stringify({ kit: kit.id, ...theme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      };
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const context = async (width: number, more: Record<string, unknown> = {}) => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL', ...more }
+          : { viewport: { width, height: 860 }, locale: 'he-IL', ...more });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        await ctx.route(LAYER, (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: figure }));
+        return ctx;
+      };
+      const open = async (ctx: any) => {
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+        await page.locator('section.hero--full-image').waitFor();
+        await page.locator('img.hero-layer').waitFor();
+        await page.waitForFunction(() => (document.querySelector('img.hero-layer') as HTMLImageElement).complete);
+        return page;
+      };
+      const settle = (page: any) => page.evaluate(async () => { await Promise.all(document.querySelector('section.hero')!.getAnimations({ subtree: true }).map((a) => a.finished)); });
+      // where the layer stands, measured: its picture's side, its bottom, its height and width, and where the words are
+      const measure = (page: any) => page.evaluate(() => {
+        const hero = document.querySelector('section.hero')!.getBoundingClientRect();
+        const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
+        const t = document.querySelector('.hero-text')!.getBoundingClientRect();
+        return { left: l.left - hero.left, right: hero.right - l.right, bottom: hero.bottom - l.bottom, h: l.height / hero.height, w: l.width / hero.width,
+          textMid: (t.left + t.right) / 2 - hero.left, heroW: hero.width };
+      });
+      const noSideways = async (page: any, what: string) => {
+        const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw})`);
+      };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      try {
+        // each way in, on both sides, on a phone and a computer
+        for (const [side, from] of [['left', 'left'], ['right', 'right'], ['left', 'bottom'], ['right', 'top'], ['left', 'fade']] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT, layerSide: side, layerFrom: from }))}' where id = '${DRAFT}'`);
+          for (const width of [390, 1280]) {
+            const what = `${side} / from ${from} / ${width}`;
+            const ctx = await context(width);
+            const page = await open(ctx);
+            const cls = (await page.getAttribute('section.hero', 'class')) ?? '';
+            for (const c of ['hero--reveal', 'hero-has-layer', `hero-layer-${side}`, `hero-from-${from}`]) assert.ok(cls.split(' ').includes(c), `${what}: ${c} (${cls})`);
+            const img = page.locator('img.hero-layer');
+            assert.deepEqual([await img.getAttribute('alt'), await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], [ALT, 'eager', null], `${what}: its words; eager, not "high"`);
+            assert.equal(await page.locator('.hero-media img.hero-img').first().getAttribute('fetchpriority'), 'high', 'the picture behind it keeps the priority');
+            assert.equal(await img.evaluate((el: Element) => getComputedStyle(el).animationName), `hero-layer-${from}`, `${what}: its way in`);
+            assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).animationName), 'none', 'the frame itself stands still (the layer enters on its own)');
+            await settle(page);
+            assert.equal(await img.evaluate((el: Element) => getComputedStyle(el).opacity), '1');
+            const m = await measure(page);
+            assert.ok(m[side] <= 1, `${what}: on the ${side} (${JSON.stringify(m)})`);
+            assert.ok(m.bottom <= 1 && m.bottom >= -1, `${what}: on the bottom edge (${JSON.stringify(m)})`);
+            if (width >= 700) {
+              assert.ok(Math.abs(m.h - 0.92) < 0.02 && m.w <= 0.481, `${what}: 92% high, at most half wide (${JSON.stringify(m)})`);
+              assert.ok(side === 'left' ? m.textMid > m.heroW / 2 : m.textMid < m.heroW / 2, `${what}: the words on the other side (${JSON.stringify(m)})`);
+            } else assert.ok(Math.abs(m.h - 0.7) < 0.02 && m.w <= 0.721, `${what}: smaller on a phone (${JSON.stringify(m)})`);
+            await noSideways(page, what);
+            if (from === side) {
+              await page.screenshot({ path: path.join(SHOTS, `hero-layer-fashion-${side}-${width < 700 ? 'phone' : 'desktop'}.png`) });
+              await axe(page, what);
+            }
+            await ctx.close();
+          }
+        }
+        // without the opening: the layer is simply there, still
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ layer: LAYER, layerAlt: ALT }))}' where id = '${DRAFT}'`);
+        {
+          const ctx = await context(390);
+          const page = await open(ctx);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal')), false);
+          assert.deepEqual([await page.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length),
+            await page.locator('img.hero-layer').evaluate((el: Element) => getComputedStyle(el).opacity)], [0, '1'], 'no animation, fully shown');
+          const m = await measure(page);
+          assert.ok(m.left <= 1, `the default side: left (${JSON.stringify(m)})`);
+          await axe(page, 'still, phone');
+          await ctx.close();
+        }
+        // whoever asked for less motion: the opening is on, the layer and everything else stand still
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ reveal: 'on', layer: LAYER, layerAlt: ALT, layerSide: 'right', layerFrom: 'top' }))}' where id = '${DRAFT}'`);
+        for (const width of [390, 1280]) {
+          const ctx = await context(width, { reducedMotion: 'reduce' });
+          const page = await open(ctx);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal')), true);
+          assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-media > :not(.hero-layer)', '.hero-media img.hero-img', 'img.hero-layer', '.hero-title']
+            .map((x) => getComputedStyle(document.querySelector(x)!).animationName)), ['none', 'none', 'none', 'none', 'none'], `reduced motion ${width}`);
+          assert.equal(await page.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length), 0);
+          await noSideways(page, `reduced motion ${width}`);
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = before.split('|');
+        psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
+      }
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /hero-layer/, 'the shoppers: the published version, no layer');
     });
 
     await step('a kit\'s preview (2.64): FollowMe — its products, prices and details — on three kits and in full, with the token only; nothing in the database changes', async () => {

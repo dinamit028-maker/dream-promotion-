@@ -32,7 +32,7 @@ test('the template: the dashboard\'s copy is the storefront\'s "שקיות ממ�
 
 test('every field the editor offers is one the storefront accepts — same kind, same length — and none is missing', () => {
   const schema = inStorefront(`import { SCHEMA } from './src/lib/theme.ts'; console.log(JSON.stringify(SCHEMA));`) as Record<string, Record<string, any>>;
-  const kindOf: Record<string, (f: any) => boolean> = {
+  const kindOf: Record<string, (f: any, d?: any) => boolean> = {
     text: (f) => f.kind === 'text', longtext: (f) => f.kind === 'longtext', link: (f) => f.kind === 'href', image: (f) => f.kind === 'image',
     number: (f) => f.kind === 'int' && f.min === 2 && f.max === 12, side: (f) => f.kind === 'choice' && f.values.join() === 'start,end',
     collection: (f) => f.kind === 'slug', kitpick: (f) => f.kind === 'int' && f.min === 1 && f.max === 2,
@@ -40,6 +40,8 @@ test('every field the editor offers is one the storefront accepts — same kind,
     kitfile: (f) => f.kind === 'kitfile', color: (f) => f.kind === 'hex', qty: (f) => f.kind === 'int' && f.min === 1 && f.max === 1_000_000,
     // 2.102: a switch
     toggle: (f) => f.kind === 'choice' && f.values.join() === 'on',
+    // 2.130: a fixed list — the editor's options are exactly the storefront's values, in order
+    choice: (f, d) => f.kind === 'choice' && f.values.join() === (d?.options ?? []).map((o: any) => o.value).join(),
   };
   assert.deepEqual(Object.keys(SECTION_DEFS).sort(), Object.keys(schema).sort(), 'the same kinds of sections');
   for (const [type, def] of Object.entries(SECTION_DEFS)) {
@@ -47,7 +49,7 @@ test('every field the editor offers is one the storefront accepts — same kind,
     const ours = [...def.fields.map((f) => f.key), ...(def.list ? [def.list.key] : [])];
     assert.deepEqual(ours.sort(), Object.keys(theirs).sort(), `${type}: the same fields`);
     for (const f of def.fields) {
-      assert.ok(kindOf[f.kind](theirs[f.key]), `${type}.${f.key}: ${f.kind} vs ${JSON.stringify(theirs[f.key])}`);
+      assert.ok(kindOf[f.kind](theirs[f.key], f), `${type}.${f.key}: ${f.kind} vs ${JSON.stringify(theirs[f.key])}`);
       if (f.kind === 'text' || f.kind === 'longtext') assert.equal(f.max, theirs[f.key].max, `${type}.${f.key}: the same length`);
     }
     if (def.list) {
@@ -152,4 +154,23 @@ test('2.130: the hero\'s opening animation — a switch, off unless turned on ("
   assert.equal(BAGS.sections.find((s) => s.type === 'hero')!.settings.reveal, undefined, 'the template does not turn it on');
   for (const ok of [undefined, '', 'on']) assert.equal(fieldError(f, ok), null, String(ok));
   for (const bad of ['yes', 'ON', true, 1]) assert.ok(fieldError(f, bad), String(bad));
+});
+
+test('2.130: the hero\'s top picture — a picture, its words (required once there is a picture), its side and its way in, in Hebrew', () => {
+  const by = (k: string) => SECTION_DEFS.hero.fields.find((x) => x.key === k)!;
+  assert.deepEqual([by('layer').kind, by('layer').label], ['image', 'תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע']);
+  assert.deepEqual([by('layerAlt').kind, by('layerAlt').max, by('layerAlt').requiredWith], ['text', 120, 'layer']);
+  assert.deepEqual(by('layerSide').options!.map((o) => [o.value, o.label]), [['left', 'שמאל'], ['right', 'ימין']]);
+  assert.deepEqual(by('layerFrom').options!.map((o) => [o.value, o.label]),
+    [['left', 'משמאל'], ['right', 'מימין'], ['bottom', 'מלמטה'], ['top', 'מלמעלה'], ['fade', 'הופעה הדרגתית']]);
+  for (const ok of [undefined, '', 'left', 'right']) assert.equal(fieldError(by('layerSide'), ok), null, String(ok));
+  for (const ok of ['bottom', 'top', 'fade']) assert.equal(fieldError(by('layerFrom'), ok), null, ok);
+  for (const bad of ['start', 'center', 'LEFT', 1]) { assert.ok(fieldError(by('layerSide'), bad), String(bad)); assert.ok(fieldError(by('layerFrom'), bad), String(bad)); }
+  assert.ok(fieldError(by('layer'), 'http://x.co/a.png'), 'https only, like the picture behind it');
+  // the words: required once there is a top picture — and only then
+  const d = draftOf('bags', null);
+  const withHero = (settings: Record<string, unknown>): Draft => ({ ...d, sections: d.sections.map((s) => (s.type === 'hero' ? { ...s, settings: { ...s.settings, ...settings } } : s)) });
+  assert.deepEqual(draftErrors(withHero({ layerAlt: '' })), [], 'no picture, no words needed');
+  assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: '  ' })), ['פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.']);
+  assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: 'דנה, הבעלים', layerSide: 'right', layerFrom: 'bottom' })), []);
 });

@@ -259,6 +259,17 @@ export function FieldInput({ f, value, onChange, collections, kitPicture }: { f:
       </label>
     );
   }
+  // 2.130: one of a fixed list (the top picture's side and way in); empty = the first
+  if (f.kind === 'choice' && f.options?.length) {
+    return (
+      <label className="mb-4 block max-w-[16rem]">
+        <span className="mb-2 block text-sm font-semibold text-ink-2">{f.label}</span>
+        <Select value={v || f.options[0].value} onChange={(e) => onChange(e.target.value)}>
+          {f.options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </Select>
+      </label>
+    );
+  }
   // 2.101: a model's brand colour (its drawing while it has no picture) — the colour picker; empty = a dark default
   if (f.kind === 'color') {
     const hex = /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : '';

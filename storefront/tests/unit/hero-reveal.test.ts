@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { heroReveal, resolveTheme } from '../../src/lib/theme';
+import { heroLayer, heroReveal, resolveTheme } from '../../src/lib/theme';
 
 const heroOf = (template: string, settings: unknown) => {
   const t = resolveTheme(template, { sections: [{ id: 'hero', type: 'hero', settings }] });
@@ -44,11 +44,14 @@ test('the CSS: once, short, nothing hidden without animations, nothing for reduc
     assert.doesNotMatch(r, /infinite|both|forwards/, `runs once: ${r}`);
   }
   const ms = (s: string) => (s.endsWith('ms') ? Number(s.slice(0, -2)) : Number(s.slice(0, -1)) * 1000);
-  const durations = animations.map((r) => ms(r.match(/animation:\s*\S+\s+([\d.]+m?s)/)![1]));
-  const delays = (css.match(/\.hero--reveal \.hero-text > \S+ \{ animation-delay: ([\d.]+m?s); \}/g) ?? []).map((r) => ms(r.match(/([\d.]+m?s);/)![1]));
-  assert.ok(delays.length >= 4);
-  const words = animations.find((r) => r.includes('.hero-text'))!;
-  const total = Math.max(...durations, Math.max(...delays) + ms(words.match(/animation:\s*\S+\s+([\d.]+m?s)/)![1]));
+  // every animation of every rule: its duration, and its delay when it has one (the words' delays are rules of their own)
+  const ends = animations.flatMap((r) => r.replace(/^[^{]*\{\s*animation:\s*/, '').replace(/;\s*\}$/, '').split(/,\s*(?=hero-)/).map((a) => {
+    const times = [...a.matchAll(/(?<![\w.(-])([\d.]+m?s)\b/g)].map((m) => ms(m[1]));
+    return times[0] + (times[1] ?? 0);
+  }));
+  const delays = [...css.matchAll(/\.hero-text > \S+ \{ animation-delay: ([\d.]+m?s); \}/g)].map((m) => ms(m[1]));
+  assert.ok(delays.length >= 8, 'the words, without and with a top picture');
+  const total = Math.max(...ends, Math.max(...delays) + 600);
   assert.ok(total < 1400, `under 1.4s (${total}ms)`);
   // each @keyframes block, by counting its braces
   const keyframes = [...css.matchAll(/@keyframes hero-reveal-/g)].map((m) => {
@@ -62,5 +65,42 @@ test('the CSS: once, short, nothing hidden without animations, nothing for reduc
     assert.doesNotMatch(k, /opacity:\s*0(?![.\d])/, `never opacity 0 (painted at once — LCP): ${k}`);
     assert.doesNotMatch(k, /\b(width|height|margin|padding|top|left|display)\s*:/, `no layout in the animation: ${k}`);
   }
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.hero--reveal \.hero-media, \.hero--reveal \.hero-img, \.hero--reveal \.hero-text > \* \{ animation: none; \}/);
+  const off = /\.hero--reveal :is\(\.hero-media, \.hero-media > \*, \.hero-img, \.hero-layer, \.hero-text > \*\) \{ animation: none !important; \}/;
+  assert.match(css, new RegExp(`@media \\(prefers-reduced-motion: reduce\\) \\{\\s*${off.source}`), 'reduced motion: none at all');
+  assert.match(css, new RegExp(`html\\.edit-swapped ${off.source}`), 'the live editor: not again after each edit');
+  // the top picture: one animation per direction, each from its own side (physical), never from opacity 0
+  for (const [from, keyframe] of [['left', /translate: -30% 0/], ['right', /translate: 30% 0/], ['bottom', /translate: 0 30%/], ['top', /translate: 0 -30%/], ['fade', /opacity: \.15; scale/]] as const) {
+    const k = css.match(new RegExp(`@keyframes hero-layer-${from} \\{ from \\{([^}]*)\\}`));
+    assert.ok(k, `hero-layer-${from}`);
+    assert.match(k![1], keyframe, from);
+    if (from !== 'left') assert.match(css, new RegExp(`\\.hero--reveal\\.hero-from-${from} \\.hero-layer \\{ animation-name: hero-layer-${from}; \\}`));
+  }
+});
+
+test('the top picture (layer): none without a picture; only a safe https picture; its words, else the fallback; side and direction default to left; junk → defaults', () => {
+  const hero = (settings: unknown) => heroOf('kit', settings);
+  assert.equal(heroLayer(hero({})), null, 'no layer by default');
+  assert.equal(heroLayer(resolveTheme('bags', {}).sections.find((s) => s.type === 'hero')!.settings), null);
+  const own = resolveTheme('kit', { sections: [{ id: 'opening', type: 'hero', settings: {} }] }).sections[0].settings;
+  assert.deepEqual([own.layer, own.layerAlt, own.layerSide, own.layerFrom], ['', '', '', ''], 'a kit\'s own hero starts empty');
+  assert.equal(heroLayer(own), null);
+  const pic = 'https://media.example.co/storage/v1/object/public/store-media/s/owner.webp';
+  assert.deepEqual(heroLayer(hero({ layer: pic, layerAlt: 'דנה, הבעלים' }), 'כותרת'), { src: pic, alt: 'דנה, הבעלים', side: 'left', from: 'left' });
+  assert.deepEqual(heroLayer(hero({ layer: pic }), 'כותרת'), { src: pic, alt: 'כותרת', side: 'left', from: 'left' }, 'no words: the fallback (the title)');
+  for (const side of ['left', 'right'] as const) for (const from of ['left', 'right', 'bottom', 'top', 'fade'] as const) {
+    const l = heroLayer(hero({ layer: pic, layerSide: side, layerFrom: from }))!;
+    assert.deepEqual([l.side, l.from], [side, from]);
+  }
+  for (const junk of ['start', 'end', 'LEFT', 'center', '', 1, true, null, {}]) {
+    const l = heroLayer(hero({ layer: pic, layerSide: junk, layerFrom: junk }))!;
+    assert.deepEqual([l.side, l.from], ['left', 'left'], `junk ${JSON.stringify(junk)} → the defaults`);
+    // straight from settings that never passed the schema, too
+    const raw = heroLayer({ layer: pic, layerSide: junk, layerFrom: junk })!;
+    assert.deepEqual([raw.side, raw.from], ['left', 'left']);
+  }
+  // only a picture the storefront may show (the same rule as the hero's picture — safeImage: https, no quotes or spaces)
+  for (const bad of ['http://media.example.co/a.webp', 'javascript:alert(1)', 'data:image/png;base64,AAAA', '//evil.co/a.png', 'https://x.co/a b.png', 'https://x.co/"onerror=x', 'owner.webp', 1, true]) {
+    assert.equal(heroLayer(hero({ layer: bad })), null, `not a layer: ${JSON.stringify(bad)}`);
+    assert.equal(heroLayer({ layer: bad }), null);
+  }
 });

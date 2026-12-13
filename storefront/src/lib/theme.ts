@@ -64,6 +64,11 @@ type Field =
   | { kind: 'hex' }
   | { kind: 'list'; max: number; item: Record<string, Field> };
 
+/** 2.130: the hero's top picture (a layer) — the physical side it sits on, and where it enters from when the opening plays */
+export const LAYER_SIDES = ['left', 'right'] as const;
+export const LAYER_FROM = ['left', 'right', 'bottom', 'top', 'fade'] as const;
+export type LayerSide = typeof LAYER_SIDES[number];
+export type LayerFrom = typeof LAYER_FROM[number];
 const T = (max: number): Field => ({ kind: 'text', max });
 const L = (max: number): Field => ({ kind: 'longtext', max });
 export const SCHEMA: Record<SectionType, Record<string, Field>> = {
@@ -71,7 +76,10 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   // alt (2.126): the words of the business's own picture, for a screen reader — empty = the section's title
   // reveal (2.130): 'on' — the picture opens from the left and the words fade up when the page loads (CSS only, .hero--reveal);
   // off unless the business turns it on
-  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 }, reveal: { kind: 'choice', values: ['on'] } },
+  // layer (2.130): a second picture over the first — a cut-out with no background (the owner's photo), on a physical side
+  // (layerSide), entering from layerFrom when reveal is on; layerAlt its words (heroLayer below)
+  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 }, reveal: { kind: 'choice', values: ['on'] },
+    layer: { kind: 'image' }, layerAlt: T(120), layerSide: { kind: 'choice', values: LAYER_SIDES }, layerFrom: { kind: 'choice', values: LAYER_FROM } },
   collections: { title: T(80), subtitle: L(200) },
   products: { title: T(80), collection: { kind: 'slug' }, limit: { kind: 'int', min: 2, max: 12 }, buttonLabel: T(30) },
   imageText: { title: T(90), text: L(800), image: { kind: 'image' }, alt: T(120), buttonLabel: T(30), buttonHref: { kind: 'href' }, imageSide: { kind: 'choice', values: ['start', 'end'] } },
@@ -103,6 +111,16 @@ export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
 
 /** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
 export const heroReveal = (settings: Record<string, unknown>): boolean => settings.reveal === 'on';
+/** 2.130: the hero's top picture — only a picture that passes safeImage (https), with its words (else the fallback words), the
+ *  side it sits on (default left) and where it enters from (default left); null = no layer */
+export function heroLayer(settings: Record<string, unknown>, fallbackAlt = ''): { src: string; alt: string; side: LayerSide; from: LayerFrom } | null {
+  const src = safeImage(settings.layer);
+  if (!src) return null;
+  const alt = typeof settings.layerAlt === 'string' && settings.layerAlt.trim() ? settings.layerAlt.trim() : fallbackAlt;
+  const side = (LAYER_SIDES as readonly unknown[]).includes(settings.layerSide) ? settings.layerSide as LayerSide : 'left';
+  const from = (LAYER_FROM as readonly unknown[]).includes(settings.layerFrom) ? settings.layerFrom as LayerFrom : 'left';
+  return { src, alt, side, from };
+}
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const SLUG = /^[a-z0-9א-ת]+(-[a-z0-9א-ת]+)*$/;
