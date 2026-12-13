@@ -742,6 +742,19 @@ async function main() {
       const reveal = hero.getByRole('checkbox', { name: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען' });
       assert.equal(await reveal.isChecked(), false, 'off by default');
       await reveal.check();
+      // 2.130: a top picture (a cut-out over the picture): uploaded like any picture; its words are required once it is there;
+      // its side and its way in — physical, with Hebrew names
+      const side = hero.getByLabel('באיזה צד התמונה העליונה'), from = hero.getByLabel('מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)');
+      assert.deepEqual([await side.inputValue(), await from.inputValue()], ['left', 'left'], 'left by default');
+      assert.deepEqual(await from.locator('option').allInnerTexts(), ['משמאל', 'מימין', 'מלמטה', 'מלמעלה', 'הופעה הדרגתית']);
+      await hero.locator('input[type=file][aria-label="תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע"]').setInputFiles({ name: 'owner.png', mimeType: 'image/png', buffer: picture });
+      await hero.getByRole('button', { name: 'הסרה' }).last().waitFor({ timeout: 60_000 });
+      await st.getByRole('button', { name: 'שמירת טיוטה' }).click();
+      await st.getByText('פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.').waitFor();
+      assert.equal((fake.tables.store_theme_versions ?? []).length, 0, 'not saved without the words');
+      await hero.getByLabel('תיאור התמונה העליונה (לקוראי מסך)').fill('דנה, בעלת העסק');
+      await side.selectOption('right');
+      await from.selectOption({ label: 'מלמטה' });
       await st.getByRole('switch', { name: 'להציג: תמונה וטקסט' }).click();
       await st.getByRole('button', { name: 'להזיז למעלה: יצירת קשר' }).click();
       await st.getByLabel('כפתורים').fill('#123456');
@@ -753,6 +766,9 @@ async function main() {
       assert.equal(saved.colors.primary, '#123456');
       assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.title, 'השקית שלכם, הלוגו שלכם');
       assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.reveal, 'on', '2.130: saved as "on"');
+      const top = saved.sections.find((x: any) => x.id === 'hero').settings;
+      assert.match(top.layer, /^https:\/\//, '2.130: the top picture, from our storage');
+      assert.deepEqual([top.layerAlt, top.layerSide, top.layerFrom], ['דנה, בעלת העסק', 'right', 'bottom']);
       assert.equal(saved.sections.find((x: any) => x.id === 'about').hidden, true);
       assert.deepEqual(saved.sections.map((x: any) => x.id).slice(-2), ['contact', 'faq'], 'contact moved above the questions');
       const refreshesBefore = refreshes;
