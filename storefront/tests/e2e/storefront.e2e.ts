@@ -1120,7 +1120,7 @@ async function main() {
             if (width >= 700) {
               assert.ok(Math.abs(m.h - 0.92) < 0.02 && m.w <= 0.481, `${what}: 92% high, at most half wide (${JSON.stringify(m)})`);
               assert.ok(side === 'left' ? m.textMid > m.heroW / 2 : m.textMid < m.heroW / 2, `${what}: the words on the other side (${JSON.stringify(m)})`);
-            } else assert.ok(Math.abs(m.h - 0.7) < 0.02 && m.w <= 0.721, `${what}: smaller on a phone (${JSON.stringify(m)})`);
+            } else assert.ok(Math.abs(m.h - 0.46) < 0.02 && m.w <= 0.601, `${what}: smaller on a phone (${JSON.stringify(m)})`);
             await noSideways(page, what);
             if (from === side) {
               await page.screenshot({ path: path.join(SHOTS, `hero-layer-fashion-${side}-${width < 700 ? 'phone' : 'desktop'}.png`) });

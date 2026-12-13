@@ -176,6 +176,17 @@ async function main() {
         if (lostAnswers.delete(b.alt)) return r.abort('connectionclosed');   // saved — and the browser never hears it
         return r.fulfill({ json: { media } });
       }
+      // 2.130: a picture of the store itself (the hero's top picture): <business>/store/<upload>/, no row — the setting keeps its address
+      if (b.action === 'store-sign') {
+        const up = randomUUID();
+        return r.fulfill({ json: { uploadId: up, uploads: b.sizes.map((s: number) => ({ size: s, path: `${BIZ}/store/${up}/${s}.${ext}`, token: `tok-${s}` })) } });
+      }
+      if (b.action === 'store-register') {
+        const folder = `${BIZ}/store/${b.uploadId}`;
+        if (!b.sizes.every((s: number) => fake.files.has(`store-media/${folder}/${s}.${ext}`))) return r.fulfill({ status: 400, json: { message: 'התמונה לא הועלתה במלואה' } });
+        const sizes = Object.fromEntries(b.sizes.map((s: number) => [String(s), `https://cdn.test/${folder}/${s}.${ext}`]));
+        return r.fulfill({ json: { url: sizes[String(b.sizes[b.sizes.length - 1])], sizes } });
+      }
       return r.fulfill({ status: 400, json: { message: 'unknown' } });
     });
     // the store's server routes (src/app/api/store/domains and preview-token — tested on their own in tests/store-routes.test.ts):

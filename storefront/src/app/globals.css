@@ -997,7 +997,7 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
    the hero. Designed for full-image (the whole hero): the words go to the other side, with the dark gradient behind them; on a
    phone the layer is smaller and the words sit over its lower part, on the gradient. Absolute — it moves nothing (no shift). */
 .hero-has-layer:not(.hero--full-image) .hero-media { position: relative; }
-.hero-layer { position: absolute; bottom: 0; z-index: 1; width: auto; height: 70%; max-width: 72%; object-fit: contain; }
+.hero-layer { position: absolute; bottom: 0; z-index: 1; width: auto; height: 46%; max-width: 60%; object-fit: contain; }
 .hero-layer-left .hero-layer { left: 0; object-position: left bottom; }
 .hero-layer-right .hero-layer { right: 0; object-position: right bottom; }
 .hero--full-image.hero-has-layer .hero-text { margin-inline-start: 0; }
