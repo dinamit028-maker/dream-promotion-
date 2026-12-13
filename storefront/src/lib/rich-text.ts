@@ -85,6 +85,7 @@ const IMAGE_LINE = /^!\[([^\[\]\n]*)\]\(([^()\s]+)\)$/;
 const LINK_LINE = /^\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)$/;
 const LINK = /(?<!!)\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)/g;
 const FORM = /^:::form(?:\s+(.*))?$/;
+const PAREN_LINK = /(?<!!)\[([^\[\]\n]{1,200})\]\(([^()\s]*\([^\s]*)\)/g;
 
 /** the links of a line: [words](link) that passes richHref; anything else stays as written */
 export function inlineOf(line: string): Inline[] {
@@ -211,6 +212,8 @@ function scan(text: string, o: RichOptions, report?: (n: number, message: string
       say(i, 'התמונה לא תוצג — רק תמונה שהועלתה כאן ("הוספת תמונה"). השורה תוצג כטקסט.');
     }
     if (report) for (const m of line.matchAll(LINK)) if (!richHref(m[2])) say(i, `הקישור "${m[1].slice(0, 40)}" לא יוצג כקישור — כתובת לא בטוחה (רק עמוד באתר, https, whatsapp).`);
+    // an address with "(" in it is never a link (LINK cannot match it) — say so, e.g. [x](javascript:alert(1))
+    if (report) for (const m of line.matchAll(PAREN_LINK)) say(i, `הקישור "${m[1].slice(0, 40)}" לא יוצג כקישור — כתובת לא בטוחה (רק עמוד באתר, https, whatsapp).`);
     const h = line.match(/^(#{2,3})\s+(.+)$/);
     if (h) { flush(); out.push(h[1].length === 2 ? { t: 'h2', text: h[2] } : { t: 'h3', text: h[2] }); continue; }
     const li = line.match(/^[-*•]\s+(.+)$/);

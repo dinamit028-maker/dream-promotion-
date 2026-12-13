@@ -192,7 +192,7 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
 
       <div className="sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4">
         {d.id && (
-          <Button variant="ghost" className="me-auto text-red-700" disabled={busy} onClick={async () => {
+          <Button variant="ghost" className="me-auto text-red-700 dark:text-red-300" disabled={busy} onClick={async () => {
             const live = leavesLive(false) ? ' החנות באוויר, והעמוד הזה נדרש בה.' : '';
             if (!window.confirm(`למחוק את "${d.title}"?${live}`)) return;
             setBusy(true); const r = await deletePage(d.id!); setBusy(false);

@@ -104,7 +104,7 @@ export function AreaRow({ label, value, onChange, rows = 3, max, hint, placehold
     <div className="mb-4">
       <label htmlFor={fieldId} className="mb-2 block text-sm font-semibold text-ink-2">{label}</label>
       {before}
-      <textarea ref={textareaRef} id={fieldId} className="w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed" rows={rows} maxLength={max}
+      <textarea ref={textareaRef} id={fieldId} className="w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed [unicode-bidi:plaintext]" rows={rows} maxLength={max}
         placeholder={placeholder} value={value} aria-describedby={hint ? `${fieldId}-hint` : undefined} onChange={(e) => onChange(e.target.value)} />
       {hint && <span id={`${fieldId}-hint`} className="mt-1 block text-xs text-muted">{hint}</span>}
     </div>
