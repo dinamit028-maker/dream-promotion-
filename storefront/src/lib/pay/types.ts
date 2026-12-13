@@ -12,6 +12,8 @@ export interface PageRequest {
   storeName: string;
   /** what the customer pays, as the page shows it (a payment link: its label); an order: "הזמנה <number> — <store>" */
   itemName?: string;
+  /** 2.128.1: "בדיקת חיבור" only — an empty email / phone is left out of the page (orders and links send them as before) */
+  check?: boolean;
 }
 export interface Verified {
   status: 'approved' | 'declined' | 'pending';
@@ -37,4 +39,8 @@ export interface Provider {
    */
   peekNotice?(body: string): { page: string; orderId: string };
 }
-export class ProviderError extends Error {}
+/** what the provider answered, safe to log and to show the owner: never a key, never a customer's detail */
+export interface ProviderAnswer { http: number; status: string; code: string; description: string; kind: 'keys' | 'page' | 'origin' | 'other'; env: 'staging' | 'production' }
+export class ProviderError extends Error {
+  constructor(message: string, readonly answer?: ProviderAnswer) { super(message); }
+}
