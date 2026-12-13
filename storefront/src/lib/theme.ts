@@ -79,7 +79,8 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   contact: { title: T(80), text: L(400), form: { kind: 'choice', values: ['on'] }, topics: T(200) },
   text: { title: T(90), text: L(2000) },
   // 2.58: pictures with a caption (before / after, Instagram, a lookbook) and a button; the newsletter only shows from stage 5
-  gallery: { title: T(80), text: L(300), items: { kind: 'list', max: 8, item: { image: { kind: 'image' }, caption: T(80) } }, buttonLabel: T(30), buttonHref: { kind: 'href' } },
+  // 2.129: a picture may lead to a page (href), with its own words (alt — else the caption, else the section's title)
+  gallery: { title: T(80), text: L(300), items: { kind: 'list', max: 8, item: { image: { kind: 'image' }, caption: T(80), alt: T(120), href: { kind: 'href' } } }, buttonLabel: T(30), buttonHref: { kind: 'href' } },
   newsletter: { title: T(80), text: L(300) },
   // 2.67: a free section — columns and blocks (builder-registry.ts, checked by cleanColumns), no fields of its own
   custom: {},

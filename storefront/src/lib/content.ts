@@ -1,5 +1,6 @@
 /**
- * The text of a page or a policy, as the business wrote it in the dashboard — before RichText shows it. Pure, no import
+ * The text of a page or a policy, as the business wrote it in the dashboard — before RichText shows it. Pure (its one import,
+ * rich-text.ts, is pure too)
  * (tests/unit/content.test.ts).
  *   - the business's details as tokens: {email}, {phone}, {whatsapp}, {address}, {legal_name}, {legal_address} — so one
  *     e-mail in the settings is the e-mail of every page. A value is one line (a newline in it can never start a heading
@@ -7,6 +8,8 @@
  *     isolated (FSI … PDI, 2.126.1), so a Latin value keeps its order inside a Hebrew page.
  *   - a body that says when it was updated itself ("עודכן: 1.12.2026") — the page does not add its own line too.
  */
+import { mediaBaseOf } from './rich-text';
+
 export interface BusinessDetails {
   contact: { phone: string; whatsapp: string; email: string; address: string };
   legal: { name: string; address: string };
@@ -45,3 +48,9 @@ export function fillTokens(text: string, s: BusinessDetails): string {
 
 /** a line of the body that starts with "עודכן:" / "עודכן לאחרונה:" or "עודכן <date>" — the whole word, not "עודכנו המחירים" (also as a heading, a list item or in bold: "## עודכן", "**עודכן לאחרונה:**") */
 export const hasUpdatedLine = (body: string) => /^[ \t]*(?:#{1,6}[ \t]+|[-*•][ \t]+)?[*_]{0,2}[ \t]*עודכן(?![\u0590-\u05FF])/m.test(body ?? '');
+
+/**
+ * 2.129: the public folder of the store's pictures — a picture in a page's text is shown only from there (lib/rich-text.ts):
+ * STORE_MEDIA_BASE when set, else from SUPABASE_URL. Neither (or not https) = no picture passes (fail closed).
+ */
+export const mediaBase = (): string | null => mediaBaseOf(process.env.STORE_MEDIA_BASE, process.env.SUPABASE_URL);

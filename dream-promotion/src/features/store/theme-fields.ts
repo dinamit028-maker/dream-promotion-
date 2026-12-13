@@ -102,7 +102,10 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'text', label: 'טקסט', kind: 'longtext', max: 300 },
     { key: 'buttonLabel', label: 'כפתור', kind: 'text', max: 30 },
     { key: 'buttonHref', label: 'לאן הכפתור מוביל (למשל הקישור לאינסטגרם)', kind: 'link', hint: LINK_HINT },
-  ], list: { key: 'items', label: 'תמונות', max: 8, add: '+ תמונה', fields: [{ key: 'image', label: 'תמונה', kind: 'image' }, { key: 'caption', label: 'כיתוב', kind: 'text', max: 80 }] } },
+  ], list: { key: 'items', label: 'תמונות', max: 8, add: '+ תמונה', fields: [{ key: 'image', label: 'תמונה', kind: 'image' }, { key: 'caption', label: 'כיתוב', kind: 'text', max: 80 },
+    // 2.129: a picture may lead to a page (a treatment, a course) — and then it must have words (alt, else the caption)
+    { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: 'מה רואים בתמונה, במשפט קצר. ריק = הכיתוב.' },
+    { key: 'href', label: 'לאן התמונה מובילה (לא חובה)', kind: 'link', hint: LINK_HINT }] } },
   // 2.67: columns and blocks (builder-registry.ts) — its content is not fields but `columns`
   custom: { type: 'custom', label: 'חלק חופשי (עמודות)', fields: [] },
   // 2.101: cards with a picture each — categories, finishes, numbered steps or banners (the layout: variants.ts)

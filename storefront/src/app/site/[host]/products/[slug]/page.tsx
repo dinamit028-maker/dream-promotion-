@@ -4,7 +4,8 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { QuoteBuy } from '@/components/QuoteBuy';
 import { VariantPicker } from '@/components/VariantPicker';
-import { JsonLd, Picture, ProductGrid, RichText } from '@/components/ui';
+import { JsonLd, Picture, ProductGrid } from '@/components/ui';
+import { RichText, richCtx } from '@/components/RichText';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
 import { breadcrumbsJsonLd, og, pageTitle, productJsonLd } from '@/lib/seo';
@@ -72,7 +73,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
           {details.length > 0 && (
             <dl className="facts">{details.map((d) => <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl>
           )}
-          {p.description && <RichText text={p.description} />}
+          {p.description && <RichText text={p.description} ctx={await richCtx(site, p.description)} />}
         </div>
       </article>
       {site.theme.product.related && p.related.length > 0 && (

@@ -273,7 +273,7 @@ function TextSection({ s, id, e }: { s: S; id: string; e: boolean }) {
  * only (or nothing, without a button either): a gallery says "this is us", so a stock picture is never shown to a shopper.
  */
 function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
-  const items = ((Array.isArray(s.items) ? s.items : []) as { image: string; caption: string }[]).filter((it) => safeImage(it.image));
+  const items = ((Array.isArray(s.items) ? s.items : []) as S[]).filter((it) => safeImage(it.image));
   const button = str(s, 'buttonLabel') && go(str(s, 'buttonHref'), site) ? str(s, 'buttonLabel') : '';
   if (!items.length && !button && !site.preview) return null;
   const samples = !items.length && site.preview ? kitGallery(kitOf(site)) : [];
@@ -284,13 +284,19 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
         {str(s, 'text') && <p className="muted" {...F(Boolean(site.edit), 'text')}>{str(s, 'text')}</p>}
         {items.length > 0 ? (
           <ul className={`gallery gallery--${variant || 'grid'}`} role="list" {...F(Boolean(site.edit), 'items', false)}>
-            {items.map((it, i) => (
-              <li key={i} className="gallery-item">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={safeImage(it.image)!} alt={it.caption || ''} loading="lazy" decoding="async" />
-                {it.caption && <span className="gallery-caption">{it.caption}</span>}
-              </li>
-            ))}
+            {items.map((it, i) => {
+              const caption = str(it, 'caption');
+              // 2.129: a picture that leads to a page — the picture and its caption are the link, never a link without words
+              const to = str(it, 'href') ? go(str(it, 'href'), site) : null;
+              // eslint-disable-next-line @next/next/no-img-element
+              const img = <img src={safeImage(it.image)!} alt={to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
+              const words = caption && <span className="gallery-caption">{caption}</span>;
+              return (
+                <li key={i} className="gallery-item">
+                  {to ? <a className="gallery-link" href={to} {...(/^https:\/\//.test(to) ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{img}{words}</a> : <>{img}{words}</>}
+                </li>
+              );
+            })}
           </ul>
         ) : samples.length ? (
           <ul className={`gallery gallery--${variant || 'grid'}`} role="list" aria-label="מקום לתמונות" {...F(Boolean(site.edit), 'items', false)}>

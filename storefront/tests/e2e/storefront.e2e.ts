@@ -188,6 +188,8 @@ async function main() {
     PAYMENT_MOCK: '1', PAYMENT_SEAL_KEY: SEAL, STOREFRONT_CRON_SECRET: CRON,
     DASHBOARD_URL: `http://127.0.0.1:${DASH_PORT}`, COMMERCE_SECRET: COMMERCE, ORDER_LINK_SECRET: LINK,
     STORE_ROOT_DOMAIN: 'stores.test',
+    // 2.129: a page's pictures only from the store's own storage (lib/rich-text.ts) — here the seed's picture host
+    STORE_MEDIA_BASE: 'https://cdn.test/storage/v1/object/public/store-media/',
   });
   await waitFor(server, /Ready|started server|Local:/i, 'next start');
 
@@ -1250,6 +1252,116 @@ async function main() {
       }
     });
 
+    await step('2.129 — rich pages: a picture, 6 cards (3 / 2 / 1 in a row), links, the page\'s form into the leads (honeypot, rate), WhatsApp beside it; a gallery picture that leads to a page', async () => {
+      const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a';
+      const MEDIA = 'https://cdn.test/storage/v1/object/public/store-media/';
+      const pic = (n: number, size = 800) => `${MEDIA}${BIZ}/store/aaaaaaaa-0000-4000-8000-0000000003${String(n).padStart(2, '0')}/${size}.webp`;
+      const cards = Array.from({ length: 6 }, (_, i) => `![](${pic(i + 2)})\n### טיפול ${i + 1}\nשורה קצרה על טיפול ${i + 1}\n[לפרטים](/pages/about)`).join('\n\n');
+      const body = [`![טיפול לייזר בקליניקה](${pic(1, 1600)})`, '', 'פתיחה על הטיפול. ראו גם [עמוד אודות](/pages/about) ו[עמוד שלא פורסם](/pages/secret).', '',
+        '![תמונה זרה](https://evil.test/a/800.webp)', '', `![תמונה שנייה](${pic(9)})`, '', ':::cards', cards, ':::', '', ':::form לייזר', '', 'קישור רע: [x](javascript:alert(1))'].join('\n');
+      psql(`insert into public.store_pages (store_id, kind, slug, title, body, published) values ('${FOLLOWME_STORE}', 'page', 'laser', 'הסרת שיער בלייזר', '${body.replace(/'/g, "''")}', true)`);
+      await refreshAll();
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      try {
+        // the raw page: no inline style, no script of the text, the foreign picture and javascript: never rendered
+        const rawPage = await raw('followme.test', '/pages/laser');
+        assert.equal(rawPage.status, 200);
+        assert.doesNotMatch(rawPage.body, /style="/);
+        assert.doesNotMatch(rawPage.body, /src="https:\/\/evil\.test|href="javascript:/);
+        const { ctx, page } = await phone();
+        await page.goto(url('followme.test', '/pages/laser'));
+        await page.getByRole('heading', { level: 1, name: 'הסרת שיער בלייזר' }).waitFor();
+        // pictures: the first one at once (the page's main picture), the next one when near; srcset from its sizes
+        const imgs = page.locator('.prose figure.rt-img img');
+        assert.equal(await imgs.count(), 2, 'two pictures of our storage; the foreign one is not a picture');
+        assert.deepEqual([await imgs.nth(0).getAttribute('loading'), await imgs.nth(0).getAttribute('fetchpriority')], ['eager', 'high']);
+        assert.equal(await imgs.nth(1).getAttribute('loading'), 'lazy');
+        assert.equal(await imgs.nth(0).getAttribute('alt'), 'טיפול לייזר בקליניקה');
+        assert.equal(await imgs.nth(0).getAttribute('srcset'), [400, 800, 1600].map((w) => `${pic(1, w)} ${w}w`).join(', '));
+        assert.ok(await imgs.nth(0).evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), 'the picture loads (CSP: img-src https)');
+        assert.equal(await page.locator('img[src*="evil.test"]').count(), 0);
+        // links: a published page is a link; a page not published and javascript: stay words
+        assert.equal(await page.locator('.prose a', { hasText: 'עמוד אודות' }).getAttribute('href'), '/pages/about');
+        assert.equal(await page.locator('a', { hasText: 'עמוד שלא פורסם' }).count(), 0);
+        await page.getByText('עמוד שלא פורסם').waitFor();
+        assert.equal(await page.locator('a[href^="javascript"]').count(), 0);
+        // cards: 6, each one link to its page, its picture decoration (the title names the link)
+        const grid = page.locator('ul.rt-cards');
+        assert.equal(await grid.locator('li.rt-card').count(), 6);
+        assert.equal(await grid.locator('a.card3-link[href="/pages/about"]').count(), 6);
+        assert.equal(await grid.locator('img').first().getAttribute('alt'), '');
+        const cols = () => grid.evaluate((el: HTMLElement) => getComputedStyle(el).gridTemplateColumns.split(' ').filter(Boolean).length);
+        assert.equal(await cols(), 1, 'a phone: one in a row');
+        for (const [w, n] of [[800, 2], [1280, 3]] as const) {
+          await page.setViewportSize({ width: w, height: 900 });
+          assert.equal(await cols(), n, `${w}px: ${n} in a row`);
+        }
+        await page.screenshot({ path: path.join(SHOTS, 'rich-page-1280.png'), fullPage: true });
+        await page.setViewportSize({ width: 390, height: 844 });
+        // the form: its subject, no country and no topic to choose, WhatsApp beside it with the subject
+        const form = page.locator('section.rt-form');
+        await form.getByRole('heading', { level: 2, name: 'השאירו פרטים' }).waitFor();
+        await form.getByText('בנושא: לייזר').waitFor();
+        assert.equal(await form.getByLabel(/מדינה/).count(), 0);
+        assert.equal(await form.getByLabel('נושא').count(), 0);
+        assert.equal(await form.getByRole('link', { name: 'וואטסאפ' }).getAttribute('href'), `https://wa.me/972501234567?text=${encodeURIComponent('היי, אשמח לפרטים על לייזר')}`);
+        await page.screenshot({ path: path.join(SHOTS, 'rich-page-390.png'), fullPage: true });
+        await form.getByLabel('שם').fill('נועה בדיקה');
+        await form.getByLabel('טלפון').fill('050-0000012');
+        await form.getByLabel(/אימייל/).fill('noa@example.test');
+        await form.getByLabel('במה נוכל לעזור?').fill('כמה טיפולים צריך?');
+        await form.getByRole('button', { name: 'שליחה' }).click();
+        await form.getByRole('status').filter({ hasText: 'הפנייה התקבלה. נחזור אליכם בהקדם.' }).waitFor();
+        const sr = JSON.parse(psql(`select row_to_json(r) from (select id, topic, page, name, email from public.site_requests where store_id = '${FOLLOWME_STORE}' and phone like '%0000012') r`));
+        assert.deepEqual([sr.topic, sr.page, sr.name, sr.email], ['לייזר', '/pages/laser', 'נועה בדיקה', 'noa@example.test']);
+        const lead = JSON.parse(psql(`select row_to_json(l) from (select name, source, notes from public.leads where business_id = '${BIZ}' and phone = '0500000012') l`));
+        assert.deepEqual([lead.name, lead.source], ['נועה בדיקה', 'אתר']);
+        assert.match(lead.notes, /נושא: לייזר/);
+        for (let i = 0; i < 50 && !leadsTold.includes(sr.id); i++) await new Promise((r) => setTimeout(r, 100));
+        assert.ok(leadsTold.includes(sr.id), 'the dashboard was told (it routes the request, and emails the owner)');
+        await ctx.close();
+        // the same route as every form: a filled honeypot is a bot; a sixth request in ten minutes is refused
+        const post = (o: Record<string, unknown>) => rawPost('followme.test', '/api/lead', JSON.stringify({ kind: 'contact', request: '7a1d2c3b-4a59-4e7f-8a1b-2c3d4e5f6a7b', name: 'בוט', phone: '050-0000013', topic: 'לייזר', page: '/pages/laser', ...o }),
+          { origin: `http://followme.test:${PORT}`, 'x-forwarded-for': '203.0.113.129' });
+        const bot = await post({ website: 'https://spam.example.test' });
+        assert.equal(JSON.parse(bot.body).error, 'bot');
+        for (let i = 0; i < 4; i++) assert.equal(JSON.parse((await post({ name: '' })).body).error, 'details');
+        const sixth = await post({ name: '' });
+        assert.equal(sixth.status, 429);
+        assert.equal(JSON.parse(sixth.body).error, 'rate');
+        assert.equal(psql(`select count(*) from public.site_requests where store_id = '${FOLLOWME_STORE}' and phone like '%0000013'`), '0', 'the bot left nothing');
+        // the home page's gallery: a picture that leads to a page (its picture and caption are the link); a bad link — none
+        const settings = { sections: [{ id: 'hero', type: 'hero', settings: { title: 'FollowMe' } }, { id: 'gal', type: 'gallery', settings: { title: 'הטיפולים שלנו', items: [
+          { image: 'https://cdn.test/g1.webp', caption: 'לייזר', href: '/pages/laser' },
+          { image: 'https://cdn.test/g2.webp', caption: 'רע', href: 'javascript:alert(1)' },
+          { image: 'https://cdn.test/g3.webp', caption: '', alt: 'מכשיר', href: 'https://example.test/x' },
+        ] } }] };
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${JSON.stringify(settings).replace(/'/g, "''")}' where id = '${DRAFT}'`);
+        const g = await phone();
+        const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+        await g.page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+        const gal = g.page.locator('#gal');
+        await gal.locator('ul.gallery').waitFor();
+        const links = gal.locator('a.gallery-link');
+        assert.equal(await links.count(), 2, 'javascript: is never a link');
+        assert.equal(await links.nth(0).getAttribute('href'), '/pages/laser');
+        assert.equal(await links.nth(0).locator('img').getAttribute('alt'), 'לייזר');
+        assert.deepEqual([await links.nth(1).getAttribute('target'), await links.nth(1).getAttribute('rel'), await links.nth(1).locator('img').getAttribute('alt')],
+          ['_blank', 'noopener noreferrer', 'מכשיר']);
+        await links.nth(0).click();
+        await g.page.waitForURL(/\/pages\/laser$/);
+        await g.page.getByRole('heading', { level: 1, name: 'הסרת שיער בלייזר' }).waitFor();
+        await g.ctx.close();
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              delete from public.site_requests where store_id = '${FOLLOWME_STORE}'; delete from public.leads where business_id = '${BIZ}' and external_source = 'site';`);
+        await refreshAll();
+        // the page stays: axe checks it below, on a phone and a computer
+      }
+    });
+
     // the kits' gallery pictures (2.66, `npm run kit-shots`): each kit in full, on a store named "החנות שלכם" with no product —
     // the real renderer, the kit's own pictures, where products will be — saved small for the dashboard's gallery
     if (process.env.KIT_SHOTS) await step('the kits\' gallery pictures, from the real renderer', async () => {
@@ -2102,7 +2214,7 @@ async function main() {
           await page.goto(url('followme.test', '/'));
           await audit(page, `followme home + cookie banner (${device})`);
           await page.getByRole('button', { name: 'דחייה' }).click();
-          for (const [name, p] of [['home', '/'], ['product', '/products/tote-bag'], ['collection', '/collections/all'], ['page', '/pages/about'],
+          for (const [name, p] of [['home', '/'], ['product', '/products/tote-bag'], ['collection', '/collections/all'], ['page', '/pages/about'], ['rich page (2.129)', '/pages/laser'],
             ['returns policy', '/policies/returns'], ['statement', '/policies/accessibility'], ['search', `/search?q=${encodeURIComponent('שקית')}`],
             ['cancel', '/cancel'], ['not found', '/products/nope'], ['empty cart', '/cart']] as const) {
             await page.goto(url('followme.test', p));

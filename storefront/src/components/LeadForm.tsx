@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react';
-import { FIELD_ERRORS, LEAD_ERRORS, LEAD_SENT, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
+import { FIELD_ERRORS, formTopic, LEAD_ERRORS, LEAD_SENT, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
 import { postJson } from './cart-client';
 
 /** one id per filled form (a retry is the same request); crypto.randomUUID needs https, getRandomValues does not */
@@ -15,10 +15,12 @@ function requestId(): string {
  * A request from the site (2.102): "בקשת הצעת מחיר" of a product sold by a quote (kind quote — the model's code is filled in by
  * itself), or the contact form (kind contact — a model from the address, ?model=bag-032 or ?design=bag-032, is filled in too).
  * It goes to the store's own server (/api/lead), which records it in the business's leads; "נשלח" only after it was recorded.
+ * 2.129: the form of a page's text (":::form לייזר") — subject: its topic, fixed (no choice of topics, at most 60 characters);
+ * country false: no "מדינה" field.
  */
-export function LeadForm({ kind, item = null, model = '', min = null, topics = '', submitLabel, autoFocus = false, tone = 'light' }: {
+export function LeadForm({ kind, item = null, model = '', min = null, topics = '', submitLabel, autoFocus = false, tone = 'light', subject, country = true }: {
   kind: LeadKind; item?: string | null; model?: string; min?: number | null; topics?: string; submitLabel?: string;
-  autoFocus?: boolean; tone?: 'light' | 'dark';
+  autoFocus?: boolean; tone?: 'light' | 'dark'; subject?: string; country?: boolean;
 }) {
   const uid = useId();
   const request = useRef('');
@@ -28,7 +30,8 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   const [error, setError] = useState('');
   const [bad, setBad] = useState<LeadField[]>([]);
   const [asked, setAsked] = useState(model);
-  const choices = topicsOf(topics);
+  const choices = subject === undefined ? topicsOf(topics) : [];
+  const withCountry = kind === 'contact' && country;
 
   // the contact form: a model from the address it was opened with
   useEffect(() => {
@@ -44,9 +47,10 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
     const v = (k: string) => String(f.get(k) ?? '');
     if (!request.current) request.current = requestId();
     setBusy(true); setError(''); setBad([]);
+    const picked = formTopic({ kind, subject, country, chosenTopic: v('topic'), chosenCountry: v('country') });
     const r = await postJson('/api/lead', {
       kind, request: request.current, item, model: kind === 'contact' ? asked : '', page: window.location.pathname,
-      name: v('name'), phone: v('phone'), email: v('email'), country: kind === 'contact' ? v('country') : '', qty: v('qty'), topic: v('topic'), notes: v('notes'), website: v('website'),
+      name: v('name'), phone: v('phone'), email: v('email'), country: picked.country, qty: v('qty'), topic: picked.topic, notes: v('notes'), website: v('website'),
     });
     setBusy(false);
     if (r.ok) { setDone(r.message || LEAD_SENT[kind]); return; }
@@ -83,7 +87,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
         <div className="field"><label htmlFor={id('email')}>אימייל (לא חובה)</label>
           <input id={id('email')} name="email" type="email" maxLength={120} autoComplete="email" dir="ltr" {...err('email')} />{msg('email')}</div>
       )}
-      {kind === 'contact' && (
+      {withCountry && (
         <div className="field"><label htmlFor={id('country')}>מדינה (לא חובה)</label>
           <input id={id('country')} name="country" maxLength={60} autoComplete="country-name" {...err('country')} />{msg('country')}</div>
       )}

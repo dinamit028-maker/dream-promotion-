@@ -227,6 +227,22 @@ input, select, textarea {
 .prose h2 { font-size: 1.35rem; margin-top: 1.4em; }
 .prose h3 { font-size: 1.1rem; margin-top: 1.2em; }
 .prose ul { padding-inline-start: 1.3em; }
+/* 2.129 — a page's text (lib/rich-text.ts): links, pictures, cards (ul.rt-cards only) and the contact form (.rt-form) */
+.prose a { color: inherit; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }
+.prose figure.rt-img { margin: 1.4em 0; }
+.prose figure.rt-img img { display: block; width: 100%; height: auto; border-radius: var(--radius); background: var(--c-accent-soft); }
+ul.rt-cards { list-style: none; margin: 24px 0; padding: 0; display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 600px) { ul.rt-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 960px) { ul.rt-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; } }
+ul.rt-cards .card3-media { aspect-ratio: 4 / 3; }
+ul.rt-cards .card3-cta { text-decoration: underline; text-underline-offset: 3px; }
+ul.rt-cards .card3-link:hover .card3-title { text-decoration: underline; }
+.rt-form { margin: 32px 0; padding: 20px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); }
+.rt-form-title { margin: 0 0 4px; font-size: 1.35rem; }
+.rt-form-sub { margin: 0 0 16px; }
+.rt-form-row { display: grid; gap: 20px; }
+.rt-form-aside p { margin: 0 0 8px; }
+@media (min-width: 800px) { .rt-form-row { grid-template-columns: minmax(0, 34rem) minmax(0, 1fr); align-items: start; } }
 .content-page { padding-block: 8px 48px; }
 
 /* the footer */
@@ -398,6 +414,9 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .gallery-item.gallery-empty { aspect-ratio: 1; border: 2px dashed var(--c-border); border-radius: var(--radius); align-items: center; justify-content: center; padding: 12px; }
 .gallery-empty .plain-art, .gallery-empty .bag-art { width: 50%; }
 .gallery-caption { font-size: .92rem; }
+/* 2.129: a gallery picture that leads to a page — the picture and its caption are the link */
+.gallery-link { display: flex; flex-direction: column; gap: 6px; color: inherit; text-decoration: none; }
+.gallery-link:hover .gallery-caption { text-decoration: underline; }
 .card-placeholder .card-link:hover .card-name { text-decoration: none; }
 
 /* ---- "לחץ לעריכה" (2.61): only inside the dashboard's visual editor (EditBridge adds .edit-mode) ----------------------- */

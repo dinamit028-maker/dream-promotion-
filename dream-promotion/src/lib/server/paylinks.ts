@@ -324,6 +324,7 @@ export function providerRefusal(a: { http?: unknown; code?: unknown; description
   const head = a.kind === 'keys' ? `PayPlus דחה את המפתחות ב${where} — בדקו את מפתח ה-API ואת המפתח הסודי.`
     : a.kind === 'page' ? `PayPlus לא מצא את עמוד התשלום ב${where} — בדקו את מזהה עמוד התשלום (Payment Page UID).`
     : a.kind === 'origin' ? `PayPlus חסם את הבקשה ב${where} — כנראה הגבלת IP או דומיין במסוף. צריך לאשר את השרת שלנו ב-PayPlus.`
+    : a.kind === 'permission' ? 'לחשבון ב-PayPlus אין הרשאת API — צריך לפנות לתמיכת PayPlus ולבקש לפתוח הרשאת API לחברה'
     : `PayPlus סירב ב${where}.`;
   const said = String(a.description ?? '').replace(/\s+/g, ' ').trim().slice(0, 300);
   const code = String(a.code ?? '').slice(0, 40), http = Number(a.http) || 0;

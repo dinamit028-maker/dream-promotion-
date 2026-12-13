@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react';
 import { jsonForScript } from '@/lib/csp';
 import { money, priceLabel, quotePrice, stockLabel } from '@/lib/format';
 import type { Card, Picture as Pic, Quote } from '@/lib/types';
@@ -90,30 +89,6 @@ export function PlaceholderGrid({ count = 4, label = 'כאן יופיע מוצר
 /** structured data for search engines; nothing inside can close the tag */
 export function JsonLd({ data, nonce }: { data: unknown; nonce?: string }) {
   return <script type="application/ld+json" nonce={nonce} dangerouslySetInnerHTML={{ __html: jsonForScript(data) }} />;
-}
-
-/** the text of a page: "## " / "### " titles, "- " lists, paragraphs (a blank line between them) — plain text only (React
- *  escapes it), no HTML */
-export function RichText({ text }: { text: string }) {
-  const out: ReactNode[] = [];
-  let para: string[] = [];
-  let list: string[] = [];
-  const flush = () => {
-    if (para.length) { const lines = para; out.push(<p key={out.length}>{lines.map((l, j) => <span key={j}>{j > 0 && <br />}{l}</span>)}</p>); para = []; }
-    if (list.length) { const items = list; out.push(<ul key={out.length}>{items.map((l, j) => <li key={j}>{l}</li>)}</ul>); list = []; }
-  };
-  for (const raw of text.replace(/\r\n/g, '\n').split('\n')) {
-    const line = raw.trim();
-    if (!line) { flush(); continue; }
-    const h = line.match(/^(#{2,3})\s+(.+)$/);
-    if (h) { flush(); out.push(h[1].length === 2 ? <h2 key={out.length}>{h[2]}</h2> : <h3 key={out.length}>{h[2]}</h3>); continue; }
-    const li = line.match(/^[-*•]\s+(.+)$/);
-    if (li) { if (para.length) flush(); list.push(li[1]); continue; }
-    if (list.length) flush();
-    para.push(line);
-  }
-  flush();
-  return <div className="prose">{out}</div>;
 }
 
 /**
