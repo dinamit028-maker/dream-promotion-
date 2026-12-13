@@ -1053,7 +1053,7 @@ async function main() {
       const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
       const LAYER = 'https://cdn.test/owner-cutout.png';
       const figure = cutout(360, 520);
-      const logoBefore = psql(`select coalesce(logo_url, '') from public.stores where id = '${FOLLOWME_STORE}'`);
+      const logoBefore = psql(`select logo_url from public.stores where id = '${FOLLOWME_STORE}'`);   // '' = no logo (not null)
       const ALT = 'דנה, בעלת העסק';
       // a wide cut-out: as wide as the layer may be (48% / 60% on a phone) — the hardest case for the words and the buttons
       const LAYER_WIDE = 'https://cdn.test/owner-cutout-wide.png';
@@ -1127,8 +1127,8 @@ async function main() {
               assert.ok(Math.abs(m.h - 0.92) < 0.02 && m.w <= 0.481, `${what}: 92% high, at most half wide (${JSON.stringify(m)})`);
               assert.ok(side === 'left' ? m.textMid > m.heroW / 2 : m.textMid < m.heroW / 2, `${what}: the words on the other side (${JSON.stringify(m)})`);
             } else {
-              // 2.130.1: on a phone the owner stands big under the words — 60% high, up to 88% wide — and the words are above her
-              assert.ok(Math.abs(m.h - 0.6) < 0.02 && m.w <= 0.881, `${what}: 60% high on a phone, at most 88% wide (${JSON.stringify(m)})`);
+              // 2.130.1: on a phone the owner stands under the words, 88% wide, in all the height left (at least 240px) — never over them
+              assert.ok(Math.abs(m.w - 0.88) < 0.01 && m.h * (await page.evaluate(() => document.querySelector('section.hero')!.getBoundingClientRect().height)) >= 239, `${what}: 88% wide, at least 240px high (${JSON.stringify(m)})`);
               assert.ok(m.textBottom <= m.top + 1, `${what}: the words above the layer (${JSON.stringify(m)})`);
             }
             await noSideways(page, what);
@@ -1245,7 +1245,7 @@ async function main() {
             await settle(page);
             assert.ok(((await page.getAttribute('section.hero', 'class')) ?? '').split(' ').includes('hero--long-title'), `${what}: marked long`);
             const m = await measure(page);
-            assert.ok(Math.abs(m.h - 0.6) < 0.02 && m[side] <= 1 && Math.abs(m.bottom) <= 1, `${what}: 60% high, on its side, on the bottom edge (${JSON.stringify(m)})`);
+            assert.ok(m.h >= 0.3 && m[side] <= 1 && Math.abs(m.bottom) <= 1 && m.textBottom <= m.top + 1, `${what}: big, on its side, on the bottom edge, under the words (${JSON.stringify(m)})`);
             const hit = await page.evaluate(() => {
               const l = document.querySelector('img.hero-layer')!.getBoundingClientRect();
               return ['.btn-primary', '.btn-ghost'].map((b) => {
@@ -1324,7 +1324,7 @@ async function main() {
       } finally {
         const [tpl, ...rest] = before.split('|');
         psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
-        psql(`update public.stores set logo_url = ${logoBefore ? `'${logoBefore.replace(/'/g, "''")}'` : 'null'} where id = '${FOLLOWME_STORE}'`);
+        psql(`update public.stores set logo_url = '${logoBefore.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}'`);
         await refreshAll();
       }
       assert.doesNotMatch((await raw('followme.test', '/')).body, /hero-layer/, 'the shoppers: the published version, no layer');
