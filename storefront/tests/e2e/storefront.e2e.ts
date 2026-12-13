@@ -942,6 +942,88 @@ async function main() {
       assert.match(shopper.body, /class="hero hero--split/);
     });
 
+    await step('the hero\'s opening animation (2.130): only when turned on ("on" — junk is off); the picture eager; axe clean once it played; nothing for reduced motion', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      // the fashion kit (its hero: the picture across the page — "full-image"), as the dashboard writes it, the hero's reveal set to `reveal`
+      const fashion = (reveal?: unknown) => {
+        const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+        const { design: _d, chrome: _c, commerceDesign: _m, ...theme } = kit.theme;
+        theme.sections = theme.sections.map(({ variant: _v, ...sec }: any) => (sec.type === 'hero' && reveal !== undefined ? { ...sec, settings: { ...sec.settings, reveal } } : sec));
+        return JSON.parse(JSON.stringify({ kit: kit.id, ...theme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      };
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const open = async (ctx: any) => {
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+        await page.locator('section.hero--full-image').waitFor();
+        return page;
+      };
+      const revealed = (page: any) => page.evaluate(() => document.querySelector('section.hero')!.classList.contains('hero--reveal'));
+      try {
+        for (const [reveal, on] of [[undefined, false], ['', false], ['yes', false], [true, false], ['on', true]] as const) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion(reveal))}' where id = '${DRAFT}'`);
+          const { ctx, page: first } = await phone();
+          await first.close();
+          const page = await open(ctx);
+          assert.equal(await revealed(page), on, `reveal ${JSON.stringify(reveal)}: ${on ? 'on' : 'off'}`);
+          if (on) {
+            // the picture: eager, high priority, in the page at once (no display: none, no lazy)
+            const img = page.locator('.hero-media img').first();
+            assert.deepEqual([await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], ['eager', 'high']);
+            assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-media img', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).animationName)),
+              ['hero-reveal-media', 'hero-reveal-zoom', 'hero-reveal-up', 'hero-reveal-up'], 'it plays: the picture, then the words');
+            assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).display), 'none');
+            // once: every animation of the hero ends (nothing infinite), and then everything is fully shown
+            const ends = await page.evaluate(async () => {
+              const list = document.querySelector('section.hero')!.getAnimations({ subtree: true });
+              await Promise.all(list.map((a) => a.finished));
+              return { count: list.length, longest: Math.max(...list.map((a) => Number(a.effect!.getComputedTiming().endTime))) };
+            });
+            assert.ok(ends.count >= 3 && ends.longest < 1400, `played once, under 1.4s (${JSON.stringify(ends)})`);
+            assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).opacity)), ['1', '1', '1']);
+            const [sw, iw] = await page.evaluate(() => [document.documentElement.scrollWidth, window.innerWidth]);
+            assert.ok(sw <= iw, `nothing sideways (${sw} > ${iw})`);
+            await page.screenshot({ path: path.join(SHOTS, 'hero-reveal-fashion-phone.png') });
+            // axe on it, WCAG 2.2 A/AA: not one violation
+            await page.evaluate(AXE);
+            const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+              runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+            assert.deepEqual(bad, [], bad.join('\n'));
+          }
+          await ctx.close();
+        }
+        // a computer: the same on the wide picture
+        {
+          const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: 'he-IL' });
+          const page = await open(ctx);
+          assert.equal(await revealed(page), true);
+          await page.evaluate(async () => { await Promise.all(document.querySelector('section.hero')!.getAnimations({ subtree: true }).map((a) => a.finished)); });
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `computer: nothing sideways (${sw} > ${cw})`);
+          await page.screenshot({ path: path.join(SHOTS, 'hero-reveal-fashion-desktop.png') });
+          await ctx.close();
+        }
+        // whoever asked for less motion: the class is there, the motion is not — and everything is shown from the start
+        const calm = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, locale: 'he-IL', reducedMotion: 'reduce' });
+        const still = await open(calm);
+        assert.equal(await revealed(still), true);
+        assert.deepEqual(await still.evaluate(() => ['.hero-media', '.hero-media img', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).animationName)),
+          ['none', 'none', 'none', 'none']);
+        assert.deepEqual(await still.evaluate(() => ['.hero-media', '.hero-title'].map((s) => getComputedStyle(document.querySelector(s)!).opacity)), ['1', '1']);
+        assert.equal(await still.evaluate(() => document.querySelector('section.hero')!.getAnimations({ subtree: true }).length), 0);
+        await calm.close();
+      } finally {
+        const [tpl, ...rest] = before.split('|');
+        psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
+      }
+      // the shoppers (the published version, no reveal saved): no animation
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /hero--reveal/);
+    });
+
     await step('a kit\'s preview (2.64): FollowMe — its products, prices and details — on three kits and in full, with the token only; nothing in the database changes', async () => {
       const snapshot = () => psql(`select md5(string_agg(t, '|' order by t)) from (
           select 'v' || id || status || template || settings::text as t from public.store_theme_versions where store_id = '${FOLLOWME_STORE}'

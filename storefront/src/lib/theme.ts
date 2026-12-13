@@ -69,7 +69,9 @@ const L = (max: number): Field => ({ kind: 'longtext', max });
 export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   // kitImage (2.66): which of the kit's two wide pictures the hero shows while the business has none (CORRECTIONS_HE.md §4)
   // alt (2.126): the words of the business's own picture, for a screen reader — empty = the section's title
-  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 } },
+  // reveal (2.130): 'on' — the picture opens from the left and the words fade up when the page loads (CSS only, .hero--reveal);
+  // off unless the business turns it on
+  hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 }, reveal: { kind: 'choice', values: ['on'] } },
   collections: { title: T(80), subtitle: L(200) },
   products: { title: T(80), collection: { kind: 'slug' }, limit: { kind: 'int', min: 2, max: 12 }, buttonLabel: T(30) },
   imageText: { title: T(90), text: L(800), image: { kind: 'image' }, alt: T(120), buttonLabel: T(30), buttonHref: { kind: 'href' }, imageSide: { kind: 'choice', values: ['start', 'end'] } },
@@ -98,6 +100,9 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
 };
 
 export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
+
+/** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
+export const heroReveal = (settings: Record<string, unknown>): boolean => settings.reveal === 'on';
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const SLUG = /^[a-z0-9א-ת]+(-[a-z0-9א-ת]+)*$/;

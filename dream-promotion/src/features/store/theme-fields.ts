@@ -65,6 +65,8 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'image', label: 'תמונה (בלי תמונה מוצגת התמונה של הערכה, או ציור)', kind: 'image' },
     { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'kitImage', label: 'איזו תמונה של הערכה', kind: 'kitpick' },
+    // 2.130: the opening animation (storefront: .hero--reveal) — off unless turned on
+    { key: 'reveal', label: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען', kind: 'toggle' },
   ] },
   collections: { type: 'collections', label: 'סוגי מוצרים (קולקציות)', fields: [
     { key: 'title', label: 'כותרת', kind: 'text', max: 80 },

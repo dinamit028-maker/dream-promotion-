@@ -2,7 +2,7 @@ import { data } from '@/lib/data';
 import { shared } from '@/lib/shared-cache';
 import { whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
-import { safeImage, type Section } from '@/lib/theme';
+import { heroReveal, safeImage, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
 import type { Store } from '@/lib/types';
 import { resolveHref } from '../chrome';
@@ -70,8 +70,10 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
   const mobile = v !== 'split' && v !== 'slider' && v !== 'float' ? hero?.mobile : null;
   // a slider (2.63): the kit's two wide pictures, side by side in one row that scrolls (no script); the business's picture is one
   const slides = v === 'slider' && kit && hero?.second ? [kit, hero.second] : null;
+  // 2.130: the opening animation, only when the business turned it on (CSS only — globals.css, .hero--reveal)
+  const reveal = heroReveal(s) ? ' hero--reveal' : '';
   return (
-    <section className={`hero hero--${v} hero-safe-${side}`} aria-labelledby="hero-title">
+    <section className={`hero hero--${v} hero-safe-${side}${reveal}`} aria-labelledby="hero-title">
       <div className="wrap hero-grid">
         <div className="hero-text">
           {str(s, 'eyebrow') && <p className="eyebrow" {...F(e, 'eyebrow')}>{str(s, 'eyebrow')}</p>}

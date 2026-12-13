@@ -991,3 +991,30 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   .hero--float .hero-img { transform: rotateY(-8deg) rotateX(2deg); }
   [dir="rtl"] .hero--float .hero-img { transform: rotateY(8deg) rotateX(2deg); }
 }
+
+/* 2.130: the hero's opening animation ("reveal", only when the business turned it on — heroReveal in lib/theme.ts). Once, on load,
+   under 1.3s: the picture opens from the physical left (clip-path and translate are physical, so in RTL too — like a curtain
+   drawn from behind the scenes), the full-image picture settles from a slight zoom, then the words fade up one after the other.
+   - fill "backwards": only the first frame is held before the start; without animations (reduced motion, html.a11y-still, an
+     old browser) nothing is hidden — every rule below is inside @keyframes.
+   - never opacity 0: the first frame is already painted (a partly drawn picture, near-transparent words), so the browser counts
+     the picture and the title as painted at once (LCP); the <img> stays eager / fetchpriority="high".
+   - no layout: clip-path, opacity, translate and scale only — the boxes never move (no layout shift). The section clips the
+     translate on the x axis (overflow-x: clip — no scroll container), so a phone never scrolls sideways while it plays. */
+.hero--reveal { overflow-x: clip; }
+.hero--reveal .hero-media { animation: hero-reveal-media .95s cubic-bezier(.22, .61, .36, 1) backwards; }
+.hero--reveal.hero--full-image .hero-img { animation: hero-reveal-zoom 1.25s cubic-bezier(.22, .61, .36, 1) backwards; }
+.hero--reveal .hero-text > * { animation: hero-reveal-up .6s cubic-bezier(.22, .61, .36, 1) backwards; }
+.hero--reveal .hero-text > .eyebrow { animation-delay: .3s; }
+.hero--reveal .hero-text > .hero-title { animation-delay: .4s; }
+.hero--reveal .hero-text > .hero-sub { animation-delay: .5s; }
+.hero--reveal .hero-text > .actions { animation-delay: .6s; }
+@keyframes hero-reveal-media {
+  from { clip-path: inset(-30% 72% -30% -30%); opacity: .4; translate: -24px 0; }
+  to { clip-path: inset(-30% -30% -30% -30%); opacity: 1; translate: 0 0; }
+}
+@keyframes hero-reveal-zoom { from { scale: 1.06; } to { scale: 1; } }
+@keyframes hero-reveal-up { from { opacity: .01; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .hero--reveal .hero-media, .hero--reveal .hero-img, .hero--reveal .hero-text > * { animation: none; }
+}

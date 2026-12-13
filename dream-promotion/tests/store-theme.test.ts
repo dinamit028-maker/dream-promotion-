@@ -145,3 +145,11 @@ test('DNS records: what Vercel answers; its documented defaults only when it ans
   assert.deepEqual(wwwRecord(config), { type: 'CNAME', name: 'www', value: 'abc.vercel-dns-017.com', fromVercel: true });
   assert.deepEqual(wwwRecord(), { type: 'CNAME', name: 'www', value: 'cname.vercel-dns.com', fromVercel: false });
 });
+
+test('2.130: the hero\'s opening animation — a switch, off unless turned on ("on"), and only "on" or empty is saved', () => {
+  const f = SECTION_DEFS.hero.fields.find((x) => x.key === 'reveal')!;
+  assert.deepEqual([f.kind, f.label], ['toggle', 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען']);
+  assert.equal(BAGS.sections.find((s) => s.type === 'hero')!.settings.reveal, undefined, 'the template does not turn it on');
+  for (const ok of [undefined, '', 'on']) assert.equal(fieldError(f, ok), null, String(ok));
+  for (const bad of ['yes', 'ON', true, 1]) assert.ok(fieldError(f, bad), String(bad));
+});

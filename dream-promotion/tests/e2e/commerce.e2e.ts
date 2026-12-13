@@ -738,6 +738,10 @@ async function main() {
       await st.getByText(/עוד לא פורסם עיצוב/).waitFor({ timeout: 60_000 });
       const hero = st.locator('li', { has: st.getByRole('button', { name: 'פתיח', exact: true }) });
       await hero.getByLabel('כותרת', { exact: true }).fill('השקית שלכם, הלוגו שלכם');
+      // 2.130: the opening animation — off until the business turns it on, a checkbox with its Hebrew name
+      const reveal = hero.getByRole('checkbox', { name: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען' });
+      assert.equal(await reveal.isChecked(), false, 'off by default');
+      await reveal.check();
       await st.getByRole('switch', { name: 'להציג: תמונה וטקסט' }).click();
       await st.getByRole('button', { name: 'להזיז למעלה: יצירת קשר' }).click();
       await st.getByLabel('כפתורים').fill('#123456');
@@ -748,6 +752,7 @@ async function main() {
       const saved = versions()[0].settings;
       assert.equal(saved.colors.primary, '#123456');
       assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.title, 'השקית שלכם, הלוגו שלכם');
+      assert.equal(saved.sections.find((x: any) => x.id === 'hero').settings.reveal, 'on', '2.130: saved as "on"');
       assert.equal(saved.sections.find((x: any) => x.id === 'about').hidden, true);
       assert.deepEqual(saved.sections.map((x: any) => x.id).slice(-2), ['contact', 'faq'], 'contact moved above the questions');
       const refreshesBefore = refreshes;
