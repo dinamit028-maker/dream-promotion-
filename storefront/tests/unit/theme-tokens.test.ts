@@ -38,11 +38,12 @@ test('2.101: a dark background gets colours that read on it — the stock, the f
   assert.ok(!/--c-ok|--c-on-accent/.test(light), 'a light site: not one more byte');
   const dark = { ...colors, background: '#0F0D0B', text: '#f3ecdf', accent: '#d4b06a' };
   assert.deepEqual(Object.fromEntries(darkVars(dark)!), { '--c-ok': '#7dd3a0', '--c-bad': '#ff9b8f', '--c-bad-soft': 'rgba(255,155,143,.12)', '--c-on-accent': '#14110e',
-    '--c-foot-dark': 'var(--c-surface)', '--c-on-foot-dark': 'var(--c-text)' });
+    '--c-foot-dark': 'var(--c-surface)', '--c-on-foot-dark': 'var(--c-text)', '--c-logo-on-dark': 'brightness(0) invert(1)' });
   assert.equal(Object.fromEntries(darkVars({ ...dark, accent: '#2f5d8a' })!)['--c-on-accent'], '#ffffff', 'a dark accent: white words');
-  assert.match(themeCss(resolveTheme('kit', { colors: dark })), /\}:root\{--c-ok:#7dd3a0;--c-bad:#ff9b8f;--c-bad-soft:rgba\(255,155,143,\.12\);--c-on-accent:#14110e;--c-foot-dark:var\(--c-surface\);--c-on-foot-dark:var\(--c-text\)\}/);
+  assert.match(themeCss(resolveTheme('kit', { colors: dark })), /\}:root\{--c-ok:#7dd3a0;--c-bad:#ff9b8f;--c-bad-soft:rgba\(255,155,143,\.12\);--c-on-accent:#14110e;--c-foot-dark:var\(--c-surface\);--c-on-foot-dark:var\(--c-text\);--c-logo-on-dark:brightness\(0\) invert\(1\)\}/);
   assert.equal(darkVars({ ...dark, accent: 'gold' }), null, 'only checked colours');
   assert.deepEqual(LIGHT_VARS.map(([k]) => k), darkVars(dark)!.map(([k]) => k), 'the editor sets the same ones back');
   // 2.130.1: back on a light site, the dark footer is the page's colours swapped again — as globals.css falls back to
-  assert.deepEqual(Object.fromEntries(LIGHT_VARS.slice(4)), { '--c-foot-dark': 'var(--c-text)', '--c-on-foot-dark': 'var(--c-bg)' });
+  assert.deepEqual(Object.fromEntries(LIGHT_VARS.slice(4)), { '--c-foot-dark': 'var(--c-text)', '--c-on-foot-dark': 'var(--c-bg)', '--c-logo-on-dark': 'none' },
+    'and the logo as uploaded on a light site (white only over a full-image hero — globals.css)');
 });

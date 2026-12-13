@@ -104,9 +104,12 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
       const vars = m.colors && typeof m.colors === 'object' ? tokenVars(m.colors, m.font, m.radius) : null;
       // 2.101: and a dark background's own colours, or the light ones back
       if (vars) for (const [k, v] of [...vars, ...(darkVars(m.colors as object) ?? LIGHT_VARS)]) document.documentElement.style.setProperty(k, v);
+      // one class per choice, each kind at most once — 11 (2.130.1: the logo), or 10 from a dashboard a version behind, which
+      // knows no logo choice: the page keeps its own class of a kind the message does not have
       const classes = typeof m.classes === 'string' ? m.classes.split(' ') : [];
-      if (classes.length === 11 && classes.every((c) => CLASS.test(c))) {
-        const keep = Array.from(document.body.classList).filter((c) => !CLASS.test(c));
+      const kinds = classes.map((c) => CLASS.exec(c)?.[1] ?? '');
+      if ((classes.length === 10 || classes.length === 11) && kinds.every(Boolean) && new Set(kinds).size === kinds.length) {
+        const keep = Array.from(document.body.classList).filter((c) => { const k = CLASS.exec(c)?.[1]; return !k || !kinds.includes(k); });
         document.body.className = [...keep, ...classes].join(' ');
       }
     };

@@ -509,7 +509,8 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   [dir="rtl"] .hero--full-image.hero-safe-end::after, [dir="ltr"] .hero--full-image.hero-safe-start::after { background: linear-gradient(to right, rgba(0, 0, 0, .58), transparent 62%); }
 }
 /* 2.130.1: a long title (.hero--long-title — over 30 characters, a whole sentence): smaller, so it takes two or three lines on a
-   computer instead of four giant ones; a short title keeps its size (every kit's) */
+   computer instead of four giant ones; a short title keeps its size (every kit's). Two sizes only: v-hs-normal and v-hs-large
+   (large has no .hero-title rule of its own — its size is the base clamp) take the first, v-hs-display the second */
 .hero--full-image.hero--long-title .hero-title { font-size: clamp(1.9rem, 5vw, 3.2rem); line-height: 1.12; }
 .v-hs-display .hero--full-image.hero--long-title .hero-title { font-size: clamp(2.05rem, 5.4vw, 3.8rem); line-height: 1.08; }
 /* the hero: a large title, the picture wide below it */
@@ -587,6 +588,11 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   position: absolute; top: auto; inset-inline: 0; background: linear-gradient(to bottom, rgba(0, 0, 0, .38), transparent); color: #ffffff;
 }
 .v-h-transparent-overlay .menu-panel { color: var(--c-text); }
+/* 2.130.1: the logo white (chrome.logoOnDark) only where the header really is dark — see-through over a first full-image hero
+   (here), or a dark site (--c-logo-on-dark, set by darkVars — theme-tokens.ts); a light header keeps the logo as uploaded */
+.v-logo-white.v-h-transparent-overlay:has(main > section.hero--full-image:first-of-type, main > div:first-of-type > .hero--full-image) .site-header .brand-logo {
+  filter: brightness(0) invert(1);
+}
 
 /* the footer: one quiet line, or everything in the middle */
 .v-f-minimal .site-footer { background: var(--c-bg); }
@@ -646,7 +652,7 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .v-h-compact .brand-name { font-size: 1.05rem; }
 .v-h-compact .brand-logo { max-height: 34px; }
 /* 2.130.1: the logo white — for a dark logo on a dark header (chrome.logoOnDark 'white'); 'original' draws nothing */
-.v-logo-white .brand-logo { filter: brightness(0) invert(1); }
+.v-logo-white .brand-logo { filter: var(--c-logo-on-dark, none); }
 .v-h-compact .nav-wide a { font-weight: 500; font-size: .95rem; }
 
 /* the footer: columns on the kit's soft colour, or dark */
@@ -1030,12 +1036,18 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
    the bottom edge — so however many lines the words take, she never stands over them or the buttons — up to 88% wide (a
    portrait cut-out is about as wide as it is tall), on its physical side. The picture behind stays across the whole hero and
    turns its own side toward her (a wide banner cropped to a phone keeps its middle, which can be empty). The hero is at least
-   600px high (a short phone), and grows rather than squeeze her under 240px; no padding of its own (the spacing choice pads a
+   600px high (a short phone), and grows rather than squeeze her under 240px. The words carry their own shade (::before — their
+   box and 24px around it, fading at the edges, so it ends with them however many lines they take, and the space under the
+   logo stays light) and stand over the layer (z-index 2: entering "from top" she passes under them); no padding of its own (the spacing choice pads a
    hero — .v-sp-airy — which would lift her off the bottom edge). The layer never takes a click. */
 @media (max-width: 699.98px) {
   .hero--full-image.hero-has-layer { align-items: stretch; padding-block: 0; min-height: max(82vh, 600px); min-height: max(82svh, 600px); }
   .hero--full-image.hero-has-layer .hero-grid { display: flex; flex-direction: column; gap: 16px; padding: 88px 0 0; }
-  .hero--full-image.hero-has-layer .hero-text { padding-inline: 16px; }
+  .hero--full-image.hero-has-layer .hero-text { padding-inline: 16px; z-index: 2; }
+  .hero--full-image.hero-has-layer .hero-text::before {
+    content: ''; position: absolute; inset: -24px 0; z-index: -1; pointer-events: none;
+    background: linear-gradient(to bottom, rgba(0, 0, 0, 0), rgba(0, 0, 0, .6) 24px, rgba(0, 0, 0, .6) calc(100% - 24px), rgba(0, 0, 0, 0));
+  }
   .hero--full-image.hero-has-layer .hero-media { display: contents; }
   .hero--full-image.hero-has-layer .hero-media > :not(.hero-layer) { position: absolute; inset: 0; z-index: 0; }
   .hero--full-image.hero-has-layer .hero-layer { position: relative; bottom: auto; left: auto; right: auto; flex: 1 1 0; min-height: 240px; width: 88%; height: auto; max-width: none; }

@@ -691,6 +691,14 @@ async function main() {
         await edit.page.waitForTimeout(300);
         assert.equal(await frame.locator('html').evaluate((h: Element) => getComputedStyle(h).getPropertyValue('--c-primary').trim()), '#0a3d62', 'a bad value is not taken');
         assert.ok(!((await frame.locator('body').getAttribute('class')) ?? '').includes('evil'));
+        // 2.130.1: a dashboard a version behind sends 10 classes (no logo choice): taken, the page's own logo class kept; the
+        // same kind twice is not taken
+        await post({ type: 'style', colors, font: 'rubik', radius: 'none', classes: classes.replace(' v-logo-original', '').replace('v-h-compact', 'v-h-minimal') });
+        await frame.locator('body.v-h-minimal.v-logo-original').waitFor();
+        await post({ type: 'style', colors, font: 'rubik', radius: 'none', classes: classes.replace('v-logo-original', 'v-h-classic') });
+        await edit.page.waitForTimeout(300);
+        const after = ((await frame.locator('body').getAttribute('class')) ?? '').split(' ');
+        assert.ok(after.includes('v-h-minimal') && !after.includes('v-h-classic') && after.includes('v-logo-original'), `a kind twice is not taken (${after.join(' ')})`);
         await edit.ctx.close();
       } finally {
         const [tpl, ...rest] = was.split('|');
@@ -1261,6 +1269,8 @@ async function main() {
             assert.equal(look.pos, side === 'left' ? '0% 50%' : '100% 50%', `${what}: the picture behind turned to her side`);
             assert.match(look.gradient, /^linear-gradient\(rgba\(0, 0, 0, 0\.1\), rgba\(0, 0, 0, 0\.55\) 17%/, `${what}: the top gradient (${look.gradient})`);
             assert.ok(look.text < m.top / 2, `${what}: the words at the top (${look.text}, ${JSON.stringify(m)})`);
+            // entering "from top" she passes under the words, never over them
+            assert.deepEqual(await page.evaluate(() => ['.hero-text', 'img.hero-layer'].map((x) => getComputedStyle(document.querySelector(x)!).zIndex)), ['2', '1'], `${what}: the words over the layer`);
             await noSideways(page, what);
             if (width === 390) {
               await page.screenshot({ path: path.join(SHOTS, `hero-layer-phone-long-${side}.png`) });
@@ -1268,6 +1278,42 @@ async function main() {
             }
             await ctx.close();
           }
+        }
+        // 2.130.1 — the words carry their own shade on a phone: a white picture behind, a long title, the kit's subtitle and both
+        // buttons on a short phone (the 600px floor) — behind the subtitle and the ghost button nothing lighter than #777
+        {
+          const WHITE = 'https://cdn.test/white-banner.png';
+          const white = png(400, 200, [255, 255, 255]);
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(fashion({ image: WHITE, layer: LAYER, layerAlt: ALT, title: LONG }))}' where id = '${DRAFT}'`);
+          const ctx = await context(390, { viewport: { width: 390, height: 640 } });
+          await ctx.route(WHITE, (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: white }));
+          const page = await open(ctx);
+          await page.waitForFunction(() => [...document.querySelectorAll('section.hero img')].every((i) => (i as HTMLImageElement).complete));
+          assert.ok(await page.locator('section.hero .hero-sub').count() === 1, 'the kit\'s subtitle is there');
+          // the words themselves out of the way (CSSOM — the CSP allows it), then the pixels behind them
+          await page.evaluate(() => document.querySelectorAll('section.hero .hero-text *').forEach((el) => {
+            (el as HTMLElement).style.setProperty('color', 'transparent', 'important');
+            (el as HTMLElement).style.setProperty('border-color', 'transparent', 'important');
+            (el as HTMLElement).style.setProperty('background', 'transparent', 'important');
+            (el as HTMLElement).style.setProperty('text-shadow', 'none', 'important');
+          }));
+          const cmp = await (await browser.newContext()).newPage();
+          await cmp.evaluate('window.__name = (f) => f');
+          for (const sel of ['section.hero .hero-sub', 'section.hero .actions .btn-ghost']) {
+            const shot: Buffer = await page.locator(sel).screenshot();
+            const lightest = await cmp.evaluate(async (b64: string) => {
+              const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode();
+              const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+              const g = c.getContext('2d')!; g.drawImage(img, 0, 0);
+              const d = g.getImageData(0, 0, c.width, c.height).data;
+              let max = 0;
+              for (let i = 0; i < d.length; i += 4) max = Math.max(max, d[i], d[i + 1], d[i + 2]);
+              return max;
+            }, shot.toString('base64'));
+            assert.ok(lightest <= 0x77, `the shade behind ${sel} on a white picture: ${lightest} > ${0x77}`);
+          }
+          await cmp.context().close();
+          await ctx.close();
         }
         // 2.130.1 — a long title on a computer: two or three lines, not four giant ones; the words still beside the layer (1024);
         // a short title (the kit's own) is not marked and keeps its size
@@ -1297,9 +1343,10 @@ async function main() {
         // 2.130.1 — and the logo white (chrome.logoOnDark 'white'): a dark logo on a dark header; the logo as uploaded otherwise
         const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
         psql(`update public.stores set logo_url = 'https://cdn.test/logo-dark.png' where id = '${FOLLOWME_STORE}'`);
+        const PRODUCT = psql(`select slug from public.catalog_items where business_id = 'aaaaaaaa-0000-4000-8000-00000000000a' and publish_online order by name limit 1`);
         for (const dark of [true, false]) {
           const base = fashion({});
-          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...base, ...(dark ? { colors: DARK } : {}), chrome: { footer: 'dark', ...(dark ? { logoOnDark: 'white' } : {}) } })}' where id = '${DRAFT}'`);
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...base, ...(dark ? { colors: DARK } : {}), chrome: { footer: 'dark', logoOnDark: 'white' } })}' where id = '${DRAFT}'`);
           const what = `the dark footer on a ${dark ? 'dark' : 'light'} site`;
           const ctx = await context(1280);
           const page = await ctx.newPage();
@@ -1314,8 +1361,16 @@ async function main() {
           const rgb = (hex: string) => { const n = parseInt(hex.trim().slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
           const f = { ...raw0, text: rgb(raw0.text), page: rgb(raw0.page), surface: rgb(raw0.surface) };
           assert.ok(f.body.split(' ').includes('v-f-dark'), `${what}: ${f.body}`);
-          assert.ok(f.body.split(' ').includes(dark ? 'v-logo-white' : 'v-logo-original'), `${what}: the logo's choice (${f.body})`);
-          assert.equal(await page.locator('header .brand-logo').evaluate((el: Element) => getComputedStyle(el).filter), dark ? 'brightness(0) invert(1)' : 'none', `${what}: the logo white only when picked`);
+          assert.ok(f.body.split(' ').includes('v-logo-white'), `${what}: the logo's choice (${f.body})`);
+          // the logo white only where the header is dark: on a dark site everywhere; on a light one only see-through over the
+          // full-image hero of the home page — on a product page (a light header) as uploaded
+          const logoFilter = () => page.locator('header .brand-logo').evaluate((el: Element) => getComputedStyle(el).filter);
+          assert.equal(await logoFilter(), 'brightness(0) invert(1)', `${what}: white over the full-image hero`);
+          await page.goto(url('followme.test', `/products/${PRODUCT}`));
+          await page.locator('header .brand-logo').waitFor();
+          assert.equal(await logoFilter(), dark ? 'brightness(0) invert(1)' : 'none', `${what}: a product page`);
+          await page.goto(url('followme.test', '/'));
+          await page.locator('footer.site-footer').waitFor();
           if (dark) assert.deepEqual([f.bg, f.fg], [f.surface, f.text], `${what}: the surface, the text colour (${JSON.stringify(f)})`);
           else assert.deepEqual([f.bg, f.fg], [f.text, f.page], `${what}: the page's colours swapped, as before (${JSON.stringify(f)})`);
           await page.locator('footer.site-footer').scrollIntoViewIfNeeded();
