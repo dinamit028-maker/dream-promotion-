@@ -59,7 +59,7 @@ export function DesignChoices({ d, change }: { d: Draft; change: (next: Draft) =
   const kit = kitVariants(d);
   const hasKit = Boolean(kitById(d.kit));
   const rows: [Group, string][] = [
-    ['chrome', 'header'], ['chrome', 'footer'], ['commerce', 'productCard'], ['commerce', 'collectionCard'], ['commerce', 'productPage'],
+    ['chrome', 'header'], ['chrome', 'footer'], ['chrome', 'logoOnDark'], ['commerce', 'productCard'], ['commerce', 'collectionCard'], ['commerce', 'productPage'],
     ['design', 'spacing'], ['design', 'headingScale'], ['design', 'buttonStyle'], ['design', 'container'], ['design', 'cardStyle'],
   ];
   return (
@@ -113,7 +113,8 @@ export function liveClasses(d: Draft): string {
   };
   return [
     `v-sp-${pick('design', 'spacing')}`, `v-hs-${pick('design', 'headingScale')}`, `v-btn-${pick('design', 'buttonStyle')}`, `v-ct-${pick('design', 'container')}`,
-    `v-card-${pick('design', 'cardStyle')}`, `v-h-${pick('chrome', 'header')}`, `v-f-${pick('chrome', 'footer')}`, `v-pc-${pick('commerce', 'productCard')}`,
+    `v-card-${pick('design', 'cardStyle')}`, `v-h-${pick('chrome', 'header')}`, `v-f-${pick('chrome', 'footer')}`, `v-logo-${pick('chrome', 'logoOnDark')}`,
+    `v-pc-${pick('commerce', 'productCard')}`,
     `v-cc-${pick('commerce', 'collectionCard')}`, `v-pp-${pick('commerce', 'productPage')}`,
   ].join(' ');
 }

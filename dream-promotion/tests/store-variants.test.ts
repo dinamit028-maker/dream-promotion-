@@ -102,3 +102,14 @@ test('a saved value that is not on the list is dropped when the editor opens it 
   assert.equal(d.sections[0].variant, undefined);
   assert.equal(d.sections[1].variant, 'overlap');
 });
+
+test('2.130.1: the logo white on a dark header — saved only when the business picks it, a value off the list dropped, back to "as uploaded"', () => {
+  const base = draftOf('kit', kitSettings(kitById('beauty')!, ctx));
+  assert.equal(effective(CHROME_OPTIONS.logoOnDark.options, base.overrides.chrome.logoOnDark, kitById('beauty')!.variants.chrome.logoOnDark), 'original', 'no kit sets it');
+  assert.equal(settingsOf(base).chrome?.logoOnDark, undefined, 'nothing saved until picked');
+  const white = withOverride(base, 'chrome', 'logoOnDark', 'white');
+  assert.equal(settingsOf(white).chrome?.logoOnDark, 'white', 'saved at settings.chrome.logoOnDark');
+  assert.equal(draftOf('kit', settingsOf(white)).overrides.chrome.logoOnDark, 'white', 'read back');
+  assert.equal(draftOf('kit', { ...settingsOf(white), chrome: { logoOnDark: 'invert(1)' } }).overrides.chrome.logoOnDark, undefined, 'off the list → dropped');
+  assert.equal(withOverride(white, 'chrome', 'logoOnDark', undefined).overrides.chrome.logoOnDark, undefined, 'back to the default');
+});

@@ -45,6 +45,8 @@ test('the classes the editor shows at once are the storefront\'s own — every k
   const drafts = ['fashion', 'beauty', 'retail', 'general', 'bags'].flatMap((id) => {
     const base = draftOf('kit', kitSettings(kitById(id)!, ctx));
     const own = withSectionVariant(withOverride(withOverride(base, 'chrome', 'header', 'compact'), 'design', 'spacing', 'airy'), 'hero', 'split');
+    // 2.130.1: and the logo white
+    if (id === 'beauty') return [base, own, withOverride(own, 'chrome', 'logoOnDark', 'white')];
     return [base, own];
   });
   drafts.push(draftOf('bags', {}));

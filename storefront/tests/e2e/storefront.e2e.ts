@@ -682,7 +682,7 @@ async function main() {
         await edit.page.waitForFunction(() => (window as any).msgs.some((m: any) => m.data?.type === 'ready'));
         const post = (m: unknown) => edit.page.evaluate((msg: unknown) => (document.getElementById('f') as HTMLIFrameElement).contentWindow!.postMessage(msg, '*'), m);
         const colors = { background: '#ffffff', surface: '#ffffff', text: '#111111', muted: '#5c5c5c', primary: '#0a3d62', accent: '#b0413e', accentSoft: '#f6eeee', border: '#e6e6e6' };
-        const classes = 'v-sp-compact v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-compact v-f-dark v-pc-classic v-cc-grid v-pp-classic';
+        const classes = 'v-sp-compact v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-compact v-f-dark v-logo-original v-pc-classic v-cc-grid v-pp-classic';
         await post({ type: 'style', colors, font: 'rubik', radius: 'none', classes });
         await frame.locator('body.v-h-compact.v-f-dark').waitFor();
         const vars = await frame.locator('html').evaluate((h: Element) => [getComputedStyle(h).getPropertyValue('--c-primary').trim(), getComputedStyle(h).getPropertyValue('--radius').trim()]);
@@ -960,7 +960,7 @@ async function main() {
       }
       // the shoppers: the published version, the look of 2.61 — no variant at all
       const shopper = await raw('followme.test', '/');
-      assert.match(shopper.body, /class="v-sp-normal v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-classic v-f-classic v-pc-classic v-cc-grid v-pp-classic"/);
+      assert.match(shopper.body, /class="v-sp-normal v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-classic v-f-classic v-logo-original v-pc-classic v-cc-grid v-pp-classic"/);
       assert.match(shopper.body, /class="hero hero--split/);
     });
 
@@ -1046,13 +1046,14 @@ async function main() {
       assert.doesNotMatch((await raw('followme.test', '/')).body, /hero--reveal/);
     });
 
-    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280; 2.130.1: on a phone the words above a big cut-out, a long title smaller, the dark footer dark on a dark site', async () => {
+    await step('the hero\'s top picture (2.130): a cut-out over the picture, on its side, bottom-aligned, with its words; each way in its own animation (physical, RTL too); shown still without the opening and for reduced motion; axe clean; nothing sideways at 390 and 1280; 2.130.1: on a phone the words above a big cut-out, a long title smaller, the dark footer dark on a dark site, the logo white when picked', async () => {
       const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
       const before = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
       const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
       const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
       const LAYER = 'https://cdn.test/owner-cutout.png';
       const figure = cutout(360, 520);
+      const logoBefore = psql(`select coalesce(logo_url, '') from public.stores where id = '${FOLLOWME_STORE}'`);
       const ALT = 'דנה, בעלת העסק';
       // a wide cut-out: as wide as the layer may be (48% / 60% on a phone) — the hardest case for the words and the buttons
       const LAYER_WIDE = 'https://cdn.test/owner-cutout-wide.png';
@@ -1293,10 +1294,12 @@ async function main() {
         }
         // 2.130.1 — the dark footer: dark on a dark site too (the swap of the page's colours made it white there) — the surface
         // with the text colour; on a light site still the swap; axe clean on both
+        // 2.130.1 — and the logo white (chrome.logoOnDark 'white'): a dark logo on a dark header; the logo as uploaded otherwise
         const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+        psql(`update public.stores set logo_url = 'https://cdn.test/logo-dark.png' where id = '${FOLLOWME_STORE}'`);
         for (const dark of [true, false]) {
           const base = fashion({});
-          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...base, ...(dark ? { colors: DARK } : {}), chrome: { footer: 'dark' } })}' where id = '${DRAFT}'`);
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...base, ...(dark ? { colors: DARK } : {}), chrome: { footer: 'dark', ...(dark ? { logoOnDark: 'white' } : {}) } })}' where id = '${DRAFT}'`);
           const what = `the dark footer on a ${dark ? 'dark' : 'light'} site`;
           const ctx = await context(1280);
           const page = await ctx.newPage();
@@ -1309,6 +1312,8 @@ async function main() {
               surface: rgb(root.getPropertyValue('--c-surface')) };
           });
           assert.ok(f.body.split(' ').includes('v-f-dark'), `${what}: ${f.body}`);
+          assert.ok(f.body.split(' ').includes(dark ? 'v-logo-white' : 'v-logo-original'), `${what}: the logo's choice (${f.body})`);
+          assert.equal(await page.locator('header .brand-logo').evaluate((el: Element) => getComputedStyle(el).filter), dark ? 'brightness(0) invert(1)' : 'none', `${what}: the logo white only when picked`);
           if (dark) assert.deepEqual([f.bg, f.fg], [f.surface, f.text], `${what}: the surface, the text colour (${JSON.stringify(f)})`);
           else assert.deepEqual([f.bg, f.fg], [f.text, f.page], `${what}: the page's colours swapped, as before (${JSON.stringify(f)})`);
           await page.locator('footer.site-footer').scrollIntoViewIfNeeded();
@@ -1319,6 +1324,8 @@ async function main() {
       } finally {
         const [tpl, ...rest] = before.split('|');
         psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}'`);
+        psql(`update public.stores set logo_url = ${logoBefore ? `'${logoBefore.replace(/'/g, "''")}'` : 'null'} where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
       }
       assert.doesNotMatch((await raw('followme.test', '/')).body, /hero-layer/, 'the shoppers: the published version, no layer');
     });

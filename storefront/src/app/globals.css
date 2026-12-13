@@ -645,6 +645,8 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .v-h-compact .header-row { min-height: 52px; }
 .v-h-compact .brand-name { font-size: 1.05rem; }
 .v-h-compact .brand-logo { max-height: 34px; }
+/* 2.130.1: the logo white — for a dark logo on a dark header (chrome.logoOnDark 'white'); 'original' draws nothing */
+.v-logo-white .brand-logo { filter: brightness(0) invert(1); }
 .v-h-compact .nav-wide a { font-weight: 500; font-size: .95rem; }
 
 /* the footer: columns on the kit's soft colour, or dark */

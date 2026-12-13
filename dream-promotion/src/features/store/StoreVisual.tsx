@@ -233,6 +233,8 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
             ? 'איך ראש האתר נראה — בכל העמודים. מה שכתוב בו (התפריט, הלוגו) נערך בעורכים שלו.'
             : 'איך תחתית האתר נראית — בכל העמודים. הקישורים ופרטי העסק נערכים בעורכים שלהם.'}</p>
           <OneChoice d={d} group="chrome" name={sel.chrome} change={changeGlobal} />
+          {/* 2.130.1: a dark logo on a dark header — white */}
+          {sel.chrome === 'header' && <OneChoice d={d} group="chrome" name="logoOnDark" change={changeGlobal} />}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="soft" onClick={async () => { if (state !== 'saved' && !(await save())) return; router.push('/store/navigation'); }}>
               {sel.chrome === 'header' ? 'עריכת התפריט הראשי' : 'עריכת הקישורים בתחתית'}</Button>

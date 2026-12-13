@@ -10,7 +10,7 @@ import { kitHero, kitImageCss } from '../../src/lib/kit-images';
 
 test('a site that never picked anything: the look of 2.61, one class per choice', () => {
   for (const t of [resolveTheme('bags', {}), resolveTheme('kit', {}), resolveTheme('kit', { kit: 'no-such-kit' })]) {
-    assert.equal(themeClasses(t), 'v-sp-normal v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-classic v-f-classic v-pc-classic v-cc-grid v-pp-classic');
+    assert.equal(themeClasses(t), 'v-sp-normal v-hs-normal v-btn-solid v-ct-normal v-card-border v-h-classic v-f-classic v-logo-original v-pc-classic v-cc-grid v-pp-classic');
     assert.ok(t.sections.every((s) => s.variant === ({ hero: 'split', products: 'grid', collections: 'grid', contact: 'dark', imageText: 'split', steps: 'cards', faq: 'accordion', text: 'plain', gallery: 'grid', newsletter: 'minimal' } as Record<string, string>)[s.type]));
   }
 });
@@ -19,11 +19,20 @@ test('the kit\'s defaults: fashion and beauty look like themselves without one s
   const sections = (kit: string) => [{ id: 'hero', type: 'hero', settings: {} }, { id: 'story', type: 'imageText', settings: {} }, { id: 'treatments', type: 'imageText', settings: {} }, { id: 'contact', type: 'contact', settings: {} }];
   const f = resolveTheme('kit', { kit: 'fashion', sections: sections('fashion') });
   assert.match(themeClasses(f), /v-h-transparent-overlay .*/);
-  assert.deepEqual([f.chrome, f.commerce.productCard, f.design.buttonStyle], [{ header: 'transparent-overlay', footer: 'minimal' }, 'editorial', 'underline']);
+  assert.deepEqual([f.chrome, f.commerce.productCard, f.design.buttonStyle], [{ header: 'transparent-overlay', footer: 'minimal', logoOnDark: 'original' }, 'editorial', 'underline']);
   assert.deepEqual(f.sections.map((s) => s.variant), ['full-image', 'full-bleed', 'split', 'dark'], 'by the section\'s id in the kit; an id the kit does not have → the type\'s first');
   const b = resolveTheme('kit', { kit: 'beauty', sections: sections('beauty') });
   assert.deepEqual(b.sections.map((s) => s.variant), ['editorial', 'split', 'overlap', 'centered']);
   assert.equal(b.commerce.collectionCard, 'circles');
+});
+
+test('2.130.1: the logo white on a dark header — only when the business picked it; the logo as uploaded otherwise', () => {
+  assert.equal(resolveTheme('kit', { kit: 'fashion' }).chrome.logoOnDark, 'original', 'no kit sets it: as uploaded');
+  const white = resolveTheme('kit', { kit: 'beauty', chrome: { footer: 'dark', header: 'transparent-overlay', logoOnDark: 'white' } });
+  assert.equal(white.chrome.logoOnDark, 'white');
+  assert.match(themeClasses(white), / v-f-dark v-logo-white v-pc-/);
+  assert.equal(resolveTheme('kit', { chrome: { logoOnDark: 'invert(1)' } }).chrome.logoOnDark, 'original', 'a value off the list');
+  assert.equal(themeClasses(white).split(' ').length, 11, 'one class per choice (EditBridge takes eleven)');
 });
 
 test('the business\'s choice wins over the kit\'s; a value off the list is not taken', () => {
