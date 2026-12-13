@@ -57,6 +57,9 @@ function Button({ label, href, site, kind = 'primary' }: { label: string; href: 
  * the page, the text on its free side — textSafe) and "editorial" (a large title, the picture wide below it). On a phone
  * the kit's portrait picture replaces the wide one. Without any picture every variant falls back to "split" with the drawing.
  */
+/** 2.130.1: a hero title longer than this (in characters) is "long" (a sentence, not a name or a slogan) */
+export const LONG_TITLE = 30;
+
 function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; variant: string }) {
   const img = safeImage(s.image);
   const hero = img ? null : kitHero(kitOf(site));
@@ -77,12 +80,16 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
   // opening plays; eager (it is in sight at once) but not "high": the picture behind it is the page's largest
   const layer = heroLayer(s);   // no words of its own: alt="" (the title is read once, by the heading)
   const layered = layer ? ` hero-has-layer hero-layer-${layer.side} hero-from-${layer.from}` : '';
+  // 2.130.1: a long title (a whole sentence) gets a smaller size where it would wrap to four giant lines — full-image only, in
+  // globals.css (.hero--long-title); counted in characters, as it reads
+  const title = str(s, 'title') || site.store.name;
+  const long = [...title].length > LONG_TITLE ? ' hero--long-title' : '';
   return (
-    <section className={`hero hero--${v} hero-safe-${side}${reveal}${layered}`} aria-labelledby="hero-title">
+    <section className={`hero hero--${v} hero-safe-${side}${reveal}${layered}${long}`} aria-labelledby="hero-title">
       <div className="wrap hero-grid">
         <div className="hero-text">
           {str(s, 'eyebrow') && <p className="eyebrow" {...F(e, 'eyebrow')}>{str(s, 'eyebrow')}</p>}
-          <Title id="hero-title" className="hero-title" {...F(e, 'title')}>{str(s, 'title') || site.store.name}</Title>
+          <Title id="hero-title" className="hero-title" {...F(e, 'title')}>{title}</Title>
           {str(s, 'subtitle') && <p className="hero-sub" {...F(e, 'subtitle')}>{str(s, 'subtitle')}</p>}
           <div className="actions">
             <Button label={str(s, 'primaryLabel')} href={str(s, 'primaryHref')} site={site} />

@@ -9,7 +9,7 @@ import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishVersion, saveDraft, type StoreBundle } from './data';
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
-import { GlobalDesign, liveClasses, OneChoice, SectionLayout } from './StoreVariants';
+import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout } from './StoreVariants';
 import { kitPictureShown } from './kits';
 import { FieldInput, ListInput } from './StoreDesign';
 import { Notice, TextRow } from './ui';
@@ -233,6 +233,8 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
             ? 'איך ראש האתר נראה — בכל העמודים. מה שכתוב בו (התפריט, הלוגו) נערך בעורכים שלו.'
             : 'איך תחתית האתר נראית — בכל העמודים. הקישורים ופרטי העסק נערכים בעורכים שלהם.'}</p>
           <OneChoice d={d} group="chrome" name={sel.chrome} change={changeGlobal} />
+          {/* 2.130.1: a dark logo on a dark header — white */}
+          {sel.chrome === 'header' && <LogoOnDarkChoice d={d} change={changeGlobal} logo={bundle.store?.logoUrl} />}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="soft" onClick={async () => { if (state !== 'saved' && !(await save())) return; router.push('/store/navigation'); }}>
               {sel.chrome === 'header' ? 'עריכת התפריט הראשי' : 'עריכת הקישורים בתחתית'}</Button>
@@ -315,7 +317,7 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
           {grow && <Button variant="soft" className="w-full" onClick={() => setSel({ add: true, after: null })}>+ חלק חדש</Button>}
           <details className="rounded-md border border-line p-2">
             <summary className="cursor-pointer text-sm font-semibold">עיצוב כללי — צבעים, גופן, ראש ותחתית, ריווח וכפתורים</summary>
-            <div className="mt-3"><GlobalDesign d={d} change={changeGlobal} /></div>
+            <div className="mt-3"><GlobalDesign d={d} change={changeGlobal} logo={bundle.store?.logoUrl} /></div>
           </details>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
             <button type="button" className="text-sm font-semibold text-primary underline underline-offset-2" onClick={() => setSel({ chrome: 'header' })}>עיצוב ראש האתר</button>

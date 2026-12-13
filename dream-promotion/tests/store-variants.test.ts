@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { KIT_FILES } from '../src/features/store/kits.generated';
 import { kitById, kitSettings, validateKit } from '../src/features/store/kits';
 import { draftOf, settingsOf } from '../src/features/store/theme-fields';
-import { withOverride, withSectionVariant } from '../src/features/store/StoreVariants';
+import { logoIsJpeg, withOverride, withSectionVariant } from '../src/features/store/StoreVariants';
 import { CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, effective, SECTION_VARIANT_OPTIONS } from '../src/features/store/variants';
 // @ts-expect-error — a plain .mjs script, no types
 import { STOREFRONT_DESIGNS, storefrontDesigns } from '../scripts/kits.mjs';
@@ -101,4 +101,20 @@ test('a saved value that is not on the list is dropped when the editor opens it 
   assert.deepEqual(d.overrides.design, { spacing: 'airy' });
   assert.equal(d.sections[0].variant, undefined);
   assert.equal(d.sections[1].variant, 'overlap');
+});
+
+test('2.130.1: the logo white on a dark header — saved only when the business picks it, a value off the list dropped, back to "as uploaded"', () => {
+  const base = draftOf('kit', kitSettings(kitById('beauty')!, ctx));
+  assert.equal(effective(CHROME_OPTIONS.logoOnDark.options, base.overrides.chrome.logoOnDark, kitById('beauty')!.variants.chrome.logoOnDark), 'original', 'no kit sets it');
+  assert.equal(settingsOf(base).chrome?.logoOnDark, undefined, 'nothing saved until picked');
+  const white = withOverride(base, 'chrome', 'logoOnDark', 'white');
+  assert.equal(settingsOf(white).chrome?.logoOnDark, 'white', 'saved at settings.chrome.logoOnDark');
+  assert.equal(draftOf('kit', settingsOf(white)).overrides.chrome.logoOnDark, 'white', 'read back');
+  assert.equal(draftOf('kit', { ...settingsOf(white), chrome: { logoOnDark: 'invert(1)' } }).overrides.chrome.logoOnDark, undefined, 'off the list → dropped');
+  assert.equal(withOverride(white, 'chrome', 'logoOnDark', undefined).overrides.chrome.logoOnDark, undefined, 'back to the default');
+});
+
+test('2.130.1: a JPEG logo is told apart (no transparency — white, it would be a white box)', () => {
+  for (const u of ['https://x.supabase.co/storage/v1/object/public/store-media/a/logo/800.jpg', 'https://x/logo.JPEG', 'https://x/l.jpg?v=2']) assert.equal(logoIsJpeg(u), true, u);
+  for (const u of ['https://x/store/abc/800.webp', 'https://x/logo.png', 'https://x/jpg/logo.webp', '']) assert.equal(logoIsJpeg(u), false, u);
 });

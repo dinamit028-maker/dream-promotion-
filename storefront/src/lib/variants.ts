@@ -17,6 +17,9 @@ export const DESIGN = {
 export const CHROME = {
   header: ['classic', 'centered-logo', 'transparent-overlay', 'minimal', 'commerce-wide', 'search-heavy', 'compact'],
   footer: ['classic', 'minimal', 'centered', 'multi-column', 'dark'],
+  // 2.130.1: the logo as uploaded, or white (a dark logo on a dark header — a see-through one over a dark picture, or a dark site);
+  // CSS only (globals.css, .v-logo-white)
+  logoOnDark: ['original', 'white'],
 } as const;
 export const COMMERCE = {
   productCard: ['classic', 'editorial', 'minimal', 'horizontal', 'compact'],
@@ -68,6 +71,6 @@ export function sectionVariant(type: string, saved: unknown, kit: unknown): stri
 export function bodyClasses(d: Design, c: Chrome, m: Commerce): string {
   return [
     `v-sp-${d.spacing}`, `v-hs-${d.headingScale}`, `v-btn-${d.buttonStyle}`, `v-ct-${d.container}`, `v-card-${d.cardStyle}`,
-    `v-h-${c.header}`, `v-f-${c.footer}`, `v-pc-${m.productCard}`, `v-cc-${m.collectionCard}`, `v-pp-${m.productPage}`,
+    `v-h-${c.header}`, `v-f-${c.footer}`, `v-logo-${c.logoOnDark}`, `v-pc-${m.productCard}`, `v-cc-${m.collectionCard}`, `v-pp-${m.productPage}`,
   ].join(' ');
 }

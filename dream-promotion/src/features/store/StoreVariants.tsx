@@ -1,6 +1,7 @@
 'use client';
 import { Select } from '@/components/ui/primitives';
 import { kitById } from './kits';
+import { Notice } from './ui';
 import { FONTS, type Draft, type Section } from './theme-fields';
 import {
   CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, effective, NO_VARIANTS, SECTION_VARIANT_OPTIONS,
@@ -55,7 +56,7 @@ export function withSectionVariant(d: Draft, id: string, v: string | undefined):
 }
 
 /** the whole site: header, footer, cards, product page, spacing, headings, buttons, width */
-export function DesignChoices({ d, change }: { d: Draft; change: (next: Draft) => void }) {
+export function DesignChoices({ d, change, logo }: { d: Draft; change: (next: Draft) => void; logo?: string }) {
   const kit = kitVariants(d);
   const hasKit = Boolean(kitById(d.kit));
   const rows: [Group, string][] = [
@@ -72,6 +73,7 @@ export function DesignChoices({ d, change }: { d: Draft; change: (next: Draft) =
             onPick={(v) => change(withOverride(d, group, key, v))} />
         );
       })}
+      <LogoOnDarkChoice d={d} change={change} logo={logo} />
     </div>
   );
 }
@@ -88,6 +90,24 @@ export function OneChoice({ d, group, name, change }: { d: Draft; group: Group; 
     <Choice label={def.label} options={def.options} hasKit={Boolean(kitById(d.kit))}
       own={(d.overrides[group] as Record<string, string>)[name]} kit={(kitVariants(d)[group] as Record<string, string>)[name]}
       onPick={(v) => change(withOverride(d, group, name, v))} />
+  );
+}
+
+/** 2.130.1: a JPEG has no transparency — white, it would be a white box */
+export const logoIsJpeg = (url: string) => /\.jpe?g(?:[?#]|$)/i.test(url);
+
+/**
+ * 2.130.1: the logo white on a dark header (chrome.logoOnDark) — only for a store with a logo; it works only on a logo with a
+ * see-through background, so it says so, and warns about a JPEG one (no transparency: the whole picture turns white).
+ */
+export function LogoOnDarkChoice({ d, change, logo }: { d: Draft; change: (next: Draft) => void; logo?: string }) {
+  if (!logo) return null;
+  return (
+    <div className="sm:col-span-2">
+      <OneChoice d={d} group="chrome" name="logoOnDark" change={change} />
+      <p className="-mt-1 text-xs text-muted">רק ללוגו עם רקע שקוף. הלוגו נצבע בלבן רק כשראש האתר כהה (שקוף מעל תמונה, או אתר בצבעים כהים).</p>
+      {logoIsJpeg(logo) && <Notice tone="warn">הלוגו שמור כ-JPEG, בלי רקע שקוף — בלבן הוא ייראה כמו מלבן לבן. כדאי להעלות לוגו עם רקע שקוף לפני שבוחרים &quot;לבן&quot;.</Notice>}
+    </div>
   );
 }
 
@@ -113,13 +133,14 @@ export function liveClasses(d: Draft): string {
   };
   return [
     `v-sp-${pick('design', 'spacing')}`, `v-hs-${pick('design', 'headingScale')}`, `v-btn-${pick('design', 'buttonStyle')}`, `v-ct-${pick('design', 'container')}`,
-    `v-card-${pick('design', 'cardStyle')}`, `v-h-${pick('chrome', 'header')}`, `v-f-${pick('chrome', 'footer')}`, `v-pc-${pick('commerce', 'productCard')}`,
+    `v-card-${pick('design', 'cardStyle')}`, `v-h-${pick('chrome', 'header')}`, `v-f-${pick('chrome', 'footer')}`, `v-logo-${pick('chrome', 'logoOnDark')}`,
+    `v-pc-${pick('commerce', 'productCard')}`,
     `v-cc-${pick('commerce', 'collectionCard')}`, `v-pp-${pick('commerce', 'productPage')}`,
   ].join(' ');
 }
 
 /** "עיצוב כללי" in the visual editor (2.66): the main colours, the corners, the font — and the design choices */
-export function GlobalDesign({ d, change }: { d: Draft; change: (next: Draft) => void }) {
+export function GlobalDesign({ d, change, logo }: { d: Draft; change: (next: Draft) => void; logo?: string }) {
   return (
     <div className="stack-y-3">
       <div className="grid grid-cols-2 gap-2">
@@ -144,7 +165,7 @@ export function GlobalDesign({ d, change }: { d: Draft; change: (next: Draft) =>
           </Select>
         </label>
       </div>
-      <DesignChoices d={d} change={change} />
+      <DesignChoices d={d} change={change} logo={logo} />
     </div>
   );
 }

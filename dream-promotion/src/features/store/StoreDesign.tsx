@@ -152,7 +152,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
       </Block>
 
       <Block title="עיצוב האתר" sub="ראש האתר, תחתית, כרטיסי מוצר, ריווח וכפתורים. מה שתבחרו גובר על הערכה, ואפשר תמיד לחזור לברירת המחדל שלה.">
-        <DesignChoices d={d} change={change} />
+        <DesignChoices d={d} change={change} logo={bundle.store?.logoUrl} />
       </Block>
 
       <Block title="הודעה בראש האתר">

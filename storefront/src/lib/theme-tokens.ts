@@ -49,6 +49,12 @@ export function darkVars(colors: object): [string, string][] | null {
   const src = colors as Record<string, unknown>;
   const [bg, accent] = [src.background, src.accent].map((v) => (typeof v === 'string' ? v.toLowerCase() : ''));
   if (!HEX.test(bg) || !HEX.test(accent) || onColor(bg) !== '#ffffff') return null;
-  return [['--c-ok', '#7dd3a0'], ['--c-bad', '#ff9b8f'], ['--c-bad-soft', 'rgba(255,155,143,.12)'], ['--c-on-accent', onColor(accent)]];
+  // 2.130.1: the "dark" footer (.v-f-dark) is the page's colours swapped — on a dark background that is a light footer, so here it
+  // takes the surface with the text colour instead; a light background never sets these (globals.css falls back to the swap)
+  return [['--c-ok', '#7dd3a0'], ['--c-bad', '#ff9b8f'], ['--c-bad-soft', 'rgba(255,155,143,.12)'], ['--c-on-accent', onColor(accent)],
+    ['--c-foot-dark', 'var(--c-surface)'], ['--c-on-foot-dark', 'var(--c-text)'],
+    // the logo white when the business picked it (.v-logo-white): a dark site's header is dark on every page
+    ['--c-logo-on-dark', 'brightness(0) invert(1)']];
 }
-export const LIGHT_VARS: [string, string][] = [['--c-ok', 'var(--ok)'], ['--c-bad', 'var(--bad)'], ['--c-bad-soft', '#fdf6f6'], ['--c-on-accent', '#ffffff']];
+export const LIGHT_VARS: [string, string][] = [['--c-ok', 'var(--ok)'], ['--c-bad', 'var(--bad)'], ['--c-bad-soft', '#fdf6f6'], ['--c-on-accent', '#ffffff'],
+  ['--c-foot-dark', 'var(--c-text)'], ['--c-on-foot-dark', 'var(--c-bg)'], ['--c-logo-on-dark', 'none']];
