@@ -57,10 +57,22 @@ export async function importProductPicture(db: Db, fetcher: SiteFetcher, p: {
 /** a picture of the store (a page's picture, the logo): its files in <business>/store/<upload>, the address of its 800 size */
 export async function importStorePicture(db: Db, fetcher: SiteFetcher, p: { business: string; uploadId: string; src: string }): Promise<string> {
   const img = await fetcher.image(p.src);
-  const made = await makeSizes(img.bytes);
+  return (await storePictureFromBytes(db, { business: p.business, uploadId: p.uploadId, bytes: img.bytes })).url;
+}
+
+/**
+ * The bytes of a picture → a store picture (the same sizes, folder and address as an upload to the store): shared by the site
+ * import and the admin media jobs' copy_to_store (2.131.0, lib/server/admin-media-jobs.ts). A retry with the same upload id
+ * writes the same folder (upsert).
+ */
+export async function storePictureFromBytes(db: Db, p: { business: string; uploadId: string; bytes: Uint8Array }) {
+  const made = await makeSizes(p.bytes);
   const folder = storeFolder(p.business, p.uploadId);
   await upload(db, folder, made.sizes);
   const storage = db.storage.from(BUCKET);
   const pick = made.sizes.find((s) => s.size === 800) ?? made.sizes[made.sizes.length - 1];
-  return storage.getPublicUrl(`${folder}/${sizeFile(pick.size, 'image/webp')}`).data.publicUrl;
+  return {
+    url: storage.getPublicUrl(`${folder}/${sizeFile(pick.size, 'image/webp')}`).data.publicUrl as string,
+    folder, sizes: made.sizes.map((s) => s.size), width: made.w, height: made.h,
+  };
 }
