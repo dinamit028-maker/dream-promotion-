@@ -289,7 +289,7 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
               // 2.129: a picture that leads to a page — the picture and its caption are the link, never a link without words
               const to = str(it, 'href') ? go(str(it, 'href'), site) : null;
               // eslint-disable-next-line @next/next/no-img-element
-              const img = <img src={safeImage(it.image)!} alt={to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
+              const img = <img src={safeImage(it.image)!} alt={to && caption ? str(it, 'alt') && str(it, 'alt') !== caption ? str(it, 'alt') : '' : to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
               const words = caption && <span className="gallery-caption">{caption}</span>;
               return (
                 <li key={i} className="gallery-item">

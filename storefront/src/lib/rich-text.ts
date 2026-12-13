@@ -1,6 +1,6 @@
 /**
  * The text of a page (2.129 — "rich pages"): one parser, two identical copies — storefront/src/lib/rich-text.ts and
- * dream-promotion/src/features/store/rich-text.ts (tests/store-rich-text.test.ts compares them). Pure, no import.
+ * dream-promotion/src/features/store/rich-text.ts (tests/site-lead-mail.test.ts compares them, byte for byte). Pure, no import.
  *
  * Every rule is a whole line; a line that does not fit a rule stays plain text:
  *   ## / ###            a heading
@@ -44,7 +44,7 @@ export interface RichProblem { line: number; message: string }
 export function richHref(v: string): string | null {
   const s = (v ?? '').trim();
   if (s === 'whatsapp' || s === '#contact') return s;
-  if (!s || s.length > 300 || /[\s<>"'\\]/.test(s)) return null;
+  if (!s || s.length > 300 || /[\s<>"'\\()]/.test(s)) return null; // "(" / ")": a [words](link) line could not hold it
   if (/^\/(?!\/)/.test(s) || s === '/') return s;
   if (/^https:\/\/[^/]/.test(s)) { try { return new URL(s).protocol === 'https:' ? s : null; } catch { return null; } }
   return null;

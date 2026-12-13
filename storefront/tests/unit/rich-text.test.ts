@@ -208,6 +208,7 @@ test('PayPlus: "THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API" (HTTP 422)
   assert.equal(answerKind(422, 'this company dont have the permission to use the api 422'), 'permission');
   assert.equal(answerKind(401, 'Invalid api key'), 'keys');
   assert.equal(answerKind(403, 'IP not allowed'), 'origin');
+  assert.equal(answerKind(403, 'no permission for this IP'), 'origin');
   const a = payplusAnswer(422, { results: { status: 'error', code: '1', description: 'THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API' } }, '',
     { api_key: 'api-key-0123456789', secret_key: 'secret-0123456789' } as any, false);
   assert.equal(a.kind, 'permission');

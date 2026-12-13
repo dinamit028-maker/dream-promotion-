@@ -166,7 +166,7 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
           onChange={(v) => set({ title: v, ...(d.slugTouched ? {} : { slug: suggestSlug(v, taken, 'עמוד') }) })} />
         {!policy && <TextRow label="כתובת באתר" value={d.slug} max={LIMITS.slug} dir="ltr" onChange={(v) => set({ slug: v.toLowerCase().replace(/\s+/g, '-'), slugTouched: true })}
           hint={`/pages/${d.slug || '…'}${d.id && draft.published ? ' · שינוי הכתובת משאיר הפניה מהכתובת הישנה' : ''}`} />}
-        <AreaRow label="טקסט" value={d.body} onChange={(v) => set({ body: v })} rows={16} max={STORE_LIMITS.pageBody} textareaRef={body}
+        <AreaRow label="טקסט" value={d.body} onChange={(v) => set({ body: v })} rows={16} max={STORE_LIMITS.pageBody} textareaRef={body} plaintext
           before={!policy ? <RichTools text={d.body} title={d.title} area={body} links={links} onChange={(v) => set({ body: v })} /> : undefined}
           hint={`שורה ריקה = פסקה חדשה · ## בתחילת שורה = כותרת · - בתחילת שורה = רשימה · [טקסט](/pages/…) = קישור${policy ? '' : ' · ![תיאור](כתובת) = תמונה · :::cards / :::form = כרטיסים / טופס'} · פרטי העסק מההגדרות: {email} {phone} {whatsapp} {address} {legal_name} {legal_address}`} />
         {!policy && <RichWarnings text={d.body} />}
@@ -344,7 +344,7 @@ function RichTools({ text, title, area, links, onChange }: {
             hint="מה רואים בתמונה, במשפט קצר — כך מי שמשתמש בקורא מסך יודע מה יש בה." />
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="primary" disabled={!pic.alt.trim()} onClick={() => {
-              put(insertBlock(text, pic.at, `![${pic.alt.replace(/[\[\]<>\n]/g, ' ').replace(/\s+/g, ' ').trim()}](${pic.url})`));
+              put(insertBlock(text, Math.min(cursor(), text.length), `![${pic.alt.replace(/[\[\]<>\n]/g, ' ').replace(/\s+/g, ' ').trim()}](${pic.url})`));
               setPic(null);
             }}>הוספה לטקסט</Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setPic(null)}>ביטול</Button>
@@ -366,7 +366,7 @@ function RichTools({ text, title, area, links, onChange }: {
             <Button type="button" size="sm" variant="primary" disabled={!link.slug || !link.words.trim()} onClick={() => {
               const words = link.words.replace(/[\[\]()\n]/g, ' ').replace(/\s+/g, ' ').trim();
               const piece = `[${words}](/pages/${link.slug})`;
-              put({ text: text.slice(0, link.at) + piece + text.slice(link.at), caret: link.at + piece.length });
+              { const at = Math.min(cursor(), text.length); put({ text: text.slice(0, at) + piece + text.slice(at), caret: at + piece.length }); }
               setLink(null);
             }}>הוספה לטקסט</Button>
             <Button type="button" size="sm" variant="ghost" onClick={() => setLink(null)}>ביטול</Button>

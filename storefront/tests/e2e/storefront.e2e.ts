@@ -1346,7 +1346,9 @@ async function main() {
         const links = gal.locator('a.gallery-link');
         assert.equal(await links.count(), 2, 'javascript: is never a link');
         assert.equal(await links.nth(0).getAttribute('href'), '/pages/laser');
-        assert.equal(await links.nth(0).locator('img').getAttribute('alt'), 'לייזר');
+        // the caption is inside the link, so the picture is not read twice: alt="" and the link's name is the caption
+        assert.equal(await links.nth(0).locator('img').getAttribute('alt'), '');
+        assert.equal((await links.nth(0).innerText()).trim(), 'לייזר');
         assert.deepEqual([await links.nth(1).getAttribute('target'), await links.nth(1).getAttribute('rel'), await links.nth(1).locator('img').getAttribute('alt')],
           ['_blank', 'noopener noreferrer', 'מכשיר']);
         await links.nth(0).click();

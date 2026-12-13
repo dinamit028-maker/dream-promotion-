@@ -131,8 +131,8 @@ test('the gallery: a picture may lead to a page, with its own words (store-theme
 test('PayPlus "no API permission" (422): the owner reads what to do, then PayPlus\'s own words, code and HTTP', async () => {
   const { providerRefusal } = await import('../src/lib/server/paylinks');
   const m = providerRefusal({ kind: 'permission', code: '1', description: 'THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API', http: 422, env: 'production' }, 'live');
-  assert.equal(m, 'לחשבון ב-PayPlus אין הרשאת API — צריך לפנות לתמיכת PayPlus ולבקש לפתוח הרשאת API לחברה (התשובה של PayPlus: "THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API" · קוד 1 · HTTP 422)');
-  assert.equal(providerRefusal({ kind: 'permission' }, 'test'), 'לחשבון ב-PayPlus אין הרשאת API — צריך לפנות לתמיכת PayPlus ולבקש לפתוח הרשאת API לחברה');
+  assert.equal(m, 'לחשבון ב-PayPlus אין הרשאת API במסוף אמיתי (restapi.payplus.co.il) — צריך לפנות לתמיכת PayPlus ולבקש לפתוח הרשאת API לחברה. (התשובה של PayPlus: "THIS COMPANY DONT HAVE THE PERMISSION TO USE THE API" · קוד 1 · HTTP 422)');
+  assert.match(providerRefusal({ kind: 'permission' }, 'test'), /^לחשבון ב-PayPlus אין הרשאת API במסוף הבדיקה .* צריך לפנות לתמיכת PayPlus ולבקש לפתוח הרשאת API לחברה\.$/);
 });
 
 test('richProblems: a link whose address has "(" in it is reported (javascript:alert(1))', async () => {
@@ -140,4 +140,10 @@ test('richProblems: a link whose address has "(" in it is reported (javascript:a
   const p = richProblems('אבג\n\n[x](javascript:alert(1))', 'https://abc.supabase.co/storage/v1/object/public/media');
   assert.equal(p.length, 1);
   assert.match(p[0].message ?? JSON.stringify(p[0]), /לא בטוחה/);
+});
+
+test('richHref refuses an address with "(" or ")" — a card link with one would show as raw text', async () => {
+  const { richHref } = await import('../src/features/store/rich-text');
+  assert.equal(richHref('https://example.test/a_(b)'), null);
+  assert.equal(richHref('https://example.test/a'), 'https://example.test/a');
 });

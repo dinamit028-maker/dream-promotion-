@@ -141,13 +141,13 @@ export async function mailOwners(r: SiteRequest): Promise<number> {
     if (!from) return 0;
     const origin = dashboardOrigin();
     const mail = siteLeadMail(r, { store: store?.name ?? '', link: origin ? `${origin}${r.lead_id ? `/leads?lead=${r.lead_id}` : '/leads'}` : null });
-    let sent = 0;
-    for (const [n, addr] of to.entries()) {
-      const res = await sendEmail({ from, to: addr, subject: mail.subject, html: mail.html, text: mail.text, replyTo: r.email || undefined, key: `dp-site-lead-${r.id}-${n}` });
-      if ('id' in res) sent++;
-    }
+    // all at once, so a slow mail service never holds the timer past its time (each send has its own timeout)
+    const res = await Promise.allSettled(to.map((addr, n) => sendEmail({ from, to: addr, subject: mail.subject, html: mail.html, text: mail.text, replyTo: r.email || undefined, key: `dp-site-lead-${r.id}-${n}` })));
+    const sent = res.filter((x) => x.status === 'fulfilled' && 'id' in x.value).length;
+    // a lost email leaves a trace — the request's id only: no address, no words of the lead
+    if (sent < to.length) console.error('[site-leads] mail', JSON.stringify({ request: r.id, sent, of: to.length }));
     return sent;
-  } catch { return 0; }
+  } catch { console.error('[site-leads] mail', JSON.stringify({ request: r.id, failed: true })); return 0; }
 }
 
 /** the cron: requests the storefront's call missed (the last 3 days), oldest first, while there is time */
