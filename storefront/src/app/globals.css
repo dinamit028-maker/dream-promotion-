@@ -1003,6 +1003,8 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
      translate on the x axis (overflow-x: clip — no scroll container), so a phone never scrolls sideways while it plays. */
 .hero--reveal { overflow-x: clip; }
 .hero--reveal .hero-media { animation: hero-reveal-media .95s cubic-bezier(.22, .61, .36, 1) backwards; }
+/* a full-image picture fills the section edge to edge: no slide there (a phone would show a strip at the right edge) */
+.hero--reveal.hero--full-image .hero-media { animation-name: hero-reveal-media-clip; }
 .hero--reveal.hero--full-image .hero-img { animation: hero-reveal-zoom 1.25s cubic-bezier(.22, .61, .36, 1) backwards; }
 .hero--reveal .hero-text > * { animation: hero-reveal-up .6s cubic-bezier(.22, .61, .36, 1) backwards; }
 .hero--reveal .hero-text > .eyebrow { animation-delay: .3s; }
@@ -1013,8 +1015,14 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
   from { clip-path: inset(-30% 72% -30% -30%); opacity: .4; translate: -24px 0; }
   to { clip-path: inset(-30% -30% -30% -30%); opacity: 1; translate: 0 0; }
 }
+@keyframes hero-reveal-media-clip {
+  from { clip-path: inset(-30% 72% -30% -30%); opacity: .4; }
+  to { clip-path: inset(-30% -30% -30% -30%); opacity: 1; }
+}
 @keyframes hero-reveal-zoom { from { scale: 1.06; } to { scale: 1; } }
-@keyframes hero-reveal-up { from { opacity: .01; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
+@keyframes hero-reveal-up { from { opacity: .15; translate: 0 14px; } to { opacity: 1; translate: 0 0; } }
+/* the dashboard's live editor swaps the page after each save: play once when the owner turns it on, not after every edit */
+html.edit-swapped .hero--reveal :is(.hero-media, .hero-img, .hero-text > *) { animation: none; }
 @media (prefers-reduced-motion: reduce) {
   .hero--reveal .hero-media, .hero--reveal .hero-img, .hero--reveal .hero-text > * { animation: none; }
 }

@@ -975,7 +975,7 @@ async function main() {
             const img = page.locator('.hero-media img').first();
             assert.deepEqual([await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], ['eager', 'high']);
             assert.deepEqual(await page.evaluate(() => ['.hero-media', '.hero-media img', '.hero-title', '.hero-text > .actions'].map((s) => getComputedStyle(document.querySelector(s)!).animationName)),
-              ['hero-reveal-media', 'hero-reveal-zoom', 'hero-reveal-up', 'hero-reveal-up'], 'it plays: the picture, then the words');
+              ['hero-reveal-media-clip', 'hero-reveal-zoom', 'hero-reveal-up', 'hero-reveal-up'], 'it plays: the picture (a full-image one opens without a slide), then the words');
             assert.notEqual(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).display), 'none');
             // once: every animation of the hero ends (nothing infinite), and then everything is fully shown
             const ends = await page.evaluate(async () => {
