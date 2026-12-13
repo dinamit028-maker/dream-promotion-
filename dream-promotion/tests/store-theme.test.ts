@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { BAGS, SECTION_DEFS, contrast, draftErrors, draftOf, fieldError, settingsOf, type Draft } from '../src/features/store/theme-fields';
+import { BAGS, SECTION_DEFS, contrast, draftErrors, draftOf, fieldError, fieldShown, settingsOf, type Draft } from '../src/features/store/theme-fields';
 import { makePreviewToken, previewUrl, PREVIEW_SECONDS } from '../src/features/store/preview-token';
 import { recordsFor, vercelEnv, wwwRecord } from '../src/features/store/vercel';
 
@@ -173,4 +173,24 @@ test('2.130: the hero\'s top picture — a picture, its words (required once the
   assert.deepEqual(draftErrors(withHero({ layerAlt: '' })), [], 'no picture, no words needed');
   assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: '  ' })), ['פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.']);
   assert.deepEqual(draftErrors(withHero({ layer: 'https://x.co/owner.webp', layerAlt: 'דנה, הבעלים', layerSide: 'right', layerFrom: 'bottom' })), []);
+});
+
+test('2.130: the top picture\'s side, way in and words are shown only once there is a top picture; the picture itself always; the side says the words move', () => {
+  const by = (k: string) => SECTION_DEFS.hero.fields.find((x) => x.key === k)!;
+  const shown = (settings: Record<string, unknown>) => SECTION_DEFS.hero.fields.filter((f) => fieldShown(f, settings)).map((f) => f.key);
+  for (const none of [{}, { layer: '' }, { layer: '   ' }, { layer: undefined }]) {
+    const keys = shown(none);
+    assert.ok(keys.includes('layer'), 'the picture field itself — always');
+    for (const k of ['layerAlt', 'layerSide', 'layerFrom']) assert.ok(!keys.includes(k), `${k} hidden without a picture (${JSON.stringify(none)})`);
+  }
+  const keys = shown({ layer: 'https://x.co/owner.webp' });
+  for (const k of ['layer', 'layerAlt', 'layerSide', 'layerFrom']) assert.ok(keys.includes(k), `${k} shown with a picture`);
+  // every other field of every section: always shown (only these three depend on another)
+  for (const def of Object.values(SECTION_DEFS)) for (const f of def.fields) {
+    if (!['layerAlt', 'layerSide', 'layerFrom'].includes(f.key)) assert.equal(fieldShown(f, {}), true, `${def.type}.${f.key}`);
+    if (f.showWith) assert.ok(def.fields.some((x) => x.key === f.showWith), `${def.type}.${f.key}: shown with a field of the same section`);
+  }
+  assert.equal(by('layerSide').hint, 'הטקסט של הפתיח עובר לצד השני.');
+  assert.equal(by('layer').cutout, true, 'the editor warns when this browser flattened it to JPEG');
+  assert.equal(SECTION_DEFS.hero.fields.filter((f) => f.cutout).length, 1, 'only the top picture');
 });

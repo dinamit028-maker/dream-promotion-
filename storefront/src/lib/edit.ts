@@ -9,6 +9,15 @@
  *                              page:<page|policy>:<slug or kind> / product:<slug> / collection:<slug>
  */
 type Attrs = Record<string, string>;
+/** 2.130: after the live editor swaps the page — does the hero's opening play again? Only when it was just turned on, or when the
+ *  top picture came, went or changed its way in (hero-has-layer / hero-from-*); any other edit keeps the page still.
+ *  Each argument: the class of the hero with the opening (.hero--reveal) before / after the swap, or null when there is none. */
+export function heroReplays(before: string | null, after: string | null): boolean {
+  if (after === null) return false;
+  if (before === null) return true;
+  const key = (c: string) => c.split(/\s+/).filter((x) => x === 'hero-has-layer' || x.startsWith('hero-from-')).sort().join(' ');
+  return key(before) !== key(after);
+}
 export const editField = (on: boolean, key: string, inline = true): Attrs => (on ? { 'data-edit-field': key, ...(inline ? { 'data-edit-inline': '' } : {}) } : {});
 export const editImage = (on: boolean, key: string): Attrs => (on ? { 'data-edit-image': key } : {});
 export const editLink = (on: boolean, target: string): Attrs => (on ? { 'data-edit-link': target } : {});

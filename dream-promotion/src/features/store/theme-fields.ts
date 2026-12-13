@@ -13,8 +13,11 @@
 /** toggle (2.102): a switch — 'on' or '' (the contact section's request form) */
 /** choice (2.130): one of a fixed list (options — the storefront's values, with Hebrew labels); empty = the first */
 /** requiredWith (2.130): the field must be filled when that field of the same section has a value (a picture's words) */
+/** showWith (2.130): the field is shown only while that field of the same section has a value (the top picture's side, way in
+ *  and words — they mean nothing without it; fieldShown) */
+/** cutout (2.130): a picture meant to have no background — the editor warns when this browser saved it as JPEG (white) */
 export type FieldKind = 'text' | 'longtext' | 'link' | 'image' | 'number' | 'side' | 'collection' | 'kitpick' | 'kitfile' | 'color' | 'qty' | 'toggle' | 'choice';
-export interface FieldDef { key: string; label: string; kind: FieldKind; max?: number; hint?: string; options?: { value: string; label: string }[]; requiredWith?: string }
+export interface FieldDef { key: string; label: string; kind: FieldKind; max?: number; hint?: string; options?: { value: string; label: string }[]; requiredWith?: string; showWith?: string; cutout?: boolean }
 /** fold (2.101): a long list — each row closed under its "fold" field (a catalog's 60 models), opened one at a time */
 export interface ListDef { key: 'items'; label: string; max: number; fields: FieldDef[]; add: string; fold?: string }
 import { CHROME_OPTIONS, cleanGroup, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type Overrides } from './variants';
@@ -56,6 +59,7 @@ const LINK_HINT = 'כתובת באתר (למשל /collections/all), קישור h
 const ALT_HINT = 'מה רואים בתמונה, במשפט קצר. ריק = הכותרת.';
 const KITFILE_HINT = 'למשל bag-007.webp — מוצגת רק כשאין תמונה שלכם. ריק = ציור.';
 // 2.130: the same values as the storefront (lib/theme.ts LAYER_SIDES / LAYER_FROM) — physical sides, the same in RTL
+const LAYER_HINT = 'הטקסט של הפתיח עובר לצד השני.';
 export const LAYER_SIDE_OPTIONS = [{ value: 'left', label: 'שמאל' }, { value: 'right', label: 'ימין' }];
 export const LAYER_FROM_OPTIONS = [
   { value: 'left', label: 'משמאל' }, { value: 'right', label: 'מימין' }, { value: 'bottom', label: 'מלמטה' },
@@ -76,10 +80,10 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     // 2.130: the opening animation (storefront: .hero--reveal) — off unless turned on
     { key: 'reveal', label: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען', kind: 'toggle' },
     // 2.130: a second picture over the first (a cut-out — the owner's photo), its side and its way in (storefront: heroLayer)
-    { key: 'layer', label: 'תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע', kind: 'image' },
-    { key: 'layerAlt', label: 'תיאור התמונה העליונה (לקוראי מסך)', kind: 'text', max: 120, hint: 'מה רואים בתמונה, במשפט קצר. חובה כשיש תמונה עליונה.', requiredWith: 'layer' },
-    { key: 'layerSide', label: 'באיזה צד התמונה העליונה', kind: 'choice', options: LAYER_SIDE_OPTIONS },
-    { key: 'layerFrom', label: 'מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)', kind: 'choice', options: LAYER_FROM_OPTIONS },
+    { key: 'layer', label: 'תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע', kind: 'image', cutout: true },
+    { key: 'layerAlt', label: 'תיאור התמונה העליונה (לקוראי מסך)', kind: 'text', max: 120, hint: 'מה רואים בתמונה, במשפט קצר. חובה כשיש תמונה עליונה.', requiredWith: 'layer', showWith: 'layer' },
+    { key: 'layerSide', label: 'באיזה צד התמונה העליונה', kind: 'choice', options: LAYER_SIDE_OPTIONS, showWith: 'layer', hint: LAYER_HINT },
+    { key: 'layerFrom', label: 'מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)', kind: 'choice', options: LAYER_FROM_OPTIONS, showWith: 'layer' },
   ] },
   collections: { type: 'collections', label: 'סוגי מוצרים (קולקציות)', fields: [
     { key: 'title', label: 'כותרת', kind: 'text', max: 80 },
@@ -327,6 +331,8 @@ export function contrast(a: string, b: string): number {
 }
 
 /** a field's value as the storefront will accept it — else a sentence for the owner */
+/** 2.130: is this field shown for these settings? (showWith — only while that field has a value) */
+export const fieldShown = (f: FieldDef, settings: Record<string, unknown>): boolean => !f.showWith || String(settings[f.showWith] ?? '').trim() !== '';
 export function fieldError(f: FieldDef, v: unknown): string | null {
   if (f.kind === 'link') {
     const s = String(v ?? '').trim();

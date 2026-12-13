@@ -996,16 +996,24 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
    picture behind it, standing on the bottom edge on its physical side (left / right — the same in RTL), never wider than half
    the hero. Designed for full-image (the whole hero): the words go to the other side, with the dark gradient behind them; on a
    phone the layer is smaller and the words sit over its lower part, on the gradient. Absolute — it moves nothing (no shift). */
-.hero-has-layer:not(.hero--full-image) .hero-media { position: relative; }
+/* every other variant: the frame is its own stacking context (isolation), so the layer stays inside it — under the words of
+   "centered" (on top of the frame, raised over it) and never over a button; the layer never takes a click (its transparent
+   part would swallow one) except in the live editor, where clicking it opens its field */
+.hero-has-layer:not(.hero--full-image) .hero-media { position: relative; isolation: isolate; }
+.hero--centered.hero-has-layer .hero-text { z-index: 2; }
 .hero-layer { position: absolute; bottom: 0; z-index: 1; width: auto; height: 46%; max-width: 60%; object-fit: contain; }
+.hero-layer:not([data-edit-image]) { pointer-events: none; }
 .hero-layer-left .hero-layer { left: 0; object-position: left bottom; }
 .hero-layer-right .hero-layer { right: 0; object-position: right bottom; }
 .hero--full-image.hero-has-layer .hero-text { margin-inline-start: 0; }
 [dir="rtl"] .hero--full-image.hero-layer-right .hero-text, [dir="ltr"] .hero--full-image.hero-layer-left .hero-text { margin-inline-start: auto; }
-@media (min-width: 700px) { .hero-layer { height: 92%; max-width: 48%; } }
-@media (min-width: 900px) {
-  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-left::after { background: linear-gradient(to left, rgba(0, 0, 0, .58), transparent 62%); }
-  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-right::after { background: linear-gradient(to right, rgba(0, 0, 0, .58), transparent 62%); }
+/* from a tablet: the layer takes up to half the width, so the words keep to their own half (never over the owner's photo, from
+   768 up), with the dark side gradient behind them reaching three quarters across */
+@media (min-width: 700px) {
+  .hero-layer { height: 92%; max-width: 48%; }
+  .hero--full-image.hero-has-layer .hero-text { max-width: min(34rem, 50%); }
+  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-left::after { background: linear-gradient(to left, rgba(0, 0, 0, .6), transparent 75%); }
+  :is([dir]) .hero--full-image.hero-has-layer.hero-layer-right::after { background: linear-gradient(to right, rgba(0, 0, 0, .6), transparent 75%); }
 }
 
 /* 2.130: the hero's opening animation ("reveal", only when the business turned it on — heroReveal in lib/theme.ts). Once, on load,
@@ -1041,10 +1049,14 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
    the layer comes in from its direction (physical — the same in RTL), then the words, a little later. The frame clips the
    layer's way in (it comes from behind its edge), and nothing ever widens the page. */
 .hero--reveal.hero-has-layer .hero-media { animation-name: none; }
-.hero--reveal.hero-has-layer:not(.hero--full-image) .hero-media { overflow: clip; }
+/* the slider bleeds to the screen's edges on a phone and the floating picture turns and casts a shadow: their frame never clips —
+   the section clips sideways (.hero--reveal above) and float's section clips all round */
+.hero--reveal.hero-has-layer:not(.hero--full-image, .hero--slider, .hero--float) .hero-media { overflow: clip; }
 .hero--reveal.hero-has-layer .hero-media > :not(.hero-layer) { animation: hero-reveal-media .95s cubic-bezier(.22, .61, .36, 1) backwards; }
 .hero--reveal.hero--full-image.hero-has-layer .hero-media > :not(.hero-layer) { animation-name: hero-reveal-media-clip; }
 .hero--reveal.hero--full-image.hero-has-layer .hero-media > .hero-img { animation: hero-reveal-media-clip .95s cubic-bezier(.22, .61, .36, 1) backwards, hero-reveal-zoom 1.25s cubic-bezier(.22, .61, .36, 1) backwards; }
+/* float: the picture opens, then floats as always (hero-float — the variant's own motion, not part of the opening) */
+.hero--reveal.hero--float.hero-has-layer .hero-media > .hero-img { animation: hero-reveal-media .95s cubic-bezier(.22, .61, .36, 1) backwards, hero-float 7s ease-in-out .95s infinite alternate; }
 .hero--reveal .hero-layer { animation: hero-layer-left .9s cubic-bezier(.22, .61, .36, 1) .25s backwards; }
 .hero--reveal.hero-from-right .hero-layer { animation-name: hero-layer-right; }
 .hero--reveal.hero-from-bottom .hero-layer { animation-name: hero-layer-bottom; }
@@ -1062,6 +1074,8 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 /* the dashboard's live editor swaps the page after each save: play once when the owner turns it on, not after every edit;
    whoever asked for less motion: none at all (!important — over the more precise rules above) */
 html.edit-swapped .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .hero-layer, .hero-text > *) { animation: none !important; }
+/* …but a floating picture goes on floating (its own motion, not the opening) */
+html.edit-swapped .hero--reveal.hero--float .hero-img { animation: hero-float 7s ease-in-out infinite alternate !important; }
 @media (prefers-reduced-motion: reduce) {
   .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .hero-layer, .hero-text > *) { animation: none !important; }
 }

@@ -111,12 +111,13 @@ export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
 
 /** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
 export const heroReveal = (settings: Record<string, unknown>): boolean => settings.reveal === 'on';
-/** 2.130: the hero's top picture — only a picture that passes safeImage (https), with its words (else the fallback words), the
- *  side it sits on (default left) and where it enters from (default left); null = no layer */
-export function heroLayer(settings: Record<string, unknown>, fallbackAlt = ''): { src: string; alt: string; side: LayerSide; from: LayerFrom } | null {
+/** 2.130: the hero's top picture — only a picture that passes safeImage (https), with its words (else alt="" — decorative: the
+ *  title is already read, a screen reader must not say it twice), the side it sits on (default left) and where it enters from
+ *  (default left); null = no layer */
+export function heroLayer(settings: Record<string, unknown>): { src: string; alt: string; side: LayerSide; from: LayerFrom } | null {
   const src = safeImage(settings.layer);
   if (!src) return null;
-  const alt = typeof settings.layerAlt === 'string' && settings.layerAlt.trim() ? settings.layerAlt.trim() : fallbackAlt;
+  const alt = typeof settings.layerAlt === 'string' && settings.layerAlt.trim() ? settings.layerAlt.trim() : '';
   const side = (LAYER_SIDES as readonly unknown[]).includes(settings.layerSide) ? settings.layerSide as LayerSide : 'left';
   const from = (LAYER_FROM as readonly unknown[]).includes(settings.layerFrom) ? settings.layerFrom as LayerFrom : 'left';
   return { src, alt, side, from };

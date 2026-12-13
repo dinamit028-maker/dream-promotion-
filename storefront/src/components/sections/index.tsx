@@ -75,7 +75,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
   const reveal = first && heroReveal(s) ? ' hero--reveal' : '';
   // 2.130: a second picture over the first (a cut-out, no background) — on its physical side, entering from layerFrom when the
   // opening plays; eager (it is in sight at once) but not "high": the picture behind it is the page's largest
-  const layer = heroLayer(s, str(s, 'title') || site.store.name);
+  const layer = heroLayer(s);   // no words of its own: alt="" (the title is read once, by the heading)
   const layered = layer ? ` hero-has-layer hero-layer-${layer.side} hero-from-${layer.from}` : '';
   return (
     <section className={`hero hero--${v} hero-safe-${side}${reveal}${layered}`} aria-labelledby="hero-title">

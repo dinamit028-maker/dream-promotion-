@@ -37,7 +37,9 @@ test('on only with "on"; junk falls back to off', () => {
 test('the CSS: once, short, nothing hidden without animations, nothing for reduced motion', () => {
   const css = readFileSync(path.join(__dirname, '../../src/app/globals.css'), 'utf8');
   const rules = css.match(/^\.hero--reveal[^{]*\{[^}]*\}/gm) ?? [];
-  const animations = rules.filter((r) => /animation:/.test(r));
+  // float's own endless motion (hero-float — the variant's, not the opening's) is left out of the opening's checks
+  const opening = (r: string) => r.replace(/,\s*hero-float [^,;]*/g, '');
+  const animations = rules.filter((r) => /animation:/.test(r)).map(opening);
   assert.ok(animations.length >= 3, 'the picture, the full-image zoom and the words');
   for (const r of animations) {
     assert.match(r, /\bbackwards\b/, `fill backwards (nothing held after it, nothing hidden without it): ${r}`);
@@ -68,6 +70,16 @@ test('the CSS: once, short, nothing hidden without animations, nothing for reduc
   const off = /\.hero--reveal :is\(\.hero-media, \.hero-media > \*, \.hero-img, \.hero-layer, \.hero-text > \*\) \{ animation: none !important; \}/;
   assert.match(css, new RegExp(`@media \\(prefers-reduced-motion: reduce\\) \\{\\s*${off.source}`), 'reduced motion: none at all');
   assert.match(css, new RegExp(`html\\.edit-swapped ${off.source}`), 'the live editor: not again after each edit');
+  // float with a top picture: the picture opens, then floats as always — the same timing as float's own rule, after the opening
+  const floatOwn = css.match(/\.hero--float \.hero-img \{[^}]*animation: (hero-float [^;]+);/)![1];
+  assert.equal(floatOwn, 'hero-float 7s ease-in-out infinite alternate');
+  assert.match(css, /\.hero--reveal\.hero--float\.hero-has-layer \.hero-media > \.hero-img \{ animation: hero-reveal-media \.95s cubic-bezier\([^)]*\) backwards, hero-float 7s ease-in-out \.95s infinite alternate; \}/);
+  assert.match(css, /html\.edit-swapped \.hero--reveal\.hero--float \.hero-img \{ animation: hero-float 7s ease-in-out infinite alternate !important; \}/, 'the editor: still floating');
+  // the frame clips the layer's way in — never the slider's bleed or float's turn and shadow
+  assert.match(css, /\.hero--reveal\.hero-has-layer:not\(\.hero--full-image, \.hero--slider, \.hero--float\) \.hero-media \{ overflow: clip; \}/);
+  // the layer never takes a click (outside the editor) and stays inside its frame, under the words
+  assert.match(css, /\.hero-layer:not\(\[data-edit-image\]\) \{ pointer-events: none; \}/);
+  assert.match(css, /\.hero-has-layer:not\(\.hero--full-image\) \.hero-media \{ position: relative; isolation: isolate; \}/);
   // the top picture: one animation per direction, each from its own side (physical), never from opacity 0
   for (const [from, keyframe] of [['left', /translate: -30% 0/], ['right', /translate: 30% 0/], ['bottom', /translate: 0 30%/], ['top', /translate: 0 -30%/], ['fade', /opacity: \.15; scale/]] as const) {
     const k = css.match(new RegExp(`@keyframes hero-layer-${from} \\{ from \\{([^}]*)\\}`));
@@ -77,7 +89,7 @@ test('the CSS: once, short, nothing hidden without animations, nothing for reduc
   }
 });
 
-test('the top picture (layer): none without a picture; only a safe https picture; its words, else the fallback; side and direction default to left; junk → defaults', () => {
+test('the top picture (layer): none without a picture; only a safe https picture; its words, else alt=""; side and direction default to left; junk → defaults', () => {
   const hero = (settings: unknown) => heroOf('kit', settings);
   assert.equal(heroLayer(hero({})), null, 'no layer by default');
   assert.equal(heroLayer(resolveTheme('bags', {}).sections.find((s) => s.type === 'hero')!.settings), null);
@@ -85,8 +97,9 @@ test('the top picture (layer): none without a picture; only a safe https picture
   assert.deepEqual([own.layer, own.layerAlt, own.layerSide, own.layerFrom], ['', '', '', ''], 'a kit\'s own hero starts empty');
   assert.equal(heroLayer(own), null);
   const pic = 'https://media.example.co/storage/v1/object/public/store-media/s/owner.webp';
-  assert.deepEqual(heroLayer(hero({ layer: pic, layerAlt: 'דנה, הבעלים' }), 'כותרת'), { src: pic, alt: 'דנה, הבעלים', side: 'left', from: 'left' });
-  assert.deepEqual(heroLayer(hero({ layer: pic }), 'כותרת'), { src: pic, alt: 'כותרת', side: 'left', from: 'left' }, 'no words: the fallback (the title)');
+  assert.deepEqual(heroLayer(hero({ layer: pic, layerAlt: 'דנה, הבעלים' })), { src: pic, alt: 'דנה, הבעלים', side: 'left', from: 'left' });
+  assert.deepEqual(heroLayer(hero({ layer: pic })), { src: pic, alt: '', side: 'left', from: 'left' }, 'no words: alt="" (never the title again)');
+  assert.equal(heroLayer({ layer: pic, layerAlt: '   ' })!.alt, '', 'blank words: alt=""');
   for (const side of ['left', 'right'] as const) for (const from of ['left', 'right', 'bottom', 'top', 'fade'] as const) {
     const l = heroLayer(hero({ layer: pic, layerSide: side, layerFrom: from }))!;
     assert.deepEqual([l.side, l.from], [side, from]);

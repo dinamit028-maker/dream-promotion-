@@ -1,7 +1,7 @@
 'use client';
 import { useEffect } from 'react';
 import { STYLE_CLASS } from '@/lib/builder-registry';
-import type { EditMessage } from '@/lib/edit';
+import { heroReplays, type EditMessage } from '@/lib/edit';
 import { darkVars, LIGHT_VARS, tokenVars } from '@/lib/theme-tokens';
 
 /**
@@ -82,9 +82,10 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
           cur.replaceChildren(...Array.from(fresh.childNodes).map((n) => document.importNode(n, true)));
           return true;
         };
-        // 2.130: the hero's opening plays again only when it was just turned on; any other edit keeps the page still
-        const turnedOn = Boolean(doc.querySelector('.hero--reveal')) && !document.querySelector('.hero--reveal');
-        document.documentElement.classList.toggle('edit-swapped', !turnedOn);
+        // 2.130: the hero's opening plays again only when it was just turned on, or its top picture came, went or changed its way
+        // in (lib/edit.ts heroReplays); any other edit keeps the page still
+        const replay = heroReplays(document.querySelector('.hero--reveal')?.className ?? null, doc.querySelector('.hero--reveal')?.className ?? null);
+        document.documentElement.classList.toggle('edit-swapped', !replay);
         if (!swap('main')) { location.reload(); return; }
         swap('header.site-header'); swap('footer.site-footer');
         document.body.className = doc.body.className;

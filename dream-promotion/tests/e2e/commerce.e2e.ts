@@ -754,16 +754,22 @@ async function main() {
       assert.equal(await reveal.isChecked(), false, 'off by default');
       await reveal.check();
       // 2.130: a top picture (a cut-out over the picture): uploaded like any picture; its words are required once it is there;
-      // its side and its way in — physical, with Hebrew names
+      // its side and its way in — physical, with Hebrew names; all three shown only once there is a top picture
       const side = hero.getByLabel('באיזה צד התמונה העליונה'), from = hero.getByLabel('מאיפה התמונה העליונה נכנסת (כשאנימציית הפתיחה פועלת)');
-      assert.deepEqual([await side.inputValue(), await from.inputValue()], ['left', 'left'], 'left by default');
-      assert.deepEqual(await from.locator('option').allInnerTexts(), ['משמאל', 'מימין', 'מלמטה', 'מלמעלה', 'הופעה הדרגתית']);
+      const layerAlt = hero.getByLabel('תיאור התמונה העליונה (לקוראי מסך)');
+      assert.deepEqual([await side.count(), await from.count(), await layerAlt.count()], [0, 0, 0], 'hidden until there is a top picture');
       await hero.locator('input[type=file][aria-label="תמונה עליונה (שכבה) — תמונה בלי רקע שיושבת מעל תמונת הרקע"]').setInputFiles({ name: 'owner.png', mimeType: 'image/png', buffer: picture });
       await hero.getByRole('button', { name: 'הסרה' }).last().waitFor({ timeout: 60_000 });
+      await side.waitFor();
+      assert.deepEqual([await side.inputValue(), await from.inputValue()], ['left', 'left'], 'left by default');
+      assert.deepEqual(await from.locator('option').allInnerTexts(), ['משמאל', 'מימין', 'מלמטה', 'מלמעלה', 'הופעה הדרגתית']);
+      assert.equal(await side.evaluate((el: Element) => document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent), 'הטקסט של הפתיח עובר לצד השני.', 'the side says the words move');
+      // this browser writes WebP: the cut-out keeps its transparency, no warning
+      assert.equal(await hero.getByText('הדפדפן הזה שומר את התמונה עם רקע לבן — נסו Chrome').count(), 0);
       await st.getByRole('button', { name: 'שמירת טיוטה' }).click();
       await st.getByText('פתיח — "תיאור התמונה העליונה (לקוראי מסך)": חובה.').waitFor();
       assert.equal((fake.tables.store_theme_versions ?? []).length, 0, 'not saved without the words');
-      await hero.getByLabel('תיאור התמונה העליונה (לקוראי מסך)').fill('דנה, בעלת העסק');
+      await layerAlt.fill('דנה, בעלת העסק');
       await side.selectOption('right');
       await from.selectOption({ label: 'מלמטה' });
       await st.getByRole('switch', { name: 'להציג: תמונה וטקסט' }).click();

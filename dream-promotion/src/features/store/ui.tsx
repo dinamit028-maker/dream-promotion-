@@ -45,7 +45,7 @@ export function NeedsStore() {
 
 /** a picture of the store (logo, home page): upload from the device (sizes made in the browser) or remove */
 /** kitPicture: with no picture, the site shows the starter kit's (2.62) — said here, so "אין" does not mislead */
-export function PicturePicker({ label, value, onChange, square, kitPicture }: { label: string; value: string; onChange: (url: string) => void; square?: boolean; kitPicture?: boolean }) {
+export function PicturePicker({ label, value, onChange, square, kitPicture, warning }: { label: string; value: string; onChange: (url: string) => void; square?: boolean; kitPicture?: boolean; warning?: string }) {
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -71,6 +71,7 @@ export function PicturePicker({ label, value, onChange, square, kitPicture }: { 
         {value && <Button type="button" variant="soft" size="sm" onClick={() => onChange('')}>הסרה</Button>}
       </div>
       {!value && kitPicture && <p className="mt-2 text-xs text-muted">באתר מוצגת עכשיו תמונה של הערכה. תמונה שתעלו תחליף אותה.</p>}
+      {warning && <p role="status" className="mt-2 text-sm font-semibold text-amber-800 dark:text-amber-200">{warning}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-red-700">{error}</p>}
     </div>
   );
