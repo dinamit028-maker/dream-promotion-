@@ -38,8 +38,9 @@ export function BusinessEditor({ d, change, phone, address }: { d: Draft; change
           {BUSINESS_TYPE_OPTIONS.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
         </Select>
       </label>
-      {b.type && !phone?.trim() && !address?.trim() && (
-        <Notice tone="warn">אין לעסק טלפון וכתובת בפרטי החנות — כדאי למלא אותם ב"הגדרות החנות", כדי שגוגל יוכל להציג אותם.</Notice>
+      {/* 2.133 (review): a local business without an address — whatever the phone — Google has no place to show it at */}
+      {b.type && !address?.trim() && (
+        <Notice tone="warn">אין לעסק כתובת בפרטי החנות — כדאי למלא אותה ב"הגדרות החנות", כדי שגוגל יוכל להציג את העסק במקום שלו.{!phone?.trim() && ' גם טלפון חסר שם.'}</Notice>
       )}
 
       <fieldset className="mb-4">

@@ -101,11 +101,11 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
         <div className="hero-media" {...I(e, 'image')}>
           {img
             // eslint-disable-next-line @next/next/no-img-element
-            ? <img src={img} {...responsive(img, 'hero')} alt={altOf(s, str(s, 'title'), site.store.name)} className="hero-img" loading="eager" fetchPriority="high" decoding="async" />
+            ? <img src={img} alt={altOf(s, str(s, 'title'), site.store.name)} className="hero-img" loading="eager" fetchPriority="high" decoding="async" />
             : slides ? <div className="hero-slides" role="group" aria-label="תמונות" tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
             : kit ? <KitImg pic={kit} className="hero-img" eager mobile={mobile} /> : <Art />}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {layer && <img src={layer.src} {...responsive(layer.src, 'heroLayer')} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" decoding="async" {...I(e, 'layer')} />}
+          {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" decoding="async" {...I(e, 'layer')} />}
         </div>
       </div>
     </section>
@@ -204,7 +204,7 @@ function ImageText({ s, site, id, variant }: { s: S; site: Live; id: string; var
       <div className={`wrap split${str(s, 'imageSide') === 'end' ? ' split-end' : ''}`}>
         <div className="split-media" {...I(e, 'image')}>
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {img ? <img src={img} {...responsive(img, 'half')} alt={altOf(s, str(s, 'title'))} loading="lazy" decoding="async" /> : kit ? <KitImg pic={kit} /> : <Art />}
+          {img ? <img src={img} alt={altOf(s, str(s, 'title'))} loading="lazy" decoding="async" /> : kit ? <KitImg pic={kit} /> : <Art />}
         </div>
         <div className="split-text">
           <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{str(s, 'title')}</h2>
@@ -352,7 +352,7 @@ function BlockView({ b, site }: { b: Block; site: Live }) {
     case 'image': {
       const src = safeImage(t.image);
       // eslint-disable-next-line @next/next/no-img-element
-      if (src) return <div className="blk blk-img" {...mark}><img src={src} {...responsive(src, 'half')} alt={t.alt} loading="lazy" decoding="async" /></div>;
+      if (src) return <div className="blk blk-img" {...mark}><img src={src} alt={t.alt} loading="lazy" decoding="async" /></div>;
       // the owner's preview: where a picture will be — the kit's (as an image beside words), else the drawing
       if (!site.preview) return null;
       const kit = kitImage(kitOf(site), 'imageText');

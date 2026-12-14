@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
-import { responsive } from '@/lib/responsive-image';
 
 /**
  * 2.132: one before / after comparison. On the server (and without a script) the two pictures stand side by side, each with its
@@ -19,7 +18,7 @@ export function BeforeAfterSlider({ before, after, alt, eager = false }: { befor
   useEffect(() => { box.current?.style.setProperty('--ba', String(at / 100)); }, [at]);
   const img = (src: string, words: string) => (
     // eslint-disable-next-line @next/next/no-img-element
-    <img src={src} {...responsive(src, 'half')} alt={words} loading={eager ? 'eager' : 'lazy'} decoding="async" draggable={false} />
+    <img src={src} alt={words} loading={eager ? 'eager' : 'lazy'} decoding="async" draggable={false} />
   );
   return (
     <div ref={box} className={live ? 'ba ba--live' : 'ba'}>

@@ -46,12 +46,12 @@ test('every type of the list is the @type, at the Organization\'s @id (the WebSi
   }
 });
 
-test('the whole business: name, site, logo, phone, the shop\'s address with the area, hours, area, price, map', () => {
+test('the whole business: name, site, logo, phone, the shop\'s address (the area is never its locality), hours, area, price, map', () => {
   const o = first(site({ business: { type: 'HairSalon', hours: HOURS, area: '  רמת אביב,   תל אביב ', mapUrl: 'https://maps.example.test/?q=1', priceRange: '₪₪' } }));
   assert.deepEqual(o, {
     '@type': 'HairSalon', '@id': 'https://shop.example.test/#org', name: 'סטודיו לדוגמה', url: 'https://shop.example.test/',
     logo: 'https://cdn.example.test/logo.png', image: 'https://cdn.example.test/logo.png', telephone: '03-5550000', email: 'hello@example.test',
-    address: { '@type': 'PostalAddress', streetAddress: 'רחוב הדוגמה 1', addressLocality: 'רמת אביב, תל אביב', addressCountry: 'IL' },
+    address: { '@type': 'PostalAddress', streetAddress: 'רחוב הדוגמה 1', addressCountry: 'IL' },
     openingHoursSpecification: [
       { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Sunday'], opens: '09:00', closes: '19:00' },
       { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Friday'], opens: '08:30', closes: '13:00' },
@@ -66,9 +66,9 @@ test('only what is filled: no address, no phone, no area — none of their keys;
   for (const k of ['address', 'telephone', 'email', 'openingHoursSpecification', 'areaServed', 'priceRange', 'hasMap', 'sameAs']) assert.ok(!(k in o), k);
 });
 
-test('hours: HH:MM, closes after opens, known days once each — a bad row is dropped, at most 7 rows', () => {
+test('hours: HH:MM, closes ≠ opens, known days once each — a bad row is dropped, at most 7 rows', () => {
   const b = businessOf({ type: 'DaySpa', hours: [
-    { days: ['Mo', 'Mo', 'Zz'], opens: '10:00', closes: '18:00' }, { days: ['Tu'], opens: '18:00', closes: '10:00' },
+    { days: ['Mo', 'Mo', 'Zz'], opens: '10:00', closes: '18:00' }, { days: ['Tu'], opens: '18:00', closes: '18:00' },
     { days: ['We'], opens: '9:00', closes: '12:00' }, { days: [], opens: '09:00', closes: '12:00' }, { days: ['Th'], opens: '24:00', closes: '25:00' },
     { days: ['Fr'], opens: '10:00', closes: '10:00' }, 'x', null,
   ] })!;
@@ -77,6 +77,23 @@ test('hours: HH:MM, closes after opens, known days once each — a bad row is dr
   assert.equal(many.hours.length, 7);
   assert.equal(many.type, null, 'hours with no type: the footer shows them, Google gets no business');
   assert.equal(first(site({ business: { hours: HOURS } }))['@type'], 'Organization');
+});
+
+test('hours past midnight: closes before opens = the next day — kept, in Google\'s data and in the footer as written', () => {
+  const b = businessOf({ type: 'LocalBusiness', hours: [{ days: ['Th', 'Fr'], opens: '20:00', closes: '02:00' }, { days: ['Sa'], opens: '22:00', closes: '00:00' }] })!;
+  assert.deepEqual(b.hours, [{ days: ['Th', 'Fr'], opens: '20:00', closes: '02:00' }, { days: ['Sa'], opens: '22:00', closes: '00:00' }]);
+  assert.deepEqual(hoursRows(b), [{ days: 'חמישי, שישי', time: '20:00–02:00' }, { days: 'שבת', time: '22:00–00:00' }]);
+  const o = first(site({ business: { type: 'LocalBusiness', hours: b.hours } }));
+  assert.deepEqual(o.openingHoursSpecification[0], { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Thursday', 'Friday'], opens: '20:00', closes: '02:00' });
+  assert.equal(businessOf({ hours: [{ days: ['Mo'], opens: '09:00', closes: '09:00' }] }), null, 'the same time is not a range');
+});
+
+test('one valid value is enough: a map link, an area or a price range alone is kept (the footer\'s map link shows)', () => {
+  assert.deepEqual(businessOf({ mapUrl: 'https://maps.example.test/?q=1' }), { type: null, hours: [], area: '', mapUrl: 'https://maps.example.test/?q=1', priceRange: '' });
+  assert.equal(businessOf({ area: 'צפון' })!.area, 'צפון');
+  assert.equal(businessOf({ priceRange: '₪₪' })!.priceRange, '₪₪');
+  for (const nothing of [undefined, null, {}, { type: 'Bakery', mapUrl: 'http://x.test', area: '   ' }]) assert.equal(businessOf(nothing), null, JSON.stringify(nothing));
+  assert.equal(first(site({ business: { mapUrl: 'https://maps.example.test/' } }))['@type'], 'Organization', 'no type: Google still gets the Organization');
 });
 
 test('a map link: https only; area and price range: one line, cut to their length', () => {

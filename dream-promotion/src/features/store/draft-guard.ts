@@ -43,3 +43,29 @@ export const afterPublish = (base: DraftBase, id: string): DraftBase =>
   id === base.draftId ? { draftId: null, draft: null, publishedId: id } : { ...base, publishedId: id };
 
 export const DRAFT_CONFLICT_HE = 'העיצוב השתנה ממקום אחר מאז שהדף נפתח. רעננו את הדף כדי לא לדרוס את השינויים.';
+
+/**
+ * 2.133.0 (review): is it a conflict? The draft changed since the base — unless what is there now is exactly what this
+ * screen last wrote or is writing now (`own`: the content of its saves whose answer it has not had yet — a save still in
+ * flight, or one whose answer was lost). Then it is the screen's own draft, and that row is the base to go on from.
+ */
+export function draftConflict(base: DraftBase, now: DraftBase, own: readonly string[] = []): { conflict: boolean; base: DraftBase } {
+  if (!draftChanged(base, now)) return { conflict: false, base };
+  if (now.draftId !== null && now.draft !== null && own.includes(now.draft)) return { conflict: false, base: now };
+  return { conflict: true, base };
+}
+
+/**
+ * 2.133.0 (review): one write at a time. Each job starts only after the one before it ended (ok or not), so a save reads the
+ * screen's base only after the previous save moved it — an autosave never meets its own earlier save as "another place",
+ * and the base never goes back when answers come in the other order.
+ */
+export function serialQueue() {
+  let tail: Promise<unknown> = Promise.resolve();
+  return function run<T>(job: () => Promise<T>): Promise<T> {
+    const next = tail.then(job, job);
+    tail = next.catch(() => undefined);
+    return next;
+  };
+}
+export type SerialQueue = ReturnType<typeof serialQueue>;

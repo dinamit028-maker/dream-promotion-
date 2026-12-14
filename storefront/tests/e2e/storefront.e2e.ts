@@ -2361,6 +2361,76 @@ async function main() {
       assert.doesNotMatch(back.body, /opening-hours/);
     });
 
+    // 2.133 QA: the local business, set and unset, on a light and a dark site: axe clean at 390 and 1280, nothing sideways, hostile
+    // words escaped in the raw HTML, the map link only https; footer pictures to QA_SHOTS (when set) for a look at Hebrew / RTL
+    await step('2.133 QA — a local business set / unset, light / dark: axe, nothing sideways, hostile words, footer shots', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const OUT = process.env.QA_SHOTS || '';
+      if (OUT) mkdirSync(OUT, { recursive: true });
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const HOSTILE = '</script><img src=x onerror=alert(1)> & "q"  ';
+      const BUSINESS = {
+        type: 'HairSalon', area: HOSTILE, mapUrl: 'https://maps.example.test/?q=a&b=c', priceRange: '₪₪₪',
+        hours: [{ days: ['Su', 'Mo', 'Tu', 'We', 'Th'], opens: '09:00', closes: '19:00' }, { days: ['Fr'], opens: '08:30', closes: '13:00' }, { days: ['Sa'], opens: '20:00', closes: '23:30' }],
+      };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'סטודיו לדוגמה', subtitle: 'טקסט לדוגמה.', primaryLabel: 'לקביעת תור', primaryHref: '#contact' } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      try {
+        for (const withBusiness of [true, false]) for (const dark of [false, true]) for (const width of [390, 1280]) {
+          const what = `${withBusiness ? 'business' : 'no-business'} ${dark ? 'dark' : 'light'} ${width}`;
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ sections, ...(dark ? { colors: DARK, chrome: { footer: 'dark' } } : {}), ...(withBusiness ? { business: BUSINESS } : {}) })}' where id = '${DRAFT}'`);
+          await refreshAll();
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          let dialog = false; page.on('dialog', (d: any) => { dialog = true; void d.dismiss(); });
+          const html = await (await ctx.request.get(url('followme.test', `/?preview=${encodeURIComponent(token)}`))).text();
+          assert.doesNotMatch(html, /<\/script><img/, `${what}: the hostile area cannot close the script`);
+          assert.doesNotMatch(html, /<img src=x onerror/, `${what}: nothing of it as markup`);
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          await page.locator('main h1').first().waitFor();
+          const ld = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t: string) => JSON.parse(t));
+          const node = ld[0]['@graph'][0];
+          if (withBusiness) {
+            assert.equal(node['@type'], 'HairSalon'); assert.equal(node.areaServed, HOSTILE.replace(/\s+/g, ' ').trim());
+            assert.ok(node.openingHoursSpecification.every((o: any) => o.dayOfWeek.every((d: string) => /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day$/.test(d))), 'full day names');
+            assert.equal(await page.locator('.site-footer .opening-hours dt').count(), 3);
+            assert.equal(await page.locator('.site-footer a', { hasText: 'מפה והגעה' }).getAttribute('href'), BUSINESS.mapUrl);
+          } else {
+            assert.equal(node['@type'], 'Organization'); assert.equal(await page.locator('.opening-hours').count(), 0);
+          }
+          assert.equal(dialog, false, `${what}: no script ran`);
+          await page.locator('.site-footer').scrollIntoViewIfNeeded();
+          if (OUT && (withBusiness || width === 390)) {
+            await page.locator('.site-footer').screenshot({ path: path.join(OUT, `footer-${withBusiness ? 'hours' : 'nohours'}-${dark ? 'dark' : 'light'}-${width}.png`) });
+            if (withBusiness && !dark) await page.screenshot({ path: path.join(OUT, `home-hours-${width}.png`), fullPage: true });
+          }
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw})`);
+          await page.evaluate(AXE);
+          const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `axe ${what}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              set session_replication_role = origin;`);
+        await refreshAll();
+      }
+    });
+
     // the kits' gallery pictures (2.66, `npm run kit-shots`): each kit in full, on a store named "החנות שלכם" with no product —
     // the real renderer, the kit's own pictures, where products will be — saved small for the dashboard's gallery
     if (process.env.KIT_SHOTS) await step('the kits\' gallery pictures, from the real renderer', async () => {

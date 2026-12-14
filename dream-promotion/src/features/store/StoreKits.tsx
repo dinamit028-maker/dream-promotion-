@@ -112,7 +112,12 @@ function KitPlanView({ kit, mode, bundle, ctx, onBack, onApplied, onRefresh }: {
   return (
     <Block title={mode === 'design' ? `החלפת עיצוב: "${kit.name}"` : `ערכת "${kit.name}"`} sub={kit.description} action={<Button variant="ghost" size="sm" onClick={onBack}>חזרה לערכות</Button>}>
       {error && <Notice tone="error">{error}</Notice>}
-      {conflict && <DraftConflict text={conflict} onRefresh={async () => { if (onRefresh) await onRefresh(); else window.location.reload(); setConflict(''); }} />}
+      {conflict && <DraftConflict text={conflict} onRefresh={async () => {
+        if (!onRefresh) { window.location.reload(); return; }
+        const r = await onRefresh() as { ok?: boolean } | undefined;
+        if (!r || r.ok !== false) setConflict('');
+        return r;
+      }} />}
       <div className="mb-3 flex justify-start"><PreviewButton label="תצוגה מקדימה (בלי לשמור)" kit={{ id: kit.id, mode }} size="sm" variant="soft" /></div>
       {mode === 'design' ? <>
         <Notice tone="info">

@@ -33,17 +33,27 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'ok' | 'wa
   return <div role={tone === 'error' ? 'alert' : 'status'} className={cx('mb-4 rounded-md border px-4 py-3 text-sm leading-relaxed', tones[tone])}>{children}</div>;
 }
 
-/** 2.133.0: the draft changed somewhere else — nothing was written; "רענון" loads it again (draft-guard.ts) */
+/** 2.133.0: the draft changed somewhere else — nothing was written; "רענון" loads it again (draft-guard.ts). A refresh that
+ *  answers `{ ok: false, error }` did not load: the notice stays, with the error (review fix — no remount on a failed load) */
 export function DraftConflict({ text, onRefresh }: { text: string; onRefresh: () => Promise<unknown> | void }) {
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState('');
+  const run = async () => {
+    setBusy(true); setFailed('');
+    try {
+      const r = await onRefresh() as { ok?: boolean; error?: string } | undefined;
+      if (r && r.ok === false) setFailed(r.error || 'הרענון נכשל — נסו שוב.');
+    } catch { setFailed('הרענון נכשל — נסו שוב.'); } finally { setBusy(false); }
+  };
   return (
     <Notice tone="error">
       <span className="flex flex-wrap items-center justify-between gap-2">
         <span>{text}</span>
-        <Button size="sm" variant="soft" disabled={busy} onClick={async () => { setBusy(true); try { await onRefresh(); } finally { setBusy(false); } }}>
+        <Button size="sm" variant="soft" disabled={busy} onClick={() => void run()}>
           {busy ? <><Spinner /> רגע…</> : 'רענון'}
         </Button>
       </span>
+      {failed && <span className="mt-2 block">{failed}</span>}
     </Notice>
   );
 }

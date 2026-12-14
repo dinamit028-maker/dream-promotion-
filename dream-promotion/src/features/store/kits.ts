@@ -16,6 +16,7 @@ import {
   POLICY_LABEL, policyDraft, policySlug, STORE_LIMITS, linkOk,
   type CollectionRow, type MenuLink, type PageRow, type PolicyKind, type StoreRow, type ThemeVersion,
 } from './store';
+import { businessDraftOf, businessSettings } from './business';
 import { canonical } from './draft-guard';
 import { contrast, draftOf, fieldError, FONTS, SECTION_DEFS, settingsOf, type Art, type Colors, type Font, type Radius, type Section, type SectionType } from './theme-fields';
 import { CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type KitVariants } from './variants';
@@ -375,9 +376,10 @@ export function planKit(kit: Kit, state: KitState, ctx: KitContext, mode: ApplyM
     return { items, current, action };
   };
   // 2.133: the business's details for Google (settings.business — hours, area) are facts about it, not the kit's: kept
-  const business = ((draftRow ?? published)?.settings as Record<string, unknown> | undefined)?.business;
+  // normalized as designSwitch does (draftOf → settingsOf): an unknown type, a day not on the list, a non-text value — dropped
+  const business = businessSettings(businessDraftOf(((draftRow ?? published)?.settings as Record<string, unknown> | undefined)?.business));
   return {
-    kit, mode, settings: { ...kitSettings(kit, ctx), ...(business && typeof business === 'object' ? { business } : {}) }, draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
+    kit, mode, settings: { ...kitSettings(kit, ctx), ...(business ? { business } : {}) }, draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
     collections, keptCollections: kit.collections.filter((c) => haveCollections.has(c.slug)).map((c) => c.slug),
     pages, pageConflicts, keptPolicies, menus: { main: menu('main'), footer: menu('footer') },
   };

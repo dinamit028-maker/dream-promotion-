@@ -22,8 +22,8 @@ export function socialLinks(store: Store): string[] {
 /**
  * 2.133: the business as Google's local result reads it — the type the owner chose (settings.business.type) in place of
  * Organization, at the same @id (the WebSite's publisher). Its public name, the site, the logo, the phone, the shop's address
- * (store.contact.address — never the operator's legal address) with the area as its locality, the opening hours, the area it
- * serves, a price range, a map and its profiles. Only what is filled is written.
+ * (store.contact.address — never the operator's legal address; the free "area" text is never its locality — only areaServed),
+ * the opening hours (closes before opens = past midnight, as Google reads it), the area it serves, a price range, a map and its profiles. Only what is filled is written.
  */
 export function localBusinessNode(site: Live, b: Business & { type: NonNullable<Business['type']> }) {
   const { store, origin } = site;
@@ -37,7 +37,7 @@ export function localBusinessNode(site: Live, b: Business & { type: NonNullable<
     ...(store.contact.phone ? { telephone: store.contact.phone } : {}),
     ...(store.contact.email ? { email: store.contact.email } : {}),
     ...(store.contact.address ? { address: {
-      '@type': 'PostalAddress', streetAddress: store.contact.address, ...(b.area ? { addressLocality: b.area } : {}), ...(store.country ? { addressCountry: store.country } : {}),
+      '@type': 'PostalAddress', streetAddress: store.contact.address, ...(store.country ? { addressCountry: store.country } : {}),
     } } : {}),
     ...(b.hours.length ? { openingHoursSpecification: b.hours.map((h) => ({
       '@type': 'OpeningHoursSpecification', dayOfWeek: h.days.map((d) => DAY_NAMES[d]), opens: h.opens, closes: h.closes,

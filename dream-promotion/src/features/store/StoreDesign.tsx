@@ -6,7 +6,7 @@ import { Button, PageHead, Select } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { publishGuarded, saveDraftGuarded, type KitApplied, type StoreBundle } from './data';
-import { baseOf } from './draft-guard';
+import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DesignChoices, SectionLayout } from './StoreVariants';
 import { kitById, kitPictureShown, kitSettings, type Kit } from './kits';
 import { currentKit, KitGallery, KitReady, useKitContext } from './StoreKits';
@@ -45,7 +45,12 @@ function Design() {
   if (error && !data) return <><PageHead title="עיצוב" /><Notice tone="error">{error}</Notice></>;
   if (!data?.store) return <><PageHead title="עיצוב" /><NeedsStore /></>;
   // 2.133.0: the draft changed somewhere else — load it again, and the editor starts over from it
-  const refresh = async () => { await reload(); setRev((n) => n + 1); };
+  // only when it loaded: a failed load keeps the screen (and its conflict notice) and says what went wrong
+  const refresh = async () => {
+    const r = await reload();
+    if (r.ok) setRev((n) => n + 1);
+    return r;   // DraftConflict shows r.error when it did not load
+  };
   // the template is the version's (a kit moves the draft to "kit"), the store's own only before any version
   const shown = data.versions.find((v) => v.status === 'draft') ?? data.versions.find((v) => v.status === 'published');
   // "עריכה על האתר" (2.61): the store's page itself, click to edit (?visual=1)
@@ -80,6 +85,10 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
   // 2.133.0: the draft this screen is based on (as loaded, then as this screen saved it) — every write checks it first
   const base = useRef(baseOf(versions));
+  // 2.133.0 (review): one write at a time, each reading the base after the one before it; the content of saves with no
+  // answer yet is this screen's own (draft-guard.ts — serialQueue, draftConflict)
+  const queue = useRef(serialQueue());
+  const unanswered = useRef<string[]>([]);
   const [conflict, setConflict] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>('hero');
   const errors = useMemo(() => draftErrors(d), [d]);
@@ -99,23 +108,34 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
   const save = async (): Promise<ThemeVersion | null> => {
     if (errors.length) { setMsg({ tone: 'error', text: errors[0] }); return null; }
     setBusy(true);
-    const r = await saveDraftGuarded(storeId, template, settingsOf(d), base.current);
+    const settings = settingsOf(d);
+    const r = await queue.current(async () => {
+      const print = draftPrint({ template, settings });
+      const own = unanswered.current;
+      unanswered.current = [...own.filter((x) => x !== print), print].slice(-5);
+      const g = await saveDraftGuarded(storeId, template, settings, base.current, own);
+      if (g.ok) { base.current = g.base; unanswered.current = []; }
+      return g;
+    });
     setBusy(false);
     if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); return null; }
-    base.current = r.base;
     setDirty(false); await reload();
     return r.data;
   };
+  const publishQueued = (id: string) => queue.current(async () => {
+    const p = await publishGuarded(storeId, id, base.current, unanswered.current);
+    if (p.ok) { base.current = p.base; unanswered.current = []; }
+    return p;
+  });
   const publish = async () => {
     // the draft this screen is based on (not whatever the last load brought): unchanged — published as it is, after the check
     const based = base.current.draftId ? versions.find((v) => v.id === base.current.draftId) ?? null : null;
     const v = dirty || !based ? await save() : based;
     if (!v) return;
     setBusy(true);
-    const r = await publishGuarded(storeId, v.id, base.current);
+    const r = await publishQueued(v.id);
     setBusy(false);
     if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); return; }
-    base.current = r.base;
     setMsg({ tone: 'ok', text: `גרסה ${v.version} פורסמה באתר.` }); await reload();
   };
 
@@ -232,8 +252,8 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
 
       <Versions versions={versions} busy={busy} onPublish={async (v) => {
         if (dirty && !window.confirm('יש שינויים שלא נשמרו בטיוטה. לפרסם בכל זאת את הגרסה הישנה?')) return;
-        setBusy(true); const r = await publishGuarded(storeId, v.id, base.current); setBusy(false);
-        if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); } else { base.current = r.base; setMsg({ tone: 'ok', text: `גרסה ${v.version} חזרה לאתר.` }); await reload(); }
+        setBusy(true); const r = await publishQueued(v.id); setBusy(false);
+        if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); } else { setMsg({ tone: 'ok', text: `גרסה ${v.version} חזרה לאתר.` }); await reload(); }
       }} />
 
       <div className="sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4">

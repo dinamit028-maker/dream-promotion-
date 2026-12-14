@@ -56,7 +56,9 @@ input, select, textarea {
 .site-header { position: sticky; top: 0; z-index: 30; background: var(--c-surface); border-bottom: 1px solid var(--c-border); }
 .header-row { display: flex; align-items: center; gap: 12px; min-height: 64px; }
 .brand { margin-inline: auto; text-decoration: none; display: flex; align-items: center; }
-.brand-logo { max-height: 44px; width: auto; }
+/* 2.133 (review): height auto — the img's width / height attributes only hint its shape; a logo under 44px keeps its own size
+   (never stretched up), a bigger one is capped. The header row's min-height keeps the space. */
+.brand-logo { max-height: 44px; width: auto; height: auto; }
 .brand-name { font-weight: 800; font-size: 1.25rem; letter-spacing: -.01em; }
 .icon-link { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 999px; }
 .menu > summary { list-style: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; border-radius: 999px; }

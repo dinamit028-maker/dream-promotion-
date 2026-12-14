@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishGuarded, saveDraftGuarded, type StoreBundle } from './data';
-import { baseOf } from './draft-guard';
+import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
@@ -59,6 +59,10 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
   const base = useRef(baseOf(versions));
   const [conflict, setConflict] = useState<string | null>(null);
   const conflicted = useRef(false);
+  // 2.133.0 (review): one write at a time (a save waits for the one before it, then reads the base it left), and the
+  // content of the saves with no answer yet — finding exactly that in the draft is this screen's own save, not a conflict
+  const queue = useRef(serialQueue());
+  const unanswered = useRef<string[]>([]);
   const [sel, setSel] = useState<Sel>(null);
   const [state, setState] = useState<'saved' | 'waiting' | 'saving' | 'error'>('saved');
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
@@ -103,25 +107,32 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
   };
 
   // every change is the draft: saved by itself a moment after the last one; the frame shows it after the save
-  const save = useCallback(async (): Promise<ThemeVersion | null> => {
+  const save = useCallback((): Promise<ThemeVersion | null> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    const now = latest.current;
-    const problems = draftErrors(now);
-    if (problems.length) { setState('error'); setMsg({ tone: 'error', text: problems[0] }); return null; }
-    if (conflicted.current) { setState('error'); return null; }
-    setState('saving');
-    const r = await saveDraftGuarded(storeId, template, settingsOf(now), base.current);
-    if (!r.ok) {
-      setState('error');
-      if (r.conflict) { conflicted.current = true; setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error });
-      return null;
-    }
-    base.current = r.base;
-    draftRow.current = r.data;
-    setState(latest.current === now ? 'saved' : 'waiting');
-    if (reloadAfter.current) { reloadAfter.current = false; rerenderAfter.current = false; refreshFrame(); }
-    else if (rerenderAfter.current) { rerenderAfter.current = false; showSaved(); }
-    return r.data;
+    return queue.current(async () => {
+      const now = latest.current;
+      const problems = draftErrors(now);
+      if (problems.length) { setState('error'); setMsg({ tone: 'error', text: problems[0] }); return null; }
+      if (conflicted.current) { setState('error'); return null; }
+      setState('saving');
+      const settings = settingsOf(now);
+      const print = draftPrint({ template, settings });
+      const own = unanswered.current;
+      unanswered.current = [...own.filter((x) => x !== print), print].slice(-5);
+      const r = await saveDraftGuarded(storeId, template, settings, base.current, own);
+      if (!r.ok) {
+        setState('error');
+        if (r.conflict) { conflicted.current = true; setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error });
+        return null;
+      }
+      base.current = r.base;
+      unanswered.current = [];
+      draftRow.current = r.data;
+      setState(latest.current === now ? 'saved' : 'waiting');
+      if (reloadAfter.current) { reloadAfter.current = false; rerenderAfter.current = false; refreshFrame(); }
+      else if (rerenderAfter.current) { rerenderAfter.current = false; showSaved(); }
+      return r.data;
+    });
   }, [storeId, template, link]); // eslint-disable-line react-hooks/exhaustive-deps
   // the page shows the saved draft: its content swapped in place — or, with a token about to end, a new frame
   const showSaved = () => {
@@ -234,13 +245,16 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
     if (conflicted.current) return;
     const v = state === 'saved' && draftRow.current ? draftRow.current : await save();
     if (!v) return;
-    const r = await publishGuarded(storeId, v.id, base.current);
+    // in the queue too: the base is read after any save still running, and no autosave starts in the middle
+    const r = await queue.current(async () => {
+      const p = await publishGuarded(storeId, v.id, base.current, unanswered.current);
+      if (p.ok) { base.current = p.base; unanswered.current = []; draftRow.current = null; }
+      return p;
+    });
     if (!r.ok) {
       if (r.conflict) { conflicted.current = true; setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error });
       return;
     }
-    base.current = r.base;
-    draftRow.current = null;
     setMsg({ tone: 'ok', text: `גרסה ${v.version} פורסמה באתר.` }); await reload();
   };
 

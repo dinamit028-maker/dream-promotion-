@@ -95,7 +95,8 @@ export function businessErrors(b: BusinessDraft | undefined): string[] {
     const okOpen = TIME.test(h.opens.trim()), okClose = TIME.test(h.closes.trim());
     if (!okOpen) out.push(`${n}: שעת הפתיחה צריכה להיות בצורה 09:00.`);
     if (!okClose) out.push(`${n}: שעת הסגירה צריכה להיות בצורה 18:00.`);
-    if (okOpen && okClose && h.closes.trim() <= h.opens.trim()) out.push(`${n}: שעת הסגירה צריכה להיות אחרי שעת הפתיחה.`);
+    // closes before opens = past midnight (the next day — "20:00–02:00"); the same time is not a range
+    if (okOpen && okClose && h.closes.trim() === h.opens.trim()) out.push(`${n}: שעת הסגירה צריכה להיות שונה משעת הפתיחה (סגירה אחרי חצות — למשל 20:00 עד 02:00).`);
   });
   if (b.area.replace(/\s+/g, ' ').trim().length > AREA_MAX) out.push(`אזור: עד ${AREA_MAX} תווים.`);
   if (b.priceRange.replace(/\s+/g, ' ').trim().length > PRICE_RANGE_MAX) out.push(`רמת מחירים: עד ${PRICE_RANGE_MAX} תווים.`);

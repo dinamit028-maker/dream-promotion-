@@ -1,6 +1,7 @@
 /**
- * 2.133: a store picture in its three sizes (lib/responsive-image.ts) — srcSet with the 400 / 800 / 1600 files of the same
- * folder and a sizes that fits the layout; src unchanged. Any other address — nothing added.
+ * 2.133: a store thumbnail's srcSet (lib/responsive-image.ts) lists only files that surely exist — 400.webp (made of every
+ * picture) and the saved file itself; never a size bigger than the saved one (plannedSizes never enlarges). src unchanged.
+ * Any other address — nothing added.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -8,18 +9,22 @@ import { responsive, SIZES } from '../../src/lib/responsive-image';
 
 const DIR = 'https://abc.supabase.co/storage/v1/object/public/store-media/11111111-2222-3333-4444-555555555555/store/0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d/';
 
-test('a store picture: all three sizes from its own folder, whichever size was saved', () => {
-  for (const w of [400, 800, 1600]) {
-    assert.deepEqual(responsive(`${DIR}${w}.webp`, 'grid'), {
-      srcSet: `${DIR}400.webp 400w, ${DIR}800.webp 800w, ${DIR}1600.webp 1600w`, sizes: '(max-width: 699px) 50vw, 33vw',
-    });
-  }
+test('a saved 400: no srcSet (a small picture may have no other size)', () => {
+  assert.deepEqual(responsive(`${DIR}400.webp`, 'grid'), {});
+  assert.deepEqual(responsive(`${DIR}400.webp`, 'small'), {});
 });
 
-test('the sizes per layout', () => {
-  assert.equal(responsive(`${DIR}800.webp`, 'hero').sizes, '100vw');
-  assert.equal(responsive(`${DIR}800.webp`, 'heroLayer').sizes, '(max-width: 699px) 80vw, 40vw');
-  assert.equal(responsive(`${DIR}800.webp`, 'half').sizes, SIZES.half);
+test('a saved 800: only the 400 and 800 files — never 1600, which may not exist', () => {
+  assert.deepEqual(responsive(`${DIR}800.webp`, 'grid'), { srcSet: `${DIR}400.webp 400w, ${DIR}800.webp 800w`, sizes: SIZES.grid });
+});
+
+test('a saved 1600: the 400 and 1600 files (800 is not listed — only what is surely there)', () => {
+  assert.deepEqual(responsive(`${DIR}1600.webp`, 'small'), { srcSet: `${DIR}400.webp 400w, ${DIR}1600.webp 1600w`, sizes: '160px' });
+});
+
+test('the sizes per thumbnail layout', () => {
+  assert.equal(responsive(`${DIR}800.webp`, 'grid').sizes, '(max-width: 699px) 50vw, 33vw');
+  assert.equal(responsive(`${DIR}800.webp`, 'small').sizes, '160px');
 });
 
 test('anything else is left as it is: other sizes, other files, other folders, a query, kit pictures, http, nothing', () => {

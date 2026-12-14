@@ -76,23 +76,24 @@ test('every problem the storefront would drop is said, in Hebrew, and blocks the
   assert.match(row({ days: [] })[0], /לפחות יום אחד/);
   assert.match(row({ opens: '9:00' })[0], /שעת הפתיחה.*09:00/);
   assert.match(row({ closes: '25:00' })[0], /שעת הסגירה/);
-  assert.match(row({ opens: '18:00', closes: '09:00' })[0], /אחרי שעת הפתיחה/);
-  assert.match(row({ opens: '10:00', closes: '10:00' })[0], /אחרי שעת הפתיחה/);
+  // 2.133 (review): closes before opens = past midnight, allowed; the same time is still refused
+  assert.deepEqual(row({ opens: '18:00', closes: '09:00' }), []);
+  assert.match(row({ opens: '10:00', closes: '10:00' })[0], /שונה משעת הפתיחה/);
   assert.match(errs({ mapUrl: 'http://maps.example.test' })[0], /https/);
   assert.match(errs({ area: 'א'.repeat(61) })[0], /60/);
   assert.match(errs({ priceRange: '₪'.repeat(11) })[0], /10/);
   assert.match(errs({ type: 'Bakery' })[0], /סוג/);
   assert.match(errs({ hours: Array.from({ length: 8 }, () => ({ days: ['Mo' as const], opens: '09:00', closes: '10:00' })) })[0], /7/);
   for (const e of [...row({ days: [] }), ...errs({ mapUrl: 'x' })]) assert.match(e, /^עסק מקומי — /);
-  const bad = withBusiness(draftOf('kit', {}), { ...FULL, hours: [{ days: ['Mo'], opens: '18:00', closes: '09:00' }] });
+  const bad = withBusiness(draftOf('kit', {}), { ...FULL, hours: [{ days: ['Mo'], opens: '18:00', closes: '18:00' }] });
   assert.equal(draftErrors(bad).length, 1, 'the save is blocked (Editor.save stops on the first error)');
   // what the editor lets through, the storefront keeps — the same rules
-  const okRows = [{ days: ['Mo'], opens: '00:00', closes: '23:59' }, { days: ['Sa', 'Su'], opens: '07:05', closes: '07:06' }];
+  const okRows = [{ days: ['Mo'], opens: '00:00', closes: '23:59' }, { days: ['Sa', 'Su'], opens: '07:05', closes: '07:06' }, { days: ['Th'], opens: '20:00', closes: '02:00' }];
   const d = withBusiness(draftOf('kit', {}), { ...EMPTY_BUSINESS, type: 'Store', hours: okRows as BusinessDraft['hours'] });
   assert.deepEqual(draftErrors(d), []);
   const back = inStorefront(`import { businessOf } from './src/lib/business.ts'; import { readFileSync } from 'node:fs';
     console.log(JSON.stringify(businessOf(JSON.parse(readFileSync(0, 'utf8'))).hours.length));`, JSON.stringify(settingsOf(d).business));
-  assert.equal(back, 2);
+  assert.equal(back, 3, 'the past-midnight row too');
 });
 
 test('hours with no type are kept (they show in the footer) — and "בלי" type saves no type', () => {
@@ -110,4 +111,18 @@ test('a kit — its look only, or the whole kit — keeps the business\'s detail
   assert.deepEqual(planKit(kit, state(settings), ctx, 'full').settings.business, settings.business);
   assert.deepEqual(planKit(kit, state(settings), ctx, 'design').settings.business, settings.business);
   assert.ok(!('business' in planKit(kit, state({}), ctx, 'full').settings), 'a store with no business details: the kit\'s settings as before');
+});
+
+test('the whole kit normalizes the business details as designSwitch does — invalid values are dropped, not copied raw', () => {
+  const kit = KITS[0];
+  const ctx: KitContext = { name: 'סטודיו', booking: '', business: { name: 'סטודיו' } };
+  const v = (s: Record<string, unknown>): ThemeVersion => ({ id: 'v1', version: 1, status: 'published', template: 'kit', settings: s, createdAt: '', publishedAt: null, note: '' });
+  const state = (s: Record<string, unknown>) => ({ versions: [v(s)], pages: [], menus: { main: [], footer: [] }, collections: [] });
+  const raw = { type: 'Bakery', hours: [{ days: ['Mo', 'Zz'], opens: ' 09:00 ', closes: '18:00', extra: 1 }], area: '  צפון   הארץ ', mapUrl: 42, priceRange: { x: 1 }, junk: '<script>' };
+  const full = planKit(kit, state({ business: raw }), ctx, 'full').settings.business;
+  assert.deepEqual(full, { hours: [{ days: ['Mo'], opens: '09:00', closes: '18:00' }], area: 'צפון הארץ' });
+  assert.deepEqual(full, planKit(kit, state({ business: raw }), ctx, 'design').settings.business, 'the same as "design"');
+  for (const junk of ['x', 7, [], { type: 'Bakery', mapUrl: 3 }]) {
+    assert.ok(!('business' in planKit(kit, state({ business: junk }), ctx, 'full').settings), JSON.stringify(junk));
+  }
 });
