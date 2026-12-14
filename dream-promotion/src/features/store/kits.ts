@@ -16,6 +16,7 @@ import {
   POLICY_LABEL, policyDraft, policySlug, STORE_LIMITS, linkOk,
   type CollectionRow, type MenuLink, type PageRow, type PolicyKind, type StoreRow, type ThemeVersion,
 } from './store';
+import { canonical } from './draft-guard';
 import { contrast, draftOf, fieldError, FONTS, SECTION_DEFS, settingsOf, type Art, type Colors, type Font, type Radius, type Section, type SectionType } from './theme-fields';
 import { CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type KitVariants } from './variants';
 
@@ -328,12 +329,8 @@ export function designSwitch(kit: Kit, template: string, settings: Record<string
   });
 }
 
-/** a stable form of a value (keys sorted), to tell whether two settings are the same */
-export function canonical(v: unknown): string {
-  if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
-  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canonical((v as Record<string, unknown>)[k])}`).join(',')}}`;
-  return JSON.stringify(v ?? null);
-}
+/** a stable form of a value (keys sorted), to tell whether two settings are the same (one copy: draft-guard.ts) */
+export { canonical };
 const sameLinks = (a: MenuLink[], b: MenuLink[]) => a.length === b.length && a.every((l, i) => l.label === b[i].label && l.href === b[i].href);
 
 /** what applying a kit to this store would do — nothing is written here */
