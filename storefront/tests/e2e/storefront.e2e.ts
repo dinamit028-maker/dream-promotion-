@@ -1809,6 +1809,465 @@ async function main() {
       }
     });
 
+    // 2.132 — sales and trust blocks, for every store: before / after with a slider (no script: side by side), a trust bar,
+    // testimonials, the WhatsApp bar on a phone, and quick facts in a page — light and dark, a computer and a phone, axe clean
+    await step('2.132 — sales blocks: before / after (a native slider, both pictures without a script), trust, testimonials (a region that scrolls on a phone), quick facts in a page (<dl>), the WhatsApp bar on a phone only (the page in its message, above the safe area, the buttons and banner above it, never on the cart); light and dark; axe clean', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142', PUBLISHED = 'aaaaaaaa-0000-4000-8000-000000000141';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const wasPublished = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${PUBLISHED}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const BEFORE = 'https://cdn.test/before-1.png', AFTER = 'https://cdn.test/after-1.png';
+      const beforePic = png(400, 500, [214, 196, 180]), afterPic = png(400, 500, [92, 58, 40]);
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'עיצוב גבות בהתאמה אישית', subtitle: 'טקסט לדוגמה.', primaryLabel: 'לקביעת תור', primaryHref: 'whatsapp' } },
+        { id: 'trust', type: 'trust', settings: { title: '', items: [{ value: '15+', label: 'שנות ניסיון' }, { value: '3,000+', label: 'לקוחות' }, { value: '4.9', label: 'דירוג ממוצע' }, { value: 'מוסמכת', label: 'תעודה מקצועית' }] } },
+        { id: 'ba', type: 'beforeAfter', settings: { title: 'לפני ואחרי', text: 'מזיזים את הפס כדי לראות את ההבדל.', items: [
+          { before: BEFORE, after: AFTER, caption: 'עיצוב גבות', alt: 'גבות, מקרוב' }, { before: BEFORE, after: AFTER, caption: 'הצללה', alt: '' }] } },
+        { id: 'tm', type: 'testimonials', settings: { title: 'מה אומרים עלינו', items: [
+          { quote: 'יצאתי עם גבות שנראות טבעיות לגמרי. הסבירה כל שלב בסבלנות.', name: 'נועה ל.', detail: 'עיצוב גבות', rating: 5 },
+          { quote: 'מקום נקי ונעים, ותוצאה שמחזיקה.', name: 'דנה כ.', detail: 'הצללה', rating: 4 },
+          { quote: 'שירות מקצועי ואדיב.', name: 'מיכל ר.', detail: 'ייעוץ', rating: 5, image: 'https://cdn.test/face-1.png' },
+          { quote: 'ממליצה בחום.', name: 'שירה א.', detail: '' }] } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const theme = (more: Record<string, unknown> = {}) => ({ sections, chrome: { stickyCta: 'whatsapp' }, ...more });
+      const setDraft = (v: unknown) => psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(v)}' where id = '${DRAFT}'`);
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const context = async (width: number, more: Record<string, unknown> = {}) => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL', ...more }
+          : { viewport: { width, height: 900 }, locale: 'he-IL', ...more });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: r.request().url() === AFTER ? afterPic : r.request().url() === BEFORE ? beforePic : picture }));
+        await ctx.route('https://www.googletagmanager.com/**', (r: any) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '/* gtag */' }));
+        return ctx;
+      };
+      const preview = async (ctx: any, p = '/') => {
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        await page.goto(url('followme.test', `${p}${p.includes('?') ? '&' : '?'}preview=${encodeURIComponent(token)}`));
+        await page.locator('main h1').first().waitFor();
+        return page;
+      };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      const noSideways = async (page: any, what: string) => {
+        const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw})`);
+      };
+      const loaded = (page: any) => page.waitForFunction(() => [...document.querySelectorAll('#ba img, #tm img')].every((i) => (i as HTMLImageElement).complete));
+      const BODY = ['פתיחה על הטיפול.', '', ':::facts', 'מחיר | החל מ-₪1,200', 'משך | כשעתיים', 'עמידות | 1–2 שנים', 'ריענון | אחרי 4–6 שבועות', ':::', '', 'עוד פסקה.'].join('\n');
+      psql(`insert into public.store_pages (store_id, kind, slug, title, body, published) values ('${FOLLOWME_STORE}', 'page', 'brows', 'עיצוב גבות', '${BODY.replace(/'/g, "''")}', true)`);
+      const PRODUCT = psql(`select slug || '|' || name from public.catalog_items where business_id = 'aaaaaaaa-0000-4000-8000-00000000000a' and publish_online order by name limit 1`).split('|');
+      await refreshAll();
+      try {
+        // ---- the shoppers: the published version names none of it — no section, no bar (pixel-identical: the visual step)
+        const before0 = await raw('followme.test', '/');
+        assert.doesNotMatch(before0.body, /sticky-cta|ba-list|tm-list|class="trust/);
+
+        for (const dark of [false, true]) {
+          setDraft(theme(dark ? { colors: DARK } : {}));
+          const tone = dark ? 'dark' : 'light';
+          for (const width of [1280, 390]) {
+            const what = `${tone} ${width}`;
+            const ctx = await context(width);
+            const page = await preview(ctx);
+            await page.locator('#ba .ba--live').first().waitFor();
+            await loaded(page);
+            for (const id of ['trust', 'ba', 'tm']) {
+              await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+              await page.locator(`#${id}`).screenshot({ path: path.join(SHOTS, `sales-${id}-${tone}-${width}.png`) });
+            }
+            await noSideways(page, what);
+            await axe(page, what);
+            // trust: two columns on a phone, one row on a computer
+            const trust = await page.evaluate(() => {
+              const ul = document.querySelector('#trust ul.trust')!, tops = [...ul.children].map((li) => Math.round(li.getBoundingClientRect().top));
+              return { display: getComputedStyle(ul).display, cols: getComputedStyle(ul).gridTemplateColumns.split(' ').length, rows: new Set(tops).size };
+            });
+            if (width < 768) assert.deepEqual([trust.display, trust.cols, trust.rows], ['grid', 2, 2], `${what}: trust in two columns (${JSON.stringify(trust)})`);
+            else assert.deepEqual([trust.display, trust.rows], ['flex', 1], `${what}: trust in one row (${JSON.stringify(trust)})`);
+            // testimonials: a named region the keyboard can scroll — a row that scrolls and snaps on a phone, three in a row on a computer
+            const region = page.getByRole('region', { name: 'רשימת ההמלצות' });
+            assert.equal(await region.getAttribute('tabindex'), '0');
+            const tm = await page.evaluate(() => {
+              const sc = document.querySelector('#tm .tm-scroll') as HTMLElement, ul = sc.querySelector('ul')!;
+              return { scrolls: sc.scrollWidth > sc.clientWidth + 1, snap: getComputedStyle(sc).scrollSnapType, cols: getComputedStyle(ul).gridTemplateColumns.split(' ').length };
+            });
+            if (width < 768) assert.ok(tm.scrolls && /x mandatory/.test(tm.snap), `${what}: a row that scrolls (${JSON.stringify(tm)})`);
+            else assert.ok(!tm.scrolls && tm.cols === 3, `${what}: a grid of three (${JSON.stringify(tm)})`);
+            assert.equal(await page.locator('#tm .tm-stars .sr-only').first().textContent(), 'דירוג: 5 מתוך 5');
+            assert.equal(await page.locator('#tm .tm-stars').count(), 3, 'no stars where no rating');
+            // the WhatsApp bar: a phone only
+            const bar = page.locator('.sticky-cta');
+            assert.equal(await bar.isVisible(), width < 768, `${what}: the bar ${width < 768 ? 'shown' : 'hidden'}`);
+            await ctx.close();
+          }
+        }
+
+        // ---- the slider: a native range, the page's way (RTL — "before" on the right), keyboard and pointer; the line on the thumb
+        setDraft(theme());
+        {
+          const ctx = await context(1280);
+          const page = await preview(ctx);
+          const box = page.locator('#ba .ba--live').first();
+          await box.waitFor();
+          await loaded(page);
+          const range = box.locator('input[type="range"]');
+          assert.equal(await range.getAttribute('aria-label'), 'השוואה לפני ואחרי: גבות, מקרוב', 'named by its own words');
+          assert.equal(await page.locator('#ba .ba--live').nth(1).locator('input[type="range"]').getAttribute('aria-label'), 'השוואה לפני ואחרי: הצללה', 'no words of its own: its caption');
+          assert.equal(await range.getAttribute('aria-valuetext'), '50% לפני, 50% אחרי');
+          assert.deepEqual(await box.locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['גבות, מקרוב — לפני', 'גבות, מקרוב — אחרי']);
+          assert.deepEqual(await page.locator('#ba .ba--live').nth(1).locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['הצללה — לפני', 'הצללה — אחרי'], 'no words of its own: its caption');
+          const geo = () => box.evaluate((el: HTMLElement) => {
+            const r = el.getBoundingClientRect(), h = el.querySelector('.ba-handle')!.getBoundingClientRect();
+            return { right: r.right - (h.left + h.width / 2), left: (h.left + h.width / 2) - r.left, clip: getComputedStyle(el.querySelector('.ba-after')!).clipPath,
+              value: (el.querySelector('input') as HTMLInputElement).value, text: el.querySelector('input')!.getAttribute('aria-valuetext') };
+          });
+          // the keyboard: Tab reaches it (a ring is seen), End / Home take it to each side
+          await range.focus();
+          await page.keyboard.press('End');
+          let g = await geo();
+          assert.equal(g.value, '100');
+          assert.equal(g.text, '100% לפני, 0% אחרי');
+          assert.ok(Math.abs(g.left - 22) <= 2, `RTL: at 100 the line is at the left (all "before") (${JSON.stringify(g)})`);
+          await page.keyboard.press('Home');
+          g = await geo();
+          assert.ok(g.value === '0' && Math.abs(g.right - 22) <= 2, `at 0 the line is at the right (all "after") (${JSON.stringify(g)})`);
+          await page.keyboard.press('ArrowLeft');
+          await page.keyboard.press('ArrowLeft');
+          assert.notEqual((await geo()).value, '0', 'the arrows move it');
+          await page.keyboard.press('Shift+Tab'); await page.keyboard.press('Tab');
+          const ring = await range.evaluate((el: HTMLElement) => [el === document.activeElement, getComputedStyle(el).outlineStyle, parseFloat(getComputedStyle(el).outlineWidth)]);
+          assert.ok(ring[0] && ring[1] !== 'none' && (ring[2] as number) >= 2, `the focus is seen (${JSON.stringify(ring)})`);
+          // the pointer: a click at a quarter from the left — the line (and the "after" edge) where it was clicked
+          await box.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));   // clear of the cookie banner at the bottom (no smooth scroll)
+          const rb = (await box.boundingBox())!;
+          await page.mouse.click(rb.x + rb.width * 0.25, rb.y + rb.height / 2);
+          g = await geo();
+          assert.ok(Math.abs(g.left - rb.width * 0.25) <= 3, `the line under the pointer (${JSON.stringify(g)}, ${rb.width})`);
+          assert.match(g.clip, /^inset\(0px .+ 0px 0px\)$/, `the "after" picture cut from the right (${g.clip})`);
+          await box.screenshot({ path: path.join(SHOTS, 'sales-ba-slider-1280.png') });
+          await ctx.close();
+        }
+        // without a script: both pictures, side by side, each with its word; no slider
+        {
+          const ctx = await context(390, { javaScriptEnabled: false });
+          const page = await ctx.newPage();
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          const first = page.locator('#ba .ba').first();
+          await first.waitFor();
+          assert.equal(await page.locator('#ba input[type="range"]').count(), 0);
+          assert.equal(await page.locator('#ba .ba--live').count(), 0);
+          await page.waitForFunction(() => [...document.querySelectorAll('#ba img')].every((i) => (i as HTMLImageElement).complete));
+          const panes = await first.locator('.ba-pane').evaluateAll((l: HTMLElement[]) => l.map((p) => { const r = p.getBoundingClientRect(); return { top: Math.round(r.top), left: Math.round(r.left), w: Math.round(r.width) }; }));
+          assert.ok(panes.length === 2 && panes[0].top === panes[1].top && panes[0].left > panes[1].left && panes[0].w > 100, `side by side, "before" on the right (${JSON.stringify(panes)})`);
+          assert.deepEqual(await first.locator('.ba-tag').allTextContents(), ['לפני', 'אחרי']);
+          await page.locator('#ba').screenshot({ path: path.join(SHOTS, 'sales-ba-no-script-390.png') });
+          await ctx.close();
+        }
+
+        // ---- the WhatsApp bar on a phone: the store's number, a message that names the page; above the safe area; the end of the
+        // page and the accessibility button above it; not on the cart; the business's own words
+        {
+          const ctx = await context(390);
+          const page = await preview(ctx);
+          const link = page.locator('.sticky-cta a');
+          await link.waitFor();
+          assert.equal((await link.textContent())?.trim(), 'שאלה בוואטסאפ', 'the default words');
+          assert.equal(await link.getAttribute('href'), `https://wa.me/972501234567?text=${encodeURIComponent('היי, אשמח לפרטים על FollowMe Collection')}`, 'home: the store');
+          assert.deepEqual([await link.getAttribute('target'), await link.getAttribute('rel')], ['_blank', 'noopener noreferrer']);
+          const pos = await page.evaluate(() => {
+            const b = document.querySelector('.sticky-cta')!, r = b.getBoundingClientRect(), fab = document.querySelector('.a11y-fab')?.getBoundingClientRect();
+            return { fixed: getComputedStyle(b).position, bottom: Math.round(window.innerHeight - r.bottom), top: r.top, h: r.height, fab: fab ? fab.bottom : null,
+              btn: document.querySelector('.sticky-cta-btn')!.getBoundingClientRect().height };
+          });
+          assert.ok(pos.fixed === 'fixed' && pos.bottom === 0 && pos.h >= 60 && pos.btn >= 44, `at the bottom, a big target (${JSON.stringify(pos)})`);
+          assert.ok(pos.fab !== null && pos.fab <= pos.top, `the accessibility button above the bar (${JSON.stringify(pos)})`);
+          // the end of the page: scrolled down, the footer's last line is above the bar
+          await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+          await page.waitForTimeout(200);
+          const end = await page.evaluate(() => [document.querySelector('.site-footer .legal')!.getBoundingClientRect().bottom, document.querySelector('.sticky-cta')!.getBoundingClientRect().top]);
+          assert.ok(end[0] <= end[1] + 1, `the footer is not hidden under the bar (${end})`);
+          await page.screenshot({ path: path.join(SHOTS, 'sales-sticky-cta-390.png') });
+          await axe(page, 'the bar, 390');
+          // a page and a product: the message names them (their own heading)
+          for (const [p, name] of [['/pages/brows', 'עיצוב גבות'], [`/products/${encodeURIComponent(PRODUCT[0])}`, PRODUCT[1]]]) {
+            const other = await preview(ctx, p);
+            await other.waitForFunction((n: string) => decodeURIComponent((document.querySelector('.sticky-cta a') as HTMLAnchorElement)?.href ?? '').endsWith(`על ${n}`), name);
+            await other.close();
+          }
+          // the cart and the payment: no bar (their own buttons are at the bottom)
+          for (const p of ['/cart', '/checkout']) {
+            const other = await ctx.newPage();
+            await other.goto(url('followme.test', p));
+            await other.locator('main').waitFor();
+            assert.equal(await other.locator('.sticky-cta').count(), 0, `${p}: no bar`);
+            await other.close();
+          }
+          await ctx.close();
+          // the business's own words
+          setDraft(theme({ chrome: { stickyCta: 'whatsapp', stickyCtaText: 'לתיאום ייעוץ בוואטסאפ' } }));
+          const ctx2 = await context(390);
+          const own = await preview(ctx2);
+          assert.equal((await own.locator('.sticky-cta a').textContent())?.trim(), 'לתיאום ייעוץ בוואטסאפ');
+          await ctx2.close();
+        }
+        // ---- the phone menu, open, with 10 links on a short screen: it scrolls inside itself, the bar and its space step aside,
+        // and the last link is not covered — a tap reaches it
+        {
+          const menuWas = psql(`select items::text from public.store_menus where store_id = '${FOLLOWME_STORE}' and kind = 'main'`);
+          const ten = Array.from({ length: 10 }, (_, i) => ({ label: `קישור בתפריט ${i + 1}`, href: `/?m=${i + 1}` }));
+          psql(`update public.store_menus set items = '${JSON.stringify(ten).replace(/'/g, "''")}' where store_id = '${FOLLOWME_STORE}' and kind = 'main';`);
+          await refreshAll();
+          try {
+            const ctx = await context(390, { viewport: { width: 390, height: 560 } });
+            const page = await preview(ctx);
+            await page.locator('.sticky-cta').waitFor();
+            assert.ok(await page.locator('.sticky-cta').isVisible(), 'menu closed: the bar is shown');
+            await page.locator('details.menu > summary').click();
+            const panel = page.locator('.menu-panel');
+            await panel.waitFor();
+            assert.equal(await panel.locator('a').count(), 10);
+            assert.equal(await page.locator('.sticky-cta').isVisible(), false, 'menu open: no bar');
+            assert.equal(await page.locator('.sticky-cta-space').isVisible(), false, 'menu open: no space for the bar');
+            const fits = await panel.evaluate((p: HTMLElement) => ({ h: p.getBoundingClientRect().height, vh: window.innerHeight, scrolls: p.scrollHeight > p.clientHeight }));
+            assert.ok(fits.h <= fits.vh - 64 && fits.scrolls, `the panel is shorter than the screen under the header, and scrolls (${JSON.stringify(fits)})`);
+            const last = panel.locator('a').last();
+            await last.scrollIntoViewIfNeeded();
+            assert.ok(await last.isVisible(), 'the last link is visible');
+            const top = await last.evaluate((a: HTMLElement) => { const r = a.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && a.contains(hit); });
+            assert.ok(top, 'nothing covers the last link');
+            await page.screenshot({ path: path.join(SHOTS, 'sales-sticky-cta-menu-open-390.png') });
+            await axe(page, 'the open menu, 390');
+            await last.click();
+            await page.waitForURL(/[?&]m=10\b/);
+            // further down the page (the header stuck to the top): the whole open panel ends on the screen, the bar still hidden
+            const page2 = await preview(ctx);
+            await page2.locator('.sticky-cta').waitFor();
+            await page2.evaluate(() => window.scrollTo(0, 400));
+            await page2.locator('details.menu > summary').click();
+            const mid = await page2.locator('.menu-panel').evaluate((p: HTMLElement) => ({ bottom: p.getBoundingClientRect().bottom, vh: window.innerHeight, top: document.querySelector('.site-header')!.getBoundingClientRect().top }));
+            assert.ok(mid.top <= 0.5 && mid.bottom <= mid.vh + 1, `mid-page: the panel ends on the screen (${JSON.stringify(mid)})`);
+            assert.equal(await page2.locator('.sticky-cta').isVisible(), false, 'mid-page, menu open: no bar');
+            await page2.locator('details.menu > summary').click();
+            assert.ok(await page2.locator('.sticky-cta').isVisible(), 'menu closed again: the bar is back');
+            await ctx.close();
+          } finally {
+            psql(`update public.store_menus set items = '${menuWas.replace(/'/g, "''")}' where store_id = '${FOLLOWME_STORE}' and kind = 'main';`);
+            await refreshAll();
+          }
+        }
+        // ---- the shoppers, once published: the cookie banner and the accessibility button stand above the bar
+        // the published version is never edited by the app (its guard) — the fixture goes around it, as the orders' documents do
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set settings = settings || '{"chrome": {"stickyCta": "whatsapp"}}'::jsonb where id = '${PUBLISHED}';
+              set session_replication_role = origin;`);
+        await refreshAll();
+        {
+          const ctx = await context(390);
+          const page = await ctx.newPage();
+          await page.goto(url('followme.test', '/'));
+          await page.locator('.consent').waitFor();
+          const r = await page.evaluate(() => ({ bar: document.querySelector('.sticky-cta')!.getBoundingClientRect().top,
+            consent: document.querySelector('.consent')!.getBoundingClientRect().bottom, fab: document.querySelector('.a11y-fab')!.getBoundingClientRect().bottom }));
+          assert.ok(r.consent <= r.bar && r.fab <= r.bar, `the banner and the button above the bar (${JSON.stringify(r)})`);
+          await page.screenshot({ path: path.join(SHOTS, 'sales-sticky-cta-consent-390.png') });
+          await ctx.close();
+        }
+
+        // ---- quick facts in a page: a definition list of tiles — two in a row on a phone, three on a computer; light and dark
+        for (const dark of [false, true]) {
+          setDraft(theme(dark ? { colors: DARK } : {}));
+          for (const width of [390, 1280]) {
+            const ctx = await context(width);
+            const page = await preview(ctx, '/pages/brows');
+            const dl = page.locator('.prose dl.rt-facts');
+            await dl.waitFor();
+            assert.deepEqual(await dl.locator('dt').allTextContents(), ['מחיר', 'משך', 'עמידות', 'ריענון']);
+            assert.deepEqual(await dl.locator('dd').allTextContents(), ['החל מ-₪1,200', 'כשעתיים', '1–2 שנים', 'אחרי 4–6 שבועות']);
+            assert.equal(await dl.evaluate((el: HTMLElement) => getComputedStyle(el).gridTemplateColumns.split(' ').length), width < 600 ? 2 : 3);
+            await dl.screenshot({ path: path.join(SHOTS, `sales-facts-${dark ? 'dark' : 'light'}-${width}.png`) });
+            await noSideways(page, `facts ${width}`);
+            await axe(page, `facts ${dark ? 'dark' : 'light'} ${width}`);
+            await ctx.close();
+          }
+        }
+      } finally {
+        for (const [id, v] of [[DRAFT, was], [PUBLISHED, wasPublished]]) {
+          const [tpl, ...rest] = v.split('|');
+          psql(`set session_replication_role = replica;
+                update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${id}';
+                set session_replication_role = origin;`);
+        }
+        psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'brows'`);
+        await refreshAll();
+      }
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /sticky-cta/, 'the shoppers: back to the published version, no bar');
+    });
+
+    // 2.132 QA: what a hostile or clumsy owner can type into the new blocks — text, never markup; nothing wider than a phone; the bar's edges
+    await step('2.132 QA — sales blocks: hostile text stays text (quote, name, facts, bar words), long values fit 390px, malformed facts, the bar at 767/768px, without a WhatsApp number, dark axe', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const wasWa = psql(`select coalesce(whatsapp, '') from public.stores where id = '${FOLLOWME_STORE}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const EVIL = '<img src=x onerror="window.__xss=1"><script>window.__xss=1</script>';
+      const LONG = 'א'.repeat(300), LONGLATIN = 'x'.repeat(300);
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'עיצוב גבות', subtitle: 'טקסט.', primaryLabel: 'לקביעת תור', primaryHref: 'whatsapp' } },
+        { id: 'trust', type: 'trust', settings: { title: '', items: [{ value: LONG.slice(0, 20), label: 'שנות ניסיון בעיצוב גבות ובהצללה '.repeat(2).slice(0, 60) }, { value: LONGLATIN.slice(0, 20), label: 'years of experience '.repeat(3).slice(0, 60) }, { value: EVIL.slice(0, 20), label: EVIL }] } },
+        { id: 'tm', type: 'testimonials', settings: { title: 'המלצות', items: [
+          { quote: EVIL, name: EVIL, detail: EVIL, rating: 5 },
+          { quote: 'שירות מצוין '.repeat(50), name: 'Noa Cohen-Levi '.repeat(4).slice(0, 60), detail: 'עיצוב גבות והצללה '.repeat(4).slice(0, 60), rating: 3 },
+          { quote: 'great service '.repeat(40), name: 'נועה', detail: '', rating: 1 }] } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const theme = (more: Record<string, unknown> = {}, chrome: Record<string, unknown> = { stickyCta: 'whatsapp', stickyCtaText: EVIL.slice(0, 40) }) => ({ sections, chrome, ...more });
+      const setDraft = (v: unknown) => psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq(v)}' where id = '${DRAFT}'`);
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const BODY = ['פתיחה.', '', ':::facts', 'בלי קו', '| בלי כותרת', 'בלי ערך |', `ארוך | ${LONG}`, `${"label words ".repeat(4).slice(0, 40)} | ${LONGLATIN}`, `${EVIL.slice(0, 40)} | ${EVIL}`, 'תקין | כן', ':::', '', ':::facts', 'לא נסגר | כן', '', 'סוף.'].join('\n');
+      psql(`insert into public.store_pages (store_id, kind, slug, title, body, published) values ('${FOLLOWME_STORE}', 'page', 'qa-facts', 'בדיקת עובדות', '${BODY.replace(/'/g, "''")}', true)`);
+      await refreshAll();
+      const open = async (width: number, p = '/') => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, isMobile: true, hasTouch: true, locale: 'he-IL' }
+          : { viewport: { width, height: 900 }, locale: 'he-IL' });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        await ctx.route('https://www.googletagmanager.com/**', (r: any) => r.fulfill({ status: 200, contentType: 'text/javascript', body: '/* gtag */' }));
+        const page = await ctx.newPage();
+        const seen: string[] = [];
+        page.on('pageerror', (e: Error) => seen.push(e.message));
+        page.on('dialog', async (d: any) => { seen.push(`dialog: ${d.message()}`); await d.dismiss(); });
+        await page.goto(url('followme.test', `${p}?preview=${encodeURIComponent(token)}`));
+        await page.locator('main h1').first().waitFor();
+        await page.waitForTimeout(300);
+        return { ctx, page, seen };
+      };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      const noSideways = async (page: any, what: string) => {
+        const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+        const wide = sw > cw ? await page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => e.scrollWidth > document.documentElement.clientWidth + 1 && !e.closest('.a11y')).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${(e as HTMLElement).className} sw${e.scrollWidth} cw${e.clientWidth}`)).then((a: string[]) => a.length ? a : page.evaluate(() => [...document.querySelectorAll('body *')].filter((e) => !e.closest('.a11y, .skip') && (e.getBoundingClientRect().right > document.documentElement.clientWidth + 1 || e.getBoundingClientRect().left < -1)).slice(0, 6).map((e) => `${e.tagName.toLowerCase()}.${(e as HTMLElement).className} ${Math.round(e.getBoundingClientRect().left)}..${Math.round(e.getBoundingClientRect().right)}`))) : [];
+        assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw}) — ${wide.join(' | ')}`);
+      };
+      const inert = async (page: any, seen: string[], what: string) => {
+        assert.equal(await page.evaluate(() => (window as any).__xss), undefined, `${what}: no script ran`);
+        assert.equal(await page.locator('img[src="x"], [onerror], .sticky-cta img, dl.rt-facts img, .tm-list img[src="x"]').count(), 0, `${what}: no element from the typed text`);
+        assert.deepEqual(seen, [], `${what}: no error or dialog`);
+      };
+      try {
+        for (const dark of [false, true]) {
+          setDraft(theme(dark ? { colors: DARK } : {}));
+          const tone = dark ? 'dark' : 'light';
+          for (const width of [390, 1280]) {
+            const what = `${tone} ${width}`;
+            const { ctx, page, seen } = await open(width);
+            // typed markup shows as its own letters
+            assert.ok((await page.locator('#tm .tm-quote').first().textContent())!.includes('<img src=x'), `${what}: the quote is text`);
+            assert.ok((await page.locator('#tm .tm-name').first().textContent())!.includes('<img'), `${what}: the name is text`);
+            if (width < 768) {
+              assert.ok((await page.locator('.sticky-cta-btn span').textContent())!.includes('<img'), `${what}: the bar's words are text`);
+              const hrefOk = await page.locator('.sticky-cta a').getAttribute('href');
+              assert.match(hrefOk!, /^https:\/\/wa\.me\/972501234567\?text=/, `${what}: the link stays the store's own`);
+            }
+            await inert(page, seen, what);
+            await noSideways(page, `long values ${what}`);
+            // each card/tile stays inside the page (the scroll row is the only thing allowed to be wider than its box)
+            const out = await page.evaluate(() => [...document.querySelectorAll('#trust li, #tm .tm-scroll')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > document.documentElement.clientWidth + 1 || r.left < -1; }).map((e) => e.className));
+            assert.deepEqual(out, [], `${what}: trust tiles and the testimonials box inside the screen`);
+            await page.locator('#trust').screenshot({ path: path.join(SHOTS, `qa2132-long-trust-${tone}-${width}.png`) });
+            await axe(page, `hostile ${what}`);
+            await ctx.close();
+          }
+          // the page with facts: malformed lines, long values, markup
+          for (const width of [390, 1280]) {
+            const what = `facts ${tone} ${width}`;
+            const { ctx, page, seen } = await open(width, '/pages/qa-facts');
+            const dts = await page.locator('dl.rt-facts dt').allTextContents();
+            assert.ok(dts.includes('תקין'), `${what}: the good line is a fact (${dts})`);
+            assert.ok(!dts.includes('בלי קו'), `${what}: a line with no "|" is not a fact`);
+            assert.ok((await page.locator('dl.rt-facts').first().textContent())!.includes('<img'), `${what}: markup is letters`);
+            assert.ok((await page.locator('.prose').textContent())!.includes('לא נסגר'), `${what}: an unclosed block stays as text`);
+            await inert(page, seen, what);
+            await noSideways(page, what);
+            const wide = await page.evaluate(() => [...document.querySelectorAll('dl.rt-facts .rt-fact')].filter((e) => { const r = e.getBoundingClientRect(); return r.right > document.documentElement.clientWidth + 1 || r.left < -1; }).length);
+            assert.equal(wide, 0, `${what}: no tile outside the screen`);
+            await page.screenshot({ path: path.join(SHOTS, `qa2132-facts-bad-${tone}-${width}.png`), fullPage: true });
+            await axe(page, what);
+            await ctx.close();
+          }
+        }
+        // the bar's edges: 767 shows, 768 hides; a message with a Hebrew title is percent-encoded, no raw Hebrew or markup in the href
+        setDraft(theme({}, { stickyCta: 'whatsapp' }));
+        for (const [width, shown] of [[767, true], [768, false]] as const) {
+          const { ctx, page } = await open(width, '/pages/qa-facts');
+          assert.equal(await page.locator('.sticky-cta').isVisible(), shown, `${width}px: the bar ${shown ? 'shown' : 'hidden'}`);
+          if (shown) {
+            const href = (await page.locator('.sticky-cta a').getAttribute('href'))!;
+            assert.ok(/^https:\/\/wa\.me\/972501234567\?text=[A-Za-z0-9%._~-]+$/.test(href), `encoded href (${href})`);
+            assert.equal(decodeURIComponent(href.split('text=')[1]), 'היי, אשמח לפרטים על בדיקת עובדות');
+          }
+          await ctx.close();
+        }
+        // the slider's arrows move the visible clip, not only the value (and Home / End go to the ends)
+        setDraft({ sections: [{ id: 'ba', type: 'beforeAfter', settings: { title: 'לפני ואחרי', items: [{ before: 'https://cdn.test/b.png', after: 'https://cdn.test/a.png', alt: 'גבות' }] } }], chrome: {} });
+        for (const width of [1280, 390]) {
+          const { ctx, page } = await open(width);
+          const box = page.locator('#ba .ba--live').first();
+          await box.waitFor();
+          const clip = () => box.evaluate((el: HTMLElement) => ({ c: getComputedStyle(el.querySelector('.ba-after')!).clipPath, v: (el.querySelector('input') as HTMLInputElement).value }));
+          await box.locator('input').focus();
+          const c0 = await clip();
+          await page.keyboard.press('ArrowLeft');
+          const c1 = await clip();
+          await page.keyboard.press('ArrowRight');
+          await page.keyboard.press('ArrowRight');
+          const c2 = await clip();
+          assert.ok(c0.v !== c1.v && c1.v !== c2.v && c0.c !== c1.c && c1.c !== c2.c, `${width}px: the arrows change the value and the clip (${JSON.stringify([c0, c1, c2])})`);
+          await page.keyboard.press('Home'); const h = await clip();
+          await page.keyboard.press('End'); const e = await clip();
+          assert.deepEqual([h.v, e.v], ['0', '100']);
+          assert.notEqual(h.c, e.c, `${width}px: Home and End clip differently`);
+          await ctx.close();
+        }
+        // the bar and the checkout path's real controls: on the cart the bar is absent, so no button lies under it
+        {
+          const { ctx, page } = await open(390, '/cart');
+          assert.equal(await page.locator('.sticky-cta').count(), 0, 'cart: no bar');
+          await ctx.close();
+        }
+        // no WhatsApp number: no bar, even when turned on; the rest of the page is fine
+        psql(`update public.stores set whatsapp = '' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+        {
+          const { ctx, page, seen } = await open(390);
+          assert.equal(await page.locator('.sticky-cta, .sticky-cta-space').count(), 0, 'no number: no bar and no empty space');
+          assert.deepEqual(seen, []);
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              set session_replication_role = origin;`);
+        psql(`update public.stores set whatsapp = '${wasWa.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}'`);
+        psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'qa-facts'`);
+        await refreshAll();
+      }
+    });
+
     // the kits' gallery pictures (2.66, `npm run kit-shots`): each kit in full, on a store named "החנות שלכם" with no product —
     // the real renderer, the kit's own pictures, where products will be — saved small for the dashboard's gallery
     if (process.env.KIT_SHOTS) await step('the kits\' gallery pictures, from the real renderer', async () => {
@@ -1860,10 +2319,12 @@ async function main() {
         await page.locator('[data-edit-section="t-hero"]').waitFor();
         // the site, not the editor's marks; nor the header that stays at the top of the window
         await page.evaluate(() => { document.documentElement.classList.remove('edit-mode'); document.querySelector('header.site-header')?.remove(); document.querySelector('.announcement')?.remove(); });
+        // 2.132: a lazy picture far below never loads — every one at once, and then only the section's own are waited for
+        await page.evaluate(() => document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach((i) => { i.loading = 'eager'; }));
         for (const x of LIBRARY) {
           const el = page.locator(`[data-edit-section="t-${x.type.toLowerCase()}"]`);
           await el.scrollIntoViewIfNeeded();
-          await page.waitForFunction(() => Array.from(document.images).every((i) => i.complete));
+          await page.waitForFunction((sel: string) => Array.from(document.querySelectorAll<HTMLImageElement>(`${sel} img`)).every((i) => i.complete), `[data-edit-section="t-${x.type.toLowerCase()}"]`);
           const box = (await el.boundingBox())!;
           assert.ok(box.height > 40, `${x.type} is shown`);
           await page.screenshot({ path: path.join(out, `${x.type}.jpg`), type: 'jpeg', quality: 70,

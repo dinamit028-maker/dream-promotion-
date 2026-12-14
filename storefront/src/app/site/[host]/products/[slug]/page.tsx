@@ -42,7 +42,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   const path = `/products/${encodeURIComponent(p.slug)}`;
   const crumbs = [{ name: 'דף הבית', path: '/' }, ...(p.collection ? [{ name: p.collection.title, path: `/collections/${encodeURIComponent(p.collection.slug)}` }] : []), { name: p.name, path }];
-  const whatsapp = site.theme.product.whatsapp ? site.store.contact.whatsapp : '';
+  const whatsapp = { number: site.theme.product.whatsapp ? site.store.contact.whatsapp : '', country: site.store.country };
   const details = [
     ...p.fields.map((f) => ({ label: f.label, value: f.value })),
     ...(p.manufacturer ? [{ label: 'יצרן', value: p.manufacturer }] : []),

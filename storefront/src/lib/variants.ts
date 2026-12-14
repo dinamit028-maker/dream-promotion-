@@ -20,6 +20,9 @@ export const CHROME = {
   // 2.130.1: the logo as uploaded, or white (a dark logo on a dark header — a see-through one over a dark picture, or a dark site);
   // CSS only (globals.css, .v-logo-white)
   logoOnDark: ['original', 'white'],
+  // 2.132: a WhatsApp bar fixed to the bottom of a phone's screen (components/StickyCta.tsx) — off unless the business turns it on;
+  // not a class on <body>: the bar is drawn by the server, only when the store has a WhatsApp number
+  stickyCta: ['off', 'whatsapp'],
 } as const;
 export const COMMERCE = {
   productCard: ['classic', 'editorial', 'minimal', 'horizontal', 'compact'],

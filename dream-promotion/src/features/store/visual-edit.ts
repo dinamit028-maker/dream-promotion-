@@ -60,7 +60,9 @@ export function applyText(d: Draft, m: { section: string; field: string; value: 
 /** a template whose sections the owner may add, duplicate and remove: only the open one ("kit"); a closed one keeps its own */
 export const canGrow = (template: string) => template === 'kit';
 /** the kinds of section one may add (the newsletter waits for stage 5's consent) */
-export const ADDABLE: SectionType[] = ['hero', 'text', 'imageText', 'gallery', 'products', 'collections', 'steps', 'faq', 'contact', 'custom'];
+export const ADDABLE: SectionType[] = ['hero', 'text', 'imageText', 'gallery', 'products', 'collections', 'steps', 'faq', 'contact', 'custom',
+  // 2.132: sales and trust blocks
+  'beforeAfter', 'trust', 'testimonials'];
 
 function freeId(d: Draft, type: SectionType): string {
   const base = type.toLowerCase();

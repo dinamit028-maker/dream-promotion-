@@ -1,6 +1,6 @@
 'use client';
 import { useId, useState } from 'react';
-import { quotePrice, quoteTierRows, whatsappHref } from '@/lib/format';
+import { quotePrice, quoteTierRows, whatsappHref, type WhatsappTo } from '@/lib/format';
 import { minQtyLabel } from '@/lib/showcase';
 import type { Product, Quote } from '@/lib/types';
 import { LeadForm } from './LeadForm';
@@ -11,7 +11,7 @@ import { LeadForm } from './LeadForm';
  * store has it and the template shows it, stays a question beside it.
  */
 export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl }: {
-  product: Pick<Product, 'id' | 'name' | 'sku' | 'slug'>; quote: Quote; currency: string; whatsapp: string; pageUrl: string;
+  product: Pick<Product, 'id' | 'name' | 'sku' | 'slug'>; quote: Quote; currency: string; whatsapp: WhatsappTo; pageUrl: string;
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();

@@ -13,12 +13,19 @@ export const DESIGN_OPTIONS: Record<'spacing' | 'headingScale' | 'buttonStyle' |
   container: { label: 'רוחב העמוד', options: [{ id: 'normal', label: 'רגיל' }, { id: 'narrow', label: 'צר' }, { id: 'wide', label: 'רחב' }] },
   cardStyle: { label: 'מסגרת לכרטיסים', options: [{ id: 'border', label: 'קו דק' }, { id: 'flat', label: 'בלי מסגרת' }, { id: 'soft', label: 'רקע רך' }, { id: 'shadow', label: 'צל' }, { id: 'float', label: 'מרחפים, תלת-ממד' }] },
 };
-export const CHROME_OPTIONS: Record<'header' | 'footer' | 'logoOnDark', { label: string; options: Opt[] }> = {
+export const CHROME_OPTIONS: Record<'header' | 'footer' | 'logoOnDark' | 'stickyCta', { label: string; options: Opt[] }> = {
   header: { label: 'ראש האתר', options: [{ id: 'classic', label: 'קלאסי' }, { id: 'centered-logo', label: 'לוגו באמצע' }, { id: 'transparent-overlay', label: 'שקוף מעל התמונה' }, { id: 'minimal', label: 'מינימלי (תפריט נפתח)' }, { id: 'commerce-wide', label: 'חנות — תפריט בשורה נפרדת' }, { id: 'search-heavy', label: 'חיפוש גדול' }, { id: 'compact', label: 'צר' }] },
   footer: { label: 'תחתית האתר', options: [{ id: 'classic', label: 'עמודות' }, { id: 'minimal', label: 'שורה אחת' }, { id: 'centered', label: 'באמצע' }, { id: 'multi-column', label: 'עמודות על רקע צבעוני' }, { id: 'dark', label: 'כהה' }] },
   // 2.130.1: a dark logo on a dark header (see-through over a dark picture, or a dark site) — white, CSS only (storefront .v-logo-white)
   logoOnDark: { label: 'צבע הלוגו', options: [{ id: 'original', label: 'כמו שהועלה' }, { id: 'white', label: 'לבן (לוגו כהה על רקע כהה)' }] },
+  // 2.132: a WhatsApp bar fixed to the bottom of a phone's screen (storefront StickyCta) — off unless the business turns it on
+  stickyCta: { label: 'פס וואטסאפ בתחתית המסך בטלפון', options: [{ id: 'off', label: 'כבוי' }, { id: 'whatsapp', label: 'מופעל' }] },
 };
+/** 2.132: the words of the WhatsApp bar (chrome.stickyCtaText) — empty = STICKY_CTA_TEXT; the storefront's length (lib/theme.ts) */
+export const STICKY_CTA_MAX = 40;
+export const STICKY_CTA_TEXT = 'שאלה בוואטסאפ';
+/** the bar's words as saved: one line, at most STICKY_CTA_MAX characters — '' = the default */
+export const ctaTextOf = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, STICKY_CTA_MAX) : '');
 export const COMMERCE_OPTIONS: Record<'productCard' | 'collectionCard' | 'productPage', { label: string; options: Opt[] }> = {
   productCard: { label: 'כרטיס מוצר', options: [{ id: 'classic', label: 'קלאסי' }, { id: 'editorial', label: 'מגזיני' }, { id: 'minimal', label: 'מינימלי' }, { id: 'horizontal', label: 'לרוחב' }, { id: 'compact', label: 'קטן וצפוף' }] },
   collectionCard: { label: 'קטגוריות', options: [{ id: 'grid', label: 'ריבועים' }, { id: 'editorial', label: 'תמונות גדולות' }, { id: 'circles', label: 'עיגולים' }, { id: 'carousel', label: 'שורה נגללת' }] },
@@ -45,7 +52,8 @@ export type CommerceKey = keyof typeof COMMERCE_OPTIONS;
 /** the business's own choices — only what it picked; anything missing comes from the kit */
 export interface Overrides {
   design: Partial<Record<DesignKey, string>>;
-  chrome: Partial<Record<ChromeKey, string>>;
+  /** stickyCtaText (2.132): the WhatsApp bar's own words — not a choice from a list, kept beside the choices */
+  chrome: Partial<Record<ChromeKey | 'stickyCtaText', string>>;
   commerce: Partial<Record<CommerceKey, string>>;
 }
 /** a kit's defaults (kits/<kit>.json: theme.design, theme.chrome, theme.commerceDesign and each section's "variant") */

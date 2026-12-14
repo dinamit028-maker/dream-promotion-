@@ -9,7 +9,7 @@ import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishVersion, saveDraft, type StoreBundle } from './data';
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
-import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout } from './StoreVariants';
+import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
 import { kitPictureShown } from './kits';
 import { FieldInput, ListInput } from './StoreDesign';
 import { Notice, TextRow } from './ui';
@@ -139,7 +139,12 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
   const changeGlobal = (next: Draft) => {
     const shape = (cls: string) => cls.split(' ').filter((c) => /^v-(h|f|pc|cc|pp)-/.test(c)).join(' ');
     const classes = liveClasses(next);
-    change(next, shape(classes) === shape(liveClasses(latest.current)) ? 'none' : 'rerender');
+    // 2.132: the WhatsApp bar is drawn by the server (it is not a class) — back from the server after the save
+    const cta = (x: Draft) => `${x.overrides.chrome.stickyCta ?? ''}|${x.overrides.chrome.stickyCtaText ?? ''}`;
+    const was = latest.current.overrides.chrome;
+    // typing the bar's words is one step back (like any field); the switch itself is its own step
+    const typing = next.overrides.chrome.stickyCta === was.stickyCta && next.overrides.chrome.stickyCtaText !== was.stickyCtaText;
+    change(next, shape(classes) === shape(liveClasses(latest.current)) && cta(next) === cta(latest.current) ? 'none' : 'rerender', typing ? 'chrome:stickyCtaText' : null);
     post({ type: 'style', colors: next.colors, font: next.font, radius: next.radius, classes });
   };
   const undo = () => { const r = undoStep(hist, latest.current); if (r) { setHist(r.history); apply(r.value, 'rerender'); } };
@@ -235,6 +240,8 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
           <OneChoice d={d} group="chrome" name={sel.chrome} change={changeGlobal} />
           {/* 2.130.1: a dark logo on a dark header — white */}
           {sel.chrome === 'header' && <LogoOnDarkChoice d={d} change={changeGlobal} logo={bundle.store?.logoUrl} />}
+          {/* 2.132: the WhatsApp bar at the bottom of a phone's screen */}
+          {sel.chrome === 'footer' && <StickyCtaChoice d={d} change={changeGlobal} whatsapp={bundle.store?.whatsapp} />}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="soft" onClick={async () => { if (state !== 'saved' && !(await save())) return; router.push('/store/navigation'); }}>
               {sel.chrome === 'header' ? 'עריכת התפריט הראשי' : 'עריכת הקישורים בתחתית'}</Button>
@@ -317,7 +324,7 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
           {grow && <Button variant="soft" className="w-full" onClick={() => setSel({ add: true, after: null })}>+ חלק חדש</Button>}
           <details className="rounded-md border border-line p-2">
             <summary className="cursor-pointer text-sm font-semibold">עיצוב כללי — צבעים, גופן, ראש ותחתית, ריווח וכפתורים</summary>
-            <div className="mt-3"><GlobalDesign d={d} change={changeGlobal} logo={bundle.store?.logoUrl} /></div>
+            <div className="mt-3"><GlobalDesign d={d} change={changeGlobal} logo={bundle.store?.logoUrl} whatsapp={bundle.store?.whatsapp} /></div>
           </details>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
             <button type="button" className="text-sm font-semibold text-primary underline underline-offset-2" onClick={() => setSel({ chrome: 'header' })}>עיצוב ראש האתר</button>

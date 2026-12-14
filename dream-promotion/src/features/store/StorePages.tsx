@@ -16,7 +16,7 @@ import {
 } from './store';
 import { AreaRow, Block, NeedsStore, Notice, TextRow } from './ui';
 import { CardsDialog, type PageLink } from './CardsDialog';
-import { cardsBlockAt, formCount, formatCards, insertBlock, mediaBaseOf, richProblems, type CardDraft } from './rich-text';
+import { cardsBlockAt, FACTS_TEMPLATE, formCount, formatCards, insertBlock, mediaBaseOf, richProblems, type CardDraft } from './rich-text';
 import { uploadStorePicture } from '@/features/catalog/upload';
 import { useStoreData } from './useStoreData';
 
@@ -168,7 +168,7 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
           hint={`/pages/${d.slug || '…'}${d.id && draft.published ? ' · שינוי הכתובת משאיר הפניה מהכתובת הישנה' : ''}`} />}
         <AreaRow label="טקסט" value={d.body} onChange={(v) => set({ body: v })} rows={16} max={STORE_LIMITS.pageBody} textareaRef={body} plaintext
           before={!policy ? <RichTools text={d.body} title={d.title} area={body} links={links} onChange={(v) => set({ body: v })} /> : undefined}
-          hint={`שורה ריקה = פסקה חדשה · ## בתחילת שורה = כותרת · - בתחילת שורה = רשימה · [טקסט](/pages/…) = קישור${policy ? '' : ' · ![תיאור](כתובת) = תמונה · :::cards / :::form = כרטיסים / טופס'} · פרטי העסק מההגדרות: {email} {phone} {whatsapp} {address} {legal_name} {legal_address}`} />
+          hint={`שורה ריקה = פסקה חדשה · ## בתחילת שורה = כותרת · - בתחילת שורה = רשימה · [טקסט](/pages/…) = קישור${policy ? '' : ' · ![תיאור](כתובת) = תמונה · :::cards / :::facts / :::form = כרטיסים / פרטים בקצרה / טופס'} · פרטי העסק מההגדרות: {email} {phone} {whatsapp} {address} {legal_name} {legal_address}`} />
         {!policy && <RichWarnings text={d.body} />}
         {policy && hasPlaceholders(d.body) && <Notice tone="warn">יש בטקסט סימונים בסוגריים [ … ] שעוד לא הושלמו. אפשר לשמור כטיוטה; לפרסם — רק אחרי שהם מושלמים.</Notice>}
         {!policy && hasPlaceholders(d.body) && <Notice tone="warn">יש בטקסט סימונים בסוגריים [ … ] — מקומות להשלים. אם תפרסמו כך, הלקוחות יראו אותם.</Notice>}
@@ -284,7 +284,7 @@ function RichWarnings({ text }: { text: string }) {
 /**
  * The toolbar above a page's text: "הוספת תמונה" (uploads as every picture of the store — sizes made in the browser,
  * /api/store/media — then asks for its words, and puts the line at the cursor), "כרטיסים" (a new block, or the block the cursor
- * is in), "טופס יצירת קשר" (one per page) and "קישור" (to a page of the store). Markers stay English; the buttons write them.
+ * is in), "פרטים בקצרה" (2.132: a block of "label | value" lines), "טופס יצירת קשר" (one per page) and "קישור" (to a page of the store). Markers stay English; the buttons write them.
  */
 function RichTools({ text, title, area, links, onChange }: {
   text: string; title: string; area: React.RefObject<HTMLTextAreaElement | null>; links: PageLink[]; onChange: (v: string) => void;
@@ -331,6 +331,8 @@ function RichTools({ text, title, area, links, onChange }: {
         <input ref={file} type="file" accept="image/*" className="sr-only" aria-label="הוספת תמונה" tabIndex={-1} onChange={(e) => void upload(e.target.files)} />
         <Button type="button" size="sm" variant="soft" disabled={busy} onClick={() => file.current?.click()}>{busy ? <><Spinner /> מעלה…</> : 'הוספת תמונה'}</Button>
         <Button type="button" size="sm" variant="soft" onClick={openCards}>כרטיסים</Button>
+        {/* 2.132: quick facts — "label | value" lines, shown as tiles (price, duration…); the [ ] are for the owner to fill */}
+        <Button type="button" size="sm" variant="soft" onClick={() => { setError(''); setNote(''); put(insertBlock(text, cursor(), FACTS_TEMPLATE)); }}>פרטים בקצרה</Button>
         <Button type="button" size="sm" variant="soft" onClick={addForm}>טופס יצירת קשר</Button>
         <Button type="button" size="sm" variant="soft" onClick={() => { setError(''); setNote(''); setLink({ slug: links[0]?.slug ?? '', words: '', at: cursor() }); }}>קישור</Button>
       </div>

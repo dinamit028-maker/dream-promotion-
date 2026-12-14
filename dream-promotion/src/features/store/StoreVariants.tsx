@@ -1,10 +1,10 @@
 'use client';
 import { Select } from '@/components/ui/primitives';
 import { kitById } from './kits';
-import { Notice } from './ui';
+import { Notice, TextRow } from './ui';
 import { FONTS, type Draft, type Section } from './theme-fields';
 import {
-  CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, effective, NO_VARIANTS, SECTION_VARIANT_OPTIONS,
+  CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, effective, NO_VARIANTS, SECTION_VARIANT_OPTIONS, STICKY_CTA_MAX, STICKY_CTA_TEXT,
   type ChromeKey, type CommerceKey, type DesignKey, type KitVariants, type Overrides,
 } from './variants';
 
@@ -56,7 +56,7 @@ export function withSectionVariant(d: Draft, id: string, v: string | undefined):
 }
 
 /** the whole site: header, footer, cards, product page, spacing, headings, buttons, width */
-export function DesignChoices({ d, change, logo }: { d: Draft; change: (next: Draft) => void; logo?: string }) {
+export function DesignChoices({ d, change, logo, whatsapp }: { d: Draft; change: (next: Draft) => void; logo?: string; whatsapp?: string }) {
   const kit = kitVariants(d);
   const hasKit = Boolean(kitById(d.kit));
   const rows: [Group, string][] = [
@@ -74,10 +74,43 @@ export function DesignChoices({ d, change, logo }: { d: Draft; change: (next: Dr
         );
       })}
       <LogoOnDarkChoice d={d} change={change} logo={logo} />
+      <StickyCtaChoice d={d} change={change} whatsapp={whatsapp} />
     </div>
   );
 }
 export type { ChromeKey, CommerceKey, DesignKey };
+
+/** 2.132: a new draft with the WhatsApp bar's words (empty = the default words — nothing saved) */
+export function withCtaText(d: Draft, v: string): Draft {
+  const chrome = { ...d.overrides.chrome };
+  const text = v.replace(/\s+/g, ' ').slice(0, STICKY_CTA_MAX);
+  if (text.trim()) chrome.stickyCtaText = text; else delete chrome.stickyCtaText;
+  return { ...d, overrides: { ...d.overrides, chrome } };
+}
+/** 2.132: is the WhatsApp bar on in this draft (the business's choice, else the kit's)? */
+export const stickyCtaOn = (d: Draft) => effective(CHROME_OPTIONS.stickyCta.options, d.overrides.chrome.stickyCta, (kitVariants(d).chrome as Record<string, string>).stickyCta) === 'whatsapp';
+
+/**
+ * 2.132: the WhatsApp bar at the bottom of a phone's screen (chrome.stickyCta) and its words (chrome.stickyCtaText). It needs the
+ * store's WhatsApp number (פרטי העסק) — without one the site shows no bar, and the editor says so.
+ */
+export function StickyCtaChoice({ d, change, whatsapp }: { d: Draft; change: (next: Draft) => void; whatsapp?: string }) {
+  const on = stickyCtaOn(d);
+  const number = (whatsapp ?? '').replace(/\D/g, '');
+  return (
+    <div className="sm:col-span-2">
+      <OneChoice d={d} group="chrome" name="stickyCta" change={change} />
+      <p className="-mt-1 mb-2 text-xs text-muted">בטלפון בלבד: פס קבוע בתחתית המסך עם כפתור לוואטסאפ של העסק. ההודעה נפתחת עם שם העמוד. לא מוצג בסל ובתשלום.</p>
+      {on && (
+        <>
+          <TextRow label="המילים על הכפתור" value={d.overrides.chrome.stickyCtaText ?? ''} max={STICKY_CTA_MAX} placeholder={STICKY_CTA_TEXT}
+            hint={`ריק = "${STICKY_CTA_TEXT}"`} onChange={(v) => change(withCtaText(d, v))} />
+          {!/^\d{9,15}$/.test(number) && <Notice tone="warn">אין לעסק מספר וואטסאפ בפרטי העסק — הפס לא יוצג באתר עד שיהיה.</Notice>}
+        </>
+      )}
+    </div>
+  );
+}
 
 /**
  * 2.71 (the spec's sections 39–40): one design choice where it belongs in the visual editor — the header's and the footer's
@@ -140,7 +173,7 @@ export function liveClasses(d: Draft): string {
 }
 
 /** "עיצוב כללי" in the visual editor (2.66): the main colours, the corners, the font — and the design choices */
-export function GlobalDesign({ d, change, logo }: { d: Draft; change: (next: Draft) => void; logo?: string }) {
+export function GlobalDesign({ d, change, logo, whatsapp }: { d: Draft; change: (next: Draft) => void; logo?: string; whatsapp?: string }) {
   return (
     <div className="stack-y-3">
       <div className="grid grid-cols-2 gap-2">
@@ -165,7 +198,7 @@ export function GlobalDesign({ d, change, logo }: { d: Draft; change: (next: Dra
           </Select>
         </label>
       </div>
-      <DesignChoices d={d} change={change} logo={logo} />
+      <DesignChoices d={d} change={change} logo={logo} whatsapp={whatsapp} />
     </div>
   );
 }

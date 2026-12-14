@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { safeHref } from '@/lib/theme';
-import { legalNumberLabel, whatsappHref } from '@/lib/format';
+import { noStickyCta, safeHref, STICKY_CTA_TEXT } from '@/lib/theme';
+import { legalNumberLabel, storeWhatsapp, whatsappHref, type WhatsappTo } from '@/lib/format';
 import type { Site } from '@/lib/site';
 import type { Link, PolicyKind, Store } from '@/lib/types';
 import { CartBadge } from './CartBadge';
@@ -8,6 +8,7 @@ import { UnlockForm } from './UnlockForm';
 import { CookieConsent, CookieSettings } from './CookieConsent';
 import { EditBridge } from './EditBridge';
 import { A11yMenu } from './A11yMenu';
+import { StickyCta } from './StickyCta';
 import { editLink } from '@/lib/edit';
 import { dirOf } from '@/lib/content';
 
@@ -18,7 +19,7 @@ export const POLICY_TITLE: Record<PolicyKind, string> = {
 /** a menu link → a safe address ("whatsapp" → the store's WhatsApp); a link that does not fit is dropped */
 export function resolveHref(href: string, store: Store): string | null {
   const h = safeHref(href);
-  if (h === 'whatsapp') return whatsappHref(store.contact.whatsapp, `היי, הגעתי מהאתר של ${store.name}`);
+  if (h === 'whatsapp') return whatsappHref(storeWhatsapp(store), `היי, הגעתי מהאתר של ${store.name}`);
   return h;
 }
 const external = (href: string) => /^https:\/\//.test(href);
@@ -88,7 +89,7 @@ export function Header({ site }: { site: Site & { store: Store } }) {
 export function Footer({ site }: { site: Site & { store: Store } }) {
   const { store } = site;
   const e = Boolean(site.edit);
-  const wa = whatsappHref(store.contact.whatsapp, `היי, הגעתי מהאתר של ${store.name}`);
+  const wa = whatsappHref(storeWhatsapp(store), `היי, הגעתי מהאתר של ${store.name}`);
   const year = new Date().getFullYear();
   const footerLinks = store.menus.footer.length ? store.menus.footer : store.collections.slice(0, 6).map((c) => ({ label: c.title, href: `/collections/${c.slug}` }));
   return (
@@ -163,7 +164,19 @@ function PreviewBar({ site }: { site: Site }) {
 /** the accessibility menu: on, unless the owner turned it off (2.104) — and never inside the dashboard's editor */
 export const a11yMenuOn = (site: Site & { store: Store }) => site.store.a11y_widget !== false && !site.edit;
 
-export function StoreChrome({ site, children }: { site: Site & { store: Store }; children: ReactNode }) {
+/**
+ * 2.132: the WhatsApp bar at the bottom of a phone's screen — only when the business turned it on, has a WhatsApp number (the
+ * same check as every WhatsApp link — whatsappHref), and the page is not the cart or the payment (their own buttons are there)
+ */
+export function stickyCtaOf(site: Site & { store: Store }, path: string): { to: WhatsappTo; text: string; path: string } | null {
+  if (site.theme?.chrome.stickyCta !== 'whatsapp' || noStickyCta(path)) return null;
+  const to = storeWhatsapp(site.store);
+  if (!whatsappHref(to, '')) return null;
+  return { to, text: site.theme.ctaText || STICKY_CTA_TEXT, path };
+}
+
+export function StoreChrome({ site, children, path = '/' }: { site: Site & { store: Store }; children: ReactNode; path?: string }) {
+  const cta = stickyCtaOf(site, path);
   const analytics = site.via === 'public' && !site.locked && !site.platform && site.store.status === 'published' ? site.store.ga4_id : '';
   return (
     <>
@@ -175,6 +188,7 @@ export function StoreChrome({ site, children }: { site: Site & { store: Store };
       <Header site={site} />
       <main id="main" tabIndex={-1}>{children}</main>
       <Footer site={site} />
+      {cta && <StickyCta to={cta.to} store={site.store.name} text={cta.text} path={cta.path} />}
       {analytics && <CookieConsent ga4={analytics} />}
       {site.edit && <EditBridge dashboard={site.edit.origin} />}
     </>

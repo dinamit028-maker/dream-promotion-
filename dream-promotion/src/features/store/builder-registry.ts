@@ -184,6 +184,14 @@ export const LIBRARY: LibraryItem[] = [
     ] } },
   { type: 'gallery', category: 'מדיה', about: 'תמונות עם כיתוב — לפני ואחרי, אינסטגרם, לוקבוק.', starter: {
     title: 'מהאינסטגרם שלנו', text: 'רגעים מהעסק ומהלקוחות.', buttonLabel: '', buttonHref: '', items: [] } },
+  // 2.132: sales and trust — they start empty of anything only the business knows (never a made-up review, number or picture):
+  // the site shows them only once filled; the owner's preview shows where they will be
+  { type: 'beforeAfter', category: 'מדיה', about: 'שתי תמונות של אותו דבר — לפני ואחרי — עם פס שמזיזים כדי להשוות.', starter: {
+    title: 'לפני ואחרי', text: 'מזיזים את הפס כדי לראות את ההבדל.', items: [] } },
+  { type: 'trust', category: 'תוכן', about: 'מספרים ועובדות בשורה אחת — שנות ניסיון, לקוחות, תעודות — או לוגואים.', starter: {
+    title: '', items: [] } },
+  { type: 'testimonials', category: 'תוכן', about: 'המלצות של לקוחות אמיתיים — במילים שלהם, עם שם ודירוג בכוכבים.', starter: {
+    title: 'מה אומרים עלינו', items: [] } },
   { type: 'products', category: 'מסחר', about: 'מוצרים מהחנות — החדשים, או מקולקציה שתבחרו.', starter: {
     title: 'החדשים באתר', collection: '', limit: 8, buttonLabel: 'לכל המוצרים' } },
   { type: 'collections', category: 'מסחר', about: 'סוגי המוצרים שלכם, עם תמונה לכל אחד.', starter: { title: 'מה יש אצלנו', subtitle: '' } },

@@ -68,6 +68,10 @@ input, select, textarea {
 .menu[open] .burger::before { top: 0; transform: rotate(45deg); }
 .menu[open] .burger::after { top: 0; transform: rotate(-45deg); }
 .menu-panel { position: absolute; inset-inline: 0; top: 100%; background: var(--c-surface); border-bottom: 1px solid var(--c-border); padding: 8px 16px 16px; }
+/* 2.132: a long menu scrolls inside itself — with the header at the top of the screen (the page scrolled at all), its last link is
+   never below the bottom of a phone's screen (the header is ~64px + borders). Above the header an announcement may stand at the
+   very top of the page: a swipe at the panel's end then carries on to the page (no overscroll-behavior), which brings it up */
+.menu-panel { max-height: calc(100dvh - 72px); overflow-y: auto; }
 .menu-panel ul, .nav-wide ul, .site-footer ul { list-style: none; margin: 0; padding: 0; }
 .menu-panel a { display: block; padding: 12px 4px; text-decoration: none; font-weight: 600; border-bottom: 1px solid var(--c-border); }
 .nav-wide { display: none; }
@@ -1120,4 +1124,109 @@ html.edit-swapped .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .he
 html.edit-swapped .hero--reveal.hero--float .hero-img { animation: hero-float 7s ease-in-out infinite alternate !important; }
 @media (prefers-reduced-motion: reduce) {
   .hero--reveal :is(.hero-media, .hero-media > *, .hero-img, .hero-layer, .hero-text > *) { animation: none !important; }
+}
+
+/* ---- 2.132 — sales and trust blocks (sections beforeAfter / trust / testimonials), quick facts in a page, the WhatsApp bar ---
+   Theme tokens only, so a light and a dark site alike; each rule on its own markup (ul.ba-list, ul.trust, ul.tm-list, dl.rt-facts). */
+
+/* before / after (components/BeforeAfter.tsx): side by side without a script; one over the other with the slider. The native
+   slider's thumb is 44px wide and transparent: its centre is at 22px + (width − 44px) × --ba (0–1), from the start side (the
+   right in Hebrew — the slider runs the page's way), and the line, the knob and the edge of the "after" picture are drawn there */
+ul.ba-list { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 700px) { ul.ba-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } ul.ba-list.ba-list--one { grid-template-columns: minmax(0, 1fr); max-width: 640px; margin-inline: auto; } }
+@media (min-width: 1024px) { ul.ba-list:not(.ba-list--one) { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ba-figure { margin: 0; }
+.ba { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.ba-pane { position: relative; overflow: hidden; border-radius: var(--radius); background: var(--c-accent-soft); }
+.ba-pane img { display: block; width: 100%; height: auto; aspect-ratio: 4 / 5; object-fit: cover; user-select: none; -webkit-user-select: none; }
+.ba-tag { position: absolute; top: 8px; inset-inline-start: 8px; padding: 2px 10px; border-radius: 999px; background: rgba(0, 0, 0, .7); color: #ffffff; font-size: .8rem; font-weight: 700; line-height: 1.5; pointer-events: none; }
+.ba-after .ba-tag { inset-inline-start: auto; inset-inline-end: 8px; }
+.ba--live { --ba: .5; --ba-at: calc(22px + (100% - 44px) * var(--ba)); display: block; position: relative; overflow: hidden; border-radius: var(--radius); }
+.ba--live .ba-pane { border-radius: 0; }
+.ba--live .ba-after { position: absolute; inset: 0; }
+[dir="rtl"] .ba--live .ba-after { clip-path: inset(0 var(--ba-at) 0 0); }
+[dir="ltr"] .ba--live .ba-after { clip-path: inset(0 0 0 var(--ba-at)); }
+.ba-handle { position: absolute; top: 0; bottom: 0; inset-inline-start: var(--ba-at); z-index: 1; width: 3px; margin-inline-start: -1.5px; background: #ffffff; box-shadow: 0 0 0 1px rgba(0, 0, 0, .3); pointer-events: none; }
+.ba-handle::after {
+  content: '\2194'; position: absolute; top: 50%; left: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; background: #ffffff; color: #1f1b16; font-size: 1.3rem; font-weight: 700;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, .35);
+}
+.ba-range {
+  position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; margin: 0; padding: 0; background: transparent; cursor: ew-resize;
+  -webkit-appearance: none; appearance: none; touch-action: pan-y; border-radius: var(--radius);
+}
+.ba-range::-webkit-slider-runnable-track { height: 100%; background: transparent; border: 0; }
+.ba-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 44px; height: 100%; background: transparent; border: 0; }
+.ba-range::-moz-range-track { height: 100%; background: transparent; border: 0; }
+.ba-range::-moz-range-thumb { width: 44px; height: 100%; background: transparent; border: 0; border-radius: 0; }
+.ba-range:focus { outline: none; }
+.ba-range:focus-visible { outline: 3px solid var(--c-accent); outline-offset: -3px; }
+.ba-caption { margin-top: 8px; text-align: center; font-weight: 600; }
+.ba-empty { display: grid; gap: 8px; justify-items: center; padding: 16px; border: 1px dashed var(--c-border); border-radius: var(--radius); text-align: center; }
+.ba-empty svg { max-height: 160px; }
+
+/* trust: two columns on a phone, one row on a computer */
+.trust-band { padding-block: 28px; }
+ul.trust { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 768px) { ul.trust { display: flex; flex-wrap: wrap; justify-content: center; gap: 16px; } ul.trust > .trust-item { flex: 1 1 0; min-width: 150px; max-width: 260px; } }
+.trust-item { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 16px 12px; text-align: center;
+  border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); color: var(--c-text); }
+.trust-value { font-size: clamp(1.6rem, 4vw, 2.2rem); font-weight: 800; line-height: 1.1; letter-spacing: -.01em; overflow-wrap: anywhere; }
+.trust-label { color: var(--c-muted); font-size: .95rem; line-height: 1.35; overflow-wrap: anywhere; }
+.trust-logo { max-height: 56px; width: auto; max-width: 100%; object-fit: contain; }
+
+/* testimonials: a row that scrolls and snaps on a phone (to the page's edges), a grid from a tablet */
+/* contain: paint — scrolled to its end in RTL, the row's overflow would otherwise widen the whole page in Chrome */
+.tm-scroll { margin-inline: -16px; padding-inline: 16px; overflow-x: auto; contain: paint; scroll-snap-type: x mandatory; scroll-padding-inline: 16px; overscroll-behavior-x: contain; }
+.tm-scroll:focus-visible { outline-offset: -3px; }
+ul.tm-list { list-style: none; margin: 0; padding: 4px 0 10px; display: grid; grid-auto-flow: column; grid-auto-columns: 85%; gap: 12px; }
+ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
+@media (min-width: 768px) {
+  .tm-scroll { margin-inline: 0; padding-inline: 0; overflow: visible; contain: none; }
+  ul.tm-list { grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+}
+@media (min-width: 1024px) { ul.tm-list { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.tm-card { margin: 0; width: 100%; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 12px; padding: 20px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); color: var(--c-text); }
+.tm-stars { margin: 0; font-size: 1.15rem; line-height: 1; letter-spacing: 2px; }
+.tm-stars-off { opacity: .28; }
+.tm-quote { margin: 0; font-size: 1.05rem; }
+.tm-quote p { margin: 0 0 .6em; }
+.tm-quote p:last-child { margin: 0; }
+.tm-who { display: flex; align-items: center; gap: 12px; margin-top: auto; }
+.tm-img { width: 48px; height: 48px; flex: none; border-radius: 50%; object-fit: cover; }
+.tm-names { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.tm-name { font-weight: 700; }
+.tm-detail { color: var(--c-muted); font-size: .9rem; }
+
+/* quick facts in a page (":::facts" — lib/rich-text.ts): a tile for each pair, the label over the value */
+.prose dl.rt-facts { margin: 1.4em 0; display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 600px) { .prose dl.rt-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.rt-fact { min-width: 0; overflow-wrap: anywhere; padding: 12px 14px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); color: var(--c-text); }
+.rt-fact dt { font-size: .85rem; font-weight: 600; color: var(--c-muted); }
+.rt-fact dd { margin: 2px 0 0; font-size: 1.1rem; font-weight: 800; line-height: 1.3; overflow-wrap: anywhere; }
+
+/* the WhatsApp bar (components/StickyCta.tsx): phones only (under 768px), fixed to the bottom above the home indicator; the
+   accessibility button and the cookie banner stand above it, and a space of its height after the footer keeps the end of the
+   page above it */
+.sticky-cta, .sticky-cta-space { display: none; }
+@media (max-width: 767.98px) {
+  :root { --cta-h: 64px; }
+  .sticky-cta-space { display: block; height: calc(var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
+  .sticky-cta {
+    display: block; position: fixed; inset-inline: 0; bottom: 0; z-index: 50; height: calc(var(--cta-h) + env(safe-area-inset-bottom, 0px));
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px)); background: var(--c-surface); border-top: 1px solid var(--c-border);
+    box-shadow: 0 -6px 18px rgba(0, 0, 0, .08);
+  }
+  .sticky-cta-btn {
+    display: flex; align-items: center; justify-content: center; gap: 8px; height: 100%; padding-inline: 16px; border-radius: var(--radius-btn);
+    background: var(--c-primary); color: var(--c-on-primary); font-weight: 700; text-decoration: none;
+  }
+  .sticky-cta-btn svg { flex: none; }
+  body:has(.sticky-cta) .a11y-fab { bottom: calc(16px + var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
+  html.a11y-lift body:has(.sticky-cta) .a11y-fab { bottom: calc(24px + var(--a11y-lift, 0px) + var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
+  body:has(.sticky-cta) .consent { bottom: calc(12px + var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
+  html:has(.sticky-cta) { scroll-padding-block: 80px calc(84px + var(--cta-h)); }
+  /* the open phone menu is above everything: the bar (and its space) step aside so they never cover its last links */
+  body:has(details.menu[open]) .sticky-cta, body:has(details.menu[open]) .sticky-cta-space { display: none; }
 }

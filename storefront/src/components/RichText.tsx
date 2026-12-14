@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { mediaBase } from '@/lib/content';
-import { whatsappHref } from '@/lib/format';
+import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import { linkOpen, publishedOf, type Published } from '@/lib/links';
 import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
 import { shared } from '@/lib/shared-cache';
@@ -11,7 +11,7 @@ import { LeadForm } from './LeadForm';
 
 /**
  * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
- * Headings, lists, paragraphs and links inside the "prose" column; on a content page (rich) also pictures, and — at the full
+ * Headings, lists, paragraphs and links inside the "prose" column; on a content page (rich) also pictures and quick facts (2.132), and — at the full
  * width of the page — cards and the contact form. A link to a page shoppers cannot open (not published) stays its words.
  * Never HTML: React escapes every value.
  */
@@ -66,7 +66,7 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
 }
 
 function Form({ subject, store }: { subject: string; store: Store }) {
-  const wa = whatsappHref(store.contact.whatsapp, subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
+  const wa = whatsappHref(storeWhatsapp(store), subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
   return (
     <section className="rt-form" aria-labelledby="rt-form-t">
       <h2 id="rt-form-t" className="rt-form-title">השאירו פרטים</h2>
@@ -91,6 +91,8 @@ function prose(nodes: RichNode[], ctx: RichCtx | null, firstImage: { done: boole
       case 'h3': return <h3 key={k}>{n.text}</h3>;
       case 'p': return <p key={k}>{n.lines.map((l, j) => <span key={j}>{j > 0 && <br />}<Line parts={l} ctx={ctx} /></span>)}</p>;
       case 'ul': return <ul key={k}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
+      // 2.132: quick facts — a definition list, each pair a tile (label over value)
+      case 'facts': return <dl key={k} className="rt-facts">{n.facts.map((f, j) => <div key={j} className="rt-fact"><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>;
       case 'img': {
         // the first picture of a page is its main one (its largest paint): at once; every other one when it is near
         const eager = !firstImage.done;

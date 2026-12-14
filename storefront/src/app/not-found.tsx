@@ -10,7 +10,8 @@ export const metadata: Metadata = { title: NOT_FOUND_TITLE, robots: { index: fal
 export default async function NotFound() {
   const site = await getSite((await headers()).get('x-sf-host') ?? '').catch(() => null);
   return (
-    <div className="wrap not-found">
+    // data-sf-404: the WhatsApp bar names the store here, not "העמוד לא נמצא" (StickyCta)
+    <div className="wrap not-found" data-sf-404="">
       <h1 className="page-title">{NOT_FOUND_TITLE}</h1>
       <p className="muted">ייתכן שהכתובת השתנתה או שהדף הוסר.</p>
       <p className="actions">
