@@ -2036,8 +2036,8 @@ async function main() {
             assert.equal(await panel.locator('a').count(), 10);
             assert.equal(await page.locator('.sticky-cta').isVisible(), false, 'menu open: no bar');
             assert.equal(await page.locator('.sticky-cta-space').isVisible(), false, 'menu open: no space for the bar');
-            const fits = await panel.evaluate((p: HTMLElement) => ({ bottom: p.getBoundingClientRect().bottom, vh: window.innerHeight, scrolls: p.scrollHeight > p.clientHeight }));
-            assert.ok(fits.bottom <= fits.vh + 1 && fits.scrolls, `the panel ends on the screen and scrolls (${JSON.stringify(fits)})`);
+            const fits = await panel.evaluate((p: HTMLElement) => ({ h: p.getBoundingClientRect().height, vh: window.innerHeight, scrolls: p.scrollHeight > p.clientHeight }));
+            assert.ok(fits.h <= fits.vh - 64 && fits.scrolls, `the panel is shorter than the screen under the header, and scrolls (${JSON.stringify(fits)})`);
             const last = panel.locator('a').last();
             await last.scrollIntoViewIfNeeded();
             assert.ok(await last.isVisible(), 'the last link is visible');
@@ -2047,6 +2047,16 @@ async function main() {
             await axe(page, 'the open menu, 390');
             await last.click();
             await page.waitForURL(/[?&]m=10\b/);
+            // further down the page (the header stuck to the top): the whole open panel ends on the screen, the bar still hidden
+            const page2 = await preview(ctx);
+            await page2.locator('.sticky-cta').waitFor();
+            await page2.evaluate(() => window.scrollTo(0, 400));
+            await page2.locator('details.menu > summary').click();
+            const mid = await page2.locator('.menu-panel').evaluate((p: HTMLElement) => ({ bottom: p.getBoundingClientRect().bottom, vh: window.innerHeight, top: document.querySelector('.site-header')!.getBoundingClientRect().top }));
+            assert.ok(mid.top <= 0.5 && mid.bottom <= mid.vh + 1, `mid-page: the panel ends on the screen (${JSON.stringify(mid)})`);
+            assert.equal(await page2.locator('.sticky-cta').isVisible(), false, 'mid-page, menu open: no bar');
+            await page2.locator('details.menu > summary').click();
+            assert.ok(await page2.locator('.sticky-cta').isVisible(), 'menu closed again: the bar is back');
             await ctx.close();
           } finally {
             psql(`update public.store_menus set items = '${menuWas.replace(/'/g, "''")}' where store_id = '${FOLLOWME_STORE}' and kind = 'main';`);
