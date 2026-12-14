@@ -40,8 +40,12 @@ export interface MediaDeps {
 export const MEDIA_MS = 50_000;
 /** one Instagram step at most */
 export const IG_STEP_MS = 40_000;
-/** a job is claimed only with this much of the budget left */
-export const MIN_CLAIM_MS = 12_000;
+/** a job is claimed only with this much of the budget left — a copy's whole download (DOWNLOAD_MS) plus the sizes and the
+ *  finish, so a claimed job always ends inside the request */
+export const MIN_CLAIM_MS = 35_000;
+/** an Instagram step that ends on the same cursor with nothing new, this many times in a row (a file that never fits the
+ *  step) → failed for good, instead of running every minute for ever */
+export const IG_STALL_MAX = 3;
 /** a file bigger than this is not copied */
 export const MAX_COPY_BYTES = 50 * 1024 * 1024;
 /** the download of the file to copy */
@@ -121,6 +125,7 @@ async function igStep(db: Db, job: MediaJob, until: number, d: MediaDeps): Promi
   const errors: string[] = Array.isArray(prev.errors) ? (prev.errors as unknown[]).map(String).slice(0, 10) : [];
   const st = job.state ?? {};
   const rateLimits = Math.max(0, Math.trunc(Number(st.rateLimits) || 0));
+  const stalls = Math.max(0, Math.trunc(Number(st.stalls) || 0));
   // the account by its id (the list may have changed since), else by its place; a cursor only for the same account
   const savedAfter = typeof st.after === 'string' ? st.after : null;
   const byId = typeof st.accountId === 'string' ? list.findIndex((a) => a.id === st.accountId) : -1;
@@ -138,7 +143,16 @@ async function igStep(db: Db, job: MediaJob, until: number, d: MediaDeps): Promi
     try {
       const r = await d.importPosts(a.user_id, await d.metaAccount(a.user_id, a.id), { after, deadline, since, boundFiles: true });
       total.added += r.added.length; total.already += r.already; total.noFile += r.noFile; total.failed += r.failed;
-      if (!r.done) return { status: 'queued', state: at(idx, r.after ?? null), result: counts() };
+      if (!r.done) {
+        // the same cursor and nothing new: a file that never fits the step — after IG_STALL_MAX times, stop for good
+        const stuck = (r.after ?? null) === after && r.added.length === 0;
+        const n = stuck ? stalls + 1 : 0;
+        if (n >= IG_STALL_MAX) {
+          return { status: 'failed', permanent: true, state: at(idx, after), result: counts(),
+            error: `no progress in ${IG_STALL_MAX} steps in a row (a file that takes too long) — stopped; ask again later` };
+        }
+        return { status: 'queued', state: { ...at(idx, r.after ?? null), ...(n ? { stalls: n } : {}) }, result: counts() };
+      }
     } catch (e) {
       const msg = shortError(e);
       if (isRateLimited(msg)) {

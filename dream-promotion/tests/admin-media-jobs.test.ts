@@ -13,7 +13,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import sharp from 'sharp';
-import { runMediaJobs, shortError, MIN_CLAIM_MS, IG_STEP_MS, RATE_LIMIT_MAX, MAX_COPY_BYTES, type MediaDeps } from '../src/lib/server/admin-media-jobs';
+import { runMediaJobs, shortError, MIN_CLAIM_MS, IG_STALL_MAX, IG_STEP_MS, RATE_LIMIT_MAX, MAX_COPY_BYTES, type MediaDeps } from '../src/lib/server/admin-media-jobs';
 import { bodyWithin, type MetaAccount } from '../src/lib/server/meta';
 import * as mediaCron from '../src/app/api/cron/media-jobs/route';
 
@@ -318,11 +318,11 @@ test('the budget: with less than MIN_CLAIM_MS left nothing is claimed; a job bac
   assert.equal(calls.length, 0, 'not even a claim');
 
   let deadline = 0;
-  const r1 = await runMediaJobs(db, { until: c.now() + 30_000, deps: {
+  const r1 = await runMediaJobs(db, { until: c.now() + 48_000, deps: {
     ...base, now: c.now, metaAccount: async (u, id) => acc(id),
     importPosts: async (u, a, opt) => { deadline = opt.deadline; c.add(10_000); return page({ after: 'C', done: false }); },
   } });
-  assert.equal(deadline, c.now() - 10_000 + 30_000, 'the step ends with the budget (shorter than 40 seconds)');
+  assert.equal(deadline, c.now() - 10_000 + 40_000, 'one step is 40 seconds at most');
   assert.deepEqual(r1.runs.map((x) => [x.kind, x.status]), [['ig_posts', 'queued'], ['copy_to_store', 'failed']], 'the copy is done in the same minute');
   assert.equal(calls.filter((x) => x.fn === 'admin_media_jobs_claim').length, 3, 'then the claim finds nothing due');
   assert.equal(jobs[0].status, 'queued');
@@ -332,7 +332,7 @@ test('the budget with quick jobs: claiming stops once less than MIN_CLAIM_MS is 
   const ids = [uid(), uid(), uid()];
   const { db, jobs } = fakeDb({ media: ids.map((id) => mediaRow(id, { kind: 'video' })), admin_media_jobs: ids.map((id) => copyJob(id)) });
   let t = 0;
-  const r = await runMediaJobs(db, { until: 25_000, deps: { ...base, now: () => (t += 10_000) } });
+  const r = await runMediaJobs(db, { until: 50_000, deps: { ...base, now: () => (t += 10_000) } });
   assert.equal(r.runs.length, 1);
   assert.deepEqual(jobs.map((j) => j.status), ['failed', 'queued', 'queued']);
 });
@@ -365,4 +365,19 @@ test('the route /api/cron/media-jobs: CRON_SECRET; before the migration → ok, 
     delete (globalThis as any).__DP_TEST_ADMIN_DB__;
     if (had === undefined) delete process.env.CRON_SECRET; else process.env.CRON_SECRET = had;
   }
+});
+
+test('ig_posts: a step that ends on the same cursor with nothing new, IG_STALL_MAX times in a row → failed for good', async () => {
+  const { db, jobs } = fakeDb({ social_accounts: [igAcc('acc-1')], admin_media_jobs: [igJob()] });
+  const deps = { ...base, metaAccount: async (_u: string, id: string) => acc(id), importPosts: async () => page({ after: null, done: false }) };
+  for (let i = 1; i < IG_STALL_MAX; i++) {
+    await runMediaJobs(db, { until: Date.now() + 60_000, deps });
+    assert.equal(jobs[0].status, 'queued', `step ${i}: still queued`);
+    assert.equal((jobs[0].state as { stalls?: number }).stalls, i);
+    jobs[0].not_before = null; jobs[0].resumed = false;
+  }
+  await runMediaJobs(db, { until: Date.now() + 60_000, deps });
+  assert.equal(jobs[0].status, 'failed');
+  assert.equal(jobs[0].permanent, true);
+  assert.match(String(jobs[0].error), /no progress/);
 });

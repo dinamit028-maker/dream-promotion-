@@ -250,13 +250,6 @@ type IgMedia = {
   timestamp?: string; caption?: string; children?: { data: { id: string; media_type: string; media_url?: string }[] };
 };
 
-/**
- * Copies the account's published posts and reels (the whole profile, newest first) into the
- * media library. Unlike stories they stay on the profile, so everything can be pulled — page by
- * page: each call works until the deadline and returns the cursor to continue from.
- * Carousel posts become one file per photo/video. Items Meta gives no file for (reels with
- * licensed music, some copyright cases) are counted, not retried.
- */
 /** the body of a download, or an error once `ms` is over (the body is cancelled) */
 export async function bodyWithin(res: Response, ms: number): Promise<ArrayBuffer> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -268,6 +261,13 @@ export async function bodyWithin(res: Response, ms: number): Promise<ArrayBuffer
  * opts.boundFiles (the admin media jobs' timer, 2.131.0): each file — the request and its body — must finish by the deadline
  * (at least 2 seconds, at most 40); a file cut off counts as failed, and is tried again on a later step (it was not saved).
  * Without it (the "משיכת פוסטים ורילס" button) — as before: 40 seconds for the request, the body unbounded.
+ */
+/**
+ * Copies the account's published posts and reels (the whole profile, newest first) into the
+ * media library. Unlike stories they stay on the profile, so everything can be pulled — page by
+ * page: each call works until the deadline and returns the cursor to continue from.
+ * Carousel posts become one file per photo/video. Items Meta gives no file for (reels with
+ * licensed music, some copyright cases) are counted, not retried.
  */
 export async function importPosts(userId: string, acc: MetaAccount, opts: { after?: string | null; deadline: number; since?: number | null; boundFiles?: boolean }) {
   const db = adminDb();
