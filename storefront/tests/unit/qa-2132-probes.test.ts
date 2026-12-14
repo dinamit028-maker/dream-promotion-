@@ -63,3 +63,12 @@ test('2.132: a store of another country — its local numbers are never made Isr
   assert.ok(whatsappHref({ number: '+44 7700 900123', country: 'GB' }, 'x')!.startsWith('https://wa.me/447700900123?'));
   assert.ok(whatsappHref({ number: '+972 50-123-4567', country: 'US' }, 'x')!.startsWith('https://wa.me/972501234567?'));
 });
+
+test('2.132.1: a redirect target becomes an ASCII Location (Hebrew encoded once, an encoded one kept)', async () => {
+  const { locationOf } = await import('../../src/lib/site');
+  assert.equal(locationOf('/pages/לייזר'), '/pages/%D7%9C%D7%99%D7%99%D7%96%D7%A8');
+  assert.equal(locationOf('/pages/%D7%9C%D7%99%D7%99%D7%96%D7%A8'), '/pages/%D7%9C%D7%99%D7%99%D7%96%D7%A8');
+  assert.equal(locationOf('/products/tote-bag?x=1'), '/products/tote-bag?x=1');
+  assert.equal(locationOf('/bad%zz'), '/bad%25zz');
+  assert.match(locationOf('/pages/אודות'), /^[\x21-\x7e]+$/);
+});

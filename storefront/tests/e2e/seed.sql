@@ -80,7 +80,8 @@ insert into public.catalog_collection_items (collection_id, item_id, position) v
   ('aaaaaaaa-0000-4000-8000-000000000131', 'aaaaaaaa-0000-4000-8000-000000000101', 1),
   ('aaaaaaaa-0000-4000-8000-000000000131', 'aaaaaaaa-0000-4000-8000-000000000104', 2);
 insert into public.store_redirects (store_id, from_path, to_path) values
-  ('aaaaaaaa-0000-4000-8000-0000000000a1', '/products/old-tote', '/products/tote-bag');
+  ('aaaaaaaa-0000-4000-8000-0000000000a1', '/products/old-tote', '/products/tote-bag'),
+  ('aaaaaaaa-0000-4000-8000-0000000000a1', '/שקיות-ישנות', '/pages/אודות');
 -- the theme: version 1 published, version 2 a draft
 insert into public.store_theme_versions (id, store_id, template, settings) values
   ('aaaaaaaa-0000-4000-8000-000000000141', 'aaaaaaaa-0000-4000-8000-0000000000a1', 'bags',

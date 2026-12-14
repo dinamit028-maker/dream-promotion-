@@ -345,6 +345,10 @@ async function main() {
       const moved = await raw('followme.test', '/products/old-tote');
       assert.equal(moved.status, 308);
       assert.equal(moved.headers.location, '/products/tote-bag');
+      // 2.132.1: an old Hebrew address (a WordPress page) moves too — the target percent-encoded, never a 500
+      const he = await raw('followme.test', encodeURI('/שקיות-ישנות'));
+      assert.equal(he.status, 308, `a Hebrew moved address: ${he.status}`);
+      assert.equal(he.headers.location, encodeURI('/pages/אודות'));
       const nowhere = await raw('followme.test', '/no/such/page');
       assert.equal(nowhere.status, 404);
       assert.match(nowhere.body, /FollowMe Collection/, 'a 404 of a known store keeps its header');
