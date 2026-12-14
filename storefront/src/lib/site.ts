@@ -114,8 +114,16 @@ export async function liveSite(param: string): Promise<Site & { store: Store; th
 }
 
 /** an address that is gone: its 301 (permanent) if it moved, else 404 */
+/**
+ * 2.132.1: a redirect's target as a Location header — percent-encoded (a header holds ASCII only: "/pages/לייזר" thrown as is
+ * made every moved Hebrew address a 500). An address already encoded stays as it is; a broken "%" is encoded, never thrown.
+ */
+export function locationOf(to: string): string {
+  try { return encodeURI(decodeURI(to)); } catch { return encodeURI(to); }
+}
+
 export async function movedOr404(site: Site, path: string): Promise<never> {
   const to = await data.redirect(site.storeId, path);
-  if (to && to !== path) permanentRedirect(to);
+  if (to && to !== path) permanentRedirect(locationOf(to));
   notFound();
 }
