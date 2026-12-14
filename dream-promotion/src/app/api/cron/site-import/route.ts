@@ -1,8 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { appOrigin } from '@/lib/server/paylinks';
-import { MAX_DURATION_MS, MigrationMissing, RUN_MS, runDue } from '@/lib/server/site-import/runner';
-import { MEDIA_MS, runMediaJobs, type MediaRuns } from '@/lib/server/admin-media-jobs';
+import { MigrationMissing, RUN_MS, runDue } from '@/lib/server/site-import/runner';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,26 +14,15 @@ function allowed(req: Request) {
   return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
 }
 
-/**
- * Every minute: first the admin media jobs (2.131.0, lib/server/admin-media-jobs.ts — at most MEDIA_MS of the request; skipped
- * silently until migration 20261214007800 is in the database), then the site import (2.127.0): the due jobs (scanning / importing)
- * go on with what is left, so the import continues with the screen closed. The whole request stays under maxDuration.
- */
+/** Site import (2.127.0) — every minute: the due jobs (scanning / importing) go on, so the import continues with the screen closed. */
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!allowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });
-  const started = Date.now();
-  const db = adminDb();
-  let media: MediaRuns;
-  try { media = await runMediaJobs(db, { until: started + MEDIA_MS }); }
-  catch (e) { console.log(`[media-jobs] stopped: ${String((e as Error)?.message ?? e).slice(0, 120)}`); media = { skipped: 'error', runs: [] }; }
-  const mediaOut = { ...(media.skipped ? { skipped: media.skipped } : {}), runs: media.runs.map((r) => ({ id: r.id, kind: r.kind, status: r.status })) };
   try {
-    const hardStop = started + MAX_DURATION_MS - 5_000;
-    const runs = await runDue(db, { appOrigin: appOrigin(req), ms: Math.max(0, Math.min(RUN_MS, hardStop - Date.now())), hardStop });
-    return NextResponse.json({ ok: true, runs: runs.map((r) => ({ id: r.jobId, ran: r.ran, status: r.status ?? null, done: r.done ?? false })), media: mediaOut });
+    const runs = await runDue(adminDb(), { appOrigin: appOrigin(req), ms: RUN_MS });
+    return NextResponse.json({ ok: true, runs: runs.map((r) => ({ id: r.jobId, ran: r.ran, status: r.status ?? null, done: r.done ?? false })) });
   } catch (e) {
-    if (e instanceof MigrationMissing) return NextResponse.json({ ok: true, skipped: 'migration', media: mediaOut });
-    return NextResponse.json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 300), media: mediaOut }, { status: 500 });
+    if (e instanceof MigrationMissing) return NextResponse.json({ ok: true, skipped: 'migration' });
+    return NextResponse.json({ ok: false, error: String((e as Error)?.message ?? e).slice(0, 300) }, { status: 500 });
   }
 }
