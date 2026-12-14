@@ -1,0 +1,43 @@
+/**
+ * 2.132 QA probes — text typed into the new blocks is rendered as text; the bar's words, a malformed fact, the message's encoding.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { resolveTheme } from '../../src/lib/theme';
+import { factOf, parseRich } from '../../src/lib/rich-text';
+import { pageMessage, whatsappHref } from '../../src/lib/format';
+import { StickyCta } from '../../src/components/StickyCta';
+
+const EVIL = '<img src=x onerror=alert(1)><script>alert(1)</script>"\'';
+
+test('the bar\'s words are text: markup in stickyCtaText is escaped in the page', () => {
+  const t = resolveTheme('kit', { chrome: { stickyCta: 'whatsapp', stickyCtaText: EVIL } });
+  const html = renderToStaticMarkup(h(StickyCta, { number: '050-1234567', store: 's', text: t.ctaText, home: true }));
+  assert.doesNotMatch(html, /<img|<script/);
+  assert.match(html, /&lt;img src=x/);
+});
+
+test('the message for a Hebrew title (with quotes, & and #) is percent-encoded, one parameter, and decodes back', () => {
+  const title = 'גבות "פרימיום" & הצללה #1';
+  const href = whatsappHref('050-1234567', pageMessage(title))!;
+  assert.match(href, /^https:\/\/wa\.me\/972501234567\?text=[A-Za-z0-9%._~-]+$/);
+  assert.equal(decodeURIComponent(href.split('text=')[1]), `היי, אשמח לפרטים על ${title}`);
+  assert.equal(href.split('?').length, 2);
+});
+
+test('no WhatsApp number (empty, letters, too short): no bar', () => {
+  for (const number of ['', '   ', 'abc', '12']) {
+    assert.equal(renderToStaticMarkup(h(StickyCta, { number, store: 's', text: 't', home: true })), '', JSON.stringify(number));
+  }
+});
+
+test(':::facts — malformed lines never become a fact, markup is kept as text', () => {
+  const BASE = 'https://media.example.test/x/';
+  for (const bad of ['', '|', ' | ', 'בלי קו', '| ערך', 'כותרת |', '||']) assert.equal(factOf(bad), null, JSON.stringify(bad));
+  const n = parseRich(`:::facts\nבלי קו\n| בלי כותרת\n${EVIL} | ${EVIL}\n:::`, { mediaBase: BASE, rich: true, title: 't' });
+  const facts = n.find((x) => x.t === 'facts') as { facts: { label: string; value: string }[] };
+  assert.equal(facts.facts.length, 1);
+  assert.equal(facts.facts[0].label, EVIL.split(' | ')[0]);
+});
