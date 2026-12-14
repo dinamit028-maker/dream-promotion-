@@ -250,6 +250,18 @@ type IgMedia = {
   timestamp?: string; caption?: string; children?: { data: { id: string; media_type: string; media_url?: string }[] };
 };
 
+/** the body of a download, or an error once `ms` is over (the body is cancelled) */
+export async function bodyWithin(res: Response, ms: number): Promise<ArrayBuffer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, rej) => { timer = setTimeout(() => { res.body?.cancel().catch(() => {}); rej(new Error('file_timeout')); }, Math.max(0, ms)); });
+  try { return await Promise.race([res.arrayBuffer(), late]); } finally { clearTimeout(timer); }
+}
+
+/**
+ * opts.boundFiles (the admin media jobs' timer, 2.131.0): each file — the request and its body — must finish by the deadline
+ * (at least 2 seconds, at most 40); a file cut off counts as failed, and is tried again on a later step (it was not saved).
+ * Without it (the "משיכת פוסטים ורילס" button) — as before: 40 seconds for the request, the body unbounded.
+ */
 /**
  * Copies the account's published posts and reels (the whole profile, newest first) into the
  * media library. Unlike stories they stay on the profile, so everything can be pulled — page by
@@ -257,7 +269,7 @@ type IgMedia = {
  * Carousel posts become one file per photo/video. Items Meta gives no file for (reels with
  * licensed music, some copyright cases) are counted, not retried.
  */
-export async function importPosts(userId: string, acc: MetaAccount, opts: { after?: string | null; deadline: number; since?: number | null }) {
+export async function importPosts(userId: string, acc: MetaAccount, opts: { after?: string | null; deadline: number; since?: number | null; boundFiles?: boolean }) {
   const db = adminDb();
   const added: { id: string; url: string; name: string; kind: 'image' | 'video' }[] = [];
   let already = 0, noFile = 0, failed = 0, scanned = 0;
@@ -290,9 +302,11 @@ export async function importPosts(userId: string, acc: MetaAccount, opts: { afte
         if (exists) { already++; continue; }
         if (!p.media_url) { noFile++; continue; }
         try {
-          const file = await safeFetch(p.media_url, { maxBytes: 300 * 1024 * 1024, timeoutMs: 40_000 });
+          const fileMs = opts.boundFiles ? Math.min(40_000, Math.max(2_000, opts.deadline - Date.now())) : 40_000;
+          const fileEnd = Date.now() + fileMs;
+          const file = await safeFetch(p.media_url, { maxBytes: 300 * 1024 * 1024, timeoutMs: fileMs });
           if (!file.ok) throw new Error(String(file.status));
-          const buf = Buffer.from(await file.arrayBuffer());
+          const buf = Buffer.from(opts.boundFiles ? await bodyWithin(file, fileEnd - Date.now()) : await file.arrayBuffer());
           const up = await db.storage.from('assets').upload(path, buf, { contentType: isVideo ? 'video/mp4' : 'image/jpeg', upsert: false });
           if (up.error && !/exists/i.test(up.error.message)) throw new Error(up.error.message);
           const signed = await db.storage.from('assets').createSignedUrl(path, 60 * 60 * 24 * 365);
