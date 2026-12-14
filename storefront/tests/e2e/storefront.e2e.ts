@@ -1901,7 +1901,7 @@ async function main() {
             });
             if (width < 768) assert.ok(tm.scrolls && /x mandatory/.test(tm.snap), `${what}: a row that scrolls (${JSON.stringify(tm)})`);
             else assert.ok(!tm.scrolls && tm.cols === 3, `${what}: a grid of three (${JSON.stringify(tm)})`);
-            assert.equal(await page.locator('#tm .tm-stars .sr-only').first().textContent(), '5 מתוך 5');
+            assert.equal(await page.locator('#tm .tm-stars .sr-only').first().textContent(), 'דירוג: 5 מתוך 5');
             assert.equal(await page.locator('#tm .tm-stars').count(), 3, 'no stars where no rating');
             // the WhatsApp bar: a phone only
             const bar = page.locator('.sticky-cta');
@@ -1919,7 +1919,8 @@ async function main() {
           await box.waitFor();
           await loaded(page);
           const range = box.locator('input[type="range"]');
-          assert.equal(await range.getAttribute('aria-label'), 'השוואה לפני ואחרי');
+          assert.equal(await range.getAttribute('aria-label'), 'השוואה לפני ואחרי: גבות, מקרוב', 'named by its own words');
+          assert.equal(await page.locator('#ba .ba--live').nth(1).locator('input[type="range"]').getAttribute('aria-label'), 'השוואה לפני ואחרי: הצללה', 'no words of its own: its caption');
           assert.equal(await range.getAttribute('aria-valuetext'), '50% לפני, 50% אחרי');
           assert.deepEqual(await box.locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['גבות, מקרוב — לפני', 'גבות, מקרוב — אחרי']);
           assert.deepEqual(await page.locator('#ba .ba--live').nth(1).locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['הצללה — לפני', 'הצללה — אחרי'], 'no words of its own: its caption');
@@ -1978,7 +1979,7 @@ async function main() {
           const page = await preview(ctx);
           const link = page.locator('.sticky-cta a');
           await link.waitFor();
-          assert.equal((await link.textContent())?.trim(), 'לקביעת תור בוואטסאפ', 'the default words');
+          assert.equal((await link.textContent())?.trim(), 'שאלה בוואטסאפ', 'the default words');
           assert.equal(await link.getAttribute('href'), `https://wa.me/972501234567?text=${encodeURIComponent('היי, אשמח לפרטים על FollowMe Collection')}`, 'home: the store');
           assert.deepEqual([await link.getAttribute('target'), await link.getAttribute('rel')], ['_blank', 'noopener noreferrer']);
           const pos = await page.evaluate(() => {
@@ -2016,6 +2017,41 @@ async function main() {
           const own = await preview(ctx2);
           assert.equal((await own.locator('.sticky-cta a').textContent())?.trim(), 'לתיאום ייעוץ בוואטסאפ');
           await ctx2.close();
+        }
+        // ---- the phone menu, open, with 10 links on a short screen: it scrolls inside itself, the bar and its space step aside,
+        // and the last link is not covered — a tap reaches it
+        {
+          const menuWas = psql(`select items::text from public.store_menus where store_id = '${FOLLOWME_STORE}' and kind = 'main'`);
+          const ten = Array.from({ length: 10 }, (_, i) => ({ label: `קישור בתפריט ${i + 1}`, href: `/?m=${i + 1}` }));
+          psql(`update public.store_menus set items = '${JSON.stringify(ten).replace(/'/g, "''")}' where store_id = '${FOLLOWME_STORE}' and kind = 'main';`);
+          await refreshAll();
+          try {
+            const ctx = await context(390, { viewport: { width: 390, height: 560 } });
+            const page = await preview(ctx);
+            await page.locator('.sticky-cta').waitFor();
+            assert.ok(await page.locator('.sticky-cta').isVisible(), 'menu closed: the bar is shown');
+            await page.locator('details.menu > summary').click();
+            const panel = page.locator('.menu-panel');
+            await panel.waitFor();
+            assert.equal(await panel.locator('a').count(), 10);
+            assert.equal(await page.locator('.sticky-cta').isVisible(), false, 'menu open: no bar');
+            assert.equal(await page.locator('.sticky-cta-space').isVisible(), false, 'menu open: no space for the bar');
+            const fits = await panel.evaluate((p: HTMLElement) => ({ bottom: p.getBoundingClientRect().bottom, vh: window.innerHeight, scrolls: p.scrollHeight > p.clientHeight }));
+            assert.ok(fits.bottom <= fits.vh + 1 && fits.scrolls, `the panel ends on the screen and scrolls (${JSON.stringify(fits)})`);
+            const last = panel.locator('a').last();
+            await last.scrollIntoViewIfNeeded();
+            assert.ok(await last.isVisible(), 'the last link is visible');
+            const top = await last.evaluate((a: HTMLElement) => { const r = a.getBoundingClientRect(); const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!hit && a.contains(hit); });
+            assert.ok(top, 'nothing covers the last link');
+            await page.screenshot({ path: path.join(SHOTS, 'sales-sticky-cta-menu-open-390.png') });
+            await axe(page, 'the open menu, 390');
+            await last.click();
+            await page.waitForURL(/[?&]m=10\b/);
+            await ctx.close();
+          } finally {
+            psql(`update public.store_menus set items = '${menuWas.replace(/'/g, "''")}' where store_id = '${FOLLOWME_STORE}' and kind = 'main';`);
+            await refreshAll();
+          }
         }
         // ---- the shoppers, once published: the cookie banner and the accessibility button stand above the bar
         // the published version is never edited by the app (its guard) — the fixture goes around it, as the orders' documents do

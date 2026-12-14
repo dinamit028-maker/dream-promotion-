@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { mediaBase } from '@/lib/content';
-import { whatsappHref } from '@/lib/format';
+import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import { linkOpen, publishedOf, type Published } from '@/lib/links';
 import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
 import { shared } from '@/lib/shared-cache';
@@ -66,7 +66,7 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
 }
 
 function Form({ subject, store }: { subject: string; store: Store }) {
-  const wa = whatsappHref(store.contact.whatsapp, subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
+  const wa = whatsappHref(storeWhatsapp(store), subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
   return (
     <section className="rt-form" aria-labelledby="rt-form-t">
       <h2 id="rt-form-t" className="rt-form-title">השאירו פרטים</h2>

@@ -175,7 +175,7 @@ export function testimonialItems(v: unknown): Testimonial[] {
   });
 }
 /** 2.132: the WhatsApp bar's default words, and its length (the dashboard's STICKY_CTA_TEXT / STICKY_CTA_MAX — a test compares) */
-export const STICKY_CTA_TEXT = 'לקביעת תור בוואטסאפ';
+export const STICKY_CTA_TEXT = 'שאלה בוואטסאפ';
 export const STICKY_CTA_MAX = 40;
 /** 2.132: the WhatsApp bar is not shown on these pages (buying: the cart's and the payment's own buttons are at the bottom) */
 export const noStickyCta = (path: string) => /^\/(cart|checkout|pay-mock)(\/|$)/.test(path);

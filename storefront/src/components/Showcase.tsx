@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { whatsappHref } from '@/lib/format';
+import { whatsappHref, type WhatsappTo } from '@/lib/format';
 import { facetValues, filterItems, minQtyLabel, NO_FILTER, quoteMessage, type FacetKey, type Filter, type ShowcaseItem } from '@/lib/showcase';
 import { onColor } from '@/lib/theme-tokens';
 
@@ -13,7 +13,7 @@ const PAGE = 12;
  * card) opens the catalog on that category. No cart, no price: a model is not a product.
  */
 export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
-  id: string; items: ShowcaseItem[]; store: string; whatsapp: string; contact: boolean; buttonLabel: string;
+  id: string; items: ShowcaseItem[]; store: string; whatsapp: WhatsappTo; contact: boolean; buttonLabel: string;
 }) {
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [shown, setShown] = useState(PAGE);

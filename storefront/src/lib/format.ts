@@ -54,11 +54,18 @@ export const variantLabel = (v: Pick<Variant, 'options'>) => v.options.filter(Bo
 /** the label of the number of the company that runs the site (the line at the bottom of every page) */
 export const legalNumberLabel = (kind: LegalNumberKind): string => (kind === 'company' ? 'ח.פ.' : kind === 'ein' ? 'EIN' : 'ע.מ.');
 
+/** a WhatsApp number and the country of the store it belongs to (a local number gets the country's code — Israel only) */
+export interface WhatsappTo { number: string; country: string }
+/** the store's WhatsApp, for whatsappHref */
+export const storeWhatsapp = (store: { contact: { whatsapp: string }; country: string }): WhatsappTo => ({ number: store.contact.whatsapp, country: store.country });
+
 /** a WhatsApp link with a first message (digits only: 9725…) */
-export function whatsappHref(number: string, text: string): string | null {
+export function whatsappHref({ number, country }: WhatsappTo, text: string): string | null {
   let digits = number.replace(/\D/g, '');
-  // an Israeli local number (05x…, 0x…) — WhatsApp needs the country code: 0501234567 → 972501234567
-  if (/^0[2-9]\d{7,8}$/.test(digits)) digits = `972${digits.slice(1)}`;
+  // an Israeli local number (05x…, 0x…) in a store of Israel (or with no country set) — WhatsApp needs the country code:
+  // 0501234567 → 972501234567. A store of another country: its numbers are never guessed to be Israeli
+  const il = ['', 'IL'].includes((country ?? '').trim().toUpperCase());
+  if (il && /^0[2-9]\d{7,8}$/.test(digits)) digits = `972${digits.slice(1)}`;
   if (!/^\d{9,15}$/.test(digits)) return null;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
@@ -74,6 +81,14 @@ export function pageName({ home, heading, title, store }: { home: boolean; headi
   const t = one(title);
   const bare = t.endsWith(` | ${one(store)}`) ? t.slice(0, -(` | ${one(store)}`).length).trim() : t;
   return (h || bare || one(store)).slice(0, 80);
+}
+/**
+ * 2.132: what the WhatsApp bar names on a page — the store, never the page's heading, on the home page, the search (its heading
+ * is the shopper's query, from the address), the cancel page and a page that was not found; elsewhere pageName
+ */
+export const storeNamedPath = (path: string) => path === '' || path === '/' || /^\/(search|cancel)(\/|$)/.test(path);
+export function ctaPageName({ path, notFound, heading, title, store }: { path: string; notFound: boolean; heading?: string | null; title?: string | null; store: string }): string {
+  return pageName({ home: notFound || storeNamedPath(path), heading, title, store });
 }
 /** 2.132: the WhatsApp bar's message */
 export const pageMessage = (name: string) => `היי, אשמח לפרטים על ${name}`;

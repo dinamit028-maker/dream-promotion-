@@ -23,7 +23,7 @@ export const CHROME_OPTIONS: Record<'header' | 'footer' | 'logoOnDark' | 'sticky
 };
 /** 2.132: the words of the WhatsApp bar (chrome.stickyCtaText) — empty = STICKY_CTA_TEXT; the storefront's length (lib/theme.ts) */
 export const STICKY_CTA_MAX = 40;
-export const STICKY_CTA_TEXT = 'לקביעת תור בוואטסאפ';
+export const STICKY_CTA_TEXT = 'שאלה בוואטסאפ';
 /** the bar's words as saved: one line, at most STICKY_CTA_MAX characters — '' = the default */
 export const ctaTextOf = (v: unknown): string => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, STICKY_CTA_MAX) : '');
 export const COMMERCE_OPTIONS: Record<'productCard' | 'collectionCard' | 'productPage', { label: string; options: Opt[] }> = {

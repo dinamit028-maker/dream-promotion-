@@ -1,6 +1,6 @@
 import { data } from '@/lib/data';
 import { shared } from '@/lib/shared-cache';
-import { whatsappHref } from '@/lib/format';
+import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
 import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
@@ -250,7 +250,7 @@ function Faq({ s, id, e }: { s: S; id: string; e: boolean }) {
 /** the store's WhatsApp, phone and email — and (2.102, form 'on') a request form into the business's leads */
 function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
   const c = site.store.contact;
-  const wa = whatsappHref(c.whatsapp, `היי, הגעתי מהאתר של ${site.store.name}`);
+  const wa = whatsappHref(storeWhatsapp(site.store), `היי, הגעתי מהאתר של ${site.store.name}`);
   const form = s.form === 'on';
   if (!wa && !c.phone && !c.email && !form) return null;
   const light = variant === 'centered';
@@ -451,7 +451,7 @@ function ShowcaseSection({ s, site, id }: { s: S; site: Live; id: string }) {
         {str(s, 'subtitle') && <p className="muted band-sub" {...F(e, 'subtitle')}>{str(s, 'subtitle')}</p>}
         {items.length ? (
           <div {...F(e, 'items', false)}>
-            <Showcase id={id} items={items} store={site.store.name} whatsapp={c.whatsapp} contact={Boolean(c.phone || c.email)} buttonLabel={str(s, 'buttonLabel')} />
+            <Showcase id={id} items={items} store={site.store.name} whatsapp={storeWhatsapp(site.store)} contact={Boolean(c.phone || c.email)} buttonLabel={str(s, 'buttonLabel')} />
           </div>
         ) : <PlaceholderGrid count={4} label="כאן יופיע דגם" />}
       </div>
@@ -525,12 +525,12 @@ function TrustSection({ s, site, id }: { s: S; site: Live; id: string }) {
   );
 }
 
-/** 2.132: the stars of a testimonial — drawn, and said in words ("4 מתוך 5") */
+/** 2.132: the stars of a testimonial — drawn, and said in words ("דירוג: 4 מתוך 5") */
 function Stars({ n }: { n: number }) {
   return (
     <p className="tm-stars">
       <span aria-hidden="true">{'★'.repeat(n)}<span className="tm-stars-off">{'★'.repeat(5 - n)}</span></span>
-      <span className="sr-only">{n} מתוך 5</span>
+      <span className="sr-only">{`דירוג: ${n} מתוך 5`}</span>
     </p>
   );
 }

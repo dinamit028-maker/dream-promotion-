@@ -13,7 +13,7 @@ import {
   beforeAfterItems, noStickyCta, resolveTheme, SCHEMA, STICKY_CTA_MAX, STICKY_CTA_TEXT, testimonialItems, themeClasses, trustItems,
 } from '../../src/lib/theme';
 import { FACTS_TEMPLATE, factOf, MAX_FACTS, parseRich, richProblems } from '../../src/lib/rich-text';
-import { pageMessage, pageName, whatsappHref } from '../../src/lib/format';
+import { ctaPageName, pageMessage, pageName, storeNamedPath, whatsappHref } from '../../src/lib/format';
 import { RichText } from '../../src/components/RichText';
 import { BeforeAfterSlider } from '../../src/components/BeforeAfter';
 import { StickyCta } from '../../src/components/StickyCta';
@@ -112,7 +112,7 @@ test('the WhatsApp bar: on only with "whatsapp", its words cleaned (40), never o
   assert.equal(own('text', {}, { stickyCta: 'whatsapp', stickyCtaText: '  לתיאום   ייעוץ  ' }).ctaText, 'לתיאום ייעוץ');
   assert.equal(own('text', {}, { stickyCtaText: 'א'.repeat(60) }).ctaText.length, STICKY_CTA_MAX);
   assert.equal(own('text', {}, { stickyCtaText: 7 }).ctaText, '');
-  assert.equal(STICKY_CTA_TEXT, 'לקביעת תור בוואטסאפ');
+  assert.equal(STICKY_CTA_TEXT, 'שאלה בוואטסאפ');
   for (const p of ['/cart', '/checkout', '/checkout/return', '/pay-mock/abc']) assert.equal(noStickyCta(p), true, p);
   for (const p of ['/', '/products/x', '/pages/cartography', '/collections/all', '/carts']) assert.equal(noStickyCta(p), false, p);
 });
@@ -125,12 +125,32 @@ test('the bar\'s message names the page: home — the store; else the heading, e
   assert.equal(pageName({ home: false, heading: 'א'.repeat(200), store: 's' }).length, 80);
   assert.equal(pageMessage('עיצוב גבות'), 'היי, אשמח לפרטים על עיצוב גבות');
   // the server's link (before the page names itself): the store's name, the store's number
-  const html = renderToStaticMarkup(h(StickyCta, { number: '050-1234567', store: 'סטודיו נועה', text: 'לקביעת תור בוואטסאפ', home: false }));
-  assert.ok(html.includes(`href="${whatsappHref('050-1234567', 'היי, אשמח לפרטים על סטודיו נועה')!.replace(/&/g, '&amp;')}"`), html);
+  const html = renderToStaticMarkup(h(StickyCta, { to: { number: '050-1234567', country: 'IL' }, store: 'סטודיו נועה', text: 'שאלה בוואטסאפ', path: '/pages/brows' }));
+  assert.ok(html.includes(`href="${whatsappHref({ number: '050-1234567', country: 'IL' }, 'היי, אשמח לפרטים על סטודיו נועה')!.replace(/&/g, '&amp;')}"`), html);
   assert.match(html, /<div class="sticky-cta-space" aria-hidden="true"><\/div>/);
   assert.match(html, /target="_blank" rel="noopener noreferrer"/);
-  assert.match(html, />לקביעת תור בוואטסאפ</);
-  assert.equal(renderToStaticMarkup(h(StickyCta, { number: '12', store: 's', text: 't', home: true })), '', 'no valid number: no bar');
+  assert.match(html, />שאלה בוואטסאפ</);
+  assert.match(html, /<aside class="sticky-cta" aria-label="יצירת קשר בוואטסאפ">/, 'a landmark of its own, named');
+  assert.equal(renderToStaticMarkup(h(StickyCta, { to: { number: '12', country: 'IL' }, store: 's', text: 't', path: '/' })), '', 'no valid number: no bar');
+});
+
+test('the bar on a 404, the search and the cancel page names the store — never the heading (a search query from the address)', () => {
+  const store = 'סטודיו נועה', evil = '<img src=x> התקשרו 050-0000000';
+  // the search: its heading is the shopper's query, from the address
+  for (const path of ['/search', '/search/', '/cancel', '/', '']) {
+    assert.equal(storeNamedPath(path), true, path);
+    assert.equal(ctaPageName({ path, notFound: false, heading: `חיפוש: ${evil}`, title: `חיפוש: ${evil} | ${store}`, store }), store, path);
+  }
+  // a page that was not found (any address): the store, not "העמוד לא נמצא"
+  assert.equal(ctaPageName({ path: '/pages/no-such-page', notFound: true, heading: 'העמוד לא נמצא', title: 'העמוד לא נמצא', store }), store);
+  assert.equal(ctaPageName({ path: `/products/${encodeURIComponent(evil)}`, notFound: true, heading: 'העמוד לא נמצא', title: evil, store }), store);
+  // elsewhere — the page's own heading, as before
+  for (const path of ['/pages/brows', '/searching', '/products/x', '/cancellation-policy']) assert.equal(storeNamedPath(path), false, path);
+  assert.equal(ctaPageName({ path: '/pages/brows', notFound: false, heading: 'עיצוב גבות', title: '', store }), 'עיצוב גבות');
+  // the server's link on the search page: the store's name, nothing from the query
+  const html = renderToStaticMarkup(h(StickyCta, { to: { number: '050-1234567', country: 'IL' }, store, text: 't', path: '/search' }));
+  assert.ok(html.includes(encodeURIComponent(`היי, אשמח לפרטים על ${store}`)), html);
+  assert.doesNotMatch(html, /img|0500000000/);
 });
 
 const BASE = 'https://media.example.test/storage/v1/object/public/store-media/';
@@ -214,7 +234,7 @@ test('the sections, as a shopper and as the owner\'s preview: nothing empty for 
   const tm = render('testimonials', { title: 'מה אומרים עלינו', items: [{ quote: 'מקצועית\n\nונעימה', name: 'נועה', detail: 'עיצוב גבות', rating: 4 }] });
   assert.match(tm, /<section class="band tm-band" id="x" aria-labelledby="x-t">/);
   assert.match(tm, /<div class="tm-scroll" role="region" aria-label="רשימת ההמלצות" tabindex="0">/);
-  assert.match(tm, /<span aria-hidden="true">★★★★<span class="tm-stars-off">★<\/span><\/span><span class="sr-only">4 מתוך 5<\/span>/);
+  assert.match(tm, /<span aria-hidden="true">★★★★<span class="tm-stars-off">★<\/span><\/span><span class="sr-only">דירוג: 4 מתוך 5<\/span>/);
   assert.match(tm, /<blockquote class="tm-quote"><p>מקצועית<\/p><p>ונעימה<\/p><\/blockquote>/);
   assert.match(tm, /<span class="tm-name">נועה<\/span><span class="tm-detail">עיצוב גבות<\/span>/);
   const tr = render('trust', { items: [{ value: '15+', label: 'שנות ניסיון' }] });

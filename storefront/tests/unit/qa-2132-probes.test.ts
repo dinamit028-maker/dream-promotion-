@@ -14,14 +14,14 @@ const EVIL = '<img src=x onerror=alert(1)><script>alert(1)</script>"\'';
 
 test('the bar\'s words are text: markup in stickyCtaText is escaped in the page', () => {
   const t = resolveTheme('kit', { chrome: { stickyCta: 'whatsapp', stickyCtaText: EVIL } });
-  const html = renderToStaticMarkup(h(StickyCta, { number: '050-1234567', store: 's', text: t.ctaText, home: true }));
+  const html = renderToStaticMarkup(h(StickyCta, { to: { number: '050-1234567', country: 'IL' }, store: 's', text: t.ctaText, path: '/' }));
   assert.doesNotMatch(html, /<img|<script/);
   assert.match(html, /&lt;img src=x/);
 });
 
 test('the message for a Hebrew title (with quotes, & and #) is percent-encoded, one parameter, and decodes back', () => {
   const title = 'גבות "פרימיום" & הצללה #1';
-  const href = whatsappHref('+972501234567', pageMessage(title))!;
+  const href = whatsappHref({ number: '+972501234567', country: 'IL' }, pageMessage(title))!;
   assert.match(href, /^https:\/\/wa\.me\/972501234567\?text=[A-Za-z0-9%._~-]+$/);
   assert.equal(decodeURIComponent(href.split('text=')[1]), `היי, אשמח לפרטים על ${title}`);
   assert.equal(href.split('?').length, 2);
@@ -29,7 +29,7 @@ test('the message for a Hebrew title (with quotes, & and #) is percent-encoded, 
 
 test('no WhatsApp number (empty, letters, too short): no bar', () => {
   for (const number of ['', '   ', 'abc', '12']) {
-    assert.equal(renderToStaticMarkup(h(StickyCta, { number, store: 's', text: 't', home: true })), '', JSON.stringify(number));
+    assert.equal(renderToStaticMarkup(h(StickyCta, { to: { number, country: 'IL' }, store: 's', text: 't', path: '/' })), '', JSON.stringify(number));
   }
 });
 
@@ -46,9 +46,20 @@ test(':::facts — malformed lines never become a fact, markup is kept as text',
   assert.equal(facts.facts[0].label, EVIL.slice(0, 40), 'the label is cut at 40, as text');
 });
 
-test('2.132: an Israeli local WhatsApp number gets the country code', () => {
-  assert.ok(whatsappHref('050-1234567', 'x')!.startsWith('https://wa.me/972501234567?'));
-  assert.ok(whatsappHref('03-1234567', 'x')!.startsWith('https://wa.me/97231234567?'));
-  assert.ok(whatsappHref('+972 50-123-4567', 'x')!.startsWith('https://wa.me/972501234567?'));
-  assert.ok(whatsappHref('+1 347-597-2904', 'x')!.startsWith('https://wa.me/13475972904?'));
+test('2.132: an Israeli local WhatsApp number gets the country code — in a store of Israel, or with no country set', () => {
+  for (const country of ['IL', 'il', '', ' IL ']) {
+    assert.ok(whatsappHref({ number: '050-1234567', country }, 'x')!.startsWith('https://wa.me/972501234567?'), country);
+    assert.ok(whatsappHref({ number: '03-1234567', country }, 'x')!.startsWith('https://wa.me/97231234567?'), country);
+  }
+  assert.ok(whatsappHref({ number: '+972 50-123-4567', country: 'IL' }, 'x')!.startsWith('https://wa.me/972501234567?'));
+  assert.ok(whatsappHref({ number: '+1 347-597-2904', country: 'IL' }, 'x')!.startsWith('https://wa.me/13475972904?'));
+});
+
+test('2.132: a store of another country — its local numbers are never made Israeli', () => {
+  // a UK store's 07… number: not 9727…; it is sent as typed (WhatsApp says if it is wrong) — never to someone in Israel
+  assert.ok(whatsappHref({ number: '07700 900123', country: 'GB' }, 'x')!.startsWith('https://wa.me/07700900123?'));
+  assert.ok(!whatsappHref({ number: '050-1234567', country: 'US' }, 'x')!.includes('972'));
+  // full international numbers work in any store
+  assert.ok(whatsappHref({ number: '+44 7700 900123', country: 'GB' }, 'x')!.startsWith('https://wa.me/447700900123?'));
+  assert.ok(whatsappHref({ number: '+972 50-123-4567', country: 'US' }, 'x')!.startsWith('https://wa.me/972501234567?'));
 });

@@ -135,8 +135,8 @@ test('prices, stock, WhatsApp and descriptions', () => {
   assert.equal(stockLabel(true, null), 'במלאי');
   assert.equal(stockLabel(true, 4), 'נשארו 4 במלאי');
   assert.equal(stockLabel(true, 40), 'במלאי');
-  assert.equal(whatsappHref('+972-50-123-4567', 'היי'), 'https://wa.me/972501234567?text=%D7%94%D7%99%D7%99');
-  assert.equal(whatsappHref('12', 'x'), null);
+  assert.equal(whatsappHref({ number: '+972-50-123-4567', country: 'IL' }, 'היי'), 'https://wa.me/972501234567?text=%D7%94%D7%99%D7%99');
+  assert.equal(whatsappHref({ number: '12', country: 'IL' }, 'x'), null);
   assert.equal(productMessage({ name: 'שקית בד' }, { options: ['M', 'שחור', ''] }), 'היי, אשמח לפרטים על שקית בד (M / שחור)');
   assert.equal(excerpt('## כותרת\n\nטקסט קצר'), 'כותרת טקסט קצר');
   assert.ok(excerpt('מילה '.repeat(100)).length <= 160);

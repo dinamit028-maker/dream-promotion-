@@ -1,6 +1,6 @@
 'use client';
 import { useMemo, useState } from 'react';
-import { money, productMessage, stockLabel, variantLabel, whatsappHref } from '@/lib/format';
+import { money, productMessage, stockLabel, variantLabel, whatsappHref, type WhatsappTo } from '@/lib/format';
 import type { Product, Variant } from '@/lib/types';
 import { AddToCart } from './AddToCart';
 
@@ -11,7 +11,7 @@ import { AddToCart } from './AddToCart';
  */
 export function VariantPicker({ product, currency, whatsapp, pageUrl, initialVariant }: {
   product: Pick<Product, 'id' | 'name' | 'options' | 'variants' | 'price' | 'price_max' | 'compare_at' | 'in_stock' | 'stock' | 'can_buy'>;
-  currency: string; whatsapp: string; pageUrl: string; initialVariant?: string;
+  currency: string; whatsapp: WhatsappTo; pageUrl: string; initialVariant?: string;
 }) {
   const { options, variants } = product;
   const start = variants.find((v) => v.id === initialVariant) ?? variants.find((v) => v.in_stock) ?? variants[0] ?? null;
