@@ -377,8 +377,10 @@ export function planKit(kit: Kit, state: KitState, ctx: KitContext, mode: ApplyM
     const action: MenuAction = !current.length ? 'create' : sameLinks(current, items) ? 'same' : 'conflict';
     return { items, current, action };
   };
+  // 2.133: the business's details for Google (settings.business — hours, area) are facts about it, not the kit's: kept
+  const business = ((draftRow ?? published)?.settings as Record<string, unknown> | undefined)?.business;
   return {
-    kit, mode, settings: kitSettings(kit, ctx), draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
+    kit, mode, settings: { ...kitSettings(kit, ctx), ...(business && typeof business === 'object' ? { business } : {}) }, draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
     collections, keptCollections: kit.collections.filter((c) => haveCollections.has(c.slug)).map((c) => c.slug),
     pages, pageConflicts, keptPolicies, menus: { main: menu('main'), footer: menu('footer') },
   };
