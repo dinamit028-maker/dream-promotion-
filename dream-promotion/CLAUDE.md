@@ -20,6 +20,7 @@
     4. שילוב — מחבר את התוצאות. שינוי שחוצה אזורים — רק דרך המוח.
     5. בדיקה — `qa-agent` ואז `review-agent`. ממצא "חוסם" → חזרה לסוכן המתאים → בדיקה מחדש.
     6. PR + Preview + צילומי מסך + סיכום קצר לאביב: מה נעשה, מה נבדק, **מה לא נבדק ולמה**, ממצאי "חשוב" ו"שיפור" שנשארו פתוחים, ומה דורש פעולה ממנו. מיגרציה — עם קישור ישיר לקובץ ב-GitHub (raw, ב-branch של ה-PR: `https://github.com/dinamit028-maker/dream-promotion-/raw/<branch>/dream-promotion/supabase/migrations/<file>`), משם אביב מעתיק ל-SQL Editor.
+    - **חוק (אביב, 14.12.2026): כל פעם ששולחים לאביב קובץ SQL או שאילתה — באותה הודעה גם הקישור הישיר ל-SQL Editor של Supabase: https://supabase.com/dashboard/project/_/sql/new (פרויקט Dream), ואת ה-SQL עצמו בבלוק קוד להעתקה. לוחץ → מדביק → Run.**
     7. עדכון STATUS.md.
   - כללים למוח:
     - הוא היחיד שמדבר עם אביב ומבקש אישורים.
