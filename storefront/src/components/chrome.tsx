@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { safeHref } from '@/lib/theme';
+import { noStickyCta, safeHref, STICKY_CTA_TEXT } from '@/lib/theme';
 import { legalNumberLabel, whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
 import type { Link, PolicyKind, Store } from '@/lib/types';
@@ -8,6 +8,7 @@ import { UnlockForm } from './UnlockForm';
 import { CookieConsent, CookieSettings } from './CookieConsent';
 import { EditBridge } from './EditBridge';
 import { A11yMenu } from './A11yMenu';
+import { StickyCta } from './StickyCta';
 import { editLink } from '@/lib/edit';
 import { dirOf } from '@/lib/content';
 
@@ -163,7 +164,19 @@ function PreviewBar({ site }: { site: Site }) {
 /** the accessibility menu: on, unless the owner turned it off (2.104) — and never inside the dashboard's editor */
 export const a11yMenuOn = (site: Site & { store: Store }) => site.store.a11y_widget !== false && !site.edit;
 
-export function StoreChrome({ site, children }: { site: Site & { store: Store }; children: ReactNode }) {
+/**
+ * 2.132: the WhatsApp bar at the bottom of a phone's screen — only when the business turned it on, has a WhatsApp number (the
+ * same check as every WhatsApp link — whatsappHref), and the page is not the cart or the payment (their own buttons are there)
+ */
+export function stickyCtaOf(site: Site & { store: Store }, path: string): { number: string; text: string; home: boolean } | null {
+  if (site.theme?.chrome.stickyCta !== 'whatsapp' || noStickyCta(path)) return null;
+  const number = site.store.contact.whatsapp;
+  if (!whatsappHref(number, '')) return null;
+  return { number, text: site.theme.ctaText || STICKY_CTA_TEXT, home: path === '/' || path === '' };
+}
+
+export function StoreChrome({ site, children, path = '/' }: { site: Site & { store: Store }; children: ReactNode; path?: string }) {
+  const cta = stickyCtaOf(site, path);
   const analytics = site.via === 'public' && !site.locked && !site.platform && site.store.status === 'published' ? site.store.ga4_id : '';
   return (
     <>
@@ -175,6 +188,7 @@ export function StoreChrome({ site, children }: { site: Site & { store: Store };
       <Header site={site} />
       <main id="main" tabIndex={-1}>{children}</main>
       <Footer site={site} />
+      {cta && <StickyCta number={cta.number} store={site.store.name} text={cta.text} home={cta.home} />}
       {analytics && <CookieConsent ga4={analytics} />}
       {site.edit && <EditBridge dashboard={site.edit.origin} />}
     </>

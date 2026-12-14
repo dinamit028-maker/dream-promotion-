@@ -19,7 +19,7 @@ test('the kit\'s defaults: fashion and beauty look like themselves without one s
   const sections = (kit: string) => [{ id: 'hero', type: 'hero', settings: {} }, { id: 'story', type: 'imageText', settings: {} }, { id: 'treatments', type: 'imageText', settings: {} }, { id: 'contact', type: 'contact', settings: {} }];
   const f = resolveTheme('kit', { kit: 'fashion', sections: sections('fashion') });
   assert.match(themeClasses(f), /v-h-transparent-overlay .*/);
-  assert.deepEqual([f.chrome, f.commerce.productCard, f.design.buttonStyle], [{ header: 'transparent-overlay', footer: 'minimal', logoOnDark: 'original' }, 'editorial', 'underline']);
+  assert.deepEqual([f.chrome, f.commerce.productCard, f.design.buttonStyle], [{ header: 'transparent-overlay', footer: 'minimal', logoOnDark: 'original', stickyCta: 'off' }, 'editorial', 'underline']);
   assert.deepEqual(f.sections.map((s) => s.variant), ['full-image', 'full-bleed', 'split', 'dark'], 'by the section\'s id in the kit; an id the kit does not have → the type\'s first');
   const b = resolveTheme('kit', { kit: 'beauty', sections: sections('beauty') });
   assert.deepEqual(b.sections.map((s) => s.variant), ['editorial', 'split', 'overlap', 'centered']);

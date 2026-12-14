@@ -66,7 +66,8 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         {!site ? (
           <main id="main" className="bare">{children}</main>
         ) : full ? (
-          <StoreChrome site={full}>{children}</StoreChrome>
+          // 2.132: the path — the WhatsApp bar is not shown on the cart and the payment
+          <StoreChrome site={full} path={(h.get('x-sf-path') || '/').split('?')[0]}>{children}</StoreChrome>
         ) : (
           <ComingSoon name={site.store.name} logo={site.store.logo_url} password={site.passwordPage} />
         )}

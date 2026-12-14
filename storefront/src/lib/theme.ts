@@ -14,7 +14,8 @@ import { bodyClasses, CHROME, COMMERCE, DESIGN, layered, sectionVariant, type Ch
  * 2.58 (starter kits): the template "kit" is open — a kit's own sections come with their type in the settings (each one
  * checked against the schema of its type), so a new kit is data in the dashboard and never code here.
  */
-export type SectionType = 'hero' | 'collections' | 'products' | 'imageText' | 'steps' | 'faq' | 'contact' | 'text' | 'gallery' | 'newsletter' | 'custom' | 'cards' | 'showcase';
+export type SectionType = 'hero' | 'collections' | 'products' | 'imageText' | 'steps' | 'faq' | 'contact' | 'text' | 'gallery' | 'newsletter' | 'custom' | 'cards' | 'showcase'
+  | 'beforeAfter' | 'trust' | 'testimonials';
 export type Radius = 'none' | 'small' | 'medium' | 'large';
 export type Font = 'heebo' | 'rubik' | 'assistant' | 'frank';
 /** the drawing shown where the business has no picture yet: the template's bag, or a plain shape */
@@ -45,10 +46,12 @@ export interface Theme {
   /** 2.63: spacing, headings, buttons, width, cards — and the header, the footer, the cards and the product page */
   design: Design;
   chrome: Chrome;
+  /** 2.132: the words of the WhatsApp bar (chrome.stickyCtaText) — '' = STICKY_CTA_TEXT */
+  ctaText: string;
   commerce: Commerce;
 }
 /** open: the sections are the settings' own (a kit's), not only the template's by id */
-export interface Template extends Omit<Theme, 'template' | 'kit' | 'design' | 'chrome' | 'commerce'> { id: string; name: string; open?: boolean }
+export interface Template extends Omit<Theme, 'template' | 'kit' | 'design' | 'chrome' | 'ctaText' | 'commerce'> { id: string; name: string; open?: boolean }
 
 type Field =
   | { kind: 'text'; max: number }
@@ -105,6 +108,17 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
     name: T(60), brand: T(40), color: { kind: 'hex' }, category: T(40), material: T(40), handle: T(40), finish: T(40), shape: T(40),
     minQty: { kind: 'int', min: 1, max: 1000000 }, text: L(240), image: { kind: 'image' }, pic: { kind: 'kitfile' },
   } } },
+  // 2.132 — sales and trust blocks, for every store; nothing shows until the business fills them (beforeAfterItems & co. below)
+  // before / after: two pictures of the same thing, compared with a slider; alt — the words of both (else the caption)
+  beforeAfter: { title: T(80), text: L(300), items: { kind: 'list', max: 6, item: {
+    before: { kind: 'image' }, after: { kind: 'image' }, caption: T(80), alt: T(120),
+  } } },
+  // a trust bar: a number and its words ("15+" "שנות ניסיון"), or a logo with its words (alt); title optional
+  trust: { title: T(80), items: { kind: 'list', max: 6, item: { value: T(20), label: T(60), image: { kind: 'image' }, alt: T(120) } } },
+  // testimonials: the customer's words, name and a detail (the treatment, the product), stars 1–5 (optional), a picture
+  testimonials: { title: T(80), items: { kind: 'list', max: 12, item: {
+    quote: L(600), name: T(60), detail: T(80), rating: { kind: 'int', min: 1, max: 5 }, image: { kind: 'image' }, alt: T(120),
+  } } },
 };
 
 export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
@@ -122,6 +136,49 @@ export function heroLayer(settings: Record<string, unknown>): { src: string; alt
   const from = (LAYER_FROM as readonly unknown[]).includes(settings.layerFrom) ? settings.layerFrom as LayerFrom : 'left';
   return { src, alt, side, from };
 }
+
+/** 2.132: a comparison that shows — both pictures (https); alt: its words, else the caption, else '' (the section's title is used) */
+export interface BeforeAfter { before: string; after: string; caption: string; alt: string }
+export function beforeAfterItems(v: unknown): BeforeAfter[] {
+  return (Array.isArray(v) ? v : []).flatMap((r) => {
+    const o = r && typeof r === 'object' ? r as Record<string, unknown> : {};
+    const before = safeImage(o.before), after = safeImage(o.after);
+    if (!before || !after) return [];
+    const caption = typeof o.caption === 'string' ? o.caption.trim() : '';
+    const alt = typeof o.alt === 'string' && o.alt.trim() ? o.alt.trim() : caption;
+    return [{ before, after, caption, alt }];
+  });
+}
+/** 2.132: a trust item that shows — words (a value or a label), or a logo with its own words (alt) */
+export interface TrustItem { value: string; label: string; image: string | null; alt: string }
+export function trustItems(v: unknown): TrustItem[] {
+  return (Array.isArray(v) ? v : []).flatMap((r) => {
+    const o = r && typeof r === 'object' ? r as Record<string, unknown> : {};
+    const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string).trim() : '');
+    const image = safeImage(o.image);
+    const words = [s('value'), s('label')].filter(Boolean).join(' ');
+    if (!words && !(image && s('alt'))) return [];   // a logo with no words at all is not shown (a screen reader would have nothing)
+    // a logo beside the item's own words: its alt (else "" — the words are read already, never twice)
+    return [{ value: s('value'), label: s('label'), image, alt: image ? s('alt') : '' }];
+  });
+}
+/** 2.132: a testimonial that shows — its words are required; stars only 1–5 (else none) */
+export interface Testimonial { quote: string; name: string; detail: string; rating: number | null; image: string | null; alt: string }
+export function testimonialItems(v: unknown): Testimonial[] {
+  return (Array.isArray(v) ? v : []).flatMap((r) => {
+    const o = r && typeof r === 'object' ? r as Record<string, unknown> : {};
+    const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string).trim() : '');
+    if (!s('quote')) return [];
+    const rating = typeof o.rating === 'number' && Number.isInteger(o.rating) && o.rating >= 1 && o.rating <= 5 ? o.rating : null;
+    const image = safeImage(o.image);
+    return [{ quote: s('quote'), name: s('name'), detail: s('detail'), rating, image, alt: image ? s('alt') || s('name') : '' }];
+  });
+}
+/** 2.132: the WhatsApp bar's default words, and its length (the dashboard's STICKY_CTA_TEXT / STICKY_CTA_MAX — a test compares) */
+export const STICKY_CTA_TEXT = 'לקביעת תור בוואטסאפ';
+export const STICKY_CTA_MAX = 40;
+/** 2.132: the WhatsApp bar is not shown on these pages (buying: the cart's and the payment's own buttons are at the bottom) */
+export const noStickyCta = (path: string) => /^\/(cart|checkout|pay-mock)(\/|$)/.test(path);
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const SLUG = /^[a-z0-9א-ת]+(-[a-z0-9א-ת]+)*$/;
@@ -230,6 +287,7 @@ export function resolveTheme(templateId: string, raw: unknown): Theme {
     kit,
     design: layered(DESIGN, o.design, kd?.design),
     chrome: layered(CHROME, o.chrome, kd?.chrome),
+    ctaText: (clean(T(STICKY_CTA_MAX), obj(o.chrome).stickyCtaText) as string | undefined) ?? '',
     commerce: layered(COMMERCE, o.commerce, kd?.commerce),
     colors,
     font: FONTS.includes(o.font as Font) ? (o.font as Font) : t.font,

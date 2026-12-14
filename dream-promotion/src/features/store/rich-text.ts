@@ -10,7 +10,8 @@
  *   :::cards … :::      cards: blank lines between them, each an optional picture, "### title" (required), a short line and
  *                       an optional link line "[label](link)" — at most 12
  *   :::form <subject>   the contact form; the subject is the rest of the line, else the page's title — one form per page
- * Pictures, cards and the form only on a content page (rich); a policy or a product's description gets the headings, lists,
+ *   :::facts … :::      quick facts (2.132): a line each, "label | value" (מחיר | החל מ-₪1,200) — a definition list, at most 12
+ * Pictures, cards, facts and the form only on a content page (rich); a policy or a product's description gets the headings, lists,
  * paragraphs and links only. Nothing here builds HTML: the renderer escapes every value (React), and every link and picture
  * was checked here first — a link that does not pass stays text, so a "javascript:" can never become a link.
  */
@@ -22,10 +23,16 @@ export const CARD_TITLE_MAX = 80;
 export const CARD_LABEL_MAX = 40;
 export const ALT_MAX = 200;
 export const SUBJECT_MAX = 60;
+export const MAX_FACTS = 12;
+export const FACT_LABEL_MAX = 40;
+export const FACT_VALUE_MAX = 120;
+/** 2.132: what the editor's "פרטים בקצרה" puts at the cursor — the owner fills the [ ] (the editor warns while they are there) */
+export const FACTS_TEMPLATE = ':::facts\nמחיר | [החל מ-…]\nמשך | [כמה זמן]\n:::';
 
 export type Inline = string | { href: string; text: string };
 export interface RichImage { src: string; alt: string; widths: number[] }
 export interface RichCard { title: string; text: string; image: RichImage | null; link: { href: string; label: string } | null }
+export interface RichFact { label: string; value: string }
 export type RichNode =
   | { t: 'h2'; text: string }
   | { t: 'h3'; text: string }
@@ -33,6 +40,7 @@ export type RichNode =
   | { t: 'ul'; items: Inline[][] }
   | { t: 'img'; image: RichImage }
   | { t: 'cards'; cards: RichCard[] }
+  | { t: 'facts'; facts: RichFact[] }
   | { t: 'form'; subject: string };
 /** mediaBase: <storage origin>/storage/v1/object/public/store-media/ — null = no picture passes (fail closed) */
 export interface RichOptions { mediaBase: string | null; rich: boolean; title?: string }
@@ -133,6 +141,13 @@ function draftCards(inner: Line[]): { card: CardDraft; n: number }[] {
   });
 }
 
+/** 2.132: a line of facts — "label | value" (the first "|" splits them; a value may hold more) — else null (no "|") */
+export function factOf(line: string): RichFact | null {
+  const at = line.indexOf('|');
+  if (at < 0) return null;
+  return { label: oneLine(line.slice(0, at)), value: oneLine(line.slice(at + 1)) };
+}
+
 /** where a block that opens on line i closes (the first ":::" line after it); ok = no other marker inside it */
 function blockAt(lines: string[], i: number): { end: number; ok: boolean } | null {
   for (let j = i + 1; j < lines.length; j++) {
@@ -185,6 +200,35 @@ function scan(text: string, o: RichOptions, report?: (n: number, message: string
           }
           if (cards.length > MAX_CARDS) say(i, `יותר מ-${MAX_CARDS} כרטיסים — רק ${MAX_CARDS} הראשונים יוצגו.`);
           if (cards.length) out.push({ t: 'cards', cards: cards.slice(0, MAX_CARDS) });
+          i = b.end;
+          continue;
+        }
+      } else if (line === ':::facts') {
+        // 2.132: quick facts — "label | value" a line
+        const b = blockAt(lines, i);
+        if (!b) { say(i, 'הפרטים בקצרה לא נסגרו — חסרה שורה ::: בסוף. כרגע הם יוצגו כטקסט.'); }
+        else if (!b.ok) {
+          say(i, 'יש סימון ::: בתוך הפרטים בקצרה (בלוק בתוך בלוק). הבלוק יוצג כטקסט.');
+          flush();
+          out.push(...scan(lines.slice(i, b.end + 1).join('\n'), { ...o, rich: false }));
+          i = b.end;
+          continue;
+        } else {
+          flush();
+          const facts: RichFact[] = [];
+          for (let k = i + 1; k < b.end; k++) {
+            const s = lines[k].trim();
+            if (!s) continue;
+            const f = factOf(s);
+            if (!f) { say(k, 'שורה בלי | לא תוצג — כותבים "כותרת | ערך", למשל: מחיר | החל מ-₪200.'); continue; }
+            if (!f.label || !f.value) { say(k, `לשורה חסר${f.label ? ' ערך אחרי' : 'ה כותרת לפני'} ה-| — היא לא תוצג.`); continue; }
+            if (f.label.length > FACT_LABEL_MAX) say(k, `הכותרת ארוכה מ-${FACT_LABEL_MAX} תווים — באתר היא תקוצר.`);
+            if (f.value.length > FACT_VALUE_MAX) say(k, `הערך ארוך מ-${FACT_VALUE_MAX} תווים — באתר הוא יקוצר.`);
+            facts.push({ label: f.label.slice(0, FACT_LABEL_MAX), value: f.value.slice(0, FACT_VALUE_MAX) });
+          }
+          if (facts.length > MAX_FACTS) say(i, `יותר מ-${MAX_FACTS} פרטים — רק ${MAX_FACTS} הראשונים יוצגו.`);
+          if (facts.length) out.push({ t: 'facts', facts: facts.slice(0, MAX_FACTS) });
+          else say(i, 'אין בבלוק שורות "כותרת | ערך" — הוא לא יוצג.');
           i = b.end;
           continue;
         }

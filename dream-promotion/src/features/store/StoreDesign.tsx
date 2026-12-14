@@ -152,7 +152,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
       </Block>
 
       <Block title="עיצוב האתר" sub="ראש האתר, תחתית, כרטיסי מוצר, ריווח וכפתורים. מה שתבחרו גובר על הערכה, ואפשר תמיד לחזור לברירת המחדל שלה.">
-        <DesignChoices d={d} change={change} logo={bundle.store?.logoUrl} />
+        <DesignChoices d={d} change={change} logo={bundle.store?.logoUrl} whatsapp={bundle.store?.whatsapp} />
       </Block>
 
       <Block title="הודעה בראש האתר">
@@ -245,7 +245,19 @@ export function FieldInput({ f, value, onChange, collections, kitPicture }: { f:
       </label>
     );
   }
-  if (f.kind === 'longtext') return <AreaRow label={f.label} value={v} onChange={onChange} max={f.max} />;
+  if (f.kind === 'longtext') return <AreaRow label={f.label} value={v} onChange={onChange} max={f.max} hint={f.hint} />;
+  // 2.132: a testimonial's stars — 1 to 5, or none (kept as a number; empty = no stars on the site)
+  if (f.kind === 'rating') {
+    return (
+      <label className="mb-4 block max-w-48">
+        <span className="mb-2 block text-sm font-semibold text-ink-2">{f.label}</span>
+        <Select value={v} onChange={(e) => onChange(e.target.value ? Number(e.target.value) : '')}>
+          <option value="">בלי כוכבים</option>
+          {[5, 4, 3, 2, 1].map((n) => <option key={n} value={n}>{n} מתוך 5</option>)}
+        </Select>
+      </label>
+    );
+  }
   if (f.kind === 'number') {
     return (
       <label className="mb-4 block max-w-40">

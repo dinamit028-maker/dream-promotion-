@@ -42,6 +42,8 @@ test('every field the editor offers is one the storefront accepts — same kind,
     toggle: (f) => f.kind === 'choice' && f.values.join() === 'on',
     // 2.130: a fixed list — the editor's options are exactly the storefront's values, in order
     choice: (f, d) => f.kind === 'choice' && f.values.join() === (d?.options ?? []).map((o: any) => o.value).join(),
+    // 2.132: a testimonial's stars
+    rating: (f) => f.kind === 'int' && f.min === 1 && f.max === 5,
   };
   assert.deepEqual(Object.keys(SECTION_DEFS).sort(), Object.keys(schema).sort(), 'the same kinds of sections');
   for (const [type, def] of Object.entries(SECTION_DEFS)) {

@@ -61,6 +61,21 @@ export function whatsappHref(number: string, text: string): string | null {
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }
 
+/**
+ * 2.132: what the WhatsApp bar names — the page the shopper is on: on the home page the store; else the page's own heading
+ * (h1 — what the shopper sees), else the tab's title without " | <store>", else the store. One line, at most 80 characters.
+ */
+export function pageName({ home, heading, title, store }: { home: boolean; heading?: string | null; title?: string | null; store: string }): string {
+  const one = (v: string | null | undefined) => (v ?? '').replace(/\s+/g, ' ').trim();
+  if (home) return one(store);
+  const h = one(heading);
+  const t = one(title);
+  const bare = t.endsWith(` | ${one(store)}`) ? t.slice(0, -(` | ${one(store)}`).length).trim() : t;
+  return (h || bare || one(store)).slice(0, 80);
+}
+/** 2.132: the WhatsApp bar's message */
+export const pageMessage = (name: string) => `היי, אשמח לפרטים על ${name}`;
+
 /** the message a product's "ask on WhatsApp" opens with */
 export const productMessage = (p: Pick<Product, 'name'>, v?: Pick<Variant, 'options'> | null, url?: string) =>
   [`היי, אשמח לפרטים על ${p.name}${v && variantLabel(v) ? ` (${variantLabel(v)})` : ''}`, url].filter(Boolean).join('\n');

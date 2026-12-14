@@ -16,14 +16,16 @@
 /** showWith (2.130): the field is shown only while that field of the same section has a value (the top picture's side, way in
  *  and words — they mean nothing without it; fieldShown) */
 /** cutout (2.130): a picture meant to have no background — the editor warns when this browser saved it as JPEG (white) */
-export type FieldKind = 'text' | 'longtext' | 'link' | 'image' | 'number' | 'side' | 'collection' | 'kitpick' | 'kitfile' | 'color' | 'qty' | 'toggle' | 'choice';
+/** rating (2.132): a testimonial's stars — a whole number 1–5, or empty (no stars shown) */
+export type FieldKind = 'text' | 'longtext' | 'link' | 'image' | 'number' | 'side' | 'collection' | 'kitpick' | 'kitfile' | 'color' | 'qty' | 'toggle' | 'choice' | 'rating';
 export interface FieldDef { key: string; label: string; kind: FieldKind; max?: number; hint?: string; options?: { value: string; label: string }[]; requiredWith?: string; showWith?: string; cutout?: boolean }
 /** fold (2.101): a long list — each row closed under its "fold" field (a catalog's 60 models), opened one at a time */
 export interface ListDef { key: 'items'; label: string; max: number; fields: FieldDef[]; add: string; fold?: string }
-import { CHROME_OPTIONS, cleanGroup, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type Overrides } from './variants';
+import { CHROME_OPTIONS, cleanGroup, COMMERCE_OPTIONS, ctaTextOf, DESIGN_OPTIONS, sectionVariantOk, type Overrides } from './variants';
 import { cleanColumns, cleanResponsive, cleanStyle, type Column, type Responsive, type StyleValues } from './builder-registry';
 
-export type SectionType = 'hero' | 'collections' | 'products' | 'imageText' | 'steps' | 'faq' | 'contact' | 'text' | 'gallery' | 'newsletter' | 'custom' | 'cards' | 'showcase';
+export type SectionType = 'hero' | 'collections' | 'products' | 'imageText' | 'steps' | 'faq' | 'contact' | 'text' | 'gallery' | 'newsletter' | 'custom' | 'cards' | 'showcase'
+  | 'beforeAfter' | 'trust' | 'testimonials';
 /** soon: the storefront does not show it yet (the newsletter waits for the consent to marketing of stage 5) */
 export interface SectionDef { type: SectionType; label: string; fields: FieldDef[]; list?: ListDef; soon?: string }
 /** variant (2.63): the layout the business picked for this section — absent = the kit's (variants.ts) */
@@ -159,6 +161,37 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'image', label: 'תמונה (בלי תמונה מוצגת התמונה של הערכה, או ציור בצבע המותג)', kind: 'image' },
     { key: 'pic', label: 'תמונה של הערכה (שם הקובץ)', kind: 'kitfile', hint: KITFILE_HINT },
   ] } },
+  // 2.132: sales and trust blocks, for every store (none of them in a kit — the business adds them; nothing shows until it fills them)
+  // before / after: two pictures of the same thing, compared with a slider (storefront: BeforeAfter); both pictures required
+  beforeAfter: { type: 'beforeAfter', label: 'לפני ואחרי (השוואה)', fields: [
+    { key: 'title', label: 'כותרת', kind: 'text', max: 80 },
+    { key: 'text', label: 'טקסט', kind: 'longtext', max: 300 },
+  ], list: { key: 'items', label: 'השוואות', max: 6, add: '+ השוואה', fields: [
+    { key: 'before', label: 'תמונה — לפני', kind: 'image' },
+    { key: 'after', label: 'תמונה — אחרי', kind: 'image' },
+    { key: 'caption', label: 'כיתוב', kind: 'text', max: 80 },
+    { key: 'alt', label: 'מה רואים בתמונות (לקוראי מסך)', kind: 'text', max: 120, hint: 'במשפט קצר, בלי "לפני" ו"אחרי" — הם נוספים לבד. ריק = הכיתוב.' },
+  ] } },
+  // a trust bar: a number and a few words each ("15+" "שנות ניסיון"), or a logo (a certificate, a brand one works with)
+  trust: { type: 'trust', label: 'מספרים ואמון', fields: [
+    { key: 'title', label: 'כותרת (לא חובה)', kind: 'text', max: 80 },
+  ], list: { key: 'items', label: 'פריטים', max: 6, add: '+ פריט', fields: [
+    { key: 'value', label: 'מספר או מילה בולטת (למשל 15+)', kind: 'text', max: 20 },
+    { key: 'label', label: 'מה זה (למשל שנות ניסיון)', kind: 'text', max: 60 },
+    { key: 'image', label: 'לוגו (לא חובה)', kind: 'image' },
+    { key: 'alt', label: 'מה כתוב בלוגו (לקוראי מסך)', kind: 'text', max: 120, hint: 'ריק = המילים של הפריט.' },
+  ] } },
+  // testimonials: only real words of real customers — the editor says so; stars optional
+  testimonials: { type: 'testimonials', label: 'המלצות לקוחות', fields: [
+    { key: 'title', label: 'כותרת', kind: 'text', max: 80 },
+  ], list: { key: 'items', label: 'המלצות', max: 12, add: '+ המלצה', fold: 'name', fields: [
+    { key: 'quote', label: 'מה הלקוח/ה כתב/ה', kind: 'longtext', max: 600, hint: 'רק המלצה אמיתית, במילים של הלקוח/ה ובאישורם.' },
+    { key: 'name', label: 'שם', kind: 'text', max: 60 },
+    { key: 'detail', label: 'פרט נוסף (למשל הטיפול או המוצר)', kind: 'text', max: 80 },
+    { key: 'rating', label: 'כוכבים', kind: 'rating' },
+    { key: 'image', label: 'תמונה (לא חובה)', kind: 'image' },
+    { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: 'ריק = השם.' },
+  ] } },
   newsletter: { type: 'newsletter', label: 'הרשמה לדיוור', soon: 'יוצג באתר רק כשההרשמה לדיוור תיבנה, עם הסכמה לקבלת דיוור (שלב 5).', fields: [
     { key: 'title', label: 'כותרת', kind: 'text', max: 80 },
     { key: 'text', label: 'טקסט', kind: 'longtext', max: 300 },
@@ -262,6 +295,12 @@ function ownSection(r: Record<string, unknown>): Section | undefined {
   return { id: r.id, type: def.type, hidden: false, settings };
 }
 
+/** the chrome choices (from the lists) and (2.132) the WhatsApp bar's own words, only when there are some */
+function chromeOf(raw: unknown): Overrides['chrome'] {
+  const text = ctaTextOf(obj(raw).stickyCtaText);
+  return { ...cleanGroup(CHROME_OPTIONS, raw), ...(text ? { stickyCtaText: text } : {}) };
+}
+
 export function draftOf(templateId: string, saved: unknown): Draft {
   const t = TEMPLATES[templateId] ?? BAGS;
   const o = obj(saved);
@@ -303,7 +342,7 @@ export function draftOf(templateId: string, saved: unknown): Draft {
     },
     product: { related: typeof p.related === 'boolean' ? p.related : t.product.related, whatsapp: typeof p.whatsapp === 'boolean' ? p.whatsapp : t.product.whatsapp },
     sections,
-    overrides: { design: cleanGroup(DESIGN_OPTIONS, o.design), chrome: cleanGroup(CHROME_OPTIONS, o.chrome), commerce: cleanGroup(COMMERCE_OPTIONS, o.commerce) },
+    overrides: { design: cleanGroup(DESIGN_OPTIONS, o.design), chrome: chromeOf(o.chrome), commerce: cleanGroup(COMMERCE_OPTIONS, o.commerce) },
   };
 }
 
@@ -345,6 +384,7 @@ export function fieldError(f: FieldDef, v: unknown): string | null {
   if (f.kind === 'kitpick') return v === undefined || v === '' || v === 1 || v === 2 ? null : `"${f.label}": הראשונה או השנייה.`;
   if (f.kind === 'kitfile') return v === undefined || v === '' || (typeof v === 'string' && KIT_FILE.test(v)) ? null : `"${f.label}": שם קובץ כמו bag-007.webp (אותיות באנגלית קטנות, ספרות ומקפים).`;
   if (f.kind === 'color') return v === undefined || v === '' || (typeof v === 'string' && HEX.test(v)) ? null : `"${f.label}": צבע כמו #1f2a40.`;
+  if (f.kind === 'rating') return v === undefined || v === '' || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 5) ? null : `"${f.label}": מספר שלם מ-1 עד 5.`;
   if (f.kind === 'qty') return v === undefined || v === '' || (typeof v === 'number' && Number.isInteger(v) && v >= 1 && v <= 1_000_000) ? null : `"${f.label}": מספר שלם מ-1 עד 1,000,000.`;
   if (f.kind === 'toggle') return v === undefined || v === '' || v === 'on' ? null : `"${f.label}": מופעל או כבוי.`;
   if (f.kind === 'choice') return v === undefined || v === '' || (f.options ?? []).some((o) => o.value === v) ? null : `"${f.label}": ${(f.options ?? []).map((o) => o.label).join(' / ')}.`;

@@ -2,7 +2,7 @@ import { data } from '@/lib/data';
 import { shared } from '@/lib/shared-cache';
 import { whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
-import { heroLayer, heroReveal, safeImage, type Section } from '@/lib/theme';
+import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
 import type { Store } from '@/lib/types';
 import { resolveHref } from '../chrome';
@@ -12,6 +12,7 @@ import { kitCollectionImage, kitCollectionPictures, kitGallery, kitHero, kitImag
 import { showcaseItems } from '@/lib/showcase-items';
 import { Showcase } from '../Showcase';
 import { LeadForm } from '../LeadForm';
+import { BeforeAfterSlider } from '../BeforeAfter';
 import { linkOpen, type Published } from '@/lib/links';
 import { dirOf } from '@/lib/content';
 
@@ -458,6 +459,128 @@ function ShowcaseSection({ s, site, id }: { s: S; site: Live; id: string }) {
   );
 }
 
+/**
+ * 2.132: before / after — comparisons with a slider (components/BeforeAfter.tsx), up to 6, each with its caption. Only a
+ * comparison with both pictures shows; with none, the owner's preview shows where they will be, a shopper sees nothing.
+ */
+function BeforeAfterSection({ s, site, id }: { s: S; site: Live; id: string }) {
+  const items = beforeAfterItems(s.items);
+  const e = Boolean(site.edit);
+  if (!items.length && !site.preview) return null;
+  const title = str(s, 'title');
+  return (
+    <section className="band ba-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': 'לפני ואחרי' })}>
+      <div className="wrap">
+        {title && <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{title}</h2>}
+        {str(s, 'text') && <p className="muted band-sub" {...F(e, 'text')}>{str(s, 'text')}</p>}
+        {items.length ? (
+          <ul className={`ba-list${items.length === 1 ? ' ba-list--one' : ''}`} role="list" {...F(e, 'items', false)}>
+            {items.map((it, i) => (
+              <li key={i} className="ba-item">
+                <figure className="ba-figure">
+                  <BeforeAfterSlider before={it.before} after={it.after} alt={it.alt || title} />
+                  {it.caption && <figcaption className="ba-caption">{it.caption}</figcaption>}
+                </figure>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="ba-list" role="list" aria-label="מקום להשוואות" {...F(e, 'items', false)}>
+            {[0, 1].map((i) => <li key={i} className="ba-item ba-empty"><Art /><span className="muted">כאן תופיע השוואה: תמונה לפני ותמונה אחרי</span></li>)}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 2.132: a trust bar — a number and its words, or a logo — a row on a computer, two columns on a phone */
+function TrustSection({ s, site, id }: { s: S; site: Live; id: string }) {
+  const items = trustItems(s.items);
+  const e = Boolean(site.edit);
+  if (!items.length && !site.preview) return null;
+  const title = str(s, 'title');
+  return (
+    <section className="band trust-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : {})}>
+      <div className="wrap">
+        {title && <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{title}</h2>}
+        {items.length ? (
+          <ul className="trust" role="list" {...F(e, 'items', false)}>
+            {items.map((it, i) => (
+              <li key={i} className={`trust-item${it.image ? ' trust-item--logo' : ''}`}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {it.image && <img className="trust-logo" src={it.image} alt={it.alt} loading="lazy" decoding="async" />}
+                {it.value && <span className="trust-value">{it.value}</span>}
+                {it.label && <span className="trust-label">{it.label}</span>}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <ul className="trust" role="list" aria-label="מקום למספרים" {...F(e, 'items', false)}>
+            {['שנים', 'לקוחות', 'תעודות'].map((w) => <li key={w} className="trust-item"><span className="trust-value" aria-hidden="true">—</span><span className="trust-label muted">כאן יופיעו {w}</span></li>)}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/** 2.132: the stars of a testimonial — drawn, and said in words ("4 מתוך 5") */
+function Stars({ n }: { n: number }) {
+  return (
+    <p className="tm-stars">
+      <span aria-hidden="true">{'★'.repeat(n)}<span className="tm-stars-off">{'★'.repeat(5 - n)}</span></span>
+      <span className="sr-only">{n} מתוך 5</span>
+    </p>
+  );
+}
+
+/**
+ * 2.132: testimonials — the customer's words, name and a detail, stars and a picture when there are. A row that scrolls (snapping
+ * to each one) on a phone, a grid on a computer; the row is a named region the keyboard can scroll (like a product's pictures).
+ */
+function TestimonialsSection({ s, site, id }: { s: S; site: Live; id: string }) {
+  const items = testimonialItems(s.items);
+  const e = Boolean(site.edit);
+  if (!items.length && !site.preview) return null;
+  const title = str(s, 'title');
+  return (
+    <section className="band tm-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': 'המלצות' })}>
+      <div className="wrap">
+        {title && <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{title}</h2>}
+        {items.length ? (
+          <div className="tm-scroll" role="region" aria-label="רשימת ההמלצות" tabIndex={0} {...F(e, 'items', false)}>
+            <ul className="tm-list" role="list">
+              {items.map((it, i) => (
+                <li key={i} className="tm-item">
+                  <figure className="tm-card">
+                    {it.rating && <Stars n={it.rating} />}
+                    <blockquote className="tm-quote">{it.quote.split(/\n{2,}/).map((p, j) => <p key={j}>{p}</p>)}</blockquote>
+                    {(it.name || it.detail || it.image) && (
+                      <figcaption className="tm-who">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        {it.image && <img className="tm-img" src={it.image} alt={it.alt} loading="lazy" decoding="async" />}
+                        <span className="tm-names">
+                          {it.name && <span className="tm-name">{it.name}</span>}
+                          {it.detail && <span className="tm-detail">{it.detail}</span>}
+                        </span>
+                      </figcaption>
+                    )}
+                  </figure>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (
+          <ul className="tm-list tm-list--empty" role="list" aria-label="מקום להמלצות" {...F(e, 'items', false)}>
+            {[0, 1, 2].map((i) => <li key={i} className="tm-item"><div className="tm-card"><p className="muted">כאן תופיע המלצה של לקוח/ה — במילים שלהם, עם שם.</p></div></li>)}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /** one section of the template, by its type */
 export function SectionView({ section, site, first }: { section: Section; site: Live; first: boolean }) {
   const { settings: s, id } = section;
@@ -477,6 +600,9 @@ export function SectionView({ section, site, first }: { section: Section; site: 
     case 'custom': return <Custom columns={section.columns ?? []} site={site} id={id} />;
     case 'cards': return <CardsSection s={s} site={site} id={id} variant={variant} />;
     case 'showcase': return <ShowcaseSection s={s} site={site} id={id} />;
+    case 'beforeAfter': return <BeforeAfterSection s={s} site={site} id={id} />;
+    case 'trust': return <TrustSection s={s} site={site} id={id} />;
+    case 'testimonials': return <TestimonialsSection s={s} site={site} id={id} />;
     default: return null;
   }
 }
