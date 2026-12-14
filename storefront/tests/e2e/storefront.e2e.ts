@@ -2393,7 +2393,7 @@ async function main() {
           const page = await ctx.newPage();
           page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
           let dialog = false; page.on('dialog', (d: any) => { dialog = true; void d.dismiss(); });
-          const html = await (await ctx.request.get(url('followme.test', `/?preview=${encodeURIComponent(token)}`))).text();
+          const html = (await raw('followme.test', `/?preview=${encodeURIComponent(token)}`)).body;
           assert.doesNotMatch(html, /<\/script><img/, `${what}: the hostile area cannot close the script`);
           assert.doesNotMatch(html, /<img src=x onerror/, `${what}: nothing of it as markup`);
           await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
