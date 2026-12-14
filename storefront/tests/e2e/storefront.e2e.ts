@@ -1922,7 +1922,7 @@ async function main() {
           assert.equal(await range.getAttribute('aria-label'), 'השוואה לפני ואחרי');
           assert.equal(await range.getAttribute('aria-valuetext'), '50% לפני, 50% אחרי');
           assert.deepEqual(await box.locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['גבות, מקרוב — לפני', 'גבות, מקרוב — אחרי']);
-          assert.deepEqual(await page.locator('#ba .ba--live').nth(1).locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['לפני ואחרי — לפני', 'לפני ואחרי — אחרי'], 'no words: the section\'s title');
+          assert.deepEqual(await page.locator('#ba .ba--live').nth(1).locator('img').evaluateAll((l: HTMLImageElement[]) => l.map((i) => i.alt)), ['הצללה — לפני', 'הצללה — אחרי'], 'no words of its own: its caption');
           const geo = () => box.evaluate((el: HTMLElement) => {
             const r = el.getBoundingClientRect(), h = el.querySelector('.ba-handle')!.getBoundingClientRect();
             return { right: r.right - (h.left + h.width / 2), left: (h.left + h.width / 2) - r.left, clip: getComputedStyle(el.querySelector('.ba-after')!).clipPath,
@@ -1945,6 +1945,7 @@ async function main() {
           const ring = await range.evaluate((el: HTMLElement) => [el === document.activeElement, getComputedStyle(el).outlineStyle, parseFloat(getComputedStyle(el).outlineWidth)]);
           assert.ok(ring[0] && ring[1] !== 'none' && (ring[2] as number) >= 2, `the focus is seen (${JSON.stringify(ring)})`);
           // the pointer: a click at a quarter from the left — the line (and the "after" edge) where it was clicked
+          await box.evaluate((el: HTMLElement) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));   // clear of the cookie banner at the bottom (no smooth scroll)
           const rb = (await box.boundingBox())!;
           await page.mouse.click(rb.x + rb.width * 0.25, rb.y + rb.height / 2);
           g = await geo();
@@ -2017,7 +2018,10 @@ async function main() {
           await ctx2.close();
         }
         // ---- the shoppers, once published: the cookie banner and the accessibility button stand above the bar
-        psql(`update public.store_theme_versions set settings = settings || '{"chrome": {"stickyCta": "whatsapp"}}'::jsonb where id = '${PUBLISHED}'`);
+        // the published version is never edited by the app (its guard) — the fixture goes around it, as the orders' documents do
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set settings = settings || '{"chrome": {"stickyCta": "whatsapp"}}'::jsonb where id = '${PUBLISHED}';
+              set session_replication_role = origin;`);
         await refreshAll();
         {
           const ctx = await context(390);
@@ -2051,7 +2055,9 @@ async function main() {
       } finally {
         for (const [id, v] of [[DRAFT, was], [PUBLISHED, wasPublished]]) {
           const [tpl, ...rest] = v.split('|');
-          psql(`update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${id}'`);
+          psql(`set session_replication_role = replica;
+                update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${id}';
+                set session_replication_role = origin;`);
         }
         psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'brows'`);
         await refreshAll();
@@ -2110,10 +2116,12 @@ async function main() {
         await page.locator('[data-edit-section="t-hero"]').waitFor();
         // the site, not the editor's marks; nor the header that stays at the top of the window
         await page.evaluate(() => { document.documentElement.classList.remove('edit-mode'); document.querySelector('header.site-header')?.remove(); document.querySelector('.announcement')?.remove(); });
+        // 2.132: a lazy picture far below never loads — every one at once, and then only the section's own are waited for
+        await page.evaluate(() => document.querySelectorAll<HTMLImageElement>('img[loading="lazy"]').forEach((i) => { i.loading = 'eager'; }));
         for (const x of LIBRARY) {
           const el = page.locator(`[data-edit-section="t-${x.type.toLowerCase()}"]`);
           await el.scrollIntoViewIfNeeded();
-          await page.waitForFunction(() => Array.from(document.images).every((i) => i.complete));
+          await page.waitForFunction((sel: string) => Array.from(document.querySelectorAll<HTMLImageElement>(`${sel} img`)).every((i) => i.complete), `[data-edit-section="t-${x.type.toLowerCase()}"]`);
           const box = (await el.boundingBox())!;
           assert.ok(box.height > 40, `${x.type} is shown`);
           await page.screenshot({ path: path.join(out, `${x.type}.jpg`), type: 'jpeg', quality: 70,
