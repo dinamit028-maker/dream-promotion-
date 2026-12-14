@@ -41,6 +41,8 @@ export function previewTheme(template: string, saved: unknown, choice: KitChoice
   return resolveTheme('kit', {
     kit: choice.kit, colors: kit.colors, font: kit.font, art: kit.art, radius: kit.radius,
     announcement: own.announcement, product: own.product,
+    // 2.133: the business's own details for Google (hours, area) are content, not design — kept
+    ...(saved && typeof saved === 'object' && 'business' in saved ? { business: (saved as Record<string, unknown>).business } : {}),
     sections: own.sections.map((s) => ({ id: s.id, type: s.type, hidden: s.hidden, settings: s.settings, ...(s.hiddenOn ? { hiddenOn: s.hiddenOn } : {}) })),
   });
 }

@@ -4,6 +4,7 @@ import { kitImageCss } from './kit-images';
 import { cleanColumns, cleanResponsive, cleanStyle, type Column, type Responsive, type StyleValues } from './builder-registry';
 import { contrast, darkVars, tokenVars } from './theme-tokens';
 import KIT_DESIGNS from './kit-designs.json';
+import { businessOf, type Business } from './business';
 import { bodyClasses, CHROME, COMMERCE, DESIGN, layered, sectionVariant, type Chrome, type Commerce, type Design } from './variants';
 
 /**
@@ -49,9 +50,11 @@ export interface Theme {
   /** 2.132: the words of the WhatsApp bar (chrome.stickyCtaText) — '' = STICKY_CTA_TEXT */
   ctaText: string;
   commerce: Commerce;
+  /** 2.133: a local business for Google (lib/business.ts — settings.business): its type, hours, area; null = none (as before) */
+  business: Business | null;
 }
 /** open: the sections are the settings' own (a kit's), not only the template's by id */
-export interface Template extends Omit<Theme, 'template' | 'kit' | 'design' | 'chrome' | 'ctaText' | 'commerce'> { id: string; name: string; open?: boolean }
+export interface Template extends Omit<Theme, 'template' | 'kit' | 'design' | 'chrome' | 'ctaText' | 'commerce' | 'business'> { id: string; name: string; open?: boolean }
 
 type Field =
   | { kind: 'text'; max: number }
@@ -289,6 +292,7 @@ export function resolveTheme(templateId: string, raw: unknown): Theme {
     chrome: layered(CHROME, o.chrome, kd?.chrome),
     ctaText: (clean(T(STICKY_CTA_MAX), obj(o.chrome).stickyCtaText) as string | undefined) ?? '',
     commerce: layered(COMMERCE, o.commerce, kd?.commerce),
+    business: businessOf(o.business),
     colors,
     font: FONTS.includes(o.font as Font) ? (o.font as Font) : t.font,
     art: o.art === 'bag' || o.art === 'plain' ? o.art : t.art,
