@@ -2272,6 +2272,95 @@ async function main() {
       }
     });
 
+    // 2.133: a local business for Google (settings.business) — the home page's JSON-LD of that type (parseable, with the hours),
+    // the hours in the footer (a <dl>, Hebrew days) and in the contact section, the map link; axe clean at 390 and 1280; the
+    // shoppers see it once published, and nothing of it before (the visual step keeps every other store pixel-identical)
+    await step('2.133 — a local business: JSON-LD of its type with hours, area and map; the hours in the footer and the contact section; axe clean at 390 and 1280', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142', PUBLISHED = 'aaaaaaaa-0000-4000-8000-000000000141';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const wasPublished = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${PUBLISHED}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const BUSINESS = {
+        type: 'BeautySalon', area: 'רמת אביב, תל אביב', mapUrl: 'https://maps.example.test/?q=studio', priceRange: '₪₪',
+        hours: [{ days: ['Su', 'Mo', 'Tu', 'We', 'Th'], opens: '09:00', closes: '19:00' }, { days: ['Fr'], opens: '08:30', closes: '13:00' }],
+      };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'סטודיו לדוגמה', subtitle: 'טקסט לדוגמה.', primaryLabel: 'לקביעת תור', primaryHref: '#contact' } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const ldOf = (html: string) => [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      try {
+        // ---- the shoppers before: the Organization, no hours anywhere
+        const before = await raw('followme.test', '/');
+        assert.equal(ldOf(before.body)[0]['@graph'][0]['@type'], 'Organization');
+        assert.doesNotMatch(before.body, /opening-hours|שעות פתיחה|מפה והגעה/);
+
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ sections, business: BUSINESS })}' where id = '${DRAFT}'`);
+        await refreshAll();
+        for (const width of [390, 1280]) {
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          await page.locator('main h1').first().waitFor();
+          // the JSON-LD: parseable, the chosen type at the Organization's @id, the hours as schema.org days
+          const ld = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t: string) => JSON.parse(t));
+          const node = ld[0]['@graph'][0];
+          assert.equal(node['@type'], 'BeautySalon');
+          assert.match(node['@id'], /\/#org$/);
+          assert.deepEqual(node.openingHoursSpecification.map((o: any) => [o.dayOfWeek.join(','), o.opens, o.closes]),
+            [['Monday,Tuesday,Wednesday,Thursday,Sunday', '09:00', '19:00'], ['Friday', '08:30', '13:00']]);
+          assert.deepEqual([node.areaServed, node.priceRange, node.hasMap], [BUSINESS.area, '₪₪', BUSINESS.mapUrl]);
+          assert.equal(ld[0]['@graph'][1].publisher['@id'], node['@id']);
+          // the footer: a heading and a list of terms, visible; the map link
+          const foot = page.locator('#contact-details .opening-hours');
+          await foot.scrollIntoViewIfNeeded();
+          assert.ok(await foot.isVisible(), `${width}: the hours in the footer`);
+          assert.equal(await foot.locator('h3').textContent(), 'שעות פתיחה');
+          assert.deepEqual(await foot.locator('dt').allTextContents(), ['ראשון–חמישי', 'שישי']);
+          assert.deepEqual(await foot.locator('dd').allTextContents(), ['09:00–19:00', '08:30–13:00']);
+          assert.equal(await page.locator('#contact-details a', { hasText: 'מפה והגעה' }).getAttribute('href'), BUSINESS.mapUrl);
+          // the contact section shows them too (when it shows at all — the store has a way to reach it)
+          if (await page.locator('section#contact').count()) assert.equal(await page.locator('section#contact .opening-hours dt').count(), 2);
+          await page.locator('.site-footer').screenshot({ path: path.join(SHOTS, `local-business-footer-${width}.png`) });
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${width}: nothing sideways (${sw} > ${cw})`);
+          await page.evaluate(AXE);
+          const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `local business ${width}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+        // ---- published: the shoppers get it — parseable in the raw page, the words escaped
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set settings = settings || '${sqlq({ business: { ...BUSINESS, area: 'רמת אביב </script><b>' } })}'::jsonb where id = '${PUBLISHED}';
+              set session_replication_role = origin;`);
+        await refreshAll();
+        const after = await raw('followme.test', '/');
+        assert.doesNotMatch(after.body, /<\/script><b>/, 'the area cannot close the script tag');
+        const node = ldOf(after.body)[0]['@graph'][0];
+        assert.equal(node['@type'], 'BeautySalon');
+        assert.equal(node.areaServed, 'רמת אביב </script><b>');
+        assert.match(after.body, /שעות פתיחה/);
+      } finally {
+        for (const [id, v] of [[DRAFT, was], [PUBLISHED, wasPublished]]) {
+          const [tpl, ...rest] = v.split('|');
+          psql(`set session_replication_role = replica;
+                update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${id}';
+                set session_replication_role = origin;`);
+        }
+        await refreshAll();
+      }
+      const back = await raw('followme.test', '/');
+      assert.equal(ldOf(back.body)[0]['@graph'][0]['@type'], 'Organization', 'back to the published version: the Organization');
+      assert.doesNotMatch(back.body, /opening-hours/);
+    });
+
     // the kits' gallery pictures (2.66, `npm run kit-shots`): each kit in full, on a store named "החנות שלכם" with no product —
     // the real renderer, the kit's own pictures, where products will be — saved small for the dashboard's gallery
     if (process.env.KIT_SHOTS) await step('the kits\' gallery pictures, from the real renderer', async () => {

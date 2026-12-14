@@ -77,7 +77,8 @@ export function Header({ site }: { site: Site & { store: Store } }) {
           <a href="/" className="brand" {...editLink(e, 'settings')} aria-label={`${store.name} — דף הבית`}>
             {store.logo_url
               // eslint-disable-next-line @next/next/no-img-element
-              ? <img src={store.logo_url} alt={store.name} className="brand-logo" />
+              // 2.133: sized (CLS) — 44px high, as .brand-logo's max-height; the width follows the logo's own shape once it loads
+              ? <img src={store.logo_url} alt={store.name} className="brand-logo" width={176} height={44} />
               : <span className="brand-name">{store.name}</span>}
           </a>
           <nav aria-label="תפריט ראשי" className="nav-wide">
