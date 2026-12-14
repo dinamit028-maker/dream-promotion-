@@ -56,7 +56,9 @@ export const legalNumberLabel = (kind: LegalNumberKind): string => (kind === 'co
 
 /** a WhatsApp link with a first message (digits only: 9725…) */
 export function whatsappHref(number: string, text: string): string | null {
-  const digits = number.replace(/\D/g, '');
+  let digits = number.replace(/\D/g, '');
+  // an Israeli local number (05x…, 0x…) — WhatsApp needs the country code: 0501234567 → 972501234567
+  if (/^0[2-9]\d{7,8}$/.test(digits)) digits = `972${digits.slice(1)}`;
   if (!/^\d{9,15}$/.test(digits)) return null;
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`;
 }

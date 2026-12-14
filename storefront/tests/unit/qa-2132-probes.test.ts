@@ -45,3 +45,10 @@ test(':::facts — malformed lines never become a fact, markup is kept as text',
   assert.equal(facts.facts.length, 1);
   assert.equal(facts.facts[0].label, EVIL.slice(0, 40), 'the label is cut at 40, as text');
 });
+
+test('2.132: an Israeli local WhatsApp number gets the country code', () => {
+  assert.ok(whatsappHref('050-1234567', 'x')!.startsWith('https://wa.me/972501234567?'));
+  assert.ok(whatsappHref('03-1234567', 'x')!.startsWith('https://wa.me/97231234567?'));
+  assert.ok(whatsappHref('+972 50-123-4567', 'x')!.startsWith('https://wa.me/972501234567?'));
+  assert.ok(whatsappHref('+1 347-597-2904', 'x')!.startsWith('https://wa.me/13475972904?'));
+});
