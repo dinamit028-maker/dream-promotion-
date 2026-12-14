@@ -33,6 +33,21 @@ export function Notice({ tone = 'info', children }: { tone?: 'info' | 'ok' | 'wa
   return <div role={tone === 'error' ? 'alert' : 'status'} className={cx('mb-4 rounded-md border px-4 py-3 text-sm leading-relaxed', tones[tone])}>{children}</div>;
 }
 
+/** 2.133.0: the draft changed somewhere else — nothing was written; "רענון" loads it again (draft-guard.ts) */
+export function DraftConflict({ text, onRefresh }: { text: string; onRefresh: () => Promise<unknown> | void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Notice tone="error">
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span>{text}</span>
+        <Button size="sm" variant="soft" disabled={busy} onClick={async () => { setBusy(true); try { await onRefresh(); } finally { setBusy(false); } }}>
+          {busy ? <><Spinner /> רגע…</> : 'רענון'}
+        </Button>
+      </span>
+    </Notice>
+  );
+}
+
 /** a screen that needs the store: "open it first" (in Settings) */
 export function NeedsStore() {
   return (

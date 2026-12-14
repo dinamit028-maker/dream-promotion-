@@ -5,11 +5,12 @@ import { useApp } from '@/lib/store';
 import { cx } from '@/lib/utils';
 import { Button, Pill } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
-import { applyKit, bookingUrl, loadStore, type KitApplied, type StoreBundle } from './data';
+import { applyKit, applyKitGuarded, bookingUrl, loadStore, type KitApplied, type StoreBundle } from './data';
 import { KITS, kitById, kitFor, planKit, type ApplyMode, type Kit, type KitChoices, type KitContext, type KitPlan } from './kits';
 import { PreviewButton } from './StoreSettings';
 import { POLICY_LABEL, type StoreRow } from './store';
-import { Block, Notice } from './ui';
+import { Block, DraftConflict, Notice } from './ui';
+import { baseOf } from './draft-guard';
 import { storeHref } from './routes';
 
 /**
@@ -45,13 +46,15 @@ export async function applyFieldKit(industry: string, ctx: KitContext): Promise<
   return r.ok ? { ok: true, kit, done: r.data } : { ok: false, error: r.error };
 }
 
-export function KitGallery({ bundle, onApplied, onClose }: { bundle: StoreBundle; onApplied: (kit: Kit, done: KitApplied) => Promise<void> | void; onClose: () => void }) {
+export function KitGallery({ bundle, onApplied, onClose, onRefresh }: { bundle: StoreBundle; onApplied: (kit: Kit, done: KitApplied) => Promise<void> | void; onClose: () => void;
+  /** 2.133.0: load the store again after the draft changed somewhere else (the plan is made again from it) */
+  onRefresh?: () => Promise<unknown> }) {
   const store = bundle.store!;
   const { ctx, industry } = useKitContext(store);
   const current = currentKit(bundle);
   const suggested = useMemo(() => kitFor(industry), [industry]);
   const [chosen, setChosen] = useState<{ kit: Kit; mode: ApplyMode } | null>(null);
-  if (chosen && ctx) return <KitPlanView kit={chosen.kit} mode={chosen.mode} bundle={bundle} ctx={ctx} onBack={() => setChosen(null)} onApplied={onApplied} />;
+  if (chosen && ctx) return <KitPlanView kit={chosen.kit} mode={chosen.mode} bundle={bundle} ctx={ctx} onBack={() => setChosen(null)} onApplied={onApplied} onRefresh={onRefresh} />;
   return (
     <Block title="ערכות הקמה" sub="תצוגה מקדימה מראה את החנות שלכם בערכה, בלי לשמור כלום. החלפת עיצוב משנה רק את המראה; ערכה מלאה מוסיפה גם עמודים, תפריטים וקולקציות. המוצרים שלכם לא משתנים."
       action={<Button variant="ghost" size="sm" onClick={onClose}>סגירה</Button>}>
@@ -83,12 +86,13 @@ export function KitGallery({ bundle, onApplied, onClose }: { bundle: StoreBundle
   );
 }
 
-function KitPlanView({ kit, mode, bundle, ctx, onBack, onApplied }: { kit: Kit; mode: ApplyMode; bundle: StoreBundle; ctx: KitContext; onBack: () => void;
-  onApplied: (kit: Kit, done: KitApplied) => Promise<void> | void }) {
+function KitPlanView({ kit, mode, bundle, ctx, onBack, onApplied, onRefresh }: { kit: Kit; mode: ApplyMode; bundle: StoreBundle; ctx: KitContext; onBack: () => void;
+  onApplied: (kit: Kit, done: KitApplied) => Promise<void> | void; onRefresh?: () => Promise<unknown> }) {
   const plan: KitPlan = useMemo(() => planKit(kit, bundle, ctx, mode), [kit, bundle, ctx, mode]);
   const [choices, setChoices] = useState<KitChoices>({ replacePages: [], replaceMenus: [], replaceDraft: false });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState('');
   const toggle = <K extends 'replacePages' | 'replaceMenus'>(k: K, v: KitChoices[K][number]) =>
     setChoices((c) => ({ ...c, [k]: (c[k] as string[]).includes(v) ? (c[k] as string[]).filter((x) => x !== v) : [...(c[k] as string[]), v] }));
   const policies = plan.pages.filter((p) => p.kind === 'policy');
@@ -97,16 +101,18 @@ function KitPlanView({ kit, mode, bundle, ctx, onBack, onApplied }: { kit: Kit; 
   const conflicts = plan.pageConflicts.length + (['main', 'footer'] as const).filter((k) => plan.menus[k].action === 'conflict').length;
 
   const apply = async () => {
-    setBusy(true); setError('');
-    const r = await applyKit(bundle.store!.id, plan, choices);
+    setBusy(true); setError(''); setConflict('');
+    // 2.133.0: the plan keeps parts of the draft as this screen loaded it — not over a draft that changed since
+    const r = await applyKitGuarded(bundle.store!.id, plan, choices, baseOf(bundle.versions));
     setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { if (r.conflict) setConflict(r.error); else setError(r.error); return; }
     await onApplied(kit, r.data);
   };
 
   return (
     <Block title={mode === 'design' ? `החלפת עיצוב: "${kit.name}"` : `ערכת "${kit.name}"`} sub={kit.description} action={<Button variant="ghost" size="sm" onClick={onBack}>חזרה לערכות</Button>}>
       {error && <Notice tone="error">{error}</Notice>}
+      {conflict && <DraftConflict text={conflict} onRefresh={async () => { if (onRefresh) await onRefresh(); else window.location.reload(); setConflict(''); }} />}
       <div className="mb-3 flex justify-start"><PreviewButton label="תצוגה מקדימה (בלי לשמור)" kit={{ id: kit.id, mode }} size="sm" variant="soft" /></div>
       {mode === 'design' ? <>
         <Notice tone="info">
