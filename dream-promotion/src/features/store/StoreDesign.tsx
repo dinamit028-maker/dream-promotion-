@@ -18,6 +18,7 @@ import { useStoreData } from './useStoreData';
 import { VisualEditor } from './StoreVisual';
 import { ColumnsField } from './BlockEditor';
 import { SectionStyle } from './SectionStyle';
+import { BusinessEditor } from './StoreBusiness';
 
 /**
  * "עיצוב" (2.55, the basic editor of stage 2): the template "שקיות ממותגות", its colours and corners, the bar at the top,
@@ -164,6 +165,10 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
           <TextRow label="הטקסט" value={d.announcement.text} onChange={(v) => change({ ...d, announcement: { ...d.announcement, text: v } })} max={120} />
           <TextRow label="קישור (לא חובה)" value={d.announcement.href} onChange={(v) => change({ ...d, announcement: { ...d.announcement, href: v } })} dir="ltr" placeholder="/collections/all" />
         </>}
+      </Block>
+
+      <Block title="עסק מקומי (לגוגל)" id="local-business" sub="סוג העסק, שעות הפתיחה והאזור — כדי שגוגל יציג את העסק בחיפוש מקומי ובמפות. השעות מופיעות גם בתחתית האתר. לא חובה.">
+        <BusinessEditor d={d} change={change} phone={bundle.store?.phone} address={bundle.store?.address} />
       </Block>
 
       <Block title="עמוד הבית" sub="החלקים לפי הסדר. אפשר להסתיר, להזיז ולערוך כל אחד.">

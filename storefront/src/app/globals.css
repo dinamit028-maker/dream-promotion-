@@ -259,6 +259,15 @@ ul.rt-cards .card3-link:hover .card3-title { text-decoration: underline; }
 .site-footer a:hover { text-decoration: underline; }
 .legal { border-top: 1px solid var(--c-border); padding-block: 14px 24px; font-size: .85rem; color: var(--c-muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
 .legal p { margin: 0; }
+/* 2.133: the opening hours (chrome.tsx OpeningHours) — in the footer's contact column and the contact section; only when set */
+.opening-hours { margin-top: 12px; }
+.opening-hours .hours-title { font-size: .95rem; font-weight: 700; margin: 0 0 6px; }
+.opening-hours .hours-list { margin: 0; display: grid; gap: 4px; }
+.opening-hours .hours-row { display: flex; flex-wrap: wrap; gap: 0 12px; }
+.opening-hours .hours-row dt { font-weight: 600; }
+.opening-hours .hours-row dd { margin: 0; }
+.v-f-centered .opening-hours .hours-row, .opening-hours.contact-hours .hours-row { justify-content: center; }
+.opening-hours.contact-hours { margin-top: 20px; }
 
 /* cookies, "coming soon", 404 */
 .consent {

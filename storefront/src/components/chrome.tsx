@@ -11,6 +11,24 @@ import { A11yMenu } from './A11yMenu';
 import { StickyCta } from './StickyCta';
 import { editLink } from '@/lib/edit';
 import { dirOf } from '@/lib/content';
+import { hoursRows, type Business } from '@/lib/business';
+
+/**
+ * 2.133: the opening hours the business set (settings.business.hours) — days in Hebrew, Sunday first, each time one
+ * left-to-right run. Nothing at all when there are none (the footer and the contact section exactly as before).
+ */
+export function OpeningHours({ business, id, className }: { business: Business | null; id: string; className?: string }) {
+  const rows = hoursRows(business);
+  if (!rows.length) return null;
+  return (
+    <div className={className ? `opening-hours ${className}` : 'opening-hours'}>
+      <h3 id={id} className="hours-title">שעות פתיחה</h3>
+      <dl className="hours-list">
+        {rows.map((r, i) => <div key={i} className="hours-row"><dt>{r.days}</dt><dd><bdi dir="ltr">{r.time}</bdi></dd></div>)}
+      </dl>
+    </div>
+  );
+}
 
 export const POLICY_TITLE: Record<PolicyKind, string> = {
   returns: 'ביטולים והחזרות', privacy: 'מדיניות פרטיות', accessibility: 'הצהרת נגישות', terms: 'תנאי שימוש', shipping: 'משלוחים',
@@ -122,7 +140,9 @@ export function Footer({ site }: { site: Site & { store: Store } }) {
             {wa && <li><a href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a></li>}
             {store.contact.email && <li><a href={`mailto:${store.contact.email}`}><bdi>{store.contact.email}</bdi></a></li>}
             {store.contact.address && <li><bdi dir={dirOf(store.contact.address)}>{store.contact.address}</bdi></li>}
+            {site.theme?.business?.mapUrl && <li><a href={site.theme.business.mapUrl} target="_blank" rel="noopener noreferrer">מפה והגעה</a></li>}
           </ul>
+          <OpeningHours business={site.theme?.business ?? null} id="f-hours" />
         </section>
       </div>
       <div className="wrap legal" {...editLink(e, 'settings')}>

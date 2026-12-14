@@ -43,6 +43,16 @@ function Img({ image, sizes, alt, eager = false }: { image: RichImage; sizes: st
     {...(eager ? { fetchPriority: 'high' as const } : {})} />;
 }
 
+/**
+ * a card's picture words. 2.133: a linked card — its title names the link, so the picture says only what the author wrote
+ * for it, when that is more than the title (else "" — never the title twice); the same rule as the home gallery
+ * (sections/index.tsx). A card that is not a link: its words as written.
+ */
+export function cardAlt(c: Pick<RichCard, 'title' | 'image'>, linked: boolean): string {
+  const alt = c.image?.alt.trim() ?? '';
+  return linked ? (alt && alt !== c.title.trim() ? alt : '') : alt;
+}
+
 /** level: the card titles' heading — h3 under a section heading of the text (##), else h2 (right under the page's h1) */
 function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; level: 'h2' | 'h3' }) {
   const Title = level;
@@ -50,8 +60,7 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
     <ul className="rt-cards" role="list">
       {cards.map((c, i) => {
         const to = c.link ? go(c.link.href, ctx) : null;
-        // a linked card: its title names the link, so its picture is decoration (alt "")
-        const media = c.image ? <span className="card3-media"><Img image={c.image} alt={to ? '' : c.image.alt} sizes="(min-width: 960px) 33vw, (min-width: 600px) 50vw, 100vw" /></span> : null;
+        const media = c.image ? <span className="card3-media"><Img image={c.image} alt={cardAlt(c, Boolean(to))} sizes="(min-width: 960px) 33vw, (min-width: 600px) 50vw, 100vw" /></span> : null;
         const body = (
           <div className="card3-body">
             <Title className="card3-title">{c.title}</Title>

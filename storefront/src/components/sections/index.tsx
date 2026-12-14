@@ -5,7 +5,7 @@ import type { Site } from '@/lib/site';
 import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
 import type { Store } from '@/lib/types';
-import { resolveHref } from '../chrome';
+import { OpeningHours, resolveHref } from '../chrome';
 import { Art, PlaceholderGrid, ProductGrid } from '../ui';
 import { editBlock, editColumn, editField as F, editImage as I } from '@/lib/edit';
 import { kitCollectionImage, kitCollectionPictures, kitGallery, kitHero, kitImage, kitPicture, type KitPicture } from '@/lib/kit-images';
@@ -267,6 +267,8 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}
+        {/* 2.133: the opening hours, when the business set them (settings.business) */}
+        <OpeningHours business={site.theme?.business ?? null} id={`${id}-hours`} className="contact-hours" />
       </div>
     </section>
   );

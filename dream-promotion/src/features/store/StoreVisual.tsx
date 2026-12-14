@@ -10,6 +10,7 @@ import { previewLink, publishVersion, saveDraft, type StoreBundle } from './data
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
+import { BusinessEditor } from './StoreBusiness';
 import { kitPictureShown } from './kits';
 import { FieldInput, ListInput } from './StoreDesign';
 import { Notice, TextRow } from './ui';
@@ -140,11 +141,15 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
     const shape = (cls: string) => cls.split(' ').filter((c) => /^v-(h|f|pc|cc|pp)-/.test(c)).join(' ');
     const classes = liveClasses(next);
     // 2.132: the WhatsApp bar is drawn by the server (it is not a class) — back from the server after the save
-    const cta = (x: Draft) => `${x.overrides.chrome.stickyCta ?? ''}|${x.overrides.chrome.stickyCtaText ?? ''}`;
+    // 2.133: and the business's hours / map link (the footer) — also drawn by the server
+    const cta = (x: Draft) => `${x.overrides.chrome.stickyCta ?? ''}|${x.overrides.chrome.stickyCtaText ?? ''}|${JSON.stringify(x.business ?? null)}`;
     const was = latest.current.overrides.chrome;
     // typing the bar's words is one step back (like any field); the switch itself is its own step
     const typing = next.overrides.chrome.stickyCta === was.stickyCta && next.overrides.chrome.stickyCtaText !== was.stickyCtaText;
-    change(next, shape(classes) === shape(liveClasses(latest.current)) && cta(next) === cta(latest.current) ? 'none' : 'rerender', typing ? 'chrome:stickyCtaText' : null);
+    // typing the business's area, map link or price range is one step back too (the type and the hours are steps of their own)
+    const bw = latest.current.business, bn = next.business;
+    const typingBusiness = Boolean(bw && bn) && bw!.type === bn!.type && JSON.stringify(bw!.hours) === JSON.stringify(bn!.hours) && JSON.stringify(bw) !== JSON.stringify(bn);
+    change(next, shape(classes) === shape(liveClasses(latest.current)) && cta(next) === cta(latest.current) ? 'none' : 'rerender', typing ? 'chrome:stickyCtaText' : typingBusiness ? 'business:text' : null);
     post({ type: 'style', colors: next.colors, font: next.font, radius: next.radius, classes });
   };
   const undo = () => { const r = undoStep(hist, latest.current); if (r) { setHist(r.history); apply(r.value, 'rerender'); } };
@@ -242,6 +247,13 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
           {sel.chrome === 'header' && <LogoOnDarkChoice d={d} change={changeGlobal} logo={bundle.store?.logoUrl} />}
           {/* 2.132: the WhatsApp bar at the bottom of a phone's screen */}
           {sel.chrome === 'footer' && <StickyCtaChoice d={d} change={changeGlobal} whatsapp={bundle.store?.whatsapp} />}
+          {/* 2.133: the local business for Google — its opening hours show in the footer */}
+          {sel.chrome === 'footer' && (
+            <details className="rounded-md border border-line p-3">
+              <summary className="min-h-11 cursor-pointer content-center font-semibold">עסק מקומי (לגוגל) ושעות פתיחה</summary>
+              <div className="mt-3"><BusinessEditor d={d} change={changeGlobal} phone={bundle.store?.phone} address={bundle.store?.address} /></div>
+            </details>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="soft" onClick={async () => { if (state !== 'saved' && !(await save())) return; router.push('/store/navigation'); }}>
               {sel.chrome === 'header' ? 'עריכת התפריט הראשי' : 'עריכת הקישורים בתחתית'}</Button>

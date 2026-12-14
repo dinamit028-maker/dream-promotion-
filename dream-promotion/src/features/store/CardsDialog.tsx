@@ -55,7 +55,7 @@ function Cards({ initial, pages, onClose, onSave }: { initial: CardDraft[] | nul
               <TextRow label="כותרת" value={c.title} max={CARD_TITLE_MAX} onChange={(v) => set(i, { title: v })} />
               <AreaRow label="שורה קצרה (לא חובה)" value={c.text} max={CARD_TEXT_MAX} rows={2} onChange={(v) => set(i, { text: v })} />
               <PicturePicker label="תמונה (לא חובה)" value={c.image} onChange={(url) => set(i, { image: url })} />
-              {c.image && <TextRow label="תיאור התמונה (לקוראי מסך)" value={c.alt} max={200} onChange={(v) => set(i, { alt: v })} hint="מה רואים בתמונה, במשפט קצר." />}
+              {c.image && <TextRow label="תיאור התמונה (לקוראי מסך)" value={c.alt} max={200} onChange={(v) => set(i, { alt: v })} hint={c.href ? 'מה רואים בתמונה, במשפט קצר. בכרטיס עם קישור — רק אם זה מוסיף על הכותרת; תיאור זהה לכותרת לא יוקרא פעמיים.' : 'מה רואים בתמונה, במשפט קצר.'} />}
               <div className="mb-4">
                 <label htmlFor={`card-link-${i}`} className="mb-2 block text-sm font-semibold text-ink-2">לאן הכרטיס מוביל (לא חובה)</label>
                 <Select id={`card-link-${i}`} value={choice} onChange={(e) => set(i, { href: e.target.value === OTHER ? (choice === OTHER ? c.href : 'https://') : e.target.value })}>
