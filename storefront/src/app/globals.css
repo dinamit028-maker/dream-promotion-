@@ -68,6 +68,8 @@ input, select, textarea {
 .menu[open] .burger::before { top: 0; transform: rotate(45deg); }
 .menu[open] .burger::after { top: 0; transform: rotate(-45deg); }
 .menu-panel { position: absolute; inset-inline: 0; top: 100%; background: var(--c-surface); border-bottom: 1px solid var(--c-border); padding: 8px 16px 16px; }
+/* 2.132: a long menu scrolls inside itself — its last link is never below the bottom of a phone's screen (the header is ~64px + borders) */
+.menu-panel { max-height: calc(100dvh - 72px); overflow-y: auto; overscroll-behavior: contain; }
 .menu-panel ul, .nav-wide ul, .site-footer ul { list-style: none; margin: 0; padding: 0; }
 .menu-panel a { display: block; padding: 12px 4px; text-decoration: none; font-weight: 600; border-bottom: 1px solid var(--c-border); }
 .nav-wide { display: none; }
@@ -1223,4 +1225,6 @@ ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
   html.a11y-lift body:has(.sticky-cta) .a11y-fab { bottom: calc(24px + var(--a11y-lift, 0px) + var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
   body:has(.sticky-cta) .consent { bottom: calc(12px + var(--cta-h) + env(safe-area-inset-bottom, 0px)); }
   html:has(.sticky-cta) { scroll-padding-block: 80px calc(84px + var(--cta-h)); }
+  /* the open phone menu is above everything: the bar (and its space) step aside so they never cover its last links */
+  body:has(details.menu[open]) .sticky-cta, body:has(details.menu[open]) .sticky-cta-space { display: none; }
 }

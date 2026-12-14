@@ -85,3 +85,43 @@ test('"פרטים בקצרה": the template goes in at the cursor on lines of it
   assert.deepEqual(richProblems(r.text, null), []);
   assert.match(richProblems(':::facts\nמחיר החל מ-100\n:::', null)[0].message, /\|/);
 });
+
+test('a partly-filled row the storefront would drop is an error in the editor — the same rules as the storefront filters', () => {
+  const P = 'https://example.com/a.jpg', Q = 'https://example.com/b.jpg';
+  const rows: Record<'beforeAfter' | 'trust' | 'testimonials', Record<string, unknown>[]> = {
+    beforeAfter: [
+      { before: P, after: Q, caption: 'גבות' }, { before: P, caption: 'גבות' }, { after: Q }, { caption: 'רק כיתוב' }, { before: P, after: Q }, {},
+    ],
+    trust: [
+      { value: '15+', label: 'שנות ניסיון' }, { value: '15+' }, { label: 'מוסמכת' }, { image: P, alt: 'תו תקן' }, { image: P }, { alt: 'רק תיאור' }, {},
+    ],
+    testimonials: [
+      { quote: 'מקצועית', name: 'נועה' }, { name: 'נועה', rating: 5 }, { rating: 4 }, { quote: 'טוב' }, { detail: 'עיצוב גבות', image: P }, {},
+    ],
+  };
+  const shown = inStorefront(`import { beforeAfterItems, trustItems, testimonialItems } from './src/lib/theme.ts'; import { readFileSync } from 'node:fs';
+    const r = JSON.parse(readFileSync(0, 'utf8'));
+    const one = (f, row) => f([row]).length === 1;
+    console.log(JSON.stringify({ beforeAfter: r.beforeAfter.map((x) => one(beforeAfterItems, x)), trust: r.trust.map((x) => one(trustItems, x)),
+      testimonials: r.testimonials.map((x) => one(testimonialItems, x)) }));`, JSON.stringify(rows));
+  for (const type of ['beforeAfter', 'trust', 'testimonials'] as const) {
+    rows[type].forEach((row, i) => {
+      const blank = Object.keys(row).length === 0;
+      const d = draftOf('kit', { sections: [{ id: 'x', type, settings: { items: [row] } }] });
+      const errs = draftErrors(d);
+      // shown on the storefront ⇔ no error; a blank row is skipped by both, quietly
+      assert.equal(errs.length === 0, shown[type][i] || blank, `${type} row ${i}: ${JSON.stringify(row)} → ${JSON.stringify(errs)}`);
+    });
+  }
+  // the owner is told which row and what is missing, in Hebrew
+  const d = draftOf('kit', { sections: [
+    { id: 'b', type: 'beforeAfter', settings: { items: [{ before: P, after: Q }, { after: Q, caption: 'גבות' }] } },
+    { id: 't', type: 'testimonials', settings: { items: [{ quote: 'א' }, { quote: 'ב' }, { name: 'נועה' }] } },
+    { id: 'r', type: 'trust', settings: { items: [{ image: P }] } },
+  ] });
+  const errs = draftErrors(d);
+  assert.ok(errs.some((e) => e.endsWith('השוואה 2: חסרה תמונת לפני')), JSON.stringify(errs));
+  assert.ok(errs.some((e) => e.endsWith('המלצה 3: חסר מה הלקוח/ה כתב/ה')), JSON.stringify(errs));
+  assert.ok(errs.some((e) => e.endsWith('פריט אמון 1: חסרות מילים או תיאור ללוגו')), JSON.stringify(errs));
+  assert.equal(errs.length, 3, JSON.stringify(errs));
+});

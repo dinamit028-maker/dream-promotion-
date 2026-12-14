@@ -391,6 +391,30 @@ export function fieldError(f: FieldDef, v: unknown): string | null {
   if ((f.kind === 'text' || f.kind === 'longtext') && f.max && String(v ?? '').length > f.max) return `"${f.label}": עד ${f.max} תווים.`;
   return null;
 }
+/**
+ * 2.132: a row of before / after, trust or testimonials that is partly filled but that the storefront would drop
+ * (storefront/src/lib/theme.ts — beforeAfterItems, trustItems, testimonialItems; the same rules, a test compares).
+ * A row with nothing in it at all is not an error — the storefront just skips it.
+ */
+export function listRowErrors(type: SectionType, items: unknown): string[] {
+  if (type !== 'beforeAfter' && type !== 'trust' && type !== 'testimonials') return [];
+  const out: string[] = [];
+  (Array.isArray(items) ? items : []).forEach((raw, i) => {
+    const o = obj(raw);
+    const s = (k: string) => (typeof o[k] === 'string' ? (o[k] as string).trim() : '');
+    const filled = Object.values(o).some((v) => (typeof v === 'string' ? v.trim() !== '' : typeof v === 'number'));
+    if (!filled) return;
+    const n = i + 1;
+    if (type === 'beforeAfter') {
+      if (!s('before') && !s('after')) out.push(`השוואה ${n}: חסרות תמונת לפני ותמונת אחרי`);
+      else if (!s('before')) out.push(`השוואה ${n}: חסרה תמונת לפני`);
+      else if (!s('after')) out.push(`השוואה ${n}: חסרה תמונת אחרי`);
+    } else if (type === 'trust') {
+      if (!s('value') && !s('label') && !(s('image') && s('alt'))) out.push(`פריט אמון ${n}: חסרות מילים או תיאור ללוגו`);
+    } else if (!s('quote')) out.push(`המלצה ${n}: חסר מה הלקוח/ה כתב/ה`);
+  });
+  return out;
+}
 export function draftErrors(d: Draft): string[] {
   const out: string[] = [];
   for (const s of d.sections) {
@@ -403,6 +427,7 @@ export function draftErrors(d: Draft): string[] {
     if (def.list) for (const row of (Array.isArray(s.settings.items) ? s.settings.items : []) as Record<string, unknown>[]) {
       for (const f of def.list.fields) { const e = fieldError(f, row[f.key]); if (e) out.push(`${def.label} — ${e}`); }
     }
+    for (const e of listRowErrors(s.type, s.settings.items)) out.push(`${def.label} — ${e}`);
   }
   const ann = fieldError({ key: 'href', label: 'קישור ההודעה העליונה', kind: 'link' }, d.announcement.href);
   if (ann) out.push(ann);
