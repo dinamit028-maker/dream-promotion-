@@ -23,6 +23,7 @@ export interface FieldDef { key: string; label: string; kind: FieldKind; max?: n
 export interface ListDef { key: 'items'; label: string; max: number; fields: FieldDef[]; add: string; fold?: string }
 import { CHROME_OPTIONS, cleanGroup, COMMERCE_OPTIONS, ctaTextOf, DESIGN_OPTIONS, sectionVariantOk, type Overrides } from './variants';
 import { cleanColumns, cleanResponsive, cleanStyle, type Column, type Responsive, type StyleValues } from './builder-registry';
+import { businessDraftOf, businessErrors, businessSettings, type BusinessDraft } from './business';
 
 export type SectionType = 'hero' | 'collections' | 'products' | 'imageText' | 'steps' | 'faq' | 'contact' | 'text' | 'gallery' | 'newsletter' | 'custom' | 'cards' | 'showcase'
   | 'beforeAfter' | 'trust' | 'testimonials';
@@ -279,6 +280,8 @@ export interface Draft {
   sections: Section[];
   /** 2.63: the business's own design choices — only what it picked (the rest comes from the kit) */
   overrides: Overrides;
+  /** 2.133: "עסק מקומי (לגוגל)" — settings.business (business.ts); absent = nothing saved, as before */
+  business?: BusinessDraft;
 }
 const HEX = /^#[0-9a-fA-F]{6}$/;
 /** a kit picture's file name — the storefront's rule (lib/theme.ts) */
@@ -343,8 +346,10 @@ export function draftOf(templateId: string, saved: unknown): Draft {
     product: { related: typeof p.related === 'boolean' ? p.related : t.product.related, whatsapp: typeof p.whatsapp === 'boolean' ? p.whatsapp : t.product.whatsapp },
     sections,
     overrides: { design: cleanGroup(DESIGN_OPTIONS, o.design), chrome: chromeOf(o.chrome), commerce: cleanGroup(COMMERCE_OPTIONS, o.commerce) },
+    ...withBusiness(businessDraftOf(o.business)),
   };
 }
+function withBusiness(b: BusinessDraft | undefined) { return b ? { business: b } : {}; }
 
 /** what is saved in store_theme_versions.settings: the whole state (the storefront checks it again) */
 export const settingsOf = (d: Draft) => ({
@@ -357,7 +362,10 @@ export const settingsOf = (d: Draft) => ({
   ...(Object.keys(d.overrides.design).length ? { design: d.overrides.design } : {}),
   ...(Object.keys(d.overrides.chrome).length ? { chrome: d.overrides.chrome } : {}),
   ...(Object.keys(d.overrides.commerce).length ? { commerce: d.overrides.commerce } : {}),
+  // 2.133: the local business for Google — only when something is filled (business.ts)
+  ...withBusinessSettings(businessSettings(d.business)),
 });
+function withBusinessSettings(b: Record<string, unknown> | undefined) { return b ? { business: b } : {}; }
 
 /** WCAG contrast of two colours (the editor warns below 4.5:1 — the storefront then falls back to the template's pair) */
 export function contrast(a: string, b: string): number {
@@ -432,5 +440,6 @@ export function draftErrors(d: Draft): string[] {
   const ann = fieldError({ key: 'href', label: 'קישור ההודעה העליונה', kind: 'link' }, d.announcement.href);
   if (ann) out.push(ann);
   if (contrast(d.colors.text, d.colors.background) < 4.5) out.push('הטקסט והרקע קרובים מדי בצבע — קשה לקרוא. בחרו זוג צבעים עם יותר ניגוד.');
+  out.push(...businessErrors(d.business));
   return out;
 }

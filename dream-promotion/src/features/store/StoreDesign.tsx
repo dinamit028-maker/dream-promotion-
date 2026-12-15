@@ -1,11 +1,12 @@
 'use client';
-import { Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { cx } from '@/lib/utils';
 import { Button, PageHead, Select } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
-import { publishVersion, saveDraft, type KitApplied, type StoreBundle } from './data';
+import { publishGuarded, saveDraftGuarded, type KitApplied, type StoreBundle } from './data';
+import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DesignChoices, SectionLayout } from './StoreVariants';
 import { kitById, kitPictureShown, kitSettings, type Kit } from './kits';
 import { currentKit, KitGallery, KitReady, useKitContext } from './StoreKits';
@@ -13,11 +14,12 @@ import { contrast, draftErrors, draftOf, fieldShown, FONTS, SECTION_DEFS, settin
 import { jpegStorePicture } from '@/features/catalog/images';
 import type { CollectionRow, ThemeVersion } from './store';
 import { PreviewButton } from './StoreSettings';
-import { AreaRow, Block, NeedsStore, Notice, PicturePicker, TextRow } from './ui';
+import { AreaRow, Block, DraftConflict, NeedsStore, Notice, PicturePicker, TextRow } from './ui';
 import { useStoreData } from './useStoreData';
 import { VisualEditor } from './StoreVisual';
 import { ColumnsField } from './BlockEditor';
 import { SectionStyle } from './SectionStyle';
+import { BusinessEditor } from './StoreBusiness';
 
 /**
  * "עיצוב" (2.55, the basic editor of stage 2): the template "שקיות ממותגות", its colours and corners, the bar at the top,
@@ -42,27 +44,35 @@ function Design() {
   if (loading) return <><PageHead title="עיצוב" /><p className="flex items-center gap-2 text-muted"><Spinner /> טוען…</p></>;
   if (error && !data) return <><PageHead title="עיצוב" /><Notice tone="error">{error}</Notice></>;
   if (!data?.store) return <><PageHead title="עיצוב" /><NeedsStore /></>;
+  // 2.133.0: the draft changed somewhere else — load it again, and the editor starts over from it
+  // only when it loaded: a failed load keeps the screen (and its conflict notice) and says what went wrong
+  const refresh = async () => {
+    const r = await reload();
+    if (r.ok) setRev((n) => n + 1);
+    return r;   // DraftConflict shows r.error when it did not load
+  };
   // the template is the version's (a kit moves the draft to "kit"), the store's own only before any version
   const shown = data.versions.find((v) => v.status === 'draft') ?? data.versions.find((v) => v.status === 'published');
   // "עריכה על האתר" (2.61): the store's page itself, click to edit (?visual=1)
   if (params?.get('visual') === '1') {
-    return <VisualEditor key={rev} bundle={data} template={shown?.template ?? data.store.template} versions={data.versions} reload={reload}
+    return <VisualEditor key={rev} bundle={data} template={shown?.template ?? data.store.template} versions={data.versions} reload={reload} onRefresh={refresh}
       onClassic={() => { setRev((n) => n + 1); void reload(); router.replace(pathname, { scroll: false }); }} />;
   }
   return (
     <>
       {applied && <KitReady kit={applied.kit} done={applied.done} />}
-      {kits && <KitGallery bundle={data} onClose={() => setKits(false)} onApplied={async (kit, done) => {
+      {kits && <KitGallery bundle={data} onRefresh={reload} onClose={() => setKits(false)} onApplied={async (kit, done) => {
         await reload(); setKits(false); setApplied({ kit, done }); setRev((n) => n + 1); window.scrollTo({ top: 0, behavior: 'smooth' });
       }} />}
       <Editor key={rev} bundle={data} storeId={data.store.id} template={shown?.template ?? data.store.template} versions={data.versions} collections={data.collections}
-        reload={reload} onKits={() => { setApplied(null); setKits(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
+        reload={reload} onRefresh={refresh} onKits={() => { setApplied(null); setKits(true); window.scrollTo({ top: 0, behavior: 'smooth' }); }} />
     </>
   );
 }
 
-function Editor({ bundle, storeId, template, versions, collections, reload, onKits }: {
-  bundle: StoreBundle; storeId: string; template: string; versions: ThemeVersion[]; collections: CollectionRow[]; reload: () => Promise<unknown>; onKits: () => void;
+function Editor({ bundle, storeId, template, versions, collections, reload, onRefresh, onKits }: {
+  bundle: StoreBundle; storeId: string; template: string; versions: ThemeVersion[]; collections: CollectionRow[]; reload: () => Promise<unknown>;
+  onRefresh: () => Promise<unknown>; onKits: () => void;
 }) {
   const router = useRouter();
   const draftRow = versions.find((v) => v.status === 'draft') ?? null;
@@ -73,6 +83,13 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
+  // 2.133.0: the draft this screen is based on (as loaded, then as this screen saved it) — every write checks it first
+  const base = useRef(baseOf(versions));
+  // 2.133.0 (review): one write at a time, each reading the base after the one before it; the content of saves with no
+  // answer yet is this screen's own (draft-guard.ts — serialQueue, draftConflict)
+  const queue = useRef(serialQueue());
+  const unanswered = useRef<string[]>([]);
+  const [conflict, setConflict] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>('hero');
   const errors = useMemo(() => draftErrors(d), [d]);
   // "חזרה לטקסט / לצבעים": the kit's own values (with the store's name) on a kit, else the template's
@@ -91,19 +108,34 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
   const save = async (): Promise<ThemeVersion | null> => {
     if (errors.length) { setMsg({ tone: 'error', text: errors[0] }); return null; }
     setBusy(true);
-    const r = await saveDraft(storeId, template, settingsOf(d), draftRow);
+    const settings = settingsOf(d);
+    const r = await queue.current(async () => {
+      const print = draftPrint({ template, settings });
+      const own = unanswered.current;
+      unanswered.current = [...own.filter((x) => x !== print), print].slice(-5);
+      const g = await saveDraftGuarded(storeId, template, settings, base.current, own);
+      if (g.ok) { base.current = g.base; unanswered.current = []; }
+      return g;
+    });
     setBusy(false);
-    if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return null; }
+    if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); return null; }
     setDirty(false); await reload();
     return r.data;
   };
+  const publishQueued = (id: string) => queue.current(async () => {
+    const p = await publishGuarded(storeId, id, base.current, unanswered.current);
+    if (p.ok) { base.current = p.base; unanswered.current = []; }
+    return p;
+  });
   const publish = async () => {
-    const v = dirty || !draftRow ? await save() : draftRow;
+    // the draft this screen is based on (not whatever the last load brought): unchanged — published as it is, after the check
+    const based = base.current.draftId ? versions.find((v) => v.id === base.current.draftId) ?? null : null;
+    const v = dirty || !based ? await save() : based;
     if (!v) return;
     setBusy(true);
-    const r = await publishVersion(v.id);
+    const r = await publishQueued(v.id);
     setBusy(false);
-    if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
+    if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); return; }
     setMsg({ tone: 'ok', text: `גרסה ${v.version} פורסמה באתר.` }); await reload();
   };
 
@@ -114,6 +146,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
           if (dirty && !(await save())) return;
           router.push('/store/design?visual=1');
         }}>✏️ עריכה על האתר</Button><Button variant="ghost" onClick={onKits}>החלפת ערכה</Button><PreviewButton label="תצוגה מקדימה של הטיוטה" /></span>} />
+      {conflict && <DraftConflict text={conflict} onRefresh={onRefresh} />}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       <Notice tone="info">הטקסטים של התבנית הם דוגמה — כדאי לעבור עליהם ולהתאים לעסק. "תצוגה מקדימה" מראה את הטיוטה השמורה.</Notice>
 
@@ -166,6 +199,10 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
         </>}
       </Block>
 
+      <Block title="עסק מקומי (לגוגל)" id="local-business" sub="סוג העסק, שעות הפתיחה והאזור — כדי שגוגל יציג את העסק בחיפוש מקומי ובמפות. השעות מופיעות גם בתחתית האתר. לא חובה.">
+        <BusinessEditor d={d} change={change} phone={bundle.store?.phone} address={bundle.store?.address} />
+      </Block>
+
       <Block title="עמוד הבית" sub="החלקים לפי הסדר. אפשר להסתיר, להזיז ולערוך כל אחד.">
         <ol className="stack-y-2">
           {d.sections.map((s, i) => {
@@ -215,8 +252,8 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onKi
 
       <Versions versions={versions} busy={busy} onPublish={async (v) => {
         if (dirty && !window.confirm('יש שינויים שלא נשמרו בטיוטה. לפרסם בכל זאת את הגרסה הישנה?')) return;
-        setBusy(true); const r = await publishVersion(v.id); setBusy(false);
-        if (!r.ok) setMsg({ tone: 'error', text: r.error }); else { setMsg({ tone: 'ok', text: `גרסה ${v.version} חזרה לאתר.` }); await reload(); }
+        setBusy(true); const r = await publishQueued(v.id); setBusy(false);
+        if (!r.ok) { if (r.conflict) { setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error }); } else { setMsg({ tone: 'ok', text: `גרסה ${v.version} חזרה לאתר.` }); await reload(); }
       }} />
 
       <div className="sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4">

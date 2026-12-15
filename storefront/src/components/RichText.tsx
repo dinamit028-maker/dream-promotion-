@@ -12,7 +12,7 @@ import { LeadForm } from './LeadForm';
 /**
  * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
  * Headings, lists, paragraphs and links inside the "prose" column; on a content page (rich) also pictures and quick facts (2.132), and — at the full
- * width of the page — cards and the contact form. A link to a page shoppers cannot open (not published) stays its words.
+ * width of the page — cards and the contact form. 2.133: a folded part (":::more") — a native <details>, closed, in the look of the home page's FAQ. A link to a page shoppers cannot open (not published) stays its words.
  * Never HTML: React escapes every value.
  */
 export interface RichCtx { store: Store; published: Published | null }
@@ -43,6 +43,16 @@ function Img({ image, sizes, alt, eager = false }: { image: RichImage; sizes: st
     {...(eager ? { fetchPriority: 'high' as const } : {})} />;
 }
 
+/**
+ * a card's picture words. 2.133: a linked card — its title names the link, so the picture says only what the author wrote
+ * for it, when that is more than the title (else "" — never the title twice); the same rule as the home gallery
+ * (sections/index.tsx). A card that is not a link: its words as written.
+ */
+export function cardAlt(c: Pick<RichCard, 'title' | 'image'>, linked: boolean): string {
+  const alt = c.image?.alt.trim() ?? '';
+  return linked ? (alt && alt !== c.title.trim() ? alt : '') : alt;
+}
+
 /** level: the card titles' heading — h3 under a section heading of the text (##), else h2 (right under the page's h1) */
 function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; level: 'h2' | 'h3' }) {
   const Title = level;
@@ -50,8 +60,7 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
     <ul className="rt-cards" role="list">
       {cards.map((c, i) => {
         const to = c.link ? go(c.link.href, ctx) : null;
-        // a linked card: its title names the link, so its picture is decoration (alt "")
-        const media = c.image ? <span className="card3-media"><Img image={c.image} alt={to ? '' : c.image.alt} sizes="(min-width: 960px) 33vw, (min-width: 600px) 50vw, 100vw" /></span> : null;
+        const media = c.image ? <span className="card3-media"><Img image={c.image} alt={cardAlt(c, Boolean(to))} sizes="(min-width: 960px) 33vw, (min-width: 600px) 50vw, 100vw" /></span> : null;
         const body = (
           <div className="card3-body">
             <Title className="card3-title">{c.title}</Title>
@@ -84,15 +93,28 @@ function Form({ subject, store }: { subject: string; store: Store }) {
   );
 }
 
-function prose(nodes: RichNode[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
+/** a list inside a folded part with this many lines or more: in columns on a wide screen (a list of towns) */
+const MORE_COLS = 6;
+
+function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
   return nodes.map((n, k) => {
     switch (n.t) {
       case 'h2': return <h2 key={k}>{n.text}</h2>;
       case 'h3': return <h3 key={k}>{n.text}</h3>;
       case 'p': return <p key={k}>{n.lines.map((l, j) => <span key={j}>{j > 0 && <br />}<Line parts={l} ctx={ctx} /></span>)}</p>;
-      case 'ul': return <ul key={k}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
+      case 'ul': return <ul key={k} className={'cols' in n && n.cols ? 'rt-more-cols' : undefined}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
       // 2.132: quick facts — a definition list, each pair a tile (label over value)
       case 'facts': return <dl key={k} className="rt-facts">{n.facts.map((f, j) => <div key={j} className="rt-fact"><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>;
+      // 2.133: a folded part — <details> (no script, a keyboard and a screen reader open it), closed until clicked; the FAQ's
+      // look (its own rules — globals.css .rt-more, matching the home FAQ's). A long list inside it goes into columns on a wide screen (.rt-more-cols)
+      case 'more': return (
+        <div key={k} className="rt-more">
+          <details>
+            <summary>{n.title}</summary>
+            <div className="rt-more-body">{prose(n.nodes.map((x) => (x.t === 'ul' && x.items.length >= MORE_COLS ? { ...x, cols: true } : x)), ctx, { done: true })}</div>
+          </details>
+        </div>
+      );
       case 'img': {
         // the first picture of a page is its main one (its largest paint): at once; every other one when it is near
         const eager = !firstImage.done;
@@ -118,7 +140,7 @@ export function RichText({ text, rich = false, title = '', ctx = null }: { text:
   const close = () => { if (run.length) out.push(<div key={out.length} className="prose">{prose(run, ctx, first)}</div>); run = []; };
   let h2 = false;
   for (const n of nodes) {
-    if (n.t === 'h2') h2 = true;
+    if (n.t === 'h2' || (n.t === 'more' && n.nodes.some((x) => x.t === 'h2'))) h2 = true;
     if (n.t === 'cards') { close(); out.push(<Cards key={out.length} cards={n.cards} ctx={ctx} level={h2 ? 'h3' : 'h2'} />); }
     else if (n.t === 'form') { close(); if (ctx) out.push(<Form key={out.length} subject={n.subject} store={ctx.store} />); }
     else run.push(n);

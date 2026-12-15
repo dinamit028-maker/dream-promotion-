@@ -2115,6 +2115,63 @@ async function main() {
       assert.doesNotMatch((await raw('followme.test', '/')).body, /sticky-cta/, 'the shoppers: back to the published version, no bar');
     });
 
+    // 2.133: a folded part in a page (":::more <title>" … ":::") — a native <details>, closed until clicked, in the FAQ's look;
+    // a long list inside in columns on a wide screen; without a script it is there, closed; axe clean, phone and computer
+    await step('2.133 — ":::more" in a page: <details> closed by default, opens on click (and with the keyboard), a long list in 2–3 columns from 700px, axe clean at 390 / 1280', async () => {
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const TOWNS = ['תל אביב', 'רמת גן', 'גבעתיים', 'חולון', 'בת ים', 'הרצליה', 'רעננה', 'כפר סבא', 'פתח תקווה', 'ראשון לציון', 'רחובות', 'נס ציונה'];
+      const BODY = ['פתיחה על אזורי השירות.', '', ':::more ערים שבהן אנחנו עובדים', ...TOWNS.map((t) => `- ${t}`), '', 'לא מצאתם? [כתבו לנו](/pages/about).', ':::', '',
+        ':::more שאלה נוספת', 'תשובה קצרה.', ':::', '', 'סוף העמוד.'].join('\n');
+      psql(`insert into public.store_pages (store_id, kind, slug, title, body, published) values ('${FOLLOWME_STORE}', 'page', 'areas', 'אזורי שירות', '${BODY.replace(/'/g, "''")}', true)`);
+      await refreshAll();
+      try {
+        // the HTML itself (no script): two <details>, neither open, the towns in the page
+        const html = (await raw('followme.test', '/pages/areas')).body;
+        assert.equal((html.match(/<details>/g) ?? []).length, 2, 'two folded parts, closed (no "open")');
+        assert.match(html, /<summary>ערים שבהן אנחנו עובדים<\/summary>/);
+        assert.ok(html.includes('פתח תקווה'), 'the towns are in the page (search engines, find in page)');
+        for (const width of [390, 1280]) {
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          await page.goto(url('followme.test', '/pages/areas'));
+          const d = page.locator('.prose .rt-more details').first();
+          await d.waitFor();
+          assert.equal(await page.locator('.prose .rt-more details').count(), 2);
+          assert.equal(await d.evaluate((el: HTMLDetailsElement) => el.open), false, `${width}: closed by default`);
+          assert.equal(await d.locator('ul li').first().isVisible(), false, `${width}: the list is hidden while closed`);
+          // the FAQ's look: the same border and bold summary as .faq on the home page
+          const look = await d.evaluate((el: HTMLElement) => { const s = getComputedStyle(el.querySelector('summary')!); return { w: s.fontWeight, cur: s.cursor, b: getComputedStyle(el).borderBottomStyle }; });
+          assert.deepEqual(look, { w: '700', cur: 'pointer', b: 'solid' }, `${width}: the FAQ look`);
+          await d.locator('summary').click();
+          assert.equal(await d.evaluate((el: HTMLDetailsElement) => el.open), true, `${width}: opens on click`);
+          assert.equal(await d.locator('ul li').count(), TOWNS.length);
+          assert.ok(await d.locator('ul li').last().isVisible(), `${width}: the list shows once open`);
+          const cols = await d.locator('ul').evaluate((el: HTMLElement) => getComputedStyle(el).columnCount);
+          assert.equal(cols, width >= 1000 ? '3' : width >= 700 ? '2' : 'auto', `${width}: the towns' columns`);
+          assert.equal(await d.locator('a[href="/pages/about"]').count(), 1, 'a link inside works');
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${width}: nothing sideways`);
+          await page.screenshot({ path: path.join(SHOTS, `rich-more-${width}.png`), fullPage: true });
+          // the keyboard: the second one opens with Enter
+          const d2 = page.locator('.prose .rt-more details').nth(1);
+          await d2.locator('summary').focus();
+          await page.keyboard.press('Enter');
+          assert.equal(await d2.evaluate((el: HTMLDetailsElement) => el.open), true, `${width}: opens with Enter`);
+          await page.evaluate(AXE);
+          const bad: string[] = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `axe ${width}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+      } finally {
+        psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'areas'`);
+        await refreshAll();
+      }
+    });
+
     // 2.132 QA: what a hostile or clumsy owner can type into the new blocks — text, never markup; nothing wider than a phone; the bar's edges
     await step('2.132 QA — sales blocks: hostile text stays text (quote, name, facts, bar words), long values fit 390px, malformed facts, the bar at 767/768px, without a WhatsApp number, dark axe', async () => {
       const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
@@ -2269,6 +2326,314 @@ async function main() {
         psql(`update public.stores set whatsapp = '${wasWa.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}'`);
         psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'qa-facts'`);
         await refreshAll();
+      }
+    });
+
+    // 2.133: a local business for Google (settings.business) — the home page's JSON-LD of that type (parseable, with the hours),
+    // the hours in the footer (a <dl>, Hebrew days) and in the contact section, the map link; axe clean at 390 and 1280; the
+    // shoppers see it once published, and nothing of it before (the visual step keeps every other store pixel-identical)
+    await step('2.133 — a local business: JSON-LD of its type with hours, area and map; the hours in the footer and the contact section; axe clean at 390 and 1280', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142', PUBLISHED = 'aaaaaaaa-0000-4000-8000-000000000141';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const wasPublished = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${PUBLISHED}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const BUSINESS = {
+        type: 'BeautySalon', area: 'רמת אביב, תל אביב', mapUrl: 'https://maps.example.test/?q=studio', priceRange: '₪₪',
+        hours: [{ days: ['Su', 'Mo', 'Tu', 'We', 'Th'], opens: '09:00', closes: '19:00' }, { days: ['Fr'], opens: '08:30', closes: '13:00' }],
+      };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'סטודיו לדוגמה', subtitle: 'טקסט לדוגמה.', primaryLabel: 'לקביעת תור', primaryHref: '#contact' } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const ldOf = (html: string) => [...html.matchAll(/<script type="application\/ld\+json"[^>]*>([\s\S]*?)<\/script>/g)].map((m) => JSON.parse(m[1]));
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      try {
+        // ---- the shoppers before: the Organization, no hours anywhere
+        const before = await raw('followme.test', '/');
+        assert.equal(ldOf(before.body)[0]['@graph'][0]['@type'], 'Organization');
+        assert.doesNotMatch(before.body, /opening-hours|שעות פתיחה|מפה והגעה/);
+
+        psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ sections, business: BUSINESS })}' where id = '${DRAFT}'`);
+        await refreshAll();
+        for (const width of [390, 1280]) {
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          await page.locator('main h1').first().waitFor();
+          // the JSON-LD: parseable, the chosen type at the Organization's @id, the hours as schema.org days
+          const ld = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t: string) => JSON.parse(t));
+          const node = ld[0]['@graph'][0];
+          assert.equal(node['@type'], 'BeautySalon');
+          assert.match(node['@id'], /\/#org$/);
+          assert.deepEqual(node.openingHoursSpecification.map((o: any) => [o.dayOfWeek.join(','), o.opens, o.closes]),
+            [['Monday,Tuesday,Wednesday,Thursday,Sunday', '09:00', '19:00'], ['Friday', '08:30', '13:00']]);
+          assert.deepEqual([node.areaServed, node.priceRange, node.hasMap], [BUSINESS.area, '₪₪', BUSINESS.mapUrl]);
+          assert.equal(ld[0]['@graph'][1].publisher['@id'], node['@id']);
+          // the footer: a heading and a list of terms, visible; the map link
+          const foot = page.locator('#contact-details .opening-hours');
+          await foot.scrollIntoViewIfNeeded();
+          assert.ok(await foot.isVisible(), `${width}: the hours in the footer`);
+          assert.equal(await foot.locator('h3').textContent(), 'שעות פתיחה');
+          assert.deepEqual(await foot.locator('dt').allTextContents(), ['ראשון–חמישי', 'שישי']);
+          assert.deepEqual(await foot.locator('dd').allTextContents(), ['09:00–19:00', '08:30–13:00']);
+          assert.equal(await page.locator('#contact-details a', { hasText: 'מפה והגעה' }).getAttribute('href'), BUSINESS.mapUrl);
+          // the contact section shows them too (when it shows at all — the store has a way to reach it)
+          if (await page.locator('section#contact').count()) assert.equal(await page.locator('section#contact .opening-hours dt').count(), 2);
+          await page.locator('.site-footer').screenshot({ path: path.join(SHOTS, `local-business-footer-${width}.png`) });
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${width}: nothing sideways (${sw} > ${cw})`);
+          await page.evaluate(AXE);
+          const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `local business ${width}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+        // ---- published: the shoppers get it — parseable in the raw page, the words escaped
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set settings = settings || '${sqlq({ business: { ...BUSINESS, area: 'רמת אביב </script><b>' } })}'::jsonb where id = '${PUBLISHED}';
+              set session_replication_role = origin;`);
+        await refreshAll();
+        const after = await raw('followme.test', '/');
+        assert.doesNotMatch(after.body, /<\/script><b>/, 'the area cannot close the script tag');
+        const node = ldOf(after.body)[0]['@graph'][0];
+        assert.equal(node['@type'], 'BeautySalon');
+        assert.equal(node.areaServed, 'רמת אביב </script><b>');
+        assert.match(after.body, /שעות פתיחה/);
+      } finally {
+        for (const [id, v] of [[DRAFT, was], [PUBLISHED, wasPublished]]) {
+          const [tpl, ...rest] = v.split('|');
+          psql(`set session_replication_role = replica;
+                update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${id}';
+                set session_replication_role = origin;`);
+        }
+        await refreshAll();
+      }
+      const back = await raw('followme.test', '/');
+      assert.equal(ldOf(back.body)[0]['@graph'][0]['@type'], 'Organization', 'back to the published version: the Organization');
+      assert.doesNotMatch(back.body, /opening-hours/);
+    });
+
+    // 2.133 QA: the local business, set and unset, on a light and a dark site: axe clean at 390 and 1280, nothing sideways, hostile
+    // words escaped in the raw HTML, the map link only https; footer pictures to QA_SHOTS (when set) for a look at Hebrew / RTL
+    await step('2.133 QA — a local business set / unset, light / dark: axe, nothing sideways, hostile words, footer shots', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const OUT = process.env.QA_SHOTS || '';
+      if (OUT) mkdirSync(OUT, { recursive: true });
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const HOSTILE = '</script><img src=x onerror=alert(1)> & "q"  ';
+      const BUSINESS = {
+        type: 'HairSalon', area: HOSTILE, mapUrl: 'https://maps.example.test/?q=a&b=c', priceRange: '₪₪₪',
+        hours: [{ days: ['Su', 'Mo', 'Tu', 'We', 'Th'], opens: '09:00', closes: '19:00' }, { days: ['Fr'], opens: '08:30', closes: '13:00' }, { days: ['Sa'], opens: '20:00', closes: '23:30' }],
+      };
+      const sections = [
+        { id: 'hero', type: 'hero', settings: { title: 'סטודיו לדוגמה', subtitle: 'טקסט לדוגמה.', primaryLabel: 'לקביעת תור', primaryHref: '#contact' } },
+        { id: 'contact', type: 'contact', settings: { title: 'יצירת קשר', text: '' } },
+      ];
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      try {
+        for (const withBusiness of [true, false]) for (const dark of [false, true]) for (const width of [390, 1280]) {
+          const what = `${withBusiness ? 'business' : 'no-business'} ${dark ? 'dark' : 'light'} ${width}`;
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ sections, ...(dark ? { colors: DARK, chrome: { footer: 'dark' } } : {}), ...(withBusiness ? { business: BUSINESS } : {}) })}' where id = '${DRAFT}'`);
+          await refreshAll();
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          let dialog = false; page.on('dialog', (d: any) => { dialog = true; void d.dismiss(); });
+          const html = (await raw('followme.test', `/?preview=${encodeURIComponent(token)}`)).body;
+          assert.doesNotMatch(html, /<\/script><img/, `${what}: the hostile area cannot close the script`);
+          assert.doesNotMatch(html, /<img src=x onerror/, `${what}: nothing of it as markup`);
+          await page.goto(url('followme.test', `/?preview=${encodeURIComponent(token)}`));
+          await page.locator('main h1').first().waitFor();
+          const ld = (await page.locator('script[type="application/ld+json"]').allTextContents()).map((t: string) => JSON.parse(t));
+          const node = ld[0]['@graph'][0];
+          if (withBusiness) {
+            assert.equal(node['@type'], 'HairSalon'); assert.equal(node.areaServed, HOSTILE.replace(/\s+/g, ' ').trim());
+            assert.ok(node.openingHoursSpecification.every((o: any) => o.dayOfWeek.every((d: string) => /^(Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day$/.test(d))), 'full day names');
+            assert.equal(await page.locator('.site-footer .opening-hours dt').count(), 3);
+            assert.equal(await page.locator('.site-footer a', { hasText: 'מפה והגעה' }).getAttribute('href'), BUSINESS.mapUrl);
+          } else {
+            assert.equal(node['@type'], 'Organization'); assert.equal(await page.locator('.opening-hours').count(), 0);
+          }
+          assert.equal(dialog, false, `${what}: no script ran`);
+          await page.locator('.site-footer').scrollIntoViewIfNeeded();
+          if (OUT && (withBusiness || width === 390)) {
+            await page.locator('.site-footer').screenshot({ path: path.join(OUT, `footer-${withBusiness ? 'hours' : 'nohours'}-${dark ? 'dark' : 'light'}-${width}.png`) });
+            if (withBusiness && !dark) await page.screenshot({ path: path.join(OUT, `home-hours-${width}.png`), fullPage: true });
+          }
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${what}: nothing sideways (${sw} > ${cw})`);
+          await page.evaluate(AXE);
+          const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `axe ${what}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              set session_replication_role = origin;`);
+        await refreshAll();
+      }
+    });
+
+    // 2.133: the header "transparent-overlay" over the home page's full-image hero (sagitperez.com) scrolled away with the hero —
+    // no header further down. Now: see-through at the top as before (white words and logo, the hero under it, the announcement
+    // above), and after scrolling in view at the top of the screen with the surface's colour; light and dark, 390 and 1280,
+    // the menu / search / cart there, axe clean; reduced motion without the slide; without a script as before
+    await step('2.133 — the see-through header sticks once scrolled: top 0, opaque, normal logo; see-through at scroll 0; light / dark, 390 / 1280, axe', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const logoBefore = psql(`select logo_url from public.stores where id = '${FOLLOWME_STORE}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const OUT = process.env.STICKY_SHOTS || SHOTS;
+      mkdirSync(OUT, { recursive: true });
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+      const { design: _d, chrome: _c, commerceDesign: _m, ...kitTheme } = kit.theme;
+      const fashion = JSON.parse(JSON.stringify({ kit: kit.id, ...kitTheme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const home = url('followme.test', `/?preview=${encodeURIComponent(token)}`);
+      const context = async (width: number, more: Record<string, unknown> = {}) => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL', ...more }
+          : { viewport: { width, height: 860 }, locale: 'he-IL', ...more });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        return ctx;
+      };
+      // the header, the announcement and the hero where they are on the screen, and how the header looks
+      const look = (page: any) => page.evaluate(() => {
+        const h = document.querySelector('.site-header')!, cs = getComputedStyle(h), r = h.getBoundingClientRect();
+        const logo = document.querySelector('.site-header .brand-logo');
+        return { y: window.scrollY, top: r.top, bottom: r.bottom, height: r.height, pos: cs.position, bg: cs.backgroundColor, image: cs.backgroundImage, color: cs.color,
+          stuck: h.classList.contains('is-stuck'), anim: cs.animationName, logo: logo ? getComputedStyle(logo).filter : '',
+          announce: document.querySelector('.announce')!.getBoundingClientRect().bottom, hero: document.querySelector('main section.hero')!.getBoundingClientRect().top,
+          main: document.querySelector('main')!.getBoundingClientRect().top + window.scrollY,
+          surface: getComputedStyle(document.documentElement).getPropertyValue('--c-surface').trim(), text: getComputedStyle(document.documentElement).getPropertyValue('--c-text').trim() };
+      });
+      const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+        assert.deepEqual(bad, [], `axe ${what}: ${bad.join('\n')}`);
+      };
+      const settle = (page: any) => page.evaluate(async () => { await Promise.all(document.querySelector('.site-header')!.getAnimations().map((a) => a.finished)); });
+      try {
+        psql(`update public.stores set logo_url = 'https://cdn.test/logo-dark.png' where id = '${FOLLOWME_STORE}'`);
+        for (const dark of [false, true]) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...fashion, ...(dark ? { colors: DARK } : {}),
+            announcement: { enabled: true, text: 'משלוח חינם מעל 300 ₪', href: '' }, chrome: { logoOnDark: 'white' } })}' where id = '${DRAFT}'`);
+          await refreshAll();
+          for (const width of [390, 1280]) {
+            const what = `${dark ? 'dark' : 'light'} ${width}`;
+            const ctx = await context(width);
+            const page = await ctx.newPage();
+            page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+            await page.goto(home);
+            await page.locator('main section.hero--full-image').waitFor();
+            assert.ok((await page.locator('body').getAttribute('class'))!.split(' ').includes('v-h-transparent-overlay'), `${what}: the kit's header`);
+            // ---- at the top: exactly as before — see-through, white, under the announcement, the hero under the header
+            const top = await look(page);
+            assert.equal(top.stuck, false, `${what}: not stuck at the top`);
+            assert.equal(top.pos, 'absolute', `${what}: over the hero (${JSON.stringify(top)})`);
+            assert.equal(top.bg, 'rgba(0, 0, 0, 0)', `${what}: see-through`); assert.match(top.image, /linear-gradient/, `${what}: the shade`);
+            assert.equal(top.color, 'rgb(255, 255, 255)', `${what}: white words`);
+            assert.equal(top.logo, 'brightness(0) invert(1)', `${what}: a white logo over the hero`);
+            assert.ok(top.announce > 0 && Math.abs(top.top - top.announce) < 1, `${what}: the announcement above the header (${JSON.stringify(top)})`);
+            assert.ok(Math.abs(top.hero - top.announce) < 1, `${what}: the hero starts right under the announcement, under the header`);
+            assert.ok(top.height <= 80, `${what}: the focus clears the header (scroll-padding 80px; ${top.height})`);
+            if (width === 390) await page.screenshot({ path: path.join(OUT, `sticky-top-${dark ? 'dark' : 'light'}-390.png`) });
+            // the menu (or the wide menu), the search and the cart at the top
+            if (width === 390) {
+              await page.locator('details.menu > summary').click();
+              assert.ok(await page.locator('.menu-panel').isVisible(), `${what}: the menu opens at the top`);
+              await page.locator('details.menu > summary').click();
+            } else assert.ok(await page.locator('.nav-wide').isVisible(), `${what}: the wide menu`);
+            // ---- scrolled 1500px: in view at the top of the screen, opaque, the text colour, the logo as uploaded (white on a dark site)
+            await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            await settle(page);
+            const down = await look(page);
+            assert.equal(down.y, 1500, `${what}: scrolled 1500px`);
+            assert.equal(down.pos, 'fixed', `${what}: fixed (${JSON.stringify(down)})`);
+            assert.equal(down.top, 0, `${what}: at the top of the screen`);
+            assert.equal(down.bg, rgb(down.surface), `${what}: the surface, opaque (${down.bg})`);
+            assert.equal(down.image, 'none', `${what}: no shade`);
+            assert.equal(down.color, rgb(down.text), `${what}: the text colour`);
+            assert.equal(down.logo, dark ? 'brightness(0) invert(1)' : 'none', `${what}: the logo as on a ${dark ? 'dark' : 'light'} header`);
+            assert.equal(down.main, top.main, `${what}: nothing on the page moved`);
+            assert.equal(await page.evaluate(() => document.elementFromPoint(window.innerWidth / 2, 20)?.closest('.site-header') != null), true, `${what}: nothing over the header`);
+            if (width === 390) await page.screenshot({ path: path.join(OUT, `sticky-scrolled-${dark ? 'dark' : 'light'}-390.png`) });
+            await axe(page, `sticky header ${what}`);
+            // the menu, the search and the cart while stuck: the menu's panel right under the header, within the screen
+            if (width === 390) {
+              await page.locator('details.menu > summary').click();
+              const panel = await page.locator('.menu-panel').boundingBox();
+              assert.ok(panel && Math.abs(panel.y - down.bottom) < 2 && panel.y + panel.height <= 844, `${what}: the menu under the stuck header (${JSON.stringify(panel)})`);
+              await axe(page, `sticky header, menu open ${what}`);
+              await page.locator('details.menu > summary').click();
+            } else assert.ok(await page.locator('.nav-wide').isVisible(), `${what}: the wide menu while stuck`);
+            assert.ok(await page.locator('.site-header a[href="/search"]').isVisible(), `${what}: the search`);
+            // ---- back at the top: see-through again
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => !document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            const again = await look(page);
+            assert.deepEqual([again.pos, again.bg, again.color, again.top], [top.pos, top.bg, top.color, top.top], `${what}: see-through again at the top`);
+            // the search opens from the stuck header (last: it leaves the page)
+            await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            await settle(page);
+            await page.locator('.site-header a[href="/search"]').click();
+            await page.waitForURL(/\/search/);
+            await ctx.close();
+          }
+        }
+        // reduced motion: stuck without the slide
+        {
+          const ctx = await context(390, { reducedMotion: 'reduce' });
+          const page = await ctx.newPage();
+          await page.goto(home);
+          await page.locator('main section.hero--full-image').waitFor();
+          await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+          await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+          assert.equal((await look(page)).anim, 'none', 'reduced motion: no slide');
+          await ctx.close();
+        }
+        // without a script: as before — over the hero at the top of the page, scrolling away with it
+        {
+          const ctx = await context(390, { javaScriptEnabled: false });
+          const page = await ctx.newPage();
+          await page.goto(home);
+          await page.evaluate(() => window.scrollTo(0, 1500)).catch(() => {});
+          const h = await page.locator('.site-header').evaluate((el: Element) => [getComputedStyle(el).position, el.classList.contains('is-stuck')]);
+          assert.deepEqual(h, ['absolute', false], 'without a script: as before');
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              set session_replication_role = origin;`);
+        psql(`update public.stores set logo_url = '${logoBefore.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+      }
+      // any other header: no sentinel at all (the published version of FollowMe, and Shoes)
+      for (const host of ['followme.test', 'shoes.test']) {
+        const body = (await raw(host, '/')).body;
+        assert.equal(/hdr-sentinel/.test(body), /v-h-transparent-overlay/.test(body), `${host}: the sentinel only with the see-through header`);
       }
     });
 

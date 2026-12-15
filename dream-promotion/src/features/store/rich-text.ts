@@ -11,6 +11,8 @@
  *                       an optional link line "[label](link)" — at most 12
  *   :::form <subject>   the contact form; the subject is the rest of the line, else the page's title — one form per page
  *   :::facts … :::      quick facts (2.132): a line each, "label | value" (מחיר | החל מ-₪1,200) — a definition list, at most 12
+ *   :::more <title> … ::: a folded part (2.133): <details> closed by default, the title (required, at most 120) is its <summary>;
+ *                       inside — headings, lists, paragraphs, links and pictures (no other block) — at most 20 a page
  * Pictures, cards, facts and the form only on a content page (rich); a policy or a product's description gets the headings, lists,
  * paragraphs and links only. Nothing here builds HTML: the renderer escapes every value (React), and every link and picture
  * was checked here first — a link that does not pass stays text, so a "javascript:" can never become a link.
@@ -28,6 +30,10 @@ export const FACT_LABEL_MAX = 40;
 export const FACT_VALUE_MAX = 120;
 /** 2.132: what the editor's "פרטים בקצרה" puts at the cursor — the owner fills the [ ] (the editor warns while they are there) */
 export const FACTS_TEMPLATE = ':::facts\nמחיר | [החל מ-…]\nמשך | [כמה זמן]\n:::';
+export const MAX_MORE = 20;
+export const MORE_TITLE_MAX = 120;
+/** 2.133: what the editor's "קטע מתקפל" puts at the cursor — a title and a list, for the owner to replace */
+export const MORE_TEMPLATE = ':::more כותרת שרואים לפני הפתיחה\n- שורה ראשונה\n- שורה שנייה\n:::';
 
 export type Inline = string | { href: string; text: string };
 export interface RichImage { src: string; alt: string; widths: number[] }
@@ -41,6 +47,7 @@ export type RichNode =
   | { t: 'img'; image: RichImage }
   | { t: 'cards'; cards: RichCard[] }
   | { t: 'facts'; facts: RichFact[] }
+  | { t: 'more'; title: string; nodes: RichNode[] }
   | { t: 'form'; subject: string };
 /** mediaBase: <storage origin>/storage/v1/object/public/store-media/ — null = no picture passes (fail closed) */
 export interface RichOptions { mediaBase: string | null; rich: boolean; title?: string }
@@ -93,6 +100,7 @@ const IMAGE_LINE = /^!\[([^\[\]\n]*)\]\(([^()\s]+)\)$/;
 const LINK_LINE = /^\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)$/;
 const LINK = /(?<!!)\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)/g;
 const FORM = /^:::form(?:\s+(.*))?$/;
+const MORE = /^:::more(?:\s+(.*))?$/;
 const PAREN_LINK = /(?<!!)\[([^\[\]\n]{1,200})\]\(([^()\s]*\([^\s]*)\)/g;
 
 /** the links of a line: [words](link) that passes richHref; anything else stays as written */
@@ -162,17 +170,19 @@ function blockAt(lines: string[], i: number): { end: number; ok: boolean } | nul
   return null;
 }
 
-function scan(text: string, o: RichOptions, report?: (n: number, message: string) => void): RichNode[] {
+/** off: the lines before this text (a folded part's inside is read on its own — its problems name the page's lines) */
+function scan(text: string, o: RichOptions, report?: (n: number, message: string) => void, off = 0): RichNode[] {
   const lines = (text ?? '').replace(/\r\n?/g, '\n').split('\n');
   const out: RichNode[] = [];
   let para: string[] = [];
   let list: string[] = [];
   let form = false;
+  let more = 0;
   const flush = () => {
     if (para.length) { out.push({ t: 'p', lines: para.map(inlineOf) }); para = []; }
     if (list.length) { out.push({ t: 'ul', items: list.map(inlineOf) }); list = []; }
   };
-  const say = (i: number, m: string) => report?.(i + 1, m);
+  const say = (i: number, m: string) => report?.(i + 1 + off, m);
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (!line) { flush(); continue; }
@@ -229,6 +239,34 @@ function scan(text: string, o: RichOptions, report?: (n: number, message: string
           if (facts.length > MAX_FACTS) say(i, `יותר מ-${MAX_FACTS} פרטים — רק ${MAX_FACTS} הראשונים יוצגו.`);
           if (facts.length) out.push({ t: 'facts', facts: facts.slice(0, MAX_FACTS) });
           else say(i, 'אין בבלוק שורות "כותרת | ערך" — הוא לא יוצג.');
+          i = b.end;
+          continue;
+        }
+      } else if (MORE.test(line)) {
+        // 2.133: a folded part — :::more <title>, any text but another block, then :::
+        const title = oneLine(line.match(MORE)![1] ?? '');
+        const b = blockAt(lines, i);
+        const asText = (m: string, end: number) => {
+          say(i, m);
+          flush();
+          out.push(...scan(lines.slice(i, end + 1).join('\n'), { ...o, rich: false }));
+          i = end;
+        };
+        if (!b) { say(i, 'הקטע המתקפל לא נסגר — חסרה שורה ::: בסוף. כרגע הוא יוצג כטקסט.'); }
+        else if (!b.ok) { asText('יש סימון ::: בתוך הקטע המתקפל (בלוק בתוך בלוק — כרטיסים, טופס, פרטים או קטע מתקפל נוסף). הבלוק יוצג כטקסט.', b.end); continue; }
+        else if (!title) { asText('לקטע המתקפל אין כותרת — כותבים אותה באותה שורה: :::more כותרת. הבלוק יוצג כטקסט.', b.end); continue; }
+        else if (!lines.slice(i + 1, b.end).some((l) => l.trim())) { asText('הקטע המתקפל ריק — אין בו שורות. הבלוק יוצג כטקסט.', b.end); continue; }
+        else {
+          flush();
+          const nodes = scan(lines.slice(i + 1, b.end).join('\n'), o, report, off + i + 1);
+          if (more >= MAX_MORE) {
+            if (more === MAX_MORE) say(i, `יותר מ-${MAX_MORE} קטעים מתקפלים בעמוד — מהקטע ה-${MAX_MORE + 1} התוכן יוצג פתוח.`);
+            out.push(...nodes);
+          } else {
+            if (title.length > MORE_TITLE_MAX) say(i, `הכותרת של הקטע המתקפל ארוכה מ-${MORE_TITLE_MAX} תווים — באתר היא תקוצר.`);
+            out.push({ t: 'more', title: title.slice(0, MORE_TITLE_MAX), nodes });
+          }
+          more++;
           i = b.end;
           continue;
         }

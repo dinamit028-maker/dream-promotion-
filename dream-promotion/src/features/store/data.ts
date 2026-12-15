@@ -4,6 +4,7 @@ import {
   checkoutError, couponError, toCoupon, toOrder, toOrderEvent, toOrderLine,
   type CheckoutPatch, type Coupon, type CouponRow, type OrderEvent, type OrderLine, type OrderRow, type TerminalInfo,
 } from './checkout';
+import { afterPublish, afterSave, baseOf, draftConflict, DRAFT_CONFLICT_HE, type DraftBase, type VersionLike } from './draft-guard';
 import { kitPayload, planBlocked, type KitChoices, type KitPlan } from './kits';
 import { externalInvoiceDue, liveError, missingRpc, toLiveState, LIVE_ACK_HE, type LiveState } from './live';
 import {
@@ -152,6 +153,43 @@ export async function saveDraft(storeId: string, template: string, settings: Rec
 export async function publishVersion(id: string): Promise<Result<true>> {
   const { error } = await supabase().rpc('store_publish_theme', { p_version: id });
   return error ? fail(error, 'הפרסום נכשל — נסו שוב.') : refreshed({ ok: true, data: true });
+}
+
+/**
+ * 2.133.0: the writes of the design screens go only through these. The draft is read again first (one select): when it
+ * is not what the screen is based on (`base`, draft-guard.ts) nothing is written — `conflict` and DRAFT_CONFLICT_HE.
+ */
+export type Guarded<T> = { ok: true; data: T; base: DraftBase } | { ok: false; error: string; conflict?: true };
+export async function readThemeBase(storeId: string): Promise<Result<DraftBase>> {
+  const { data, error } = await supabase().from('store_theme_versions').select('id, status, template, settings').eq('store_id', storeId).in('status', ['draft', 'published']);
+  return error ? fail(error, 'לא הצלחנו לבדוק את הטיוטה — נסו שוב.') : { ok: true, data: baseOf((data ?? []) as VersionLike[]) };
+}
+/** `own`: the content of this screen's saves that have no answer yet — finding exactly that in the draft is no conflict */
+async function checkBase(storeId: string, base: DraftBase, own: readonly string[] = []): Promise<{ ok: true; base: DraftBase } | { ok: false; error: string; conflict?: true }> {
+  const now = await readThemeBase(storeId);
+  if (!now.ok) return now;
+  const c = draftConflict(base, now.data, own);
+  return c.conflict ? { ok: false, error: DRAFT_CONFLICT_HE, conflict: true } : { ok: true, base: c.base };
+}
+/** save the draft the screen is based on (a new one when it is based on the site's version), only if it did not change */
+export async function saveDraftGuarded(storeId: string, template: string, settings: Record<string, unknown>, base: DraftBase, own: readonly string[] = []): Promise<Guarded<ThemeVersion>> {
+  const c = await checkBase(storeId, base, own);
+  if (!c.ok) return c;
+  const r = await saveDraft(storeId, template, settings, c.base.draftId ? { id: c.base.draftId } : null);
+  return r.ok ? { ...r, base: afterSave(c.base, r.data) } : r;
+}
+/** publish a version (the draft, or an older one again), only if the draft did not change */
+export async function publishGuarded(storeId: string, id: string, base: DraftBase, own: readonly string[] = []): Promise<Guarded<true>> {
+  const c = await checkBase(storeId, base, own);
+  if (!c.ok) return c;
+  const r = await publishVersion(id);
+  return r.ok ? { ...r, base: afterPublish(c.base, id) } : r;
+}
+/** apply a kit planned from the screen's data, only if the draft did not change since */
+export async function applyKitGuarded(storeId: string, plan: KitPlan, choices: KitChoices, base: DraftBase): Promise<Result<KitApplied> & { done?: Partial<KitApplied>; conflict?: true }> {
+  const c = await checkBase(storeId, base);
+  if (!c.ok) return c;
+  return applyKit(storeId, plan, choices);
 }
 
 // ---- pages, menus, collections -------------------------------------------------------------------------------------------

@@ -5,7 +5,7 @@ import type { Site } from '@/lib/site';
 import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
 import type { Store } from '@/lib/types';
-import { resolveHref } from '../chrome';
+import { OpeningHours, resolveHref } from '../chrome';
 import { Art, PlaceholderGrid, ProductGrid } from '../ui';
 import { editBlock, editColumn, editField as F, editImage as I } from '@/lib/edit';
 import { kitCollectionImage, kitCollectionPictures, kitGallery, kitHero, kitImage, kitPicture, type KitPicture } from '@/lib/kit-images';
@@ -15,6 +15,7 @@ import { LeadForm } from '../LeadForm';
 import { BeforeAfterSlider } from '../BeforeAfter';
 import { linkOpen, type Published } from '@/lib/links';
 import { dirOf } from '@/lib/content';
+import { responsive } from '@/lib/responsive-image';
 
 type S = Record<string, unknown>;
 const str = (s: S, k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
@@ -104,7 +105,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
             : slides ? <div className="hero-slides" role="group" aria-label="תמונות" tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
             : kit ? <KitImg pic={kit} className="hero-img" eager mobile={mobile} /> : <Art />}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" loading="eager" decoding="async" {...I(e, 'layer')} />}
+          {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" decoding="async" {...I(e, 'layer')} />}
         </div>
       </div>
     </section>
@@ -145,7 +146,7 @@ async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; 
               <a href={`/collections/${encodeURIComponent(c.slug)}`} className="tile">
                 <span className="tile-media">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
-                  {c.image_url ? <img src={c.image_url} alt="" loading="lazy" decoding="async" /> : <CollectionArt kit={kitOf(site)} slug={c.slug} />}
+                  {c.image_url ? <img src={c.image_url} {...responsive(c.image_url, 'grid')} alt="" loading="lazy" decoding="async" /> : <CollectionArt kit={kitOf(site)} slug={c.slug} />}
                 </span>
                 <span className="tile-title">{c.title}</span>
                 {c.count > 0 && <span className="tile-count">{c.count === 1 ? 'מוצר אחד' : `${c.count} מוצרים`}</span>}
@@ -267,6 +268,8 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}
+        {/* 2.133: the opening hours, when the business set them (settings.business) */}
+        <OpeningHours business={site.theme?.business ?? null} id={`${id}-hours`} className="contact-hours" />
       </div>
     </section>
   );
@@ -306,7 +309,7 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
               // 2.129: a picture that leads to a page — the picture and its caption are the link, never a link without words
               const to = str(it, 'href') ? go(str(it, 'href'), site) : null;
               // eslint-disable-next-line @next/next/no-img-element
-              const img = <img src={safeImage(it.image)!} alt={to && caption ? str(it, 'alt') && str(it, 'alt') !== caption ? str(it, 'alt') : '' : to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
+              const img = <img src={safeImage(it.image)!} {...responsive(safeImage(it.image), 'grid')} alt={to && caption ? str(it, 'alt') && str(it, 'alt') !== caption ? str(it, 'alt') : '' : to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
               const words = caption && <span className="gallery-caption">{caption}</span>;
               return (
                 <li key={i} className="gallery-item">
@@ -407,7 +410,7 @@ function CardsSection({ s, site, id, variant }: { s: S; site: Live; id: string; 
             const media = (
               <div className="card3-media">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {c.own ? <img src={c.own} alt={c.alt} loading="lazy" decoding="async" /> : c.kit ? <KitImg pic={c.kit} /> : <Art className="tile-art" />}
+                {c.own ? <img src={c.own} {...responsive(c.own, 'grid')} alt={c.alt} loading="lazy" decoding="async" /> : c.kit ? <KitImg pic={c.kit} /> : <Art className="tile-art" />}
                 {v === 'steps' && <span className="card3-n" aria-hidden="true">{i + 1}</span>}
               </div>
             );
@@ -509,7 +512,7 @@ function TrustSection({ s, site, id }: { s: S; site: Live; id: string }) {
             {items.map((it, i) => (
               <li key={i} className={`trust-item${it.image ? ' trust-item--logo' : ''}`}>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                {it.image && <img className="trust-logo" src={it.image} alt={it.alt} loading="lazy" decoding="async" />}
+                {it.image && <img className="trust-logo" src={it.image} {...responsive(it.image, 'small')} alt={it.alt} loading="lazy" decoding="async" />}
                 {it.value && <span className="trust-value">{it.value}</span>}
                 {it.label && <span className="trust-label">{it.label}</span>}
               </li>
@@ -559,7 +562,7 @@ function TestimonialsSection({ s, site, id }: { s: S; site: Live; id: string }) 
                     {(it.name || it.detail || it.image) && (
                       <figcaption className="tm-who">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
-                        {it.image && <img className="tm-img" src={it.image} alt={it.alt} loading="lazy" decoding="async" />}
+                        {it.image && <img className="tm-img" src={it.image} {...responsive(it.image, 'small')} alt={it.alt} loading="lazy" decoding="async" />}
                         <span className="tm-names">
                           {it.name && <span className="tm-name">{it.name}</span>}
                           {it.detail && <span className="tm-detail">{it.detail}</span>}

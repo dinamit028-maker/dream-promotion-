@@ -6,13 +6,15 @@ import { Button, PageHead } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { loadCatalog } from '@/features/catalog/data';
-import { previewLink, publishVersion, saveDraft, type StoreBundle } from './data';
+import { previewLink, publishGuarded, saveDraftGuarded, type StoreBundle } from './data';
+import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
+import { BusinessEditor } from './StoreBusiness';
 import { kitPictureShown } from './kits';
 import { FieldInput, ListInput } from './StoreDesign';
-import { Notice, TextRow } from './ui';
+import { DraftConflict, Notice, TextRow } from './ui';
 import {
   addSection, applyText, frameFit, canGrow, duplicateSection, editFrameUrl, editRoute, moveSection, moveSectionAt, moveSectionTo, readMessage,
   removeSection, shownIndex,
@@ -43,8 +45,8 @@ type Live = 'rerender' | 'reload' | 'none' | { move: string } | { remove: string
 type Sel = { id: string; field?: string; block?: string } | { add: true; after: string | null } | { chrome: 'header' | 'footer' } | { announcement: true } | null;
 const SAVE_AFTER = 700;
 
-export function VisualEditor({ bundle, template, versions, reload, onClassic }: {
-  bundle: StoreBundle; template: string; versions: ThemeVersion[]; reload: () => Promise<unknown>; onClassic: () => void;
+export function VisualEditor({ bundle, template, versions, reload, onRefresh, onClassic }: {
+  bundle: StoreBundle; template: string; versions: ThemeVersion[]; reload: () => Promise<unknown>; onRefresh: () => Promise<unknown>; onClassic: () => void;
 }) {
   const router = useRouter();
   const storeId = bundle.store!.id;
@@ -52,6 +54,15 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
   const draftRow = useRef<ThemeVersion | null>(versions.find((v) => v.status === 'draft') ?? null);
   const [d, setD] = useState<Draft>(() => draftOf(template, (draftRow.current ?? published)?.settings ?? {}));
   const latest = useRef(d); latest.current = d;
+  // 2.133.0: the draft this screen is based on (as loaded, then as this screen saved it) — every save and publish checks it
+  // first; once it changed somewhere else nothing more is written (not by the autosave either) until "רענון"
+  const base = useRef(baseOf(versions));
+  const [conflict, setConflict] = useState<string | null>(null);
+  const conflicted = useRef(false);
+  // 2.133.0 (review): one write at a time (a save waits for the one before it, then reads the base it left), and the
+  // content of the saves with no answer yet — finding exactly that in the draft is this screen's own save, not a conflict
+  const queue = useRef(serialQueue());
+  const unanswered = useRef<string[]>([]);
   const [sel, setSel] = useState<Sel>(null);
   const [state, setState] = useState<'saved' | 'waiting' | 'saving' | 'error'>('saved');
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
@@ -96,19 +107,32 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
   };
 
   // every change is the draft: saved by itself a moment after the last one; the frame shows it after the save
-  const save = useCallback(async (): Promise<ThemeVersion | null> => {
+  const save = useCallback((): Promise<ThemeVersion | null> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    const now = latest.current;
-    const problems = draftErrors(now);
-    if (problems.length) { setState('error'); setMsg({ tone: 'error', text: problems[0] }); return null; }
-    setState('saving');
-    const r = await saveDraft(storeId, template, settingsOf(now), draftRow.current);
-    if (!r.ok) { setState('error'); setMsg({ tone: 'error', text: r.error }); return null; }
-    draftRow.current = r.data;
-    setState(latest.current === now ? 'saved' : 'waiting');
-    if (reloadAfter.current) { reloadAfter.current = false; rerenderAfter.current = false; refreshFrame(); }
-    else if (rerenderAfter.current) { rerenderAfter.current = false; showSaved(); }
-    return r.data;
+    return queue.current(async () => {
+      const now = latest.current;
+      const problems = draftErrors(now);
+      if (problems.length) { setState('error'); setMsg({ tone: 'error', text: problems[0] }); return null; }
+      if (conflicted.current) { setState('error'); return null; }
+      setState('saving');
+      const settings = settingsOf(now);
+      const print = draftPrint({ template, settings });
+      const own = unanswered.current;
+      unanswered.current = [...own.filter((x) => x !== print), print].slice(-5);
+      const r = await saveDraftGuarded(storeId, template, settings, base.current, own);
+      if (!r.ok) {
+        setState('error');
+        if (r.conflict) { conflicted.current = true; setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error });
+        return null;
+      }
+      base.current = r.base;
+      unanswered.current = [];
+      draftRow.current = r.data;
+      setState(latest.current === now ? 'saved' : 'waiting');
+      if (reloadAfter.current) { reloadAfter.current = false; rerenderAfter.current = false; refreshFrame(); }
+      else if (rerenderAfter.current) { rerenderAfter.current = false; showSaved(); }
+      return r.data;
+    });
   }, [storeId, template, link]); // eslint-disable-line react-hooks/exhaustive-deps
   // the page shows the saved draft: its content swapped in place — or, with a token about to end, a new frame
   const showSaved = () => {
@@ -140,11 +164,15 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
     const shape = (cls: string) => cls.split(' ').filter((c) => /^v-(h|f|pc|cc|pp)-/.test(c)).join(' ');
     const classes = liveClasses(next);
     // 2.132: the WhatsApp bar is drawn by the server (it is not a class) — back from the server after the save
-    const cta = (x: Draft) => `${x.overrides.chrome.stickyCta ?? ''}|${x.overrides.chrome.stickyCtaText ?? ''}`;
+    // 2.133: and the business's hours / map link (the footer) — also drawn by the server
+    const cta = (x: Draft) => `${x.overrides.chrome.stickyCta ?? ''}|${x.overrides.chrome.stickyCtaText ?? ''}|${JSON.stringify(x.business ?? null)}`;
     const was = latest.current.overrides.chrome;
     // typing the bar's words is one step back (like any field); the switch itself is its own step
     const typing = next.overrides.chrome.stickyCta === was.stickyCta && next.overrides.chrome.stickyCtaText !== was.stickyCtaText;
-    change(next, shape(classes) === shape(liveClasses(latest.current)) && cta(next) === cta(latest.current) ? 'none' : 'rerender', typing ? 'chrome:stickyCtaText' : null);
+    // typing the business's area, map link or price range is one step back too (the type and the hours are steps of their own)
+    const bw = latest.current.business, bn = next.business;
+    const typingBusiness = Boolean(bw && bn) && bw!.type === bn!.type && JSON.stringify(bw!.hours) === JSON.stringify(bn!.hours) && JSON.stringify(bw) !== JSON.stringify(bn);
+    change(next, shape(classes) === shape(liveClasses(latest.current)) && cta(next) === cta(latest.current) ? 'none' : 'rerender', typing ? 'chrome:stickyCtaText' : typingBusiness ? 'business:text' : null);
     post({ type: 'style', colors: next.colors, font: next.font, radius: next.radius, classes });
   };
   const undo = () => { const r = undoStep(hist, latest.current); if (r) { setHist(r.history); apply(r.value, 'rerender'); } };
@@ -214,11 +242,19 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
   }, [link, sel, state, bundle]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const publish = async () => {
+    if (conflicted.current) return;
     const v = state === 'saved' && draftRow.current ? draftRow.current : await save();
     if (!v) return;
-    const r = await publishVersion(v.id);
-    if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
-    draftRow.current = null;
+    // in the queue too: the base is read after any save still running, and no autosave starts in the middle
+    const r = await queue.current(async () => {
+      const p = await publishGuarded(storeId, v.id, base.current, unanswered.current);
+      if (p.ok) { base.current = p.base; unanswered.current = []; draftRow.current = null; }
+      return p;
+    });
+    if (!r.ok) {
+      if (r.conflict) { conflicted.current = true; setConflict(r.error); setMsg(null); } else setMsg({ tone: 'error', text: r.error });
+      return;
+    }
     setMsg({ tone: 'ok', text: `גרסה ${v.version} פורסמה באתר.` }); await reload();
   };
 
@@ -242,6 +278,13 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
           {sel.chrome === 'header' && <LogoOnDarkChoice d={d} change={changeGlobal} logo={bundle.store?.logoUrl} />}
           {/* 2.132: the WhatsApp bar at the bottom of a phone's screen */}
           {sel.chrome === 'footer' && <StickyCtaChoice d={d} change={changeGlobal} whatsapp={bundle.store?.whatsapp} />}
+          {/* 2.133: the local business for Google — its opening hours show in the footer */}
+          {sel.chrome === 'footer' && (
+            <details className="rounded-md border border-line p-3">
+              <summary className="min-h-11 cursor-pointer content-center font-semibold">עסק מקומי (לגוגל) ושעות פתיחה</summary>
+              <div className="mt-3"><BusinessEditor d={d} change={changeGlobal} phone={bundle.store?.phone} address={bundle.store?.address} /></div>
+            </details>
+          )}
           <div className="flex flex-wrap gap-2">
             <Button size="sm" variant="soft" onClick={async () => { if (state !== 'saved' && !(await save())) return; router.push('/store/navigation'); }}>
               {sel.chrome === 'header' ? 'עריכת התפריט הראשי' : 'עריכת הקישורים בתחתית'}</Button>
@@ -341,6 +384,7 @@ export function VisualEditor({ bundle, template, versions, reload, onClassic }: 
       <PageHead title="עריכה על האתר" sub="לוחצים על מה שרוצים לשנות. כל שינוי נשמר כטיוטה — הלקוחות רואים אותו רק אחרי פרסום."
         action={<span className="flex flex-wrap gap-2"><Button variant="ghost" onClick={async () => { if (state !== 'saved') await save(); onClassic(); }}>לעורך הרגיל</Button>
           <Button variant="primary" disabled={state === 'saving' || errors.length > 0} onClick={() => void publish()}>פרסום באתר</Button></span>} />
+      {conflict && <DraftConflict text={conflict} onRefresh={onRefresh} />}
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       {linkError && <Notice tone="error">{linkError}</Notice>}
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">

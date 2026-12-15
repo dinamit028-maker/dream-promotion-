@@ -1,3 +1,4 @@
+import { DAY_NAMES, type Business } from './business';
 import { excerpt, validTiers, variantLabel } from './format';
 import type { Site } from './site';
 import type { Product, Store, StoreAny } from './types';
@@ -6,12 +7,55 @@ import type { Product, Store, StoreAny } from './types';
 type Live = Site & { store: Store };
 const enc = (s: string) => encodeURIComponent(s);
 
+/** 2.133: the hosts whose links in the store's menus are its profiles (sameAs) — only https, only these */
+const SOCIAL = /^(www\.|m\.)?(instagram\.com|facebook\.com|tiktok\.com|youtube\.com|linkedin\.com|x\.com|twitter\.com|pinterest\.com|threads\.net)$/i;
+export function socialLinks(store: Store): string[] {
+  const out: string[] = [];
+  for (const l of [...store.menus.main, ...store.menus.footer]) {
+    const href = typeof l.href === 'string' ? l.href.trim() : '';
+    if (!/^https:\/\/[^\s<>"'\\]+$/.test(href)) continue;
+    try { const u = new URL(href); if (u.protocol === 'https:' && SOCIAL.test(u.hostname) && u.pathname.length > 1 && !out.includes(href)) out.push(href); } catch { /* not an address */ }
+  }
+  return out;
+}
+
+/**
+ * 2.133: the business as Google's local result reads it — the type the owner chose (settings.business.type) in place of
+ * Organization, at the same @id (the WebSite's publisher). Its public name, the site, the logo, the phone, the shop's address
+ * (store.contact.address — never the operator's legal address; the free "area" text is never its locality — only areaServed),
+ * the opening hours (closes before opens = past midnight, as Google reads it), the area it serves, a price range, a map and its profiles. Only what is filled is written.
+ */
+export function localBusinessNode(site: Live, b: Business & { type: NonNullable<Business['type']> }) {
+  const { store, origin } = site;
+  const image = store.og_image_url || store.logo_url;
+  const sameAs = socialLinks(store);
+  return {
+    '@type': b.type, '@id': `${origin}/#org`, name: store.name, url: `${origin}/`,
+    ...(store.legal.name && store.legal.name !== store.name ? { legalName: store.legal.name } : {}),
+    ...(store.logo_url ? { logo: store.logo_url } : {}),
+    ...(image ? { image } : {}),
+    ...(store.contact.phone ? { telephone: store.contact.phone } : {}),
+    ...(store.contact.email ? { email: store.contact.email } : {}),
+    ...(store.contact.address ? { address: {
+      '@type': 'PostalAddress', streetAddress: store.contact.address, ...(store.country ? { addressCountry: store.country } : {}),
+    } } : {}),
+    ...(b.hours.length ? { openingHoursSpecification: b.hours.map((h) => ({
+      '@type': 'OpeningHoursSpecification', dayOfWeek: h.days.map((d) => DAY_NAMES[d]), opens: h.opens, closes: h.closes,
+    })) } : {}),
+    ...(b.area ? { areaServed: b.area } : {}),
+    ...(b.priceRange ? { priceRange: b.priceRange } : {}),
+    ...(b.mapUrl ? { hasMap: b.mapUrl } : {}),
+    ...(sameAs.length ? { sameAs } : {}),
+  };
+}
+
 export function orgJsonLd(site: Live) {
   const { store, origin } = site;
+  const b = site.theme?.business;
   return {
     '@context': 'https://schema.org',
     '@graph': [
-      {
+      b?.type ? localBusinessNode(site, { ...b, type: b.type }) : {
         '@type': 'Organization', '@id': `${origin}/#org`, name: store.legal.name || store.name, url: `${origin}/`,
         ...(store.logo_url ? { logo: store.logo_url } : {}),
         ...(store.contact.phone ? { telephone: store.contact.phone } : {}),
