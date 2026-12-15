@@ -605,9 +605,20 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .v-h-transparent-overlay .menu-panel { color: var(--c-text); }
 /* 2.130.1: the logo white (chrome.logoOnDark) only where the header really is dark — see-through over a first full-image hero
    (here), or a dark site (--c-logo-on-dark, set by darkVars — theme-tokens.ts); a light header keeps the logo as uploaded */
-.v-logo-white.v-h-transparent-overlay:has(main > section.hero--full-image:first-of-type, main > div:first-of-type > .hero--full-image) .site-header .brand-logo {
+.v-logo-white.v-h-transparent-overlay:has(main > section.hero--full-image:first-of-type, main > div:first-of-type > .hero--full-image) .site-header:not(.is-stuck) .brand-logo {
   filter: brightness(0) invert(1);
 }
+/* 2.133: ...and once the page scrolled past the top (HeaderStick: a sentinel where the header starts, under the announcement bar),
+   stuck to the top of the screen like every other header — the surface, the text colour, the logo as uploaded (or white on a dark
+   site — .v-logo-white below), the bottom line and a soft shadow; it slides in (never for reduced motion). Fixed and absolute are
+   both out of the flow: nothing on the page moves. Without a script the class never comes — see-through at the top, as before */
+.hdr-sentinel { position: absolute; inset-inline-start: 0; width: 1px; height: 32px; pointer-events: none; }
+.v-h-transparent-overlay:has(main > section.hero--full-image:first-of-type, main > div:first-of-type > .hero--full-image) .site-header.is-stuck {
+  position: fixed; top: 0; background: var(--c-surface); color: var(--c-text); border-bottom-color: var(--c-border);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .08); animation: hdr-stick-in .2s ease-out;
+}
+@keyframes hdr-stick-in { from { transform: translateY(-100%); } to { transform: none; } }
+@media (prefers-reduced-motion: reduce) { .site-header.is-stuck { animation: none; } }
 
 /* the footer: one quiet line, or everything in the middle */
 .v-f-minimal .site-footer { background: var(--c-bg); }

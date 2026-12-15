@@ -9,6 +9,7 @@ import { CookieConsent, CookieSettings } from './CookieConsent';
 import { EditBridge } from './EditBridge';
 import { A11yMenu } from './A11yMenu';
 import { StickyCta } from './StickyCta';
+import { HeaderStick } from './HeaderStick';
 import { editLink } from '@/lib/edit';
 import { dirOf } from '@/lib/content';
 import { hoursRows, type Business } from '@/lib/business';
@@ -66,6 +67,8 @@ export function Header({ site }: { site: Site & { store: Store } }) {
       {ann?.enabled && ann.text && (
         <div className="announce" role="region" aria-label="הודעה" {...editLink(e, 'announcement')}>{annHref ? <a href={annHref}>{ann.text}</a> : ann.text}</div>
       )}
+      {/* 2.133: see-through over the home page's full-image hero at the top, stuck to the top with a surface once scrolled */}
+      {theme?.chrome.header === 'transparent-overlay' && <HeaderStick />}
       <header className="site-header" {...editLink(e, 'menus:main')}>
         <div className="wrap header-row">
           <details className="menu">
