@@ -2161,7 +2161,7 @@ async function main() {
           await page.keyboard.press('Enter');
           assert.equal(await d2.evaluate((el: HTMLDetailsElement) => el.open), true, `${width}: opens with Enter`);
           await page.evaluate(AXE);
-          const bad = ((await page.evaluate(() => (window as any).axe.run(document, {
+          const bad: string[] = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
             runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
           assert.deepEqual(bad, [], `axe ${width}: ${bad.join('\n')}`);
           await ctx.close();
