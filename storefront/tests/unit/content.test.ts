@@ -168,3 +168,10 @@ test('excerpt drops the bidi isolate marks that fillTokens adds', async () => {
   const { excerpt } = await import('../../src/lib/format');
   assert.equal(excerpt('טלפון: \u2068+1 347-597-2904\u2069'), 'טלפון: +1 347-597-2904');
 });
+
+test('2.133: excerpt drops block markers (:::cards / :::facts / :::form / :::), keeps a :::more title as words', async () => {
+  const { excerpt } = await import('../../src/lib/format');
+  assert.equal(excerpt(':::more ערים בצפון\n- חיפה\n- עכו\n:::'), 'ערים בצפון חיפה עכו');
+  assert.equal(excerpt(':::facts\nמחיר | 100\n:::\nטקסט'), 'מחיר | 100 טקסט');
+  assert.equal(excerpt('שלום\n:::form לייזר'), 'שלום');
+});

@@ -78,7 +78,7 @@ test(':::more — a long title is cut to 120 with a warning; more than 20 a page
 
 test(':::more renders a closed <details> in the FAQ look; a long list in columns, a short one not; the editor\'s template parses clean', () => {
   const html = renderToStaticMarkup(h(RichText, { text: [':::more אזורי שירות', ...TOWNS, '', '- קצר', ':::'].join('\n'), rich: true }));
-  assert.match(html, /<div class="faq rt-more"><details><summary>אזורי שירות<\/summary><div class="rt-more-body">/);
+  assert.match(html, /<div class="rt-more"><details><summary>אזורי שירות<\/summary><div class="rt-more-body">/);
   assert.doesNotMatch(html, /<details[^>]*open/);
   assert.equal((html.match(/class="rt-more-cols"/g) ?? []).length, 1);
   assert.match(html, /<ul><li>קצר<\/li><\/ul>/);

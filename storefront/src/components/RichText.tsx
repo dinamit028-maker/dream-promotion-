@@ -106,9 +106,9 @@ function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx |
       // 2.132: quick facts — a definition list, each pair a tile (label over value)
       case 'facts': return <dl key={k} className="rt-facts">{n.facts.map((f, j) => <div key={j} className="rt-fact"><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>;
       // 2.133: a folded part — <details> (no script, a keyboard and a screen reader open it), closed until clicked; the FAQ's
-      // look (sections/index.tsx: .faq details / summary). A long list inside it goes into columns on a wide screen (.rt-more-cols)
+      // look (its own rules — globals.css .rt-more, matching the home FAQ's). A long list inside it goes into columns on a wide screen (.rt-more-cols)
       case 'more': return (
-        <div key={k} className="faq rt-more">
+        <div key={k} className="rt-more">
           <details>
             <summary>{n.title}</summary>
             <div className="rt-more-body">{prose(n.nodes.map((x) => (x.t === 'ul' && x.items.length >= MORE_COLS ? { ...x, cols: true } : x)), ctx, { done: true })}</div>
@@ -140,7 +140,7 @@ export function RichText({ text, rich = false, title = '', ctx = null }: { text:
   const close = () => { if (run.length) out.push(<div key={out.length} className="prose">{prose(run, ctx, first)}</div>); run = []; };
   let h2 = false;
   for (const n of nodes) {
-    if (n.t === 'h2') h2 = true;
+    if (n.t === 'h2' || (n.t === 'more' && n.nodes.some((x) => x.t === 'h2'))) h2 = true;
     if (n.t === 'cards') { close(); out.push(<Cards key={out.length} cards={n.cards} ctx={ctx} level={h2 ? 'h3' : 'h2'} />); }
     else if (n.t === 'form') { close(); if (ctx) out.push(<Form key={out.length} subject={n.subject} store={ctx.store} />); }
     else run.push(n);
