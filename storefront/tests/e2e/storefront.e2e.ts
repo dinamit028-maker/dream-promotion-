@@ -2115,6 +2115,63 @@ async function main() {
       assert.doesNotMatch((await raw('followme.test', '/')).body, /sticky-cta/, 'the shoppers: back to the published version, no bar');
     });
 
+    // 2.133: a folded part in a page (":::more <title>" … ":::") — a native <details>, closed until clicked, in the FAQ's look;
+    // a long list inside in columns on a wide screen; without a script it is there, closed; axe clean, phone and computer
+    await step('2.133 — ":::more" in a page: <details> closed by default, opens on click (and with the keyboard), a long list in 2–3 columns from 700px, axe clean at 390 / 1280', async () => {
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const TOWNS = ['תל אביב', 'רמת גן', 'גבעתיים', 'חולון', 'בת ים', 'הרצליה', 'רעננה', 'כפר סבא', 'פתח תקווה', 'ראשון לציון', 'רחובות', 'נס ציונה'];
+      const BODY = ['פתיחה על אזורי השירות.', '', ':::more ערים שבהן אנחנו עובדים', ...TOWNS.map((t) => `- ${t}`), '', 'לא מצאתם? [כתבו לנו](/pages/about).', ':::', '',
+        ':::more שאלה נוספת', 'תשובה קצרה.', ':::', '', 'סוף העמוד.'].join('\n');
+      psql(`insert into public.store_pages (store_id, kind, slug, title, body, published) values ('${FOLLOWME_STORE}', 'page', 'areas', 'אזורי שירות', '${BODY.replace(/'/g, "''")}', true)`);
+      await refreshAll();
+      try {
+        // the HTML itself (no script): two <details>, neither open, the towns in the page
+        const html = (await raw('followme.test', '/pages/areas')).body;
+        assert.equal((html.match(/<details>/g) ?? []).length, 2, 'two folded parts, closed (no "open")');
+        assert.match(html, /<summary>ערים שבהן אנחנו עובדים<\/summary>/);
+        assert.ok(html.includes('פתח תקווה'), 'the towns are in the page (search engines, find in page)');
+        for (const width of [390, 1280]) {
+          const ctx = await browser.newContext(width < 700
+            ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL' }
+            : { viewport: { width, height: 900 }, locale: 'he-IL' });
+          const page = await ctx.newPage();
+          page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+          await page.goto(url('followme.test', '/pages/areas'));
+          const d = page.locator('.prose .rt-more details').first();
+          await d.waitFor();
+          assert.equal(await page.locator('.prose .rt-more details').count(), 2);
+          assert.equal(await d.evaluate((el: HTMLDetailsElement) => el.open), false, `${width}: closed by default`);
+          assert.equal(await d.locator('ul li').first().isVisible(), false, `${width}: the list is hidden while closed`);
+          // the FAQ's look: the same border and bold summary as .faq on the home page
+          const look = await d.evaluate((el: HTMLElement) => { const s = getComputedStyle(el.querySelector('summary')!); return { w: s.fontWeight, cur: s.cursor, b: getComputedStyle(el).borderBottomStyle }; });
+          assert.deepEqual(look, { w: '700', cur: 'pointer', b: 'solid' }, `${width}: the FAQ look`);
+          await d.locator('summary').click();
+          assert.equal(await d.evaluate((el: HTMLDetailsElement) => el.open), true, `${width}: opens on click`);
+          assert.equal(await d.locator('ul li').count(), TOWNS.length);
+          assert.ok(await d.locator('ul li').last().isVisible(), `${width}: the list shows once open`);
+          const cols = await d.locator('ul').evaluate((el: HTMLElement) => getComputedStyle(el).columnCount);
+          assert.equal(cols, width >= 1000 ? '3' : width >= 700 ? '2' : 'auto', `${width}: the towns' columns`);
+          assert.equal(await d.locator('a[href="/pages/about"]').count(), 1, 'a link inside works');
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `${width}: nothing sideways`);
+          await page.screenshot({ path: path.join(SHOTS, `rich-more-${width}.png`), fullPage: true });
+          // the keyboard: the second one opens with Enter
+          const d2 = page.locator('.prose .rt-more details').nth(1);
+          await d2.locator('summary').focus();
+          await page.keyboard.press('Enter');
+          assert.equal(await d2.evaluate((el: HTMLDetailsElement) => el.open), true, `${width}: opens with Enter`);
+          await page.evaluate(AXE);
+          const bad = ((await page.evaluate(() => (window as any).axe.run(document, {
+            runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+          assert.deepEqual(bad, [], `axe ${width}: ${bad.join('\n')}`);
+          await ctx.close();
+        }
+      } finally {
+        psql(`delete from public.store_pages where store_id = '${FOLLOWME_STORE}' and slug = 'areas'`);
+        await refreshAll();
+      }
+    });
+
     // 2.132 QA: what a hostile or clumsy owner can type into the new blocks — text, never markup; nothing wider than a phone; the bar's edges
     await step('2.132 QA — sales blocks: hostile text stays text (quote, name, facts, bar words), long values fit 390px, malformed facts, the bar at 767/768px, without a WhatsApp number, dark axe', async () => {
       const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
