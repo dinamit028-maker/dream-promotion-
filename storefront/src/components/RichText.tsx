@@ -12,7 +12,7 @@ import { LeadForm } from './LeadForm';
 /**
  * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
  * Headings, lists, paragraphs and links inside the "prose" column; on a content page (rich) also pictures and quick facts (2.132), and — at the full
- * width of the page — cards and the contact form. A link to a page shoppers cannot open (not published) stays its words.
+ * width of the page — cards and the contact form. 2.133: a folded part (":::more") — a native <details>, closed, in the look of the home page's FAQ. A link to a page shoppers cannot open (not published) stays its words.
  * Never HTML: React escapes every value.
  */
 export interface RichCtx { store: Store; published: Published | null }
@@ -93,15 +93,28 @@ function Form({ subject, store }: { subject: string; store: Store }) {
   );
 }
 
-function prose(nodes: RichNode[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
+/** a list inside a folded part with this many lines or more: in columns on a wide screen (a list of towns) */
+const MORE_COLS = 6;
+
+function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
   return nodes.map((n, k) => {
     switch (n.t) {
       case 'h2': return <h2 key={k}>{n.text}</h2>;
       case 'h3': return <h3 key={k}>{n.text}</h3>;
       case 'p': return <p key={k}>{n.lines.map((l, j) => <span key={j}>{j > 0 && <br />}<Line parts={l} ctx={ctx} /></span>)}</p>;
-      case 'ul': return <ul key={k}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
+      case 'ul': return <ul key={k} className={'cols' in n && n.cols ? 'rt-more-cols' : undefined}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
       // 2.132: quick facts — a definition list, each pair a tile (label over value)
       case 'facts': return <dl key={k} className="rt-facts">{n.facts.map((f, j) => <div key={j} className="rt-fact"><dt>{f.label}</dt><dd>{f.value}</dd></div>)}</dl>;
+      // 2.133: a folded part — <details> (no script, a keyboard and a screen reader open it), closed until clicked; the FAQ's
+      // look (sections/index.tsx: .faq details / summary). A long list inside it goes into columns on a wide screen (.rt-more-cols)
+      case 'more': return (
+        <div key={k} className="faq rt-more">
+          <details>
+            <summary>{n.title}</summary>
+            <div className="rt-more-body">{prose(n.nodes.map((x) => (x.t === 'ul' && x.items.length >= MORE_COLS ? { ...x, cols: true } : x)), ctx, { done: true })}</div>
+          </details>
+        </div>
+      );
       case 'img': {
         // the first picture of a page is its main one (its largest paint): at once; every other one when it is near
         const eager = !firstImage.done;

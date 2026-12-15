@@ -1252,3 +1252,16 @@ ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
   /* the open phone menu is above everything: the bar (and its space) step aside so they never cover its last links */
   body:has(details.menu[open]) .sticky-cta, body:has(details.menu[open]) .sticky-cta-space { display: none; }
 }
+
+/* 2.133 — a folded part in a page (":::more" — lib/rich-text.ts, components/RichText.tsx): a <details> in the FAQ's look
+   (.faq details / summary above), closed by default; a long list inside it in 2 columns from 700px, 3 from 1000px */
+.prose .rt-more { margin: 1.2em 0; }
+.prose .rt-more + .rt-more { margin-top: -1.2em; }
+.prose .rt-more details:first-child { border-top: 1px solid var(--c-border); }
+.prose .rt-more + .rt-more details { border-top: 0; }
+.prose .rt-more summary { min-height: 44px; }
+.prose .rt-more summary:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
+.prose .rt-more-body { padding-bottom: 12px; }
+.prose .rt-more-body > :first-child { margin-top: 0; }
+@media (min-width: 700px) { .prose ul.rt-more-cols { columns: 2; column-gap: 32px; } .prose ul.rt-more-cols li { break-inside: avoid; } }
+@media (min-width: 1000px) { .prose ul.rt-more-cols { columns: 3; } }

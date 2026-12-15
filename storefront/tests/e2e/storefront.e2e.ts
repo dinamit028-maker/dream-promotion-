@@ -2431,6 +2431,155 @@ async function main() {
       }
     });
 
+    // 2.133: the header "transparent-overlay" over the home page's full-image hero (sagitperez.com) scrolled away with the hero —
+    // no header further down. Now: see-through at the top as before (white words and logo, the hero under it, the announcement
+    // above), and after scrolling in view at the top of the screen with the surface's colour; light and dark, 390 and 1280,
+    // the menu / search / cart there, axe clean; reduced motion without the slide; without a script as before
+    await step('2.133 — the see-through header sticks once scrolled: top 0, opaque, normal logo; see-through at scroll 0; light / dark, 390 / 1280, axe', async () => {
+      const DRAFT = 'aaaaaaaa-0000-4000-8000-000000000142';
+      const sqlq = (v: unknown) => JSON.stringify(v).replace(/'/g, "''");
+      const was = psql(`select template || '|' || settings::text from public.store_theme_versions where id = '${DRAFT}'`);
+      const logoBefore = psql(`select logo_url from public.stores where id = '${FOLLOWME_STORE}'`);
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const OUT = process.env.STICKY_SHOTS || SHOTS;
+      mkdirSync(OUT, { recursive: true });
+      const DARK = { background: '#000000', surface: '#141414', text: '#ffffff', muted: '#bdbdbd', primary: '#c4a194', accent: '#c4a194', accentSoft: '#2a211e', border: '#3a3a3a' };
+      const kit = JSON.parse(readFileSync(path.resolve(ROOT, '../dream-promotion/kits/fashion.json'), 'utf8'));
+      const { design: _d, chrome: _c, commerceDesign: _m, ...kitTheme } = kit.theme;
+      const fashion = JSON.parse(JSON.stringify({ kit: kit.id, ...kitTheme }).split('{{name}}').join('FollowMe').split('"booking"').join('"whatsapp"'));
+      const token = makePreviewToken(FOLLOWME_STORE, SECRET, Date.now() / 1000 + 3600);
+      const home = url('followme.test', `/?preview=${encodeURIComponent(token)}`);
+      const context = async (width: number, more: Record<string, unknown> = {}) => {
+        const ctx = await browser.newContext(width < 700
+          ? { viewport: { width, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'he-IL', ...more }
+          : { viewport: { width, height: 860 }, locale: 'he-IL', ...more });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        return ctx;
+      };
+      // the header, the announcement and the hero where they are on the screen, and how the header looks
+      const look = (page: any) => page.evaluate(() => {
+        const h = document.querySelector('.site-header')!, cs = getComputedStyle(h), r = h.getBoundingClientRect();
+        const logo = document.querySelector('.site-header .brand-logo');
+        return { y: window.scrollY, top: r.top, bottom: r.bottom, height: r.height, pos: cs.position, bg: cs.backgroundColor, image: cs.backgroundImage, color: cs.color,
+          stuck: h.classList.contains('is-stuck'), anim: cs.animationName, logo: logo ? getComputedStyle(logo).filter : '',
+          announce: document.querySelector('.announce')!.getBoundingClientRect().bottom, hero: document.querySelector('main section.hero')!.getBoundingClientRect().top,
+          main: document.querySelector('main')!.getBoundingClientRect().top + window.scrollY,
+          surface: getComputedStyle(document.documentElement).getPropertyValue('--c-surface').trim(), text: getComputedStyle(document.documentElement).getPropertyValue('--c-text').trim() };
+      });
+      const rgb = (hex: string) => { const n = parseInt(hex.slice(1), 16); return `rgb(${n >> 16}, ${(n >> 8) & 255}, ${n & 255})`; };
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help} — ${v.nodes.map((n: any) => n.target.join(' ')).slice(0, 3).join(', ')}`));
+        assert.deepEqual(bad, [], `axe ${what}: ${bad.join('\n')}`);
+      };
+      const settle = (page: any) => page.evaluate(async () => { await Promise.all(document.querySelector('.site-header')!.getAnimations().map((a) => a.finished)); });
+      try {
+        psql(`update public.stores set logo_url = 'https://cdn.test/logo-dark.png' where id = '${FOLLOWME_STORE}'`);
+        for (const dark of [false, true]) {
+          psql(`update public.store_theme_versions set template = 'kit', settings = '${sqlq({ ...fashion, ...(dark ? { colors: DARK } : {}),
+            announcement: { enabled: true, text: 'משלוח חינם מעל 300 ₪', href: '' }, chrome: { logoOnDark: 'white' } })}' where id = '${DRAFT}'`);
+          await refreshAll();
+          for (const width of [390, 1280]) {
+            const what = `${dark ? 'dark' : 'light'} ${width}`;
+            const ctx = await context(width);
+            const page = await ctx.newPage();
+            page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+            await page.goto(home);
+            await page.locator('main section.hero--full-image').waitFor();
+            assert.ok((await page.locator('body').getAttribute('class'))!.split(' ').includes('v-h-transparent-overlay'), `${what}: the kit's header`);
+            // ---- at the top: exactly as before — see-through, white, under the announcement, the hero under the header
+            const top = await look(page);
+            assert.equal(top.stuck, false, `${what}: not stuck at the top`);
+            assert.equal(top.pos, 'absolute', `${what}: over the hero (${JSON.stringify(top)})`);
+            assert.equal(top.bg, 'rgba(0, 0, 0, 0)', `${what}: see-through`); assert.match(top.image, /linear-gradient/, `${what}: the shade`);
+            assert.equal(top.color, 'rgb(255, 255, 255)', `${what}: white words`);
+            assert.equal(top.logo, 'brightness(0) invert(1)', `${what}: a white logo over the hero`);
+            assert.ok(top.announce > 0 && Math.abs(top.top - top.announce) < 1, `${what}: the announcement above the header (${JSON.stringify(top)})`);
+            assert.ok(Math.abs(top.hero - top.announce) < 1, `${what}: the hero starts right under the announcement, under the header`);
+            assert.ok(top.height <= 80, `${what}: the focus clears the header (scroll-padding 80px; ${top.height})`);
+            if (width === 390) await page.screenshot({ path: path.join(OUT, `sticky-top-${dark ? 'dark' : 'light'}-390.png`) });
+            // the menu (or the wide menu), the search and the cart at the top
+            if (width === 390) {
+              await page.locator('details.menu > summary').click();
+              assert.ok(await page.locator('.menu-panel').isVisible(), `${what}: the menu opens at the top`);
+              await page.locator('details.menu > summary').click();
+            } else assert.ok(await page.locator('.nav-wide').isVisible(), `${what}: the wide menu`);
+            // ---- scrolled 1500px: in view at the top of the screen, opaque, the text colour, the logo as uploaded (white on a dark site)
+            await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            await settle(page);
+            const down = await look(page);
+            assert.equal(down.y, 1500, `${what}: scrolled 1500px`);
+            assert.equal(down.pos, 'fixed', `${what}: fixed (${JSON.stringify(down)})`);
+            assert.equal(down.top, 0, `${what}: at the top of the screen`);
+            assert.equal(down.bg, rgb(down.surface), `${what}: the surface, opaque (${down.bg})`);
+            assert.equal(down.image, 'none', `${what}: no shade`);
+            assert.equal(down.color, rgb(down.text), `${what}: the text colour`);
+            assert.equal(down.logo, dark ? 'brightness(0) invert(1)' : 'none', `${what}: the logo as on a ${dark ? 'dark' : 'light'} header`);
+            assert.equal(down.main, top.main, `${what}: nothing on the page moved`);
+            assert.equal(await page.evaluate(() => document.elementFromPoint(window.innerWidth / 2, 20)?.closest('.site-header') != null), true, `${what}: nothing over the header`);
+            if (width === 390) await page.screenshot({ path: path.join(OUT, `sticky-scrolled-${dark ? 'dark' : 'light'}-390.png`) });
+            await axe(page, `sticky header ${what}`);
+            // the menu, the search and the cart while stuck: the menu's panel right under the header, within the screen
+            if (width === 390) {
+              await page.locator('details.menu > summary').click();
+              const panel = await page.locator('.menu-panel').boundingBox();
+              assert.ok(panel && Math.abs(panel.y - down.bottom) < 2 && panel.y + panel.height <= 844, `${what}: the menu under the stuck header (${JSON.stringify(panel)})`);
+              await axe(page, `sticky header, menu open ${what}`);
+              await page.locator('details.menu > summary').click();
+            } else assert.ok(await page.locator('.nav-wide').isVisible(), `${what}: the wide menu while stuck`);
+            assert.ok(await page.locator('.site-header a[href="/search"]').isVisible(), `${what}: the search`);
+            // ---- back at the top: see-through again
+            await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => !document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            const again = await look(page);
+            assert.deepEqual([again.pos, again.bg, again.color, again.top], [top.pos, top.bg, top.color, top.top], `${what}: see-through again at the top`);
+            // the search opens from the stuck header (last: it leaves the page)
+            await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+            await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+            await settle(page);
+            await page.locator('.site-header a[href="/search"]').click();
+            await page.waitForURL(/\/search/);
+            await ctx.close();
+          }
+        }
+        // reduced motion: stuck without the slide
+        {
+          const ctx = await context(390, { reducedMotion: 'reduce' });
+          const page = await ctx.newPage();
+          await page.goto(home);
+          await page.locator('main section.hero--full-image').waitFor();
+          await page.evaluate(() => window.scrollTo({ top: 1500, behavior: 'instant' as ScrollBehavior }));
+          await page.waitForFunction(() => document.querySelector('.site-header')!.classList.contains('is-stuck'));
+          assert.equal((await look(page)).anim, 'none', 'reduced motion: no slide');
+          await ctx.close();
+        }
+        // without a script: as before — over the hero at the top of the page, scrolling away with it
+        {
+          const ctx = await context(390, { javaScriptEnabled: false });
+          const page = await ctx.newPage();
+          await page.goto(home);
+          await page.evaluate(() => window.scrollTo(0, 1500)).catch(() => {});
+          const h = await page.locator('.site-header').evaluate((el: Element) => [getComputedStyle(el).position, el.classList.contains('is-stuck')]);
+          assert.deepEqual(h, ['absolute', false], 'without a script: as before');
+          await ctx.close();
+        }
+      } finally {
+        const [tpl, ...rest] = was.split('|');
+        psql(`set session_replication_role = replica;
+              update public.store_theme_versions set template = '${tpl}', settings = '${rest.join('|').replace(/'/g, "''")}' where id = '${DRAFT}';
+              set session_replication_role = origin;`);
+        psql(`update public.stores set logo_url = '${logoBefore.replace(/'/g, "''")}' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+      }
+      // any other header: no sentinel at all (the published version of FollowMe, and Shoes)
+      for (const host of ['followme.test', 'shoes.test']) {
+        const body = (await raw(host, '/')).body;
+        assert.equal(/hdr-sentinel/.test(body), /v-h-transparent-overlay/.test(body), `${host}: the sentinel only with the see-through header`);
+      }
+    });
+
     // the kits' gallery pictures (2.66, `npm run kit-shots`): each kit in full, on a store named "החנות שלכם" with no product —
     // the real renderer, the kit's own pictures, where products will be — saved small for the dashboard's gallery
     if (process.env.KIT_SHOTS) await step('the kits\' gallery pictures, from the real renderer', async () => {
