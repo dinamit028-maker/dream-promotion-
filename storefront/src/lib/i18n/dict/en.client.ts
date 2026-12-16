@@ -2,7 +2,7 @@
  * 2.134: the browser's part of the en dictionary (enClient) — its own file, so a page's browser code never carries the
  * rest of the dictionaries (lib/i18n/client-dicts.ts).
  */
-import { formatNumber, plural } from '../format';
+import { formatMoney, formatNumber, plural } from '../format';
 import type { ClientDict } from './he.client';
 
 export const enClient: ClientDict = {
@@ -125,7 +125,7 @@ export const enClient: ClientDict = {
       used_up: 'This coupon has already been used.',
       min_subtotal: 'This coupon requires a minimum order amount',
     },
-    minSubtotal: (min) => `This coupon requires a minimum order of ${formatNumber(min, 'en')}.`,
+    minSubtotal: (min) => `This coupon requires a minimum order of ${formatMoney(min, undefined, 'en')}.`,
   },
   checkout: {
     labels: {

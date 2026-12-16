@@ -3826,7 +3826,7 @@ async function main() {
           await page.getByRole('checkbox', { name: /I have read and accept/ }).check();
           await page.getByRole('button', { name: /^Secure payment · / }).click();
           await page.waitForURL(/\/pay-mock\/mp_/);
-          // the provider's line: the store's language (the pretend page is the owner's — Hebrew; the line is ours)
+          // (the provider's line in the store's language: tests/unit/checkout.test.ts — the mock page does not show it)
           const [orderId] = lastOrder();
           await page.getByRole('button', { name: 'אישור התשלום' }).click();
           await page.waitForURL(/\/checkout\/return\?o=/);
@@ -3880,6 +3880,76 @@ async function main() {
       assert.match(await page.title(), /^סל הקניות \| /);
       assert.equal((await raw('followme.test', '/orders/nope/document')).body, 'המסמך לא נמצא.');
       await ctx.close();
+    });
+
+    // QA 2.135: the coupon refusals (minimum, ended, used up, not started) and a coupon that fails at "pay" — in English,
+    // the answer keeps a Hebrew `message` for an old tab; a screenshot of each at 390 / 1280 (QA_SHOTS=<dir>)
+    await step('2.135 QA — coupon refusals and a coupon that fails at the checkout, in English; the old tab still gets Hebrew', async () => {
+      const HEBREW = /[\u0590-\u05FF]/;
+      const out = process.env.QA_SHOTS;
+      const coupon = (page: any, code: string) => page.evaluate((c: string) =>
+        fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'coupon', code: c }) }).then((r) => r.json()), code);
+      try {
+        psql(`delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%' or key like 'coupon:%';
+              insert into public.store_coupons (store_id, code, kind, value, min_subtotal) values ('${FOLLOWME_STORE}', 'QAMIN', 'amount', 5, 9999.5);
+              insert into public.store_coupons (store_id, code, kind, value, ends_at) values ('${FOLLOWME_STORE}', 'QAENDED', 'percent', 5, now() - interval '1 day');
+              insert into public.store_coupons (store_id, code, kind, value, starts_at) values ('${FOLLOWME_STORE}', 'QASOON', 'percent', 5, now() + interval '5 days');
+              insert into public.store_coupons (store_id, code, kind, value, max_uses, used_count) values ('${FOLLOWME_STORE}', 'QAUSED', 'percent', 5, 1, 1);
+              insert into public.store_coupons (store_id, code, kind, value) values ('${FOLLOWME_STORE}', 'QALATE', 'percent', 5);`);
+        for (const lang of ['he', 'en'] as const) {   // stores.lang allows only he / en (check constraint): Arabic cannot be set on a store yet
+          psql(`update public.stores set lang = '${lang}' where id = '${FOLLOWME_STORE}'`);
+          await refreshAll();
+          for (const width of [390, 1280]) {
+            psql(`delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%' or key like 'coupon:%'`);
+            const { ctx, page } = await phone(width);
+            await page.goto(url('followme.test', '/products/tote-bag'));
+            assert.equal((await setCart(page, S_BLACK, 2)).ok, true);
+            // the raw answers: a code + the Hebrew message, whatever the store's language
+            const min = await coupon(page, 'QAMIN');
+            assert.equal(min.ok, false); assert.equal(min.error, 'min_subtotal'); assert.equal(min.min, 9999.5);
+            assert.match(min.message, /^הקופון תקף מסכום מינימלי של 9999\.5 ₪\.$/, 'old tab: the Hebrew message, with the shekel');
+            for (const [c, e] of [['QAENDED', 'ended'], ['QASOON', 'not_started'], ['QAUSED', 'used_up'], ['NOPE', 'not_found']]) {
+              const r = await coupon(page, c); assert.equal(r.error, e); assert.match(r.message, HEBREW);
+            }
+            await page.goto(url('followme.test', '/cart'));
+            for (const c of ['QAMIN', 'QAENDED', 'QAUSED']) {
+              await page.locator('#coupon').fill(c);
+              await page.locator('form.coupon button[type="submit"]').click();
+              await page.waitForTimeout(700);
+              const txt = ((await page.locator('form.coupon').innerText()) + ' | ' + (await page.locator('p[role="status"].note').innerText().catch(() => ''))).replace(/\s+/g, ' ').trim();
+              console.log(`# QA ${lang} ${width} ${c}: ${txt}`);
+              if (lang !== 'he') assert.doesNotMatch(txt, HEBREW, `${lang} ${c}`);
+              if (out && c === 'QAMIN') await page.screenshot({ path: path.join(out, `coupon-min-${lang}-${width}.png`), fullPage: true });
+            }
+            const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+            assert.ok(sw <= cw, `${lang} cart ${width}: nothing sideways`);
+            // a coupon valid in the cart that is gone by "pay"
+            await page.locator('#coupon').fill('QALATE');
+            await page.locator('form.coupon button[type="submit"]').click();
+            await page.waitForTimeout(800);
+            psql(`update public.store_coupons set ends_at = now() - interval '1 minute', starts_at = now() - interval '2 days' where store_id = '${FOLLOWME_STORE}' and code = 'QALATE'`);
+            await page.goto(url('followme.test', '/checkout'));
+            const fill = async (sel: string, v: string) => page.locator(sel).first().fill(v);
+            await fill('#f-name', lang === 'he' ? 'דנה כהן' : 'Dana Cohen');
+            await fill('#f-phone', '050-1234567');
+            await fill('#f-email', 'dana@example.com');
+            await page.locator('form.checkout input[type="radio"]').first().check();
+            await page.locator('#f-terms').check();
+            await page.locator('form.checkout button[type="submit"]').click();
+            const al = page.getByRole('alert').filter({ hasText: /\S/ }).first();
+            await al.waitFor();
+            const at = (await al.innerText()).trim();
+            console.log(`# QA ${lang} ${width} checkout-coupon: ${at}`);
+            if (lang !== 'he') assert.doesNotMatch(at, HEBREW);
+            if (out) await page.screenshot({ path: path.join(out, `checkout-coupon-${lang}-${width}.png`), fullPage: true });
+            psql(`update public.store_coupons set ends_at = null, starts_at = null where store_id = '${FOLLOWME_STORE}' and code = 'QALATE'`);
+            await ctx.close();
+          }
+        }
+      } finally {
+        psql(`delete from public.store_coupons where store_id = '${FOLLOWME_STORE}' and code like 'QA%'; update public.stores set lang = 'he' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+      }
     });
 
     await step('no errors in the browser (CSP included)', async () => {

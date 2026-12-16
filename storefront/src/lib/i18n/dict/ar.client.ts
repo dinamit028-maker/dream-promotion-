@@ -2,7 +2,7 @@
  * 2.134: the browser's part of the ar dictionary (arClient) — its own file, so a page's browser code never carries the
  * rest of the dictionaries (lib/i18n/client-dicts.ts).
  */
-import { formatNumber, plural } from '../format';
+import { formatMoney, formatNumber, plural } from '../format';
 import type { ClientDict } from './he.client';
 
 export const arClient: ClientDict = {
@@ -130,7 +130,7 @@ export const arClient: ClientDict = {
       used_up: 'سبق استخدام هذه القسيمة.',
       min_subtotal: 'القسيمة صالحة من حد أدنى للمبلغ',
     },
-    minSubtotal: (min) => `القسيمة صالحة للطلبات بحد أدنى ${formatNumber(min, 'ar')}.`,
+    minSubtotal: (min) => `القسيمة صالحة للطلبات بحد أدنى ${formatMoney(min, undefined, 'ar')}.`,
   },
   checkout: {
     labels: {

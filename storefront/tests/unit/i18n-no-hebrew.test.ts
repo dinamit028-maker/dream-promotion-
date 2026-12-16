@@ -24,8 +24,6 @@ const ALLOWED: Record<string, string> = {
   // the Hebrew dictionary
   'lib/i18n/dict/he.ts': 'the Hebrew dictionary (the source of Dict)',
   'lib/i18n/dict/he.client.ts': 'the Hebrew dictionary — the browser\'s part (ClientDict)',
-  // a language's own name (NATIVE_NAMES — "עברית" in a switcher, never translated; written as \u escapes, still Hebrew)
-  'lib/i18n/langs.ts': 'each language by its own name',
   // the accessibility statement: he / en / ar in one file, the same as the dashboard's copy (store-a11y.test.ts)
   'lib/a11y-statement.ts': 'three languages in one file, a twin of the dashboard\'s',
   // group G — what only the owner sees (lang="he" dir="rtl")
@@ -58,7 +56,8 @@ function hebrewIn(file: string): string[] {
   const visit = (n: ts.Node) => {
     if (ts.isRegularExpressionLiteral(n)) return;
     if ((ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateHead(n) || ts.isTemplateMiddle(n)
-      || ts.isTemplateTail(n) || ts.isJsxText(n)) && HEBREW.test(n.text)) {
+      || ts.isTemplateTail(n) || ts.isJsxText(n)) && HEBREW.test(n.getText(sf))) {
+      // the source as written (not the decoded value): a \u05xx escape is code, as before 2.135 — lib/i18n/langs.ts is scanned
       out.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${n.text.trim().slice(0, 80)}`);
     }
     n.forEachChild(visit);

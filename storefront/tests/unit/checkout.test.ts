@@ -288,3 +288,15 @@ test('2.135 — the provider\'s page names the order in the store\'s language; H
   await payplus(link.f).createPage(keys, 'page-uid', true, { ...pageReq, itemName: 'X — Y', lang: 'en' });
   assert.equal(JSON.parse(String(link.calls[0].init.body)).items[0].name, 'X — Y', 'a payment link keeps its own label');
 });
+
+test('2.135: the store\'s language reaches the provider — the checkout route gives it, startCheckout passes it to createPage', async () => {
+  const { readFileSync } = await import('node:fs');
+  const route = readFileSync(new URL('../../src/app/site/[host]/api/checkout/route.ts', import.meta.url), 'utf8');
+  const lib = readFileSync(new URL('../../src/lib/checkout.ts', import.meta.url), 'utf8');
+  assert.match(route, /startCheckout\(\{[\s\S]*?lang:\s*langOf\(site\.store\.lang\)/);
+  assert.match(lib, /provider\.createPage\([\s\S]*?lang:\s*o\.lang,[\s\S]*?\}\);/);
+});
+
+test('2.135: a coupon\'s minimum says its currency in every language', () => {
+  for (const lang of ['he', 'en', 'ar'] as const) assert.match(clientT(lang).coupon.minSubtotal(100), /₪/, lang);
+});
