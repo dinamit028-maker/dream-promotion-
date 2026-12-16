@@ -2,7 +2,8 @@ import { CHECKOUT_ERRORS, customerOf, startCheckout } from '@/lib/checkout';
 import { clientIp, readJson, requestOrigin, sameOrigin } from '@/lib/request';
 import { allowed, cartJson, cartToken, shopSite } from '@/lib/shop';
 import { shopperKey } from '@/lib/tokens';
-import { langOf } from '@/lib/i18n/langs';
+import { isLang, SUPPORTED } from '@/lib/i18n/langs';
+import { prefixOf } from '@/lib/i18n/paths';
 
 /**
  * "לתשלום": the customer's details → the order (the database computes it and holds the stock) → the provider's payment page.
@@ -23,9 +24,13 @@ export async function POST(req: Request, { params }: Ctx) {
   if (typeof body.website === 'string' && body.website.trim() !== '') return fail('bot');   // a field people never see
   const token = await cartToken();
   if (!token) return fail('empty');
+  // 2.136: the page's language (the form sends it from a page in another language of the store) — only one this store's site has
+  // (the owner's preview: any we speak); else the store's own, as before
+  const langs = site.via === 'token' ? SUPPORTED : site.languages;
+  const lang = isLang(body.lang) && langs.includes(body.lang) ? body.lang : site.defaultLang;
   const r = await startCheckout({
     storeId: site.storeId, storeName: site.store.name, preview: site.preview, origin: requestOrigin(req), cart: token,
-    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang: langOf(site.store.lang),
+    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang, prefix: prefixOf(lang, site.defaultLang),
   });
   return cartJson(req, r);                 // a refusal of the shop (details, stock, coupon) is an answer, not a broken request
 }

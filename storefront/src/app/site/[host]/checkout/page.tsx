@@ -5,6 +5,7 @@ import { data } from '@/lib/data';
 import { money } from '@/lib/format';
 import { cartToken, shopSite } from '@/lib/shop';
 import { getSite, hostOf } from '@/lib/site';
+import { href } from '@/lib/i18n/paths';
 import { hashToken } from '@/lib/tokens';
 import { getT } from '@/lib/i18n/t';
 import { langOf } from '@/lib/i18n/langs';
@@ -22,7 +23,7 @@ export default async function CheckoutPage({ params }: Props) {
   if (!site) notFound();
   const token = await cartToken();
   const cart = token ? await data.cart(site.storeId, hashToken(token), site.preview) : null;
-  if (!cart?.can_checkout) redirect('/cart');
+  if (!cart?.can_checkout) redirect(href(site, '/cart'));
   const lang = langOf(site.store.lang);
   const t = getT(lang).orders;
   return (
@@ -35,7 +36,7 @@ export default async function CheckoutPage({ params }: Props) {
             <li key={`${l.item}:${l.variant ?? ''}`}>{l.qty} × {l.name}{l.variant_label ? ` — ${l.variant_label}` : ''} · <bdi>{money(l.line_total, cart.currency, lang)}</bdi></li>
           ))}
         </ul>
-        <a href="/cart">{t.editCart}</a>
+        <a href={href(site, '/cart')}>{t.editCart}</a>
       </details>
       <CheckoutForm cart={cart} hasTerms={site.store.policies.some((p) => p.policy === 'terms')} />
     </div>

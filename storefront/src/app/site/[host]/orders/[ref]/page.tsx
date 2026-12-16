@@ -3,7 +3,8 @@ import { notFound } from 'next/navigation';
 import { OrderRequest } from '@/components/OrderRequest';
 import { OrderSummary } from '@/components/OrderSummary';
 import { orderOfRef } from '@/lib/orders';
-import { getSite, hostOf } from '@/lib/site';
+import { getSite, hostOf, langGate } from '@/lib/site';
+import { href } from '@/lib/i18n/paths';
 import { getT } from '@/lib/i18n/t';
 import { langOf } from '@/lib/i18n/langs';
 
@@ -23,6 +24,7 @@ export default async function OrderPage({ params }: Props) {
   const { host, ref } = await params;
   const site = await getSite(hostOf(host));
   if (!site?.live) notFound();
+  await langGate(site);
   const order = await orderOfRef(site.storeId, ref);
   if (!order) notFound();
   const paid = order.status === 'paid' || order.status === 'test_paid' || order.status === 'partially_refunded';
@@ -59,10 +61,10 @@ export default async function OrderPage({ params }: Props) {
           <h2 id="rq-t" className="summary-title">{t.requestTitle}</h2>
           {order.request
             ? <p className="note">{t.requested[order.request === 'cancel' ? 'cancel' : 'return']}</p>
-            : <><p className="muted">{t.requestPolicyBefore}<a href="/policies/returns">{t.returnsPolicy}</a>{t.requestPolicyAfter}</p><OrderRequest orderRef={ref} /></>}
+            : <><p className="muted">{t.requestPolicyBefore}<a href={href(site, '/policies/returns')}>{t.returnsPolicy}</a>{t.requestPolicyAfter}</p><OrderRequest orderRef={ref} /></>}
         </section>
       )}
-      <p><a href="/">{t.backToStore}</a></p>
+      <p><a href={href(site, '/')}>{t.backToStore}</a></p>
     </div>
   );
 }

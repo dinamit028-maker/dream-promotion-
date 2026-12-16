@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { buildCsp } from '@/lib/csp';
 import { normalizeHost } from '@/lib/host';
 import { dashboardOrigin, EDIT_HEADER, EDIT_PARAM, PREVIEW_COOKIE, verifyPreviewToken } from '@/lib/preview';
+import { splitLang } from '@/lib/i18n/paths';
 import { KIT_COOKIE, KIT_COOKIE_SECONDS, KIT_MODE_PARAM, KIT_PARAM, kitCookieValue } from '@/lib/kit-choice';
 
 /**
@@ -10,7 +11,7 @@ import { KIT_COOKIE, KIT_COOKIE_SECONDS, KIT_MODE_PARAM, KIT_PARAM, kitCookieVal
  * pretend to choose a store are dropped. A preview link (?preview=<token>) becomes a cookie of this host, and the address
  * loses the token. Every page gets this request's CSP nonce. No database here: the proxy stays fast and independent.
  */
-const OURS = ['x-sf-host', 'x-sf-path', 'x-nonce', EDIT_HEADER];
+const OURS = ['x-sf-host', 'x-sf-path', 'x-nonce', EDIT_HEADER, 'x-sf-lang', 'x-sf-lpath'];
 
 export function proxy(request: NextRequest) {
   const rawHost = request.headers.get('host') ?? '';
@@ -67,9 +68,14 @@ export function proxy(request: NextRequest) {
   headers.set('content-security-policy', csp);
   headers.set('x-sf-host', host);
   headers.set('x-sf-path', url.pathname + url.search);
+  const { lang, path } = splitLang(url.pathname);
+  if (lang) {
+    headers.set('x-sf-lang', lang);
+    headers.set('x-sf-lpath', path + url.search);
+  }
 
   const target = url.clone();
-  target.pathname = `/site/${encodeURIComponent(host || '_')}${url.pathname === '/' ? '' : url.pathname}`;
+  target.pathname = `/site/${encodeURIComponent(host || '_')}${path === '/' ? '' : path}`;
   const res = NextResponse.rewrite(target, { request: { headers } });
   res.headers.set('Content-Security-Policy', csp);
   if (editing) res.headers.set('Cache-Control', 'no-store');

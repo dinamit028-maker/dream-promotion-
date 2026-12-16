@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { OrderRequest } from '@/components/OrderRequest';
 import { getSite, hostOf, liveSite } from '@/lib/site';
+import { href } from '@/lib/i18n/paths';
 import { getT } from '@/lib/i18n/t';
 
 /**
@@ -24,7 +25,7 @@ export default async function CancelPage({ params }: Props) {
       <header className="page-head">
         <h1 className="page-title">{all.shell.cancelDeal}</h1>
         <p>{t.cancelIntro(site.store.name)}</p>
-        <p className="muted">{t.cancelPolicyBefore}<a href="/policies/returns">{t.returnsPolicy}</a>{t.cancelPolicyAfter}</p>
+        <p className="muted">{t.cancelPolicyBefore}<a href={href(site, '/policies/returns')}>{t.returnsPolicy}</a>{t.cancelPolicyAfter}</p>
       </header>
       <OrderRequest />
     </div>

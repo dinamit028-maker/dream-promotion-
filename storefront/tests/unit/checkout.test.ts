@@ -293,7 +293,9 @@ test('2.135: the store\'s language reaches the provider — the checkout route g
   const { readFileSync } = await import('node:fs');
   const route = readFileSync(new URL('../../src/app/site/[host]/api/checkout/route.ts', import.meta.url), 'utf8');
   const lib = readFileSync(new URL('../../src/lib/checkout.ts', import.meta.url), 'utf8');
-  assert.match(route, /startCheckout\(\{[\s\S]*?lang:\s*langOf\(site\.store\.lang\)/);
+  // 2.136: the page's language when the form sends one this store's site has, else the store's own (site.defaultLang)
+  assert.match(route, /const lang = isLang\(body\.lang\) && langs\.includes\(body\.lang\) \? body\.lang : site\.defaultLang;/);
+  assert.match(route, /startCheckout\(\{[\s\S]*?\blang,\s*prefix: prefixOf\(lang, site\.defaultLang\)/);
   assert.match(lib, /provider\.createPage\([\s\S]*?lang:\s*o\.lang,[\s\S]*?\}\);/);
 });
 

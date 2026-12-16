@@ -8,8 +8,10 @@ type Params = Record<string, string | string[] | undefined>;
 const has = (sp: Params, k: string, v: string) => (Array.isArray(sp[k]) ? (sp[k] as string[]).includes(v) : sp[k] === v);
 
 /** filters and sort: a plain form (GET) — it works without JavaScript, and the address keeps the choice */
-export function Filters({ list, query, sp, path, sorts, showSearch = false, lang = 'he' }: {
-  list: ProductList; query: ProductQuery; sp: Params; path: string; sorts: Sort[]; showSearch?: boolean; lang?: Lang;
+/** 2.136: gloss — the store's glossary in the page's language: the words shown of an option's name and values (the values sent
+ *  stay the store's own, as the database filters by them) */
+export function Filters({ list, query, sp, path, sorts, showSearch = false, lang = 'he', gloss = (w: string) => w }: {
+  list: ProductList; query: ProductQuery; sp: Params; path: string; sorts: Sort[]; showSearch?: boolean; lang?: Lang; gloss?: (w: string) => string;
 }) {
   const t = getT(lang).catalog;
   const optionNames = Object.keys(list.facets.options);
@@ -34,11 +36,11 @@ export function Filters({ list, query, sp, path, sorts, showSearch = false, lang
           </div>
           {optionNames.map((name) => (
             <fieldset key={name} className="filter-group">
-              <legend>{name}</legend>
+              <legend>{gloss(name)}</legend>
               <div className="checks">
                 {list.facets.options[name].map((v) => (
                   <label key={v} className="check">
-                    <input type="checkbox" name={`o.${name}`} value={v} defaultChecked={has(sp, `o.${name}`, v)} /> {v}
+                    <input type="checkbox" name={`o.${name}`} value={v} defaultChecked={has(sp, `o.${name}`, v)} /> {gloss(v)}
                   </label>
                 ))}
               </div>
@@ -78,12 +80,12 @@ export function Pagination({ total, page, path, sp, lang = 'he' }: { total: numb
   );
 }
 
-export function Results({ list, currency, page, path, sp, lang = 'he' }: { list: ProductList; currency: string; page: number; path: string; sp: Params; lang?: Lang }) {
+export function Results({ list, currency, page, path, sp, lang = 'he', prefix = '' }: { list: ProductList; currency: string; page: number; path: string; sp: Params; lang?: Lang; prefix?: string }) {
   const t = getT(lang).catalog;
   return (
     <>
       <p className="count" aria-live="polite">{t.count(list.total)}</p>
-      {list.items.length ? <ProductGrid items={list.items} currency={currency} eagerFirst={2} lang={lang} /> : <p className="empty">{t.empty}</p>}
+      {list.items.length ? <ProductGrid items={list.items} currency={currency} eagerFirst={2} lang={lang} prefix={prefix} /> : <p className="empty">{t.empty}</p>}
       <Pagination total={list.total} page={page} path={path} sp={sp} lang={lang} />
     </>
   );

@@ -41,6 +41,15 @@ export const ar: Dict = {
     comingSoon: 'قريبًا',
     comingSoonText: 'الموقع قيد التحضير. يسعدنا أن نراك هنا قريبًا جدًا.',
     notFoundPlain: 'غير موجود',
+    lang: {
+      switcher: 'لغة الموقع',
+      available: (name) => `هذا الموقع متوفر أيضًا ب${name}`,
+      switchTo: (name) => `الانتقال إلى ${name}`,
+      close: 'إغلاق',
+      names: { he: 'العبرية', en: 'الإنجليزية', ar: 'العربية' },
+      bar: 'اقتراح لغة',
+      notTranslated: (name) => `لم تتم ترجمة هذه الصفحة بعد — تُعرض باللغة ${name}.`,
+    },
   },
   home: {
     collections: 'المجموعات',

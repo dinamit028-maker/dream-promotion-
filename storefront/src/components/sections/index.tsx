@@ -17,7 +17,9 @@ import { linkOpen, type Published } from '@/lib/links';
 import { dirOf } from '@/lib/content';
 import { responsive } from '@/lib/responsive-image';
 import { getT } from '@/lib/i18n/t';
-import { langOf } from '@/lib/i18n/langs';
+import { langAttrs, langOf } from '@/lib/i18n/langs';
+import { href, withPrefix } from '@/lib/i18n/paths';
+import { localizeCollectionCard, localizeList } from '@/lib/i18n/content';
 
 type S = Record<string, unknown>;
 const str = (s: S, k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
@@ -29,7 +31,8 @@ const tOf = (site: Live) => getT(site.store.lang);
 /** a section's link → a safe address a shopper can follow, else null (nothing shown) */
 const go = (href: string, site: Live) => {
   const to = resolveHref(href, site.store);
-  return to && linkOpen(to, site.published ?? null) ? to : null;
+  // 2.136: whether it is published — by the store's own address; then in the page's language
+  return to && linkOpen(to, site.published ?? null) ? withPrefix(site.prefix, to) : null;
 };
 /** the words of a picture the business uploaded: its own description, else the section's (or card's) title; '' only when
  *  there are no words at all */
@@ -117,7 +120,8 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
 }
 
 async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
-  const list = (await shared.collections(site.storeId, site.preview)) ?? [];
+  // 2.136: the names in the page's language (lib/i18n/content.ts)
+  const list = ((await shared.collections(site.storeId, site.preview)) ?? []).map((c) => localizeCollectionCard(c, site.lang, site.defaultLang));
   const t = tOf(site).home;
   // 2.69: no collections yet — the owner's preview shows where they will be (the kit's pictures, else drawings); a shopper nothing
   if (!list.length) {
@@ -148,12 +152,12 @@ async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; 
         <ul className={`tiles tiles--${variant || site.theme?.commerce.collectionCard || 'grid'}`} role="list">
           {list.map((c) => (
             <li key={c.slug}>
-              <a href={`/collections/${encodeURIComponent(c.slug)}`} className="tile">
+              <a href={href(site, `/collections/${encodeURIComponent(c.slug)}`)} className="tile">
                 <span className="tile-media">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   {c.image_url ? <img src={c.image_url} {...responsive(c.image_url, 'grid')} alt="" loading="lazy" decoding="async" /> : <CollectionArt kit={kitOf(site)} slug={c.slug} />}
                 </span>
-                <span className="tile-title">{c.title}</span>
+                <span className="tile-title" {...langAttrs(c.lang)}>{c.title}</span>
                 {c.count > 0 && <span className="tile-count">{t.productCount(c.count)}</span>}
               </a>
             </li>
@@ -173,7 +177,8 @@ export function CollectionArt({ kit, slug }: { kit: string | null; slug: string 
 async function ProductsSection({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
   const collection = str(s, 'collection');
   const limit = typeof s.limit === 'number' ? s.limit : 8;
-  const list = await data.products(site.storeId, { collection: collection || undefined, limit, sort: collection ? undefined : 'newest' }, site.preview);
+  const raw = await data.products(site.storeId, { collection: collection || undefined, limit, sort: collection ? undefined : 'newest' }, site.preview);
+  const list = raw && localizeList(raw, site.lang, site.defaultLang);
   const t = tOf(site).home;
   const lang = langOf(site.store.lang);
   // no products yet: the owner's preview shows where they will be; a shopper sees nothing
@@ -194,9 +199,9 @@ async function ProductsSection({ s, site, id, variant }: { s: S; site: Live; id:
       <div className="wrap">
         <div className="band-head">
           <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || t.products}</h2>
-          {list.total > list.items.length && <a href={more} className="more">{str(s, 'buttonLabel') || t.toAllProducts}</a>}
+          {list.total > list.items.length && <a href={href(site, more)} className="more">{str(s, 'buttonLabel') || t.toAllProducts}</a>}
         </div>
-        <ProductGrid items={list.items} currency={site.store.currency} layout={variant} lang={lang} />
+        <ProductGrid items={list.items} currency={site.store.currency} layout={variant} lang={lang} prefix={site.prefix} />
       </div>
     </section>
   );

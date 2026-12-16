@@ -41,6 +41,16 @@ export const he = {
     comingSoonText: 'האתר בהכנה. נשמח לראות אתכם כאן ממש בקרוב.',
     /** 2.135: the plain-text answer of an address that leads nowhere (/s/<slug> of no store) */
     notFoundPlain: 'לא נמצא',
+    /** 2.136: the site in more than one language — the switcher, the suggestion bar, a page not translated yet */
+    lang: {
+      switcher: 'שפת האתר',
+      available: (name: string) => `האתר זמין גם ב${name}`,
+      switchTo: (name: string) => `מעבר ל${name}`,
+      close: 'סגירה',
+      names: { he: 'עברית', en: 'אנגלית', ar: 'ערבית' },
+      bar: 'הצעת שפה',
+      notTranslated: (name: string) => `העמוד הזה עוד לא תורגם — הוא מוצג ב${name}.`,
+    },
   },
   /** the home page's sections — their default titles and what the owner's preview shows before there is content */
   home: {

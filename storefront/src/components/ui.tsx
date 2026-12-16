@@ -1,8 +1,9 @@
 import { jsonForScript } from '@/lib/csp';
+import { withPrefix } from '@/lib/i18n/paths';
 import { money, priceLabel, quotePrice, stockLabel } from '@/lib/format';
 import type { Card, Picture as Pic, Quote } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
-import type { Lang } from '@/lib/i18n/langs';
+import { langAttrs, type Lang } from '@/lib/i18n/langs';
 
 /** a picture in its sizes (400 / 800 / 1600, made in the dashboard's browser): the browser picks the right one */
 export function Picture({ pic, alt, sizes, eager = false, className }: { pic: Pic; alt: string; sizes: string; eager?: boolean; className?: string }) {
@@ -51,17 +52,18 @@ export function Stock({ inStock, stock, lang = 'he' }: { inStock: boolean; stock
   return <span className={inStock ? 'stock stock-in' : 'stock stock-out'}>{stockLabel(inStock, stock, lang)}</span>;
 }
 
-export function ProductCard({ p, currency, eager = false, lang = 'he' }: { p: Card; currency: string; eager?: boolean; lang?: Lang }) {
+/** 2.136: href — the card's address in the page's language (else the store's own); p.lang — its name has no translation yet */
+export function ProductCard({ p, currency, eager = false, lang = 'he', prefix = '' }: { p: Card & { lang?: Lang }; currency: string; eager?: boolean; lang?: Lang; prefix?: string }) {
   const t = getT(lang).catalog;
   return (
     <li className="card">
-      <a href={`/products/${encodeURIComponent(p.slug)}`} className="card-link">
+      <a href={withPrefix(prefix, `/products/${encodeURIComponent(p.slug)}`)} className="card-link">
         <span className="card-media">
           {p.image ? <Picture pic={p.image} alt={p.image.alt || p.name} sizes="(min-width: 960px) 25vw, 50vw" eager={eager} /> : <span className="card-noimage" aria-hidden="true"><Art /></span>}
           {!p.quote && !p.in_stock && <span className="badge">{t.soldOut}</span>}
           {!p.quote && p.in_stock && p.compare_at != null && p.compare_at > p.price && <span className="badge badge-sale">{t.sale}</span>}
         </span>
-        <span className="card-name">{p.name}</span>
+        <span className="card-name" {...langAttrs(p.lang)}>{p.name}</span>
         <Price price={p.price} priceMax={p.price_max} compareAt={p.compare_at} currency={currency} quote={p.quote} lang={lang} />
       </a>
     </li>
@@ -69,8 +71,8 @@ export function ProductCard({ p, currency, eager = false, lang = 'he' }: { p: Ca
 }
 
 /** layout (2.63): '' = the grid; 'carousel' = one row that scrolls sideways */
-export function ProductGrid({ items, currency, eagerFirst = 0, layout = '', lang = 'he' }: { items: Card[]; currency: string; eagerFirst?: number; layout?: string; lang?: Lang }) {
-  return <ul className={layout === 'carousel' ? 'grid grid--carousel' : 'grid'} role="list">{items.map((p, i) => <ProductCard key={p.slug} p={p} currency={currency} eager={i < eagerFirst} lang={lang} />)}</ul>;
+export function ProductGrid({ items, currency, eagerFirst = 0, layout = '', lang = 'he', prefix = '' }: { items: (Card & { lang?: Lang })[]; currency: string; eagerFirst?: number; layout?: string; lang?: Lang; prefix?: string }) {
+  return <ul className={layout === 'carousel' ? 'grid grid--carousel' : 'grid'} role="list">{items.map((p, i) => <ProductCard key={p.slug} p={p} currency={currency} eager={i < eagerFirst} lang={lang} prefix={prefix} />)}</ul>;
 }
 
 /** 2.58: before there are products, the owner's preview shows where they will be — shapes only, never a made-up product */

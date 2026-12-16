@@ -13,10 +13,12 @@ import { A11Y_BOOT } from '@/lib/a11y';
 import { defaultOgImage, storeIcon } from '@/lib/seo';
 import { getSite, markSeen } from '@/lib/site';
 import { themeClasses, themeCss } from '@/lib/theme';
+import { arabicFontCss } from '@/lib/theme-tokens';
 import { isFullStore } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
 import { I18nProvider } from '@/lib/i18n/client';
 import { DEFAULT_LANG, dirOf, langOf, OG_LOCALE } from '@/lib/i18n/langs';
+import { isBot } from '@/lib/i18n/suggest';
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
@@ -64,18 +66,21 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // the boot script below may put the shopper's accessibility classes on <html> before React arrives (2.104)
     <html lang={lang} dir={dirOf(lang)} suppressHydrationWarning>
       <head>
-        {site?.theme && <style nonce={nonce} dangerouslySetInnerHTML={{ __html: themeCss(site.theme) }} />}
+        {/* 2.136: a page in Arabic adds Rubik (its Arabic letters) after the theme's font — globals.css html:lang(ar) */}
+        {site?.theme && <style nonce={nonce} dangerouslySetInnerHTML={{ __html: themeCss(site.theme) + (lang === 'ar' ? arabicFontCss(site.theme.font) : '') }} />}
         {full && a11yMenuOn(full) && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: A11Y_BOOT }} />}
       </head>
       {/* 2.63: the design choices as classes (every one from a fixed list — lib/variants.ts) */}
       <body className={site?.theme ? themeClasses(site.theme) : undefined}>
         {/* 2.134: the browser's components read their words in this language (lib/i18n/client.tsx — useT) */}
-        <I18nProvider lang={lang}>
+        <I18nProvider lang={lang} prefix={site?.prefix || undefined}>
           {!site ? (
             <main id="main" className="bare">{children}</main>
           ) : full ? (
             // 2.132: the path — the WhatsApp bar is not shown on the cart and the payment
-            <StoreChrome site={full} path={(h.get('x-sf-path') || '/').split('?')[0]}>{children}</StoreChrome>
+            // 2.136: the path without the language's prefix too — the language switcher's links (x-sf-lpath)
+            <StoreChrome site={full} path={(h.get('x-sf-lpath') || h.get('x-sf-path') || '/').split('?')[0]} here={h.get('x-sf-lpath') || h.get('x-sf-path') || '/'}
+              bot={isBot(h.get('user-agent'))}>{children}</StoreChrome>
           ) : (
             <ComingSoon name={site.store.name} logo={site.store.logo_url} password={site.passwordPage} lang={lang} />
           )}

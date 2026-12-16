@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { money } from '@/lib/format';
 import type { Cart, CartLine } from '@/lib/types';
-import { useLang, useT } from '@/lib/i18n/client';
+import { useHref, useLang, useT } from '@/lib/i18n/client';
 import { cartCouponText, cartText } from '@/lib/shop-messages';
 import { announceCount, netMessage, postJson } from './cart-client';
 
@@ -14,6 +14,7 @@ export function CartView({ initial }: { initial: Cart }) {
   const all = useT();
   const t = all.cart;
   const lang = useLang();
+  const to = useHref();
   const [cart, setCart] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
@@ -37,7 +38,7 @@ export function CartView({ initial }: { initial: Cart }) {
     return (
       <div className="empty-cart">
         <p>{t.empty}</p>
-        <a href="/collections/all" className="btn btn-primary">{t.toAll}</a>
+        <a href={to('/collections/all')} className="btn btn-primary">{t.toAll}</a>
       </div>
     );
   }
@@ -48,12 +49,12 @@ export function CartView({ initial }: { initial: Cart }) {
       <ul className="cart-lines" role="list" aria-busy={busy}>
         {lines.map((l) => (
           <li key={`${l.item}:${l.variant ?? ''}`} className={`cart-line${l.problem ? ' cart-line-bad' : ''}`}>
-            <a href={`/products/${encodeURIComponent(l.slug)}`} className="cart-thumb" tabIndex={-1} aria-hidden="true">
+            <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-thumb" tabIndex={-1} aria-hidden="true">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {l.image?.url ? <img src={l.image.sizes?.['400'] || l.image.url} alt="" width={72} height={90} loading="lazy" /> : <span className="cart-noimg" />}
             </a>
             <div className="cart-info">
-              <a href={`/products/${encodeURIComponent(l.slug)}`} className="cart-name">{l.name}</a>
+              <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-name">{l.name}</a>
               {l.variant_label && <span className="muted">{l.variant_label}</span>}
               <span><bdi>{price(l.price)}</bdi></span>
               {l.problem && <span className="note note-bad">{t.problem[l.problem]}{l.problem === 'short' && l.available != null ? t.shortLeft(l.available) : ''}</span>}
@@ -95,7 +96,7 @@ export function CartView({ initial }: { initial: Cart }) {
         <p role="status" aria-live="polite" className={msg ? 'note note-bad' : 'sr-only'}>{msg}</p>
         {cart.test && <p className="note note-test">{t.test}</p>}
         {cart.can_checkout
-          ? <a href="/checkout" className="btn btn-primary btn-wide">{t.toCheckout}</a>
+          ? <a href={to('/checkout')} className="btn btn-primary btn-wide">{t.toCheckout}</a>
           : <button type="button" className="btn btn-primary btn-wide" disabled aria-disabled="true">{cart.problems ? t.fixLines : t.cannotPay}</button>}
       </aside>
     </div>

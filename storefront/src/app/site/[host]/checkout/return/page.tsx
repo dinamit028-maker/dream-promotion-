@@ -5,7 +5,8 @@ import { CartCount } from '@/components/CartCount';
 import { OrderSummary } from '@/components/OrderSummary';
 import { confirmOrder } from '@/lib/checkout';
 import { data } from '@/lib/data';
-import { getSite, hostOf } from '@/lib/site';
+import { getSite, hostOf, langGate } from '@/lib/site';
+import { href } from '@/lib/i18n/paths';
 import { hashToken, isToken, shopperKey } from '@/lib/tokens';
 import type { OrderView } from '@/lib/types';
 import { getT, type Dict } from '@/lib/i18n/t';
@@ -26,6 +27,7 @@ export default async function ReturnPage({ params, searchParams }: Props) {
   const site = await getSite(hostOf((await params).host));
   const o = (await searchParams).o;
   if (!site?.live || !isToken(o)) notFound();
+  await langGate(site);
   let order = await data.order(site.storeId, hashToken(o));
   if (!order) notFound();
   if (['pending', 'expired', 'failed'].includes(order.status) && order.page) {
@@ -39,17 +41,17 @@ export default async function ReturnPage({ params, searchParams }: Props) {
   const t = getT(lang).orders;
   return (
     <div className="wrap narrow order-page">
-      <Status order={order} t={t} />
+      <Status order={order} t={t} cart={href(site, '/cart')} />
       <OrderSummary order={order} lang={lang} />
       {(order.status === 'paid' || order.status === 'test_paid') && (order.invoice_external && !order.test
-        ? <p><a href={`/orders/${o}`}>{t.toOrderPage}</a>{t.orderPageExternal}{t.externalInvoice}</p>
-        : <p><a href={`/orders/${o}`}>{t.toOrderPage}</a>{t.orderPageDoc}</p>)}
-      <p><a href="/">{t.backToStore}</a></p>
+        ? <p><a href={href(site, `/orders/${o}`)}>{t.toOrderPage}</a>{t.orderPageExternal}{t.externalInvoice}</p>
+        : <p><a href={href(site, `/orders/${o}`)}>{t.toOrderPage}</a>{t.orderPageDoc}</p>)}
+      <p><a href={href(site, '/')}>{t.backToStore}</a></p>
     </div>
   );
 }
 
-function Status({ order, t }: { order: OrderView; t: Dict['orders'] }) {
+function Status({ order, t, cart = '/cart' }: { order: OrderView; t: Dict['orders']; cart?: string }) {
   if (order.status === 'paid' || order.status === 'test_paid') {
     return (
       <header className="page-head" role="status">
@@ -65,7 +67,7 @@ function Status({ order, t }: { order: OrderView; t: Dict['orders'] }) {
       <header className="page-head" role="status">
         <h1 className="page-title">{t.failed}</h1>
         <p>{t.failedText}</p>
-        <a href="/cart" className="btn btn-primary">{t.backToCart}</a>
+        <a href={cart} className="btn btn-primary">{t.backToCart}</a>
       </header>
     );
   }
@@ -74,7 +76,7 @@ function Status({ order, t }: { order: OrderView; t: Dict['orders'] }) {
       <header className="page-head" role="status">
         <h1 className="page-title">{t.expired}</h1>
         <p>{t.expiredText}</p>
-        <a href="/cart" className="btn btn-primary">{t.backToCart}</a>
+        <a href={cart} className="btn btn-primary">{t.backToCart}</a>
       </header>
     );
   }
@@ -82,7 +84,7 @@ function Status({ order, t }: { order: OrderView; t: Dict['orders'] }) {
     <header className="page-head" role="status">
       <h1 className="page-title">{t.checking}</h1>
       <p>{t.checkingText}</p>
-      <div className="actions"><a href="" className="btn btn-primary">{t.refresh}</a><a href="/cart" className="btn btn-ghost">{t.backToCart}</a></div>
+      <div className="actions"><a href="" className="btn btn-primary">{t.refresh}</a><a href={cart} className="btn btn-ghost">{t.backToCart}</a></div>
     </header>
   );
 }

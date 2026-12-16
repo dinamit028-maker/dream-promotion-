@@ -1266,3 +1266,35 @@ ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
 .prose .rt-more-body > :first-child { margin-top: 0; }
 @media (min-width: 700px) { .prose ul.rt-more-cols { columns: 2; column-gap: 32px; } .prose ul.rt-more-cols li { break-inside: avoid; } }
 @media (min-width: 1000px) { .prose ul.rt-more-cols { columns: 3; } }
+
+/* ---- 2.136 — a site in more than one language (nothing here applies to a single-language site: none of these elements is
+   on its pages, and :lang(ar) / [dir="ltr"] only match a page in that language) ------------------------------------------- */
+/* the language switcher (LangSwitch.tsx): short codes in a computer's header, full names in the phone's menu and the footer */
+.lang-switch ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.lang-switch a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding-inline: 10px;
+  border-radius: 999px; text-decoration: none; font-weight: 600; }
+.lang-switch a[aria-current="true"] { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; font-weight: 800; }
+.lang-switch a:hover { text-decoration: underline; }
+.lang-switch--compact { display: none; }
+@media (min-width: 900px) { .lang-switch--compact { display: block; margin-inline-end: 4px; } .lang-switch--menu { display: none; } }
+.menu-panel .lang-switch--menu { padding-top: 8px; }
+.menu-panel .lang-switch--menu a { display: inline-flex; border-bottom: 0; padding: 0 12px; }
+.legal .lang-switch--footer { flex-basis: 100%; }
+.legal .lang-switch--footer a { color: var(--c-text); padding-inline: 8px; }
+/* the suggestion bar (LangSuggest.tsx): at the very top, in the suggested language */
+.lang-suggest { background: var(--c-accent-soft); color: var(--c-text); border-bottom: 1px solid var(--c-border); }
+.lang-suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 6px; }
+.lang-suggest-text { margin: 0; flex: 1 1 200px; font-weight: 600; }
+.lang-suggest-go { min-height: 44px; padding-inline: 16px; }
+.lang-suggest-close { min-width: 44px; min-height: 44px; border: 0; border-radius: 999px; background: none; color: inherit; font-size: 1.6rem; line-height: 1; cursor: pointer; }
+/* a part with no translation yet, in the store's own language (lang / dir of its own) — no box of its own */
+.lang-fallback { display: contents; }
+.lang-note { margin-block: 12px; }
+/* Arabic: the theme's font for Latin letters and digits, then Rubik — the only one of the fonts with Arabic letters */
+html:lang(ar) body { font-family: var(--font-ar, 'Heebo Variable', 'Heebo', 'Rubik Variable', system-ui, -apple-system, 'Segoe UI', Arial, sans-serif); }
+html.a11y-font:lang(ar) body, html.a11y-font:lang(ar) body *:not(svg, svg *) { font-family: Arial, 'Rubik Variable', 'Assistant Variable', sans-serif !important; }
+/* left-to-right on a phone: the accessibility button stays at the bottom left (as on every site) — the page's end gets room
+   below it, so the last lines (the footer's, which start on the left) can scroll up clear of it */
+@media (max-width: 639px) {
+  html[dir="ltr"] body:has(.a11y-fab) .site-footer { padding-bottom: 76px; }
+}
