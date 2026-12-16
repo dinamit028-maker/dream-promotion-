@@ -14,6 +14,9 @@ import { defaultOgImage, storeIcon } from '@/lib/seo';
 import { getSite, markSeen } from '@/lib/site';
 import { themeClasses, themeCss } from '@/lib/theme';
 import { isFullStore } from '@/lib/types';
+import { getT } from '@/lib/i18n/t';
+import { I18nProvider } from '@/lib/i18n/client';
+import { dirOf, langOf, OG_LOCALE } from '@/lib/i18n/langs';
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
@@ -25,7 +28,7 @@ async function current() {
 export async function generateMetadata(): Promise<Metadata> {
   const { site } = await current();
   // the tab's icon: the store's logo, else none at all ("data:," — no request for a /favicon.ico that does not exist)
-  if (!site) return { title: 'העמוד לא נמצא', robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
+  if (!site) return { title: getT('he').shell.notFoundTitle, robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
   const s = site.store;
   // only a store open to everyone, at its primary address, is indexed: never before publishing, locked, previewed or by password
   const indexable = site.via === 'public' && !site.locked && !site.platform && s.status === 'published';
@@ -36,7 +39,7 @@ export async function generateMetadata(): Promise<Metadata> {
     robots: indexable ? undefined : { index: false, follow: false },
     verification: indexable && isFullStore(s) && s.gsc_code ? { google: s.gsc_code } : undefined,
     // a page with no Open Graph of its own (the catalog, the search…) still shares with the store's picture (seo.ts)
-    openGraph: { siteName: s.name, locale: s.lang === 'he' ? 'he_IL' : 'en_US', type: 'website', images: defaultOgImage(s) ? [defaultOgImage(s)!] : undefined },
+    openGraph: { siteName: s.name, locale: OG_LOCALE[langOf(s.lang)], type: 'website', images: defaultOgImage(s) ? [defaultOgImage(s)!] : undefined },
     formatDetection: { telephone: false, email: false, address: false },
     // the tab's icon: the store's favicon, else its logo (also on "בקרוב" and the password page — sf_store gives it there too)
     icons: { icon: storeIcon(s) ?? 'data:,' },
@@ -52,25 +55,29 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
   }
   // the storefront served this domain: it works (DNS + certificate) — the dashboard shows it "active"
   if (site && !site.platform) after(() => markSeen(site.host, site.subdomain));
-  const lang = site?.store.lang ?? 'he';
+  // the store's language (2.134: he / en / ar — Hebrew and Arabic right-to-left); a domain of no store: Hebrew
+  const lang = langOf(site?.store.lang);
   const full = site && site.live && isFullStore(site.store) ? { ...site, store: site.store } : null;
   return (
     // the boot script below may put the shopper's accessibility classes on <html> before React arrives (2.104)
-    <html lang={lang} dir={lang === 'he' ? 'rtl' : 'ltr'} suppressHydrationWarning>
+    <html lang={lang} dir={dirOf(lang)} suppressHydrationWarning>
       <head>
         {site?.theme && <style nonce={nonce} dangerouslySetInnerHTML={{ __html: themeCss(site.theme) }} />}
         {full && a11yMenuOn(full) && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: A11Y_BOOT }} />}
       </head>
       {/* 2.63: the design choices as classes (every one from a fixed list — lib/variants.ts) */}
       <body className={site?.theme ? themeClasses(site.theme) : undefined}>
-        {!site ? (
-          <main id="main" className="bare">{children}</main>
-        ) : full ? (
-          // 2.132: the path — the WhatsApp bar is not shown on the cart and the payment
-          <StoreChrome site={full} path={(h.get('x-sf-path') || '/').split('?')[0]}>{children}</StoreChrome>
-        ) : (
-          <ComingSoon name={site.store.name} logo={site.store.logo_url} password={site.passwordPage} />
-        )}
+        {/* 2.134: the browser's components read their words in this language (lib/i18n/client.tsx — useT) */}
+        <I18nProvider lang={lang}>
+          {!site ? (
+            <main id="main" className="bare">{children}</main>
+          ) : full ? (
+            // 2.132: the path — the WhatsApp bar is not shown on the cart and the payment
+            <StoreChrome site={full} path={(h.get('x-sf-path') || '/').split('?')[0]}>{children}</StoreChrome>
+          ) : (
+            <ComingSoon name={site.store.name} logo={site.store.logo_url} password={site.passwordPage} lang={lang} />
+          )}
+        </I18nProvider>
       </body>
     </html>
   );

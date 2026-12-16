@@ -1,34 +1,34 @@
 import type { Card, LegalNumberKind, Product, Quote, QuoteTier, Variant } from './types';
+import { clientT } from './i18n/client-dicts';
+import { formatMoney, formatNumber, LOCAL_CURRENCY } from './i18n/format';
+import type { Lang } from './i18n/langs';
 
-/** the currency shoppers read as "ours" with its sign alone; any other carries its ISO code too ("$5.50 USD") — "$" alone is
- *  also the Canadian or Australian dollar, and a Hebrew site's shopper should never guess whether a price is in shekels */
-export const LOCAL_CURRENCY = 'ILS';
+export { LOCAL_CURRENCY };
 
-/** ₪ — whole shekels without ".00", agorot when there are any; any other currency with its code after it ("5.50 $ USD") */
-export function money(n: number | null | undefined, currency = 'ILS', lang = 'he'): string {
-  if (n == null || !Number.isFinite(n)) return '';
-  const whole = Math.round(n * 100) % 100 === 0;
-  const code = (currency || LOCAL_CURRENCY).toUpperCase();
-  const text = new Intl.NumberFormat(lang === 'he' ? 'he-IL' : 'en-US', {
-    style: 'currency', currency: code, minimumFractionDigits: whole ? 0 : 2, maximumFractionDigits: 2,
-  }).format(n);
-  return code === LOCAL_CURRENCY || text.includes(code) ? text : `${text} ${code}`;
+/**
+ * ₪ — whole shekels without ".00", agorot when there are any; any other currency with its code after it ("5.50 $ USD") — "$"
+ * alone is also the Canadian or Australian dollar, and a shopper should never guess whether a price is in shekels. In the
+ * store's language (2.134 — lib/i18n/format.ts; Hebrew exactly as before).
+ */
+export function money(n: number | null | undefined, currency = 'ILS', lang: Lang = 'he'): string {
+  return formatMoney(n, currency, lang);
 }
 
 /** "₪12" or "החל מ-₪12" (variants at different prices) */
-export function priceLabel(p: Pick<Card, 'price' | 'price_max'>, currency = 'ILS'): { from: boolean; text: string } {
-  return { from: p.price_max != null && p.price_max > p.price, text: money(p.price, currency) };
+export function priceLabel(p: Pick<Card, 'price' | 'price_max'>, currency = 'ILS', lang: Lang = 'he'): { from: boolean; text: string } {
+  return { from: p.price_max != null && p.price_max > p.price, text: money(p.price, currency, lang) };
 }
 
 /** a product sold by a quote: its "from" price in its own currency (else the store's) — '' when the business gave none */
-export const quotePrice = (q: Pick<Quote, 'from' | 'currency'>, storeCurrency = 'ILS') => (q.from != null ? money(q.from, q.currency || storeCurrency) : '');
+export const quotePrice = (q: Pick<Quote, 'from' | 'currency'>, storeCurrency = 'ILS', lang: Lang = 'he') =>
+  (q.from != null ? money(q.from, q.currency || storeCurrency, lang) : '');
 
 /**
  * a quote's price tiers (2.126, migration 7400) as the shopper reads them: "100+" → the price of one unit, in the quote's own
  * currency (else the store's) — only well-formed rows (a whole quantity from 1, a price of 0 or more), by quantity, once each
  */
-export function quoteTierRows(q: Pick<Quote, 'tiers' | 'currency'>, storeCurrency = 'ILS'): { min: number; qty: string; price: string }[] {
-  return validTiers(q.tiers).map((t) => ({ min: t.min, qty: `${t.min.toLocaleString('he-IL')}+`, price: money(t.price, q.currency || storeCurrency) }));
+export function quoteTierRows(q: Pick<Quote, 'tiers' | 'currency'>, storeCurrency = 'ILS', lang: Lang = 'he'): { min: number; qty: string; price: string }[] {
+  return validTiers(q.tiers).map((t) => ({ min: t.min, qty: `${formatNumber(t.min, lang)}+`, price: money(t.price, q.currency || storeCurrency, lang) }));
 }
 
 /** the tiers a page shows (and the JSON-LD counts): well-formed, by quantity, the first of a quantity only, up to 10 */
@@ -42,17 +42,21 @@ export function validTiers(tiers: Quote['tiers']): QuoteTier[] {
 }
 
 /** what the shopper reads about availability; a count only when the store chose to show it */
-export function stockLabel(inStock: boolean, stock: number | null): string {
-  if (!inStock) return 'אזל המלאי';
-  if (stock != null && stock > 0 && stock <= 10) return `נשארו ${stock} במלאי`;
-  return 'במלאי';
+export function stockLabel(inStock: boolean, stock: number | null, lang: Lang = 'he'): string {
+  const t = clientT(lang).stock;
+  if (!inStock) return t.out;
+  if (stock != null && stock > 0 && stock <= 10) return t.left(stock);
+  return t.in;
 }
 
 /** the variant's options as a label: "M / שחור" */
 export const variantLabel = (v: Pick<Variant, 'options'>) => v.options.filter(Boolean).join(' / ');
 
 /** the label of the number of the company that runs the site (the line at the bottom of every page) */
-export const legalNumberLabel = (kind: LegalNumberKind): string => (kind === 'company' ? 'ח.פ.' : kind === 'ein' ? 'EIN' : 'ע.מ.');
+export const legalNumberLabel = (kind: LegalNumberKind, lang: Lang = 'he'): string => {
+  const t = clientT(lang).legalNumber;
+  return kind === 'company' ? t.company : kind === 'ein' ? t.ein : t.dealer;
+};
 
 /** a WhatsApp number and the country of the store it belongs to (a local number gets the country's code — Israel only) */
 export interface WhatsappTo { number: string; country: string }
@@ -91,11 +95,11 @@ export function ctaPageName({ path, notFound, heading, title, store }: { path: s
   return pageName({ home: notFound || storeNamedPath(path), heading, title, store });
 }
 /** 2.132: the WhatsApp bar's message */
-export const pageMessage = (name: string) => `היי, אשמח לפרטים על ${name}`;
+export const pageMessage = (name: string, lang: Lang = 'he') => clientT(lang).wa.askAbout(name);
 
 /** the message a product's "ask on WhatsApp" opens with */
-export const productMessage = (p: Pick<Product, 'name'>, v?: Pick<Variant, 'options'> | null, url?: string) =>
-  [`היי, אשמח לפרטים על ${p.name}${v && variantLabel(v) ? ` (${variantLabel(v)})` : ''}`, url].filter(Boolean).join('\n');
+export const productMessage = (p: Pick<Product, 'name'>, v?: Pick<Variant, 'options'> | null, url?: string, lang: Lang = 'he') =>
+  [clientT(lang).wa.askAbout(`${p.name}${v && variantLabel(v) ? ` (${variantLabel(v)})` : ''}`), url].filter(Boolean).join('\n');
 
 /** a description for search engines: the first sentence-ish 160 characters of a text (bidi isolate marks dropped — meta text is plain) */
 export function excerpt(text: string, max = 160): string {

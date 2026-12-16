@@ -1,3 +1,5 @@
+import type { Lang } from './i18n/langs';
+
 /** What the database's sf_* functions return (migrations 20261005003400, 20261006003500) — the storefront's whole view of a store. */
 
 export type StoreStatus = 'draft' | 'published' | 'paused';
@@ -7,7 +9,7 @@ export interface HostInfo { store: string; status: StoreStatus; primary: boolean
 export interface Link { label: string; href: string }
 
 export interface StoreLite {
-  id: string; status: StoreStatus; name: string; lang: 'he' | 'en'; logo_url: string; primary_domain: string | null;
+  id: string; status: StoreStatus; name: string; lang: Lang; logo_url: string; primary_domain: string | null;
   /** 2.57.1 (migration 3700): the store's own subdomain, and who may see it now (absent before it runs) */
   slug?: string; access?: StoreAccess;
   /** 2.126 (migration 7400): the tab icon (https) — only when set, also while the store is not on the air */

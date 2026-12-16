@@ -3,9 +3,6 @@ import type { ProductQuery, Sort } from './types';
 /** the shopper's filters, as the address carries them: ?q=&sort=&stock=1&min=&max=&o.מידה=S&o.מידה=M&page=2 */
 export const PAGE_SIZE = 24;
 const SORTS: readonly Sort[] = ['manual', 'newest', 'price_asc', 'price_desc', 'name'];
-export const SORT_LABELS: Record<Sort, string> = {
-  manual: 'מומלץ', newest: 'חדש באתר', price_asc: 'מחיר: מהנמוך', price_desc: 'מחיר: מהגבוה', name: 'לפי שם',
-};
 
 type Params = Record<string, string | string[] | undefined>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? '';

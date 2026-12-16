@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { money, productMessage, stockLabel, variantLabel, whatsappHref, type WhatsappTo } from '@/lib/format';
 import type { Product, Variant } from '@/lib/types';
 import { AddToCart } from './AddToCart';
+import { useLang, useT } from '@/lib/i18n/client';
 
 /**
  * Size / colour of a product: a choice per option; the price, the "before discount" price and the availability of THAT
@@ -14,6 +15,8 @@ export function VariantPicker({ product, currency, whatsapp, pageUrl, initialVar
   currency: string; whatsapp: WhatsappTo; pageUrl: string; initialVariant?: string;
 }) {
   const { options, variants } = product;
+  const lang = useLang();
+  const t = useT();
   const start = variants.find((v) => v.id === initialVariant) ?? variants.find((v) => v.in_stock) ?? variants[0] ?? null;
   const [picked, setPicked] = useState<string[]>(() => (start ? start.options.slice() : ['', '', '']));
   const chosen: Variant | null = useMemo(
@@ -41,14 +44,14 @@ export function VariantPicker({ product, currency, whatsapp, pageUrl, initialVar
   const compare = chosen ? chosen.compare_at : product.compare_at;
   const inStock = chosen ? chosen.in_stock : product.in_stock;
   const stock = chosen ? chosen.stock : product.stock;
-  const wa = whatsappHref(whatsapp, productMessage(product, chosen, pageUrl));
+  const wa = whatsappHref(whatsapp, productMessage(product, chosen, pageUrl, lang));
 
   return (
     <div className="buy">
       <p className="buy-price" aria-live="polite">
-        {!chosen && product.price_max > product.price && <span className="price-from">החל מ-</span>}
-        <bdi className="price-now">{money(price, currency)}</bdi>
-        {compare != null && compare > price && <> <span className="sr-only">במקום</span><s className="price-was"><bdi>{money(compare, currency)}</bdi></s></>}
+        {!chosen && product.price_max > product.price && <span className="price-from">{t.price.from}</span>}
+        <bdi className="price-now">{money(price, currency, lang)}</bdi>
+        {compare != null && compare > price && <> <span className="sr-only">{t.price.instead}</span><s className="price-was"><bdi>{money(compare, currency, lang)}</bdi></s></>}
       </p>
       {options.map((o) => (
         <fieldset key={o.position} className="option">
@@ -60,7 +63,7 @@ export function VariantPicker({ product, currency, whatsapp, pageUrl, initialVar
               return (
                 <button key={val} type="button" className={`chip${on ? ' chip-on' : ''}${ok ? '' : ' chip-off'}`} aria-pressed={on}
                   onClick={() => pick(o.position, val)}>
-                  {val}{!ok && <span className="sr-only"> (לא בשילוב הזה)</span>}
+                  {val}{!ok && <span className="sr-only">{t.variant.notInCombo}</span>}
                 </button>
               );
             })}
@@ -68,18 +71,18 @@ export function VariantPicker({ product, currency, whatsapp, pageUrl, initialVar
         </fieldset>
       ))}
       <p className={inStock ? 'stock stock-in' : 'stock stock-out'} aria-live="polite">
-        {options.length > 0 && !chosen ? 'השילוב הזה לא קיים' : stockLabel(inStock, stock)}
+        {options.length > 0 && !chosen ? t.variant.comboMissing : stockLabel(inStock, stock, lang)}
         {chosen && <span className="sr-only"> — {variantLabel(chosen)}</span>}
       </p>
       {product.can_buy ? (
         <>
           <AddToCart item={product.id} variant={chosen?.id ?? null} disabled={!inStock || (options.length > 0 && !chosen)}
-            label={inStock ? undefined : 'אזל המלאי'} />
-          {wa && <a className="btn btn-ghost btn-wide" href={wa} target="_blank" rel="noopener noreferrer">שאלה בוואטסאפ</a>}
+            label={inStock ? undefined : t.stock.out} />
+          {wa && <a className="btn btn-ghost btn-wide" href={wa} target="_blank" rel="noopener noreferrer">{t.variant.askWhatsapp}</a>}
         </>
       ) : wa
-        ? <a className="btn btn-primary btn-wide" href={wa} target="_blank" rel="noopener noreferrer">לפרטים והזמנה בוואטסאפ</a>
-        : <a className="btn btn-primary btn-wide" href="#contact-details">ליצירת קשר</a>}
+        ? <a className="btn btn-primary btn-wide" href={wa} target="_blank" rel="noopener noreferrer">{t.variant.orderWhatsapp}</a>
+        : <a className="btn btn-primary btn-wide" href="#contact-details">{t.variant.contact}</a>}
     </div>
   );
 }

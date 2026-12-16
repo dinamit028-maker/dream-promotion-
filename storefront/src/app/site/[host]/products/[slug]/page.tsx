@@ -11,6 +11,8 @@ import { excerpt } from '@/lib/format';
 import { breadcrumbsJsonLd, og, pageTitle, productJsonLd } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
+import { getT } from '@/lib/i18n/t';
+import { langOf } from '@/lib/i18n/langs';
 
 type Props = { params: Promise<{ host: string; slug: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
 const product = cache((store: string, slug: string, preview: boolean) => data.product(store, slug, preview));
@@ -41,26 +43,28 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const sp = await searchParams;
   const nonce = (await headers()).get('x-nonce') ?? undefined;
   const path = `/products/${encodeURIComponent(p.slug)}`;
-  const crumbs = [{ name: 'דף הבית', path: '/' }, ...(p.collection ? [{ name: p.collection.title, path: `/collections/${encodeURIComponent(p.collection.slug)}` }] : []), { name: p.name, path }];
+  const lang = langOf(site.store.lang);
+  const t = getT(lang).catalog;
+  const crumbs = [{ name: t.home, path: '/' }, ...(p.collection ? [{ name: p.collection.title, path: `/collections/${encodeURIComponent(p.collection.slug)}` }] : []), { name: p.name, path }];
   const whatsapp = { number: site.theme.product.whatsapp ? site.store.contact.whatsapp : '', country: site.store.country };
   const details = [
     ...p.fields.map((f) => ({ label: f.label, value: f.value })),
-    ...(p.manufacturer ? [{ label: 'יצרן', value: p.manufacturer }] : []),
-    ...(p.country_of_origin ? [{ label: 'ארץ ייצור', value: p.country_of_origin }] : []),
+    ...(p.manufacturer ? [{ label: t.manufacturer, value: p.manufacturer }] : []),
+    ...(p.country_of_origin ? [{ label: t.origin, value: p.country_of_origin }] : []),
   ];
   return (
     <div className="wrap">
       <JsonLd data={productJsonLd(site, p)} nonce={nonce} />
       <JsonLd data={breadcrumbsJsonLd(site.origin, crumbs)} nonce={nonce} />
-      <nav className="crumbs" aria-label="פירורי לחם">
+      <nav className="crumbs" aria-label={t.breadcrumbs}>
         <ol>{crumbs.map((c, i) => <li key={c.path}>{i < crumbs.length - 1 ? <a href={c.path}>{c.name}</a> : <span aria-current="page">{c.name}</span>}</li>)}</ol>
       </nav>
       <article className="product" {...editLink(Boolean(site.edit), `product:${p.slug}`)}>
         {/* 2.104: more than one picture scrolls sideways on a phone — a labelled region the keyboard reaches (axe: scrollable-region-focusable) */}
-        <div className="gallery" {...(p.images.length > 1 ? { role: 'region', 'aria-label': 'תמונות המוצר', tabIndex: 0 } : {})}>
+        <div className="gallery" {...(p.images.length > 1 ? { role: 'region', 'aria-label': t.productImages, tabIndex: 0 } : {})}>
           {p.images.length ? p.images.map((img, i) => (
             <figure key={img.id ?? img.url} id={img.id ? `img-${img.id}` : undefined}>
-              <Picture pic={img} alt={img.alt || (i === 0 ? p.name : `${p.name} — תמונה ${i + 1}`)} sizes="(min-width: 900px) 55vw, 88vw" eager={i === 0} />
+              <Picture pic={img} alt={img.alt || (i === 0 ? p.name : t.imageN(p.name, i + 1))} sizes="(min-width: 900px) 55vw, 88vw" eager={i === 0} />
             </figure>
           )) : <div className="gallery-empty" aria-hidden="true" />}
         </div>
@@ -78,8 +82,8 @@ export default async function ProductPage({ params, searchParams }: Props) {
       </article>
       {site.theme.product.related && p.related.length > 0 && (
         <section className="band related" aria-labelledby="related-t">
-          <h2 id="related-t" className="band-title">אולי יעניין אותך גם</h2>
-          <ProductGrid items={p.related} currency={site.store.currency} />
+          <h2 id="related-t" className="band-title">{t.related}</h2>
+          <ProductGrid items={p.related} currency={site.store.currency} lang={lang} />
         </section>
       )}
     </div>

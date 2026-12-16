@@ -1,7 +1,8 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react';
-import { FIELD_ERRORS, formTopic, LEAD_ERRORS, LEAD_SENT, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
-import { postJson } from './cart-client';
+import { formTopic, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
+import { useLang, useT } from '@/lib/i18n/client';
+import { netMessage, postJson } from './cart-client';
 
 /** one id per filled form (a retry is the same request); crypto.randomUUID needs https, getRandomValues does not */
 function requestId(): string {
@@ -23,6 +24,11 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   autoFocus?: boolean; tone?: 'light' | 'dark'; subject?: string; country?: boolean;
 }) {
   const uid = useId();
+  const all = useT();
+  const t = all.lead;
+  const net = all.net;
+  const lang = useLang();
+  const FIELD_ERRORS = t.fields;
   const request = useRef('');
   const form = useRef<HTMLFormElement>(null);
   const [busy, setBusy] = useState(false);
@@ -53,14 +59,16 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
       name: v('name'), phone: v('phone'), email: v('email'), country: picked.country, qty: v('qty'), topic: picked.topic, notes: v('notes'), website: v('website'),
     });
     setBusy(false);
-    if (r.ok) { setDone(r.message || LEAD_SENT[kind]); return; }
+    // 2.134: the words are the store's language — the server's codes, never its (Hebrew) message
+    if (r.ok) { setDone(t.sent[kind]); return; }
     if (r.error === 'details' && Array.isArray(r.fields) && r.fields.length) {
       const fields = r.fields.filter((x): x is LeadField => x in FIELD_ERRORS);
-      setBad(fields); setError(LEAD_ERRORS.details);
+      setBad(fields); setError(t.errors.details);
       form.current?.querySelector<HTMLElement>(`[name="${fields[0] === 'model' ? 'notes' : fields[0]}"]`)?.focus();
       return;
     }
-    setError(r.message || LEAD_ERRORS.error);
+    // a code this page does not know: the server's own words only in Hebrew (the server writes Hebrew)
+    setError(netMessage(r.error, net) ?? ((r.error && t.errors[r.error]) || (lang === 'he' ? r.message : undefined) || t.errors.error));
   }
   // a field being fixed loses its message (the others keep theirs until the next "שליחה")
   function fixing(e: React.FormEvent<HTMLFormElement>) {
@@ -77,36 +85,36 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   const msg = (k: LeadField) => (bad.includes(k) ? <p id={id(`${k}-e`)} className="field-error">{FIELD_ERRORS[k]}</p> : null);
   return (
     <form ref={form} onSubmit={submit} onChange={fixing} className={`lead-form lead-${tone}`} noValidate>
-      {asked && <p className="lead-model">קוד דגם: <bdi dir="ltr">{asked}</bdi>{kind === 'contact' && <button type="button" className="lead-model-x" onClick={() => setAsked('')} aria-label="הסרת קוד הדגם">×</button>}</p>}
+      {asked && <p className="lead-model">{t.modelCode} <bdi dir="ltr">{asked}</bdi>{kind === 'contact' && <button type="button" className="lead-model-x" onClick={() => setAsked('')} aria-label={t.removeModel}>×</button>}</p>}
       {bad.includes('model') && <p className="field-error">{FIELD_ERRORS.model}</p>}
-      <div className="field"><label htmlFor={id('name')}>שם</label>
+      <div className="field"><label htmlFor={id('name')}>{t.name}</label>
         <input id={id('name')} name="name" required maxLength={80} autoComplete="name" autoFocus={autoFocus} {...err('name')} />{msg('name')}</div>
-      <div className="field"><label htmlFor={id('phone')}>טלפון</label>
+      <div className="field"><label htmlFor={id('phone')}>{t.phone}</label>
         <input id={id('phone')} name="phone" type="tel" required maxLength={20} autoComplete="tel" inputMode="tel" dir="ltr" {...err('phone')} />{msg('phone')}</div>
       {kind === 'contact' && (
-        <div className="field"><label htmlFor={id('email')}>אימייל (לא חובה)</label>
+        <div className="field"><label htmlFor={id('email')}>{t.emailOptional}</label>
           <input id={id('email')} name="email" type="email" maxLength={120} autoComplete="email" dir="ltr" {...err('email')} />{msg('email')}</div>
       )}
       {withCountry && (
-        <div className="field"><label htmlFor={id('country')}>מדינה (לא חובה)</label>
+        <div className="field"><label htmlFor={id('country')}>{t.countryOptional}</label>
           <input id={id('country')} name="country" maxLength={60} autoComplete="country-name" {...err('country')} />{msg('country')}</div>
       )}
       {kind === 'quote' && (
-        <div className="field"><label htmlFor={id('qty')}>כמות משוערת{min ? ` (מינימום ${min.toLocaleString('he-IL')})` : ''}</label>
+        <div className="field"><label htmlFor={id('qty')}>{t.qty}{min ? t.qtyMin(min) : ''}</label>
           <input id={id('qty')} name="qty" inputMode="numeric" maxLength={10} autoComplete="off" dir="ltr" {...err('qty')} />{msg('qty')}</div>
       )}
       {kind === 'contact' && choices.length > 0 && (
-        <div className="field"><label htmlFor={id('topic')}>נושא</label>
+        <div className="field"><label htmlFor={id('topic')}>{t.topic}</label>
           <select id={id('topic')} name="topic" defaultValue="">
-            <option value="">בחירה (לא חובה)</option>
+            <option value="">{t.topicPick}</option>
             {choices.map((t) => <option key={t} value={t}>{t}</option>)}
           </select></div>
       )}
-      <div className="field"><label htmlFor={id('notes')}>{kind === 'quote' ? 'מה חשוב לדעת (צבעים, מידה, לוגו) — לא חובה' : 'במה נוכל לעזור?'}</label>
+      <div className="field"><label htmlFor={id('notes')}>{kind === 'quote' ? t.notesQuote : t.notesContact}</label>
         <textarea id={id('notes')} name="notes" rows={3} maxLength={1000} {...err('notes')} />{msg('notes')}</div>
-      <div className="trap" aria-hidden="true"><label htmlFor={id('website')}>אתר</label><input id={id('website')} name="website" tabIndex={-1} autoComplete="off" /></div>
+      <div className="trap" aria-hidden="true"><label htmlFor={id('website')}>{t.trap}</label><input id={id('website')} name="website" tabIndex={-1} autoComplete="off" /></div>
       {error && <p className="field-error" role="alert">{error}</p>}
-      <button type="submit" className="btn btn-primary btn-wide" disabled={busy}>{busy ? 'שולחים…' : submitLabel || (kind === 'quote' ? 'שליחת הבקשה' : 'שליחה')}</button>
+      <button type="submit" className="btn btn-primary btn-wide" disabled={busy}>{busy ? t.sending : submitLabel || (kind === 'quote' ? t.sendQuote : t.send)}</button>
     </form>
   );
 }

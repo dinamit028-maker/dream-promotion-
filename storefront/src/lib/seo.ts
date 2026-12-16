@@ -1,6 +1,7 @@
 import { DAY_NAMES, type Business } from './business';
 import { excerpt, validTiers, variantLabel } from './format';
 import type { Site } from './site';
+import { BCP47, langOf, OG_LOCALE } from './i18n/langs';
 import type { Product, Store, StoreAny } from './types';
 
 /** schema.org for search engines: who the business is, the site (with its search), a product, the breadcrumbs */
@@ -63,7 +64,7 @@ export function orgJsonLd(site: Live) {
         ...(store.legal.address ? { address: { '@type': 'PostalAddress', streetAddress: store.legal.address, addressCountry: store.legal.country || store.country } } : {}),
       },
       {
-        '@type': 'WebSite', '@id': `${origin}/#website`, url: `${origin}/`, name: store.name, inLanguage: store.lang === 'he' ? 'he-IL' : 'en',
+        '@type': 'WebSite', '@id': `${origin}/#website`, url: `${origin}/`, name: store.name, inLanguage: BCP47[langOf(store.lang)],
         publisher: { '@id': `${origin}/#org` },
         potentialAction: {
           '@type': 'SearchAction',
@@ -147,7 +148,7 @@ export const homeTitle = (store: StoreAny) => ((store as { seo_title?: string })
 export function og(site: Site, o: { url: string; title?: string; description?: string; image?: string | null; type?: 'website' | 'article' }) {
   const image = https(o.image) ?? defaultOgImage(site.store);
   return {
-    siteName: site.store.name, locale: site.store.lang === 'he' ? 'he_IL' : 'en_US', type: o.type ?? 'website',
+    siteName: site.store.name, locale: OG_LOCALE[langOf(site.store.lang)], type: o.type ?? 'website',
     url: o.url, title: o.title, description: o.description || undefined, images: image ? [image] : undefined,
   };
 }

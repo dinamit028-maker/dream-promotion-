@@ -3682,6 +3682,82 @@ async function main() {
       await ctx.close();
     });
 
+    // 2.134: the site's own words in the store's language — a store in English (stores.lang = 'en'; Arabic needs migration 7900,
+    // 2.136): <html lang="en" dir="ltr">, the frame, the catalog and the automatic accessibility statement in English, axe clean
+    // at 390 and 1280; back to Hebrew, the store is exactly as it was
+    await step('2.134 — a store in English: lang/dir, the site\'s words in English (the business\'s content as written), axe clean at 390 and 1280', async () => {
+      const SHOES = 'bbbbbbbb-0000-4000-8000-0000000000b1';
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      const HEBREW = /[\u0590-\u05FF]/;
+      try {
+        psql(`update public.stores set lang = 'en' where id = '${SHOES}'`);
+        // its own statement (seeded, in Hebrew) unpublished for the step: the automatic one, in the store's language
+        psql(`update public.store_pages set published = false where store_id = '${SHOES}' and policy = 'accessibility'`);
+        await refreshAll();
+        for (const width of [390, 1280]) {
+          const { ctx, page } = await phone(width);
+          const res = await page.goto(url('shoes.test', '/'));
+          assert.equal(res.status(), 200);
+          assert.equal(await page.getAttribute('html', 'lang'), 'en');
+          assert.equal(await page.getAttribute('html', 'dir'), 'ltr');
+          assert.equal((await page.locator('a.skip').textContent())?.trim(), 'Skip to content');
+          assert.ok(await page.locator('nav[aria-label="Main menu"]').count() >= 1, 'the main menu is named in English');
+          await page.locator('footer').getByRole('link', { name: 'Accessibility', exact: true }).waitFor();
+          // the frame's own words: none in Hebrew (the store's name, menus and products are the business's)
+          const frame = await page.evaluate(() => [
+            ...Array.from(document.querySelectorAll('a.skip, footer .footer-title:not(#f-store), .a11y-fab .sr-only, .a11y-panel h2, .a11y-panel legend, .a11y-panel label span, .a11y-foot a, .a11y-foot button')).map((e) => e.textContent ?? ''),
+            ...Array.from(document.querySelectorAll('[aria-label]')).map((e) => e.getAttribute('aria-label') ?? '').filter((l) => !/Shoes/.test(l)),
+          ]);
+          assert.ok(frame.length > 8, 'the frame was read');
+          assert.deepEqual(frame.filter((x: string) => HEBREW.test(x)), [], 'the site\'s own words are English');
+          await axe(page, `en home ${width}`);
+          await page.screenshot({ path: path.join(SHOTS, `en-home-${width}.png`), fullPage: true });
+          const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+          assert.ok(sw <= cw, `en home ${width}: nothing sideways (${sw} > ${cw})`);
+          // the catalog and a product
+          await page.goto(url('shoes.test', '/collections/all'));
+          await page.getByRole('heading', { level: 1, name: 'All products' }).waitFor();
+          await page.locator('summary', { hasText: 'Filter and sort' }).waitFor();
+          assert.match(await page.locator('p.count').innerText(), /^(One product|\d+ products)$/);
+          await axe(page, `en catalog ${width}`);
+          await page.goto(url('shoes.test', '/products/tote-bag'));
+          await page.locator('.buy').waitFor();
+          assert.doesNotMatch(await page.locator('.buy').innerText(), HEBREW, 'the buy box speaks English');
+          await axe(page, `en product ${width}`);
+          if (width === 390) await page.screenshot({ path: path.join(SHOTS, 'en-product-390.png'), fullPage: true });
+          // the automatic accessibility statement, in English
+          await page.goto(url('shoes.test', '/policies/accessibility'));
+          await page.getByRole('heading', { level: 1, name: 'Accessibility statement' }).waitFor();
+          await page.getByRole('heading', { level: 2, name: 'Accessibility on this site' }).waitFor();
+          assert.doesNotMatch(await page.locator('main').innerText(), HEBREW, 'the statement in English');
+          await axe(page, `en statement ${width}`);
+          // 404 in English (its title too)
+          await page.goto(url('shoes.test', '/no-such-page'));
+          await page.getByRole('heading', { level: 1, name: 'Page not found' }).waitFor();
+          assert.match(await page.title(), /^Page not found/);
+          await ctx.close();
+        }
+        assert.match((await raw('shoes.test', '/')).body, /<meta property="og:locale" content="en_US"/);
+      } finally {
+        psql(`update public.stores set lang = 'he' where id = '${SHOES}'`);
+        psql(`update public.store_pages set published = true where store_id = '${SHOES}' and policy = 'accessibility'`);
+        await refreshAll();
+      }
+      // back in Hebrew: as before
+      const { ctx, page } = await phone();
+      await page.goto(url('shoes.test', '/'));
+      assert.equal(await page.getAttribute('html', 'lang'), 'he');
+      assert.equal(await page.getAttribute('html', 'dir'), 'rtl');
+      assert.equal((await page.locator('a.skip').textContent())?.trim(), 'דלגו לתוכן');
+      await ctx.close();
+    });
+
     await step('no errors in the browser (CSP included)', async () => {
       assert.deepEqual(errors, []);
     });

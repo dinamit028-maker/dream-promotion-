@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { whatsappHref, type WhatsappTo } from '@/lib/format';
 import { facetValues, filterItems, minQtyLabel, NO_FILTER, quoteMessage, type FacetKey, type Filter, type ShowcaseItem } from '@/lib/showcase';
 import { onColor } from '@/lib/theme-tokens';
+import { useLang, useT } from '@/lib/i18n/client';
 
 const PAGE = 12;
 
@@ -16,6 +17,9 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
   id: string; items: ShowcaseItem[]; store: string; whatsapp: WhatsappTo; contact: boolean; buttonLabel: string;
 }) {
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const lang = useLang();
+  const t = useT().showcase;
+  const tq = useT().quote;
   const [shown, setShown] = useState(PAGE);
   const values = useMemo(() => facetValues(items), [items]);
   const list = useMemo(() => filterItems(items, filter), [items, filter]);
@@ -63,7 +67,7 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
 
   const visible = list.slice(0, shown);
   const rest = list.length - visible.length;
-  const label = buttonLabel || 'בקשת הצעת מחיר';
+  const label = buttonLabel || tq.request;
 
   return (
     <div className="sc">
@@ -77,13 +81,13 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
       </svg>
       <div className="sc-filters">
         {values.category.length > 1 && (
-          <div ref={cats} className="sc-cats" role="group" aria-label="קטגוריה">
+          <div ref={cats} className="sc-cats" role="group" aria-label={t.category}>
             {['', ...values.category].map((v) => {
               const on = filter.category === v;
               const n = v ? count('category', v) : 0;
               return (
                 <button key={v || '*'} type="button" className={`chip${on ? ' chip-on' : ''}${v && !n ? ' chip-off' : ''}`} aria-pressed={on} onClick={() => choose('category', v)}>
-                  {v || 'הכול'}{v && !n && <span className="sr-only"> (אין דגמים בשילוב הזה)</span>}
+                  {v || t.all}{v && !n && <span className="sr-only"> ({t.noneInCombo})</span>}
                 </button>
               );
             })}
@@ -92,9 +96,9 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
         <div className="sc-selects">
           {(['handle', 'material'] as const).filter((k) => values[k].length > 1).map((k) => (
             <label key={k} className="sc-select">
-              <span>{k === 'handle' ? 'ידית' : 'חומר'}</span>
+              <span>{k === 'handle' ? t.handle : t.material}</span>
               <select value={filter[k]} onChange={(e) => choose(k, e.target.value)}>
-                <option value="">הכול</option>
+                <option value="">{t.all}</option>
                 {values[k].map((v) => {
                   const n = count(k, v);
                   return <option key={v} value={v} disabled={!n && filter[k] !== v}>{`${v} (${n})`}</option>;
@@ -105,15 +109,14 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
         </div>
         <div className="sc-status">
           <p role="status" className="sc-count">
-            {!list.length ? 'אין דגמים בשילוב הזה' : list.length === 1 ? 'דגם אחד'
-              : rest > 0 ? `מוצגים ${visible.length} מתוך ${list.length} דגמים` : `${list.length} דגמים`}
+            {!list.length ? t.noneInCombo : rest > 0 ? t.showing(visible.length, list.length) : t.models(list.length)}
           </p>
-          {active && <button type="button" className="link-button" onClick={clear}>ניקוי הסינון</button>}
+          {active && <button type="button" className="link-button" onClick={clear}>{t.clear}</button>}
         </div>
       </div>
       <ul ref={grid} className="sc-grid" role="list">
         {visible.map((it) => {
-          const wa = whatsappHref(whatsapp, quoteMessage(it, store));
+          const wa = whatsappHref(whatsapp, quoteMessage(it, store, lang));
           const href = wa ?? (contact ? '#contact' : null);
           return (
             <li key={it.n} className="sc-item" tabIndex={-1} aria-labelledby={`${id}-m${it.n}`}>
@@ -129,14 +132,14 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
                   <h3 id={`${id}-m${it.n}`} className="sc-name">{it.name}</h3>
                   {it.text && <p className="sc-text">{it.text}</p>}
                   <dl className="sc-facts">
-                    {([['חומר', it.material], ['ידית', it.handle], ['גימור', it.finish], ['צורה', it.shape]] as const).filter(([, v]) => v).map(([k, v]) => (
+                    {([[t.material, it.material], [t.handle, it.handle], [t.finish, it.finish], [t.shape, it.shape]] as const).filter(([, v]) => v).map(([k, v]) => (
                       <div key={k}><dt>{k}</dt><dd>{v}</dd></div>
                     ))}
                   </dl>
-                  {it.minQty ? <p className="sc-min">{minQtyLabel(it.minQty)}</p> : null}
+                  {it.minQty ? <p className="sc-min">{minQtyLabel(it.minQty, lang)}</p> : null}
                   {href && (
                     <a className="btn btn-primary sc-quote" href={href} {...(wa ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>
-                      {label}<span className="sr-only"> — {it.name}{wa ? ' (וואטסאפ, בחלון חדש)' : ''}</span>
+                      {label}<span className="sr-only"> — {it.name}{wa ? t.viaWhatsapp : ''}</span>
                     </a>
                   )}
                 </div>
@@ -145,11 +148,11 @@ export function Showcase({ id, items, store, whatsapp, contact, buttonLabel }: {
           );
         })}
       </ul>
-      {!list.length && <div className="actions center"><button type="button" className="btn btn-ghost" onClick={clear}>ניקוי הסינון</button></div>}
+      {!list.length && <div className="actions center"><button type="button" className="btn btn-ghost" onClick={clear}>{t.clear}</button></div>}
       {rest > 0 && (
         <div className="actions center">
           <button type="button" className="btn btn-ghost" onClick={() => { focusFrom.current = visible.length; setShown((s) => s + PAGE); }}>
-            עוד דגמים ({rest})
+            {t.more(rest)}
           </button>
         </div>
       )}

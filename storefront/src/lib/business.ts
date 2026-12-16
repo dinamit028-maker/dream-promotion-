@@ -6,6 +6,9 @@
  * map link — anything else is dropped. Absent (or nothing valid) = null, and the site is exactly as it was: the home page keeps
  * its Organization, the footer has no hours. Any one valid value (hours, a map link, an area…) is kept and shown.
  */
+import { weekdayName } from './i18n/format';
+import type { Lang } from './i18n/langs';
+
 export const BUSINESS_TYPES = [
   'LocalBusiness', 'BeautySalon', 'HairSalon', 'NailSalon', 'DaySpa', 'HealthAndBeautyBusiness', 'Store', 'ProfessionalService',
 ] as const;
@@ -13,10 +16,16 @@ export type BusinessType = typeof BUSINESS_TYPES[number];
 /** schema.org's days, in its order (Monday first) — how they are saved */
 export const DAYS = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'] as const;
 export type Day = typeof DAYS[number];
+/** schema.org's names of the days (JSON-LD) — identifiers, never shown */
 export const DAY_NAMES: Record<Day, string> = { Mo: 'Monday', Tu: 'Tuesday', We: 'Wednesday', Th: 'Thursday', Fr: 'Friday', Sa: 'Saturday', Su: 'Sunday' };
-/** the Hebrew names, in an Israeli week (Sunday first) — how the site shows them */
+/** an Israeli week (Sunday first) — the order the site shows the days in, in every language */
 export const DAYS_HE: readonly Day[] = ['Su', 'Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa'];
-export const DAY_HE: Record<Day, string> = { Su: 'ראשון', Mo: 'שני', Tu: 'שלישי', We: 'רביעי', Th: 'חמישי', Fr: 'שישי', Sa: 'שבת' };
+/** a day's name in the language (2.134: Intl — lib/i18n/format.ts; in Hebrew "ראשון" … "שבת", as before) */
+export const dayName = (d: Day, lang: Lang = 'he'): string => weekdayName(d, lang);
+/** the Hebrew names (the dashboard's day picker compares its labels with these — store-business.test.ts) */
+export const DAY_HE: Record<Day, string> = Object.fromEntries(DAYS_HE.map((d) => [d, dayName(d, 'he')])) as Record<Day, string>;
+/** between two days in a row of hours: "ראשון, שני" — the Arabic comma in Arabic */
+const DAY_SEP: Record<Lang, string> = { he: ', ', en: ', ', ar: '\u060c ' };
 export const MAX_HOURS = 7;
 export const AREA_MAX = 60;
 export const PRICE_RANGE_MAX = 10;
@@ -57,14 +66,16 @@ export function businessOf(raw: unknown): Business | null {
   return b.type || b.hours.length || b.area || b.mapUrl || b.priceRange ? b : null;
 }
 
-/** a row's days in Hebrew, Sunday first: three or more days in a row → "ראשון–חמישי", else "שני, רביעי" */
-export function daysLabel(days: readonly Day[]): string {
+/** a row's days in the language, Sunday first: three or more days in a row → "ראשון–חמישי", else "שני, רביעי" */
+export function daysLabel(days: readonly Day[], lang: Lang = 'he'): string {
+  const name = (i: number) => dayName(DAYS_HE[i], lang);
+  const sep = DAY_SEP[lang] ?? DAY_SEP.he;
   const idx = DAYS_HE.map((d, i) => (days.includes(d) ? i : -1)).filter((i) => i >= 0);
   const runs: number[][] = [];
   for (const i of idx) { const r = runs[runs.length - 1]; if (r && r[r.length - 1] === i - 1) r.push(i); else runs.push([i]); }
-  return runs.map((r) => (r.length >= 3 ? `${DAY_HE[DAYS_HE[r[0]]]}–${DAY_HE[DAYS_HE[r[r.length - 1]]]}` : r.map((i) => DAY_HE[DAYS_HE[i]]).join(', '))).join(', ');
+  return runs.map((r) => (r.length >= 3 ? `${name(r[0])}–${name(r[r.length - 1])}` : r.map(name).join(sep))).join(sep);
 }
 
-/** the rows the site shows (footer, contact): the days in Hebrew and the hours */
-export const hoursRows = (b: Business | null): { days: string; time: string }[] =>
-  (b?.hours ?? []).map((h) => ({ days: daysLabel(h.days), time: `${h.opens}–${h.closes}` }));
+/** the rows the site shows (footer, contact): the days in the store's language and the hours */
+export const hoursRows = (b: Business | null, lang: Lang = 'he'): { days: string; time: string }[] =>
+  (b?.hours ?? []).map((h) => ({ days: daysLabel(h.days, lang), time: `${h.opens}–${h.closes}` }));

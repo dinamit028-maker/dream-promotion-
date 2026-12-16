@@ -33,8 +33,9 @@ const TOKEN = new RegExp(`\\{(${TOKENS.join('|')})\\}`, 'g');
  * Hebrew line keeps its order ("221 Rutgers St, …" — never "Rutgers St, … 221"), and a Hebrew address stays natural. A
  * value's own isolate marks are dropped first; a value with Hebrew is RTL (RLI), any other LTR (LRI); an empty value stays empty.
  */
-/** 'rtl' when the value has any Hebrew letter ("ZARA ישראל בע״מ", "הרצל 10"), else 'ltr' ("221 Rutgers St", "+1 347…") */
-export const dirOf = (v: string): 'rtl' | 'ltr' => (/[\u0590-\u05FF]/.test(v) ? 'rtl' : 'ltr');
+/** 'rtl' when the value has any Hebrew letter ("ZARA ישראל בע״מ", "הרצל 10") — or, from 2.134, an Arabic one — else 'ltr'
+ *  ("221 Rutgers St", "+1 347…") */
+export const dirOf = (v: string): 'rtl' | 'ltr' => (/[\u0590-\u05FF\u0600-\u06FF]/.test(v) ? 'rtl' : 'ltr');
 export const isolate = (v: string) => {
   const t = (v ?? '').replace(/[\u2066-\u2069]/g, '');
   return t ? `${dirOf(t) === 'rtl' ? '\u2067' : '\u2066'}${t}\u2069` : '';
