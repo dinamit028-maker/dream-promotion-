@@ -259,8 +259,12 @@ select pg_temp.refused($$update public.catalog_collections set translations = (s
                           where id = '00000000-0000-0000-0000-000000797001'$$, 'a collection''s translations: up to 20000 bytes');
 select pg_temp.refused($$update public.store_pages set translations = '{"en": {"title": "x", "published": "yes"}}' where id = '00000000-0000-0000-0000-000000798002'$$, 'a page: published is true / false');
 select pg_temp.refused($$update public.store_pages set translations = jsonb_build_object('en', jsonb_build_object('body', repeat('x', 30001))) where id = '00000000-0000-0000-0000-000000798002'$$, 'a page body: up to 30000');
-select pg_temp.refused($$update public.store_pages set translations = (select jsonb_object_agg(l, jsonb_build_object('body', repeat('ب', 30000))) from unnest(array['en', 'ar']) l)
-                          where id = '00000000-0000-0000-0000-000000798002'$$, 'a page''s translations: up to 100000 bytes');
+select pg_temp.refused($$update public.store_pages set translations = (select jsonb_object_agg(l, jsonb_build_object('body', repeat('😀', 30000))) from unnest(array['he', 'en', 'ar']) l)
+                          where id = '00000000-0000-0000-0000-000000798002'$$, 'a page''s translations: up to 200000 bytes');
+-- two full bodies in Hebrew / Arabic letters (2 bytes each) fit
+update public.store_pages set translations = (select jsonb_object_agg(l, jsonb_build_object('body', repeat('ب', 30000))) from unnest(array['en', 'ar']) l)
+  where id = '00000000-0000-0000-0000-000000798002';
+update public.store_pages set translations = '{}' where id = '00000000-0000-0000-0000-000000798002';
 select pg_temp.refused($$update public.store_menus set items = '[{"label": "a", "href": "/", "t": {"en": ""}}]' where kind = 'main' and store_id = '00000000-0000-0000-0000-000000795001'$$, 'a menu link''s t: 1–40');
 select pg_temp.refused($$update public.orders set lang = 'fr' where id = '00000000-0000-0000-0000-000000799001'$$, 'an order''s language: he / en / ar');
 select pg_temp.refused($$update public.order_lines set shopper_name = repeat('x', 201) where order_id = '00000000-0000-0000-0000-000000799001'$$, 'a shopper name: up to 200');

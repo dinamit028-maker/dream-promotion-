@@ -25,7 +25,7 @@
 --                             bytes (the limits of catalog.ts LIMITS). The register, the documents and the money never read it.
 --   catalog_collections     + translations {<lang>: {title ≤80, description ≤2000, seo_title ≤120, seo_description ≤320}}, ≤20000
 --   store_pages             + translations {<lang>: {title ≤120, body ≤30000, seo_title ≤120, seo_description ≤320,
---                             published true/false}}, ≤100000 — a translation is shown only when the page is published AND its
+--                             published true/false}}, ≤200000 (Hebrew / Arabic are 2 bytes a letter: two full bodies fit) — a translation is shown only when the page is published AND its
 --                             language's published is true (the owner's preview: every language).
 --   store_menus             + store_menus_tr_check (store_links_tr_ok(items)) — sf_menu_visible passes the "t" through unchanged.
 --   orders                  + lang text null (he / en / ar): the shopper's language, set once by sf_order_lang (null = the store's).
@@ -214,7 +214,7 @@ do $$ begin
   end if;
   if not exists (select 1 from pg_constraint where conname = 'store_pages_translations_check' and conrelid = 'public.store_pages'::regclass) then
     alter table public.store_pages add constraint store_pages_translations_check check (
-      octet_length(translations::text) <= 100000
+      octet_length(translations::text) <= 200000
       and public.i18n_ok(translations, '{"title": 120, "body": 30000, "seo_title": 120, "seo_description": 320, "published": "bool"}'));
   end if;
   if not exists (select 1 from pg_constraint where conname = 'store_menus_tr_check' and conrelid = 'public.store_menus'::regclass) then
