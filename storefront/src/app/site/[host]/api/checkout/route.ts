@@ -2,10 +2,12 @@ import { CHECKOUT_ERRORS, customerOf, startCheckout } from '@/lib/checkout';
 import { clientIp, readJson, requestOrigin, sameOrigin } from '@/lib/request';
 import { allowed, cartJson, cartToken, shopSite } from '@/lib/shop';
 import { shopperKey } from '@/lib/tokens';
+import { langOf } from '@/lib/i18n/langs';
 
 /**
  * "לתשלום": the customer's details → the order (the database computes it and holds the stock) → the provider's payment page.
  * The answer is the page's address; the browser goes there (a full redirect: the card is typed on the provider's page).
+ * 2.135: a refusal is a code — the form says it in the page's language; `message` (Hebrew) for a tab loaded before the deploy.
  */
 type Ctx = { params: Promise<{ host: string }> };
 
@@ -23,7 +25,7 @@ export async function POST(req: Request, { params }: Ctx) {
   if (!token) return fail('empty');
   const r = await startCheckout({
     storeId: site.storeId, storeName: site.store.name, preview: site.preview, origin: requestOrigin(req), cart: token,
-    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId),
+    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang: langOf(site.store.lang),
   });
   return cartJson(req, r);                 // a refusal of the shop (details, stock, coupon) is an answer, not a broken request
 }

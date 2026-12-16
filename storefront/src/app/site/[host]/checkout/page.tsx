@@ -4,10 +4,18 @@ import { CheckoutForm } from '@/components/CheckoutForm';
 import { data } from '@/lib/data';
 import { money } from '@/lib/format';
 import { cartToken, shopSite } from '@/lib/shop';
+import { getSite, hostOf } from '@/lib/site';
 import { hashToken } from '@/lib/tokens';
+import { getT } from '@/lib/i18n/t';
+import { langOf } from '@/lib/i18n/langs';
 
-export const metadata: Metadata = { title: 'תשלום', robots: { index: false, follow: false } };
 type Props = { params: Promise<{ host: string }> };
+
+/** never indexed; the tab's title in the store's language (2.135) */
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const site = await getSite(hostOf((await params).host)).catch(() => null);
+  return { title: getT(site?.store.lang).orders.checkoutTitle, robots: { index: false, follow: false } };
+}
 
 export default async function CheckoutPage({ params }: Props) {
   const site = await shopSite((await params).host);
@@ -15,17 +23,19 @@ export default async function CheckoutPage({ params }: Props) {
   const token = await cartToken();
   const cart = token ? await data.cart(site.storeId, hashToken(token), site.preview) : null;
   if (!cart?.can_checkout) redirect('/cart');
+  const lang = langOf(site.store.lang);
+  const t = getT(lang).orders;
   return (
     <div className="wrap narrow">
-      <header className="page-head"><h1 className="page-title">פרטים ותשלום</h1></header>
+      <header className="page-head"><h1 className="page-title">{t.checkoutHeading}</h1></header>
       <details className="order-peek">
-        <summary>{cart.count} פריטים · <bdi>{money(cart.subtotal - cart.discount, cart.currency)}</bdi></summary>
+        <summary>{t.items(cart.count)} · <bdi>{money(cart.subtotal - cart.discount, cart.currency, lang)}</bdi></summary>
         <ul role="list">
           {cart.lines.map((l) => (
-            <li key={`${l.item}:${l.variant ?? ''}`}>{l.qty} × {l.name}{l.variant_label ? ` — ${l.variant_label}` : ''} · <bdi>{money(l.line_total, cart.currency)}</bdi></li>
+            <li key={`${l.item}:${l.variant ?? ''}`}>{l.qty} × {l.name}{l.variant_label ? ` — ${l.variant_label}` : ''} · <bdi>{money(l.line_total, cart.currency, lang)}</bdi></li>
           ))}
         </ul>
-        <a href="/cart">עריכת הסל</a>
+        <a href="/cart">{t.editCart}</a>
       </details>
       <CheckoutForm cart={cart} hasTerms={site.store.policies.some((p) => p.policy === 'terms')} />
     </div>

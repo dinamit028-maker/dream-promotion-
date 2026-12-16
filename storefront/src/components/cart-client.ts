@@ -1,17 +1,23 @@
 'use client';
 import type { Cart } from '@/lib/types';
+import { heClient } from '@/lib/i18n/dict/he.client';
 
-/** the browser's side of the cart: one JSON request to this store's own server, and a signal for the header's badge */
+/**
+ * the browser's side of the cart: one JSON request to this store's own server, and a signal for the header's badge. 2.135: a
+ * page reads the answer's code (`error`, with `available` / `reason` / `min` / `kind`) and words it in its own language
+ * (lib/shop-messages.ts); `message` is the server's Hebrew, kept for a tab loaded before the deploy.
+ */
 export interface CartAnswer { ok: boolean; error?: string; message?: string; available?: number; cart?: Cart; url?: string;
-  fields?: string[]; lines?: { name: string; available: number }[] }
+  fields?: string[]; lines?: { name: string; available: number }[]; reason?: string; min?: number; kind?: string }
 
 export async function postJson(path: string, body: unknown): Promise<CartAnswer> {
   try {
     const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
     const j = await res.json().catch(() => null);
-    return j && typeof j === 'object' ? j : { ok: false, error: 'net_error', message: 'משהו השתבש. נסו שוב.' };
+    // the Hebrew `message` as before 2.134 (the dictionary's); a page of this version reads the code (netMessage)
+    return j && typeof j === 'object' ? j : { ok: false, error: 'net_error', message: heClient.net.error };
   } catch {
-    return { ok: false, error: 'net_offline', message: 'אין חיבור לאינטרנט. נסו שוב.' };
+    return { ok: false, error: 'net_offline', message: heClient.net.offline };
   }
 }
 

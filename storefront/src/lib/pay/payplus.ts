@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import type { PaymentKeys } from '../seal';
 import { ProviderError, type Notice, type ProviderAnswer, type PageRequest, type Provider, type Verified } from './types';
+import { getT } from '../i18n/t';
 
 /**
  * PayPlus (the owner's choice, 6.10.2026). From PayPlus's public documentation (docs.payplus.co.il), NOT yet tried against
@@ -96,7 +97,7 @@ export function payplus(fetchImpl: Fetch = fetch): Provider {
         refURL_success: r.successUrl, refURL_failure: r.failureUrl, refURL_cancel: r.failureUrl, refURL_callback: r.callbackUrl,
         more_info: r.orderId, initial_invoice: false, sendEmailApproval: false, sendEmailFailure: false,
         customer: { customer_name: r.customer.name, ...(empty(r.customer.email) ? {} : { email: r.customer.email }), ...(empty(r.customer.phone) ? {} : { phone: r.customer.phone }) },
-        items: [{ name: (r.itemName || `הזמנה ${r.number} — ${r.storeName}`).slice(0, 100), quantity: 1, price: r.amount }],
+        items: [{ name: (r.itemName || getT(r.lang).orders.providerItem(r.number, r.storeName)).slice(0, 100), quantity: 1, price: r.amount }],
       }, who);
       const url = str(j?.data?.payment_page_link), page = str(j?.data?.page_request_uid);
       if (str(j?.results?.status) !== 'success') {

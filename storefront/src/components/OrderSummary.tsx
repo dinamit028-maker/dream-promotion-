@@ -1,21 +1,26 @@
 import { money } from '@/lib/format';
 import type { OrderView } from '@/lib/types';
+import { getT } from '@/lib/i18n/t';
+import type { Lang } from '@/lib/i18n/langs';
 
-/** an order's lines and sums — the "back from paying" page and the customer's order page */
-export function OrderSummary({ order }: { order: OrderView }) {
+/** an order's lines and sums — the "back from paying" page and the customer's order page (2.135: in the store's language) */
+export function OrderSummary({ order, lang = 'he' }: { order: OrderView; lang?: Lang }) {
+  const all = getT(lang);
+  const t = all.orders, c = all.client.cart;
+  const price = (n: number) => money(n, order.currency, lang);
   return (
     <section aria-labelledby="ol-t" className="order-lines">
-      <h2 id="ol-t" className="summary-title">הזמנה {order.number}</h2>
+      <h2 id="ol-t" className="summary-title">{t.orderNo(order.number)}</h2>
       <ul role="list">
         {order.lines.map((l, i) => (
-          <li key={i}><span>{l.qty} × {l.name}{l.variant ? ` — ${l.variant}` : ''}</span><bdi>{money(l.total, order.currency)}</bdi></li>
+          <li key={i}><span>{l.qty} × {l.name}{l.variant ? ` — ${l.variant}` : ''}</span><bdi>{price(l.total)}</bdi></li>
         ))}
       </ul>
       <dl className="sums">
-        {order.discount > 0 && <div><dt>הנחה{order.coupon ? ` (${order.coupon})` : ''}</dt><dd><bdi>−{money(order.discount, order.currency)}</bdi></dd></div>}
-        <div><dt>{order.method === 'delivery' ? 'משלוח' : 'איסוף עצמי'}</dt><dd>{order.shipping > 0 ? <bdi>{money(order.shipping, order.currency)}</bdi> : 'חינם'}</dd></div>
-        <div className="sum-total"><dt>סה״כ</dt><dd><bdi>{money(order.total, order.currency)}</bdi></dd></div>
-        {(order.refunded ?? 0) > 0 && <div><dt>הוחזר</dt><dd><bdi>−{money(order.refunded ?? 0, order.currency)}</bdi></dd></div>}
+        {order.discount > 0 && <div><dt>{c.discount}{order.coupon ? ` (${order.coupon})` : ''}</dt><dd><bdi>−{price(order.discount)}</bdi></dd></div>}
+        <div><dt>{order.method === 'delivery' ? c.shipping : c.pickup}</dt><dd>{order.shipping > 0 ? <bdi>{price(order.shipping)}</bdi> : c.free}</dd></div>
+        <div className="sum-total"><dt>{t.total}</dt><dd><bdi>{price(order.total)}</bdi></dd></div>
+        {(order.refunded ?? 0) > 0 && <div><dt>{t.refunded}</dt><dd><bdi>−{price(order.refunded ?? 0)}</bdi></dd></div>}
       </dl>
     </section>
   );

@@ -16,7 +16,7 @@ import { themeClasses, themeCss } from '@/lib/theme';
 import { isFullStore } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
 import { I18nProvider } from '@/lib/i18n/client';
-import { dirOf, langOf, OG_LOCALE } from '@/lib/i18n/langs';
+import { DEFAULT_LANG, dirOf, langOf, OG_LOCALE } from '@/lib/i18n/langs';
 
 export const viewport: Viewport = { width: 'device-width', initialScale: 1 };
 
@@ -28,7 +28,9 @@ async function current() {
 export async function generateMetadata(): Promise<Metadata> {
   const { site } = await current();
   // the tab's icon: the store's logo, else none at all ("data:," — no request for a /favicon.ico that does not exist)
-  if (!site) return { title: getT('he').shell.notFoundTitle, robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
+  // a domain of no store: no store's language to speak — the default one (DEFAULT_LANG). A store's 404 takes its title in
+  // the store's language from app/not-found.tsx and the pages' own generateMetadata (2.135: the cart, checkout, orders, cancel)
+  if (!site) return { title: getT(DEFAULT_LANG).shell.notFoundTitle, robots: { index: false, follow: false }, icons: { icon: 'data:,' } };
   const s = site.store;
   // only a store open to everyone, at its primary address, is indexed: never before publishing, locked, previewed or by password
   const indexable = site.via === 'public' && !site.locked && !site.platform && s.status === 'published';

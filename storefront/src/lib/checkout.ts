@@ -6,6 +6,9 @@ import { notifyPaid } from './dashboard';
 import { after } from 'next/server';
 import { hashToken, newToken } from './tokens';
 import type { Cart, CheckoutStart, CouponError, OrderView } from './types';
+import type { Lang } from './i18n/langs';
+import { heClient } from './i18n/dict/he.client';
+import { checkoutText, couponText } from './shop-messages';
 
 /**
  * The checkout on the storefront's server (DREAM_COMMERCE_ARCHITECTURE §6.4). The database computes the amount and holds the
@@ -15,48 +18,16 @@ import type { Cart, CheckoutStart, CouponError, OrderView } from './types';
  */
 
 // ---- what the shopper reads ----------------------------------------------------------------------------------------------
-export const CART_ERRORS: Record<string, string> = {
-  gone: 'המוצר הזה כבר לא זמין באתר.',
-  variant: 'צריך לבחור מידה / צבע.',
-  not_enough: 'אין מספיק במלאי.',
-  max_qty: 'אפשר עד 20 יחידות מכל מוצר.',
-  max_lines: 'בסל יש כבר 30 מוצרים שונים.',
-  cart: 'הסל התחלף. נסו שוב.',
-  store: 'החנות לא מוכרת כרגע באתר.',
-  bad_request: 'משהו בבקשה לא תקין. נסו שוב.',
-  empty: 'הסל ריק.',
-  rate: 'יותר מדי בקשות. חכו דקה ונסו שוב.',
-};
-export const COUPON_ERRORS: Record<CouponError, string> = {
-  not_found: 'הקופון הזה לא קיים.',
-  not_started: 'הקופון עוד לא בתוקף.',
-  ended: 'הקופון כבר לא בתוקף.',
-  used_up: 'הקופון כבר נוצל.',
-  min_subtotal: 'הקופון תקף מסכום מינימלי',
-};
-export const CHECKOUT_ERRORS: Record<string, string> = {
-  ...CART_ERRORS,
-  checkout_off: 'החנות לא מקבלת הזמנות באתר כרגע.',
-  payment: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.',
-  live_not_yet: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.',
-  // 2.128: the store sells for real, but its terminal is not ready right now (never a quiet test instead)
-  live_not_ready: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר, או צרו איתנו קשר.',
-  details: 'יש פרטים שצריך לתקן.',
-  too_many_open: 'יש כבר כמה הזמנות פתוחות מהמכשיר הזה. סיימו אחת מהן, או חכו רבע שעה.',
-  stock: 'חלק מהמוצרים כבר לא במלאי בכמות שבחרתם. עדכנו את הסל.',
-  coupon: 'יש בעיה בקופון.',
-  zero_total: 'הסכום לתשלום הוא 0. צרו איתנו קשר להשלמת ההזמנה.',
-  provider: 'לא הצלחנו לפתוח את עמוד התשלום. נסו שוב בעוד רגע.',
-  bot: 'משהו בבקשה לא תקין. נסו שוב.',
-};
-export const FIELD_LABELS: Record<string, string> = {
-  name: 'שם מלא', phone: 'טלפון', email: 'אימייל', method: 'איך מקבלים את ההזמנה', city: 'עיר', street: 'רחוב', house: 'מספר בית',
-  apartment: 'דירה', notes: 'הערות', terms: 'אישור התקנון ומדיניות הביטולים',
-};
+// 2.135: the servers answer a code; the page says it in its own language (lib/shop-messages.ts with useT()). The Hebrew words
+// stay in the answers' `message` for one version — for a tab loaded before the deploy — from the Hebrew dictionary, as before.
+export const CART_ERRORS: Record<string, string> = heClient.cart.errors;
+export const COUPON_ERRORS: Record<CouponError, string> = heClient.coupon.errors as Record<CouponError, string>;
+export const CHECKOUT_ERRORS: Record<string, string> = heClient.checkout.errors;
+export const FIELD_LABELS: Record<string, string> = heClient.checkout.labels;
 
+/** a coupon's refusal in Hebrew (the answers' `message`) */
 export function couponMessage(c: Cart['coupon']): string {
-  if (!c?.error) return '';
-  return c.error === 'min_subtotal' && c.min != null ? `${COUPON_ERRORS.min_subtotal} של ${c.min} ₪.` : COUPON_ERRORS[c.error];
+  return couponText(heClient, c?.error, c?.min);
 }
 
 // ---- the customer's form ---------------------------------------------------------------------------------------------------
@@ -74,13 +45,16 @@ export interface StartResult extends Omit<CheckoutStart, 'order' | 'account'> { 
 
 export async function startCheckout(o: {
   storeId: string; storeName: string; preview: boolean; origin: string; cart: string; customer: Record<string, string>; shopper: string;
+  /** 2.135: the store's own language — what the provider's page names the order in (its default; Hebrew when not given) */
+  lang?: Lang;
 }): Promise<StartResult> {
   const token = newToken();
   const r = await data.checkoutStart(o.storeId, hashToken(o.cart), hashToken(token), o.customer, o.shopper, o.preview);
   if (!r?.ok || !r.order || !r.account) {
     const error = r?.error ?? 'store';
-    const coupon = error === 'coupon' && r?.reason ? couponMessage({ code: '', error: r.reason, min: r.min }) : '';
-    return { ok: false, error, fields: r?.fields, lines: r?.lines, message: coupon || CHECKOUT_ERRORS[error] || CHECKOUT_ERRORS.bad_request };
+    // 2.135: the code, and for a coupon its reason and minimum — the page words it (`message`: the Hebrew of before)
+    const coupon = error === 'coupon' && r?.reason ? { reason: r.reason, min: r.min } : {};
+    return { ok: false, error, ...coupon, fields: r?.fields, lines: r?.lines, message: checkoutText(heClient, { error, reason: r?.reason, min: r?.min }) };
   }
   const keys = openKeys(r.account.sealed);
   if (!keys) return { ok: false, error: 'payment', message: CHECKOUT_ERRORS.payment };
@@ -91,6 +65,7 @@ export async function startCheckout(o: {
       orderId: r.order.id, number: r.order.number, amount: r.order.total, currency: r.order.currency,
       customer: { name: r.order.name, email: r.order.email, phone: r.order.phone },
       successUrl: back, failureUrl: `${back}&r=failed`, callbackUrl: `${o.origin}/api/pay/${provider.id}/webhook`, storeName: o.storeName,
+      lang: o.lang,
     });
     await data.orderPage(o.storeId, r.order.id, page.page);
     return { ok: true, url: page.url };

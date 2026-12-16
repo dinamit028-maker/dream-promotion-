@@ -58,8 +58,7 @@ export async function notifyLead(requestId: string): Promise<boolean> {
 }
 
 /** the document's PDF, from the dashboard, by its share token — served on the business's own domain (2.119: recorded there as a delivery of channel 'storefront') */
-/** the words when the document waits for its allocation number (2.119) — the same as the dashboard's page of the customer's link */
-export const AWAITING_TEXT = 'המסמך ממתין למספר הקצאה מרשות המסים. הוא יהיה זמין כאן מיד אחרי שהעסק יקבל את המספר.';
+// 2.135: the words when the document waits for its allocation number — the dictionaries' (orders.docAwaitingFile)
 // 2.119: 'awaiting' — the document waits for its allocation number from the Tax Authority (the dashboard answers 409
 // awaiting_allocation and nothing of the document); it reaches the customer once the business recorded the number
 export async function documentPdf(docToken: string): Promise<Response | 'awaiting' | null> {

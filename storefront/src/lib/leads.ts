@@ -3,8 +3,8 @@
  * It becomes a contact in the business's leads (sf_lead_request), and the business's server sends it on to the person responsible
  * on WhatsApp. What the shopper typed is checked here first — the same rules as sf_lead_request, which checks it all again — so
  * the form says what to fix at once. Pure (tests/unit/leads.test.ts): its one import is the dictionary's words (2.134), so the
- * forms carry nothing else to the browser. The form says them in the store's language (useT — lead.*); the server's answer
- * (api/lead) keeps these Hebrew ones until 2.135.
+ * forms carry nothing else to the browser. The form says them in the store's language (useT — lead.*) from the server's code;
+ * the server's answer (api/lead) also keeps these Hebrew ones as `message`, for a tab loaded before a deploy (2.135).
  */
 import { heClient } from './i18n/dict/he.client';
 

@@ -184,7 +184,8 @@ test('4. before 7700: store_live_state / the due list / the report\'s readiness 
 
 // ---- 5. Hebrew for every refusal the checkout can give ---------------------------------------------------------------------------------
 test('5. live_not_ready is Hebrew on the storefront and every refusal code the database can raise reads in Hebrew', () => {
-  const sf = readFileSync(new URL('../../storefront/src/lib/checkout.ts', import.meta.url), 'utf8');
+  // 2.135: the storefront's checkout words live in its Hebrew dictionary (checkout.ts maps codes to them)
+  const sf = readFileSync(new URL('../../storefront/src/lib/i18n/dict/he.client.ts', import.meta.url), 'utf8');
   const m = /live_not_ready:\s*'([^']+)'/.exec(sf);
   assert.ok(m && /[א-ת]/.test(m[1]) && !/live_not_ready|Dream/.test(m[1]), 'the shopper reads Hebrew, no code, no Dream');
   for (const code of ['store_owner_only', 'live_not_granted', 'live_needs_external', 'live_terminal_unverified', 'live_ack', 'order_not_external', 'order_not_paid', 'external_number', 'sale_invoiced_externally']) {
