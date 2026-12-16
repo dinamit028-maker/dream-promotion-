@@ -39,6 +39,8 @@ export const he = {
     stickyCta: 'שאלה בוואטסאפ',
     comingSoon: 'בקרוב',
     comingSoonText: 'האתר בהכנה. נשמח לראות אתכם כאן ממש בקרוב.',
+    /** 2.135: the plain-text answer of an address that leads nowhere (/s/<slug> of no store) */
+    notFoundPlain: 'לא נמצא',
   },
   /** the home page's sections — their default titles and what the owner's preview shows before there is content */
   home: {
@@ -116,6 +118,71 @@ export const he = {
     manufacturer: 'יצרן',
     origin: 'ארץ ייצור',
     related: 'אולי יעניין אותך גם',
+  },
+  /** 2.135: the checkout's page, the way back from paying, the customer's order page and its document */
+  orders: {
+    checkoutTitle: 'תשלום',
+    checkoutHeading: 'פרטים ותשלום',
+    items: (n: number) => `${n} פריטים`,
+    editCart: 'עריכת הסל',
+    yourOrder: 'ההזמנה שלך',
+    /** /cancel ("ביטול עסקה" — its title is shell.cancelDeal) */
+    cancelIntro: (store: string) => `הזמנתם ב${store} ורוצים לבטל או להחזיר? מלאו את מספר ההזמנה ואת האימייל שאיתו הזמנתם. הבקשה נשלחת לחנות, והיא תחזור אליכם.`,
+    /** "הפרטים המלאים ב<מדיניות הביטולים וההחזרות>." */
+    cancelPolicyBefore: 'הפרטים המלאים ב',
+    cancelPolicyAfter: '.',
+    returnsPolicy: 'מדיניות הביטולים וההחזרות',
+    /** back from paying (checkout/return) */
+    received: 'ההזמנה התקבלה',
+    /** "תודה, <name>! מספר ההזמנה: <number>." */
+    thanks: (name: string) => `תודה, ${name}! מספר ההזמנה: `,
+    thanksAfter: '.',
+    testOrder: 'זו הזמנת בדיקה: לא חויב כסף, לא נוצרה מכירה ולא הופק מסמך.',
+    failed: 'התשלום לא הושלם',
+    failedText: 'לא חויב כסף. המוצרים מחכים לכם בסל.',
+    expired: 'הזמן לתשלום עבר',
+    expiredText: 'לא קיבלנו אישור תשלום. אם חויבתם — צרו איתנו קשר ונבדוק. אפשר גם לנסות שוב מהסל.',
+    checking: 'בודקים את התשלום…',
+    checkingText: 'זה לוקח בדרך כלל כמה שניות. אם חזרתם מעמוד התשלום לפני שסיימתם — אפשר לחזור לסל.',
+    refresh: 'רענון',
+    backToCart: 'חזרה לסל',
+    toOrderPage: 'לעמוד ההזמנה',
+    /** after "לעמוד ההזמנה": an order whose invoice the business emails itself, then any other */
+    orderPageExternal: ' — שם יופיע מצב המשלוח, ואפשר לבקש ביטול. ',
+    orderPageDoc: ' — שם יופיעו המסמך, מצב המשלוח, ואפשר לבקש ביטול.',
+    backToStore: 'חזרה לחנות',
+    /** 2.128: an order whose invoice the business issues and emails itself — the same words as its "thank you" email */
+    externalInvoice: 'החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה.',
+    /** the customer's order page (orders/<ref>) */
+    order: 'הזמנה',
+    refundedNote: 'ההזמנה הוחזרה, והכסף הוחזר לכרטיס שבו שילמתם.',
+    notPaid: 'ההזמנה עוד לא שולמה.',
+    status: 'מה המצב',
+    fulfillment: {
+      unfulfilled: 'ההזמנה התקבלה ומחכה לטיפול.', processing: 'ההזמנה בהכנה.', ready: 'ההזמנה מוכנה לאיסוף.',
+      shipped: 'ההזמנה נשלחה.', delivered: 'ההזמנה נמסרה.', returned: 'ההזמנה הוחזרה.',
+    } as Record<string, string>,
+    tracking: 'מספר מעקב:',
+    trackShipment: 'מעקב אחר המשלוח',
+    docAwaiting: 'המסמך ממתין למספר הקצאה מרשות המסים. הוא יופיע כאן מיד אחרי שהעסק יקבל את המספר.',
+    docLink: 'המסמך של ההזמנה (PDF)',
+    docSoon: 'החשבונית תופיע כאן בקרוב.',
+    requestTitle: 'ביטול או החזרה',
+    /** a request already recorded, by its kind */
+    requested: { cancel: 'התקבלה בקשה לביטול. נחזור אליכם.', return: 'התקבלה בקשה להחזרה. נחזור אליכם.' } as Record<string, string>,
+    /** "לפי <מדיניות הביטולים וההחזרות>. הבקשה נשלחת לחנות, והיא תחזור אליכם." */
+    requestPolicyBefore: 'לפי ',
+    requestPolicyAfter: '. הבקשה נשלחת לחנות, והיא תחזור אליכם.',
+    /** an order's lines and sums (OrderSummary) */
+    orderNo: (n: number) => `הזמנה ${n}`,
+    total: 'סה״כ',
+    refunded: 'הוחזר',
+    /** the document's address (orders/<ref>/document), as plain text */
+    docNotFound: 'המסמך לא נמצא.',
+    /** the words when the document waits for its allocation number (2.119) — the same as the dashboard's page of the customer's link */
+    docAwaitingFile: 'המסמך ממתין למספר הקצאה מרשות המסים. הוא יהיה זמין כאן מיד אחרי שהעסק יקבל את המספר.',
+    /** what the customer pays for, on the provider's payment page — in the store's own language */
+    providerItem: (n: number, store: string) => `הזמנה ${n} — ${store}`,
   },
   client: heClient,
 };

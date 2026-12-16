@@ -1,4 +1,5 @@
-import { AWAITING_TEXT, documentPdf } from '@/lib/dashboard';
+import { documentPdf } from '@/lib/dashboard';
+import { getT } from '@/lib/i18n/t';
 import { orderOfRef } from '@/lib/orders';
 import { getSite, hostOf } from '@/lib/site';
 
@@ -16,13 +17,16 @@ export async function HEAD() { return new Response(null, { status: 405, headers:
 export async function GET(_req: Request, { params }: Ctx) {
   const { host, ref } = await params;
   const site = await getSite(hostOf(host));
-  const none = () => new Response('המסמך לא נמצא.', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  // 2.135: the plain-text answers in the store's language (a domain of no store: Hebrew)
+  const t = getT(site?.store.lang).orders;
+  const none = () => new Response(t.docNotFound, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  const awaiting = () => new Response(t.docAwaitingFile, { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
   if (!site?.live) return none();
   const order = await orderOfRef(site.storeId, ref);
   if (!order?.doc_token) return none();
-  if (order.doc_awaiting) return new Response(AWAITING_TEXT, { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (order.doc_awaiting) return awaiting();
   const r = await documentPdf(order.doc_token);
-  if (r === 'awaiting') return new Response(AWAITING_TEXT, { status: 409, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' } });
+  if (r === 'awaiting') return awaiting();
   if (!r?.body) return none();
   return new Response(r.body, {
     status: 200,

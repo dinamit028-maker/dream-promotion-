@@ -5,17 +5,22 @@ import { CartCount } from '@/components/CartCount';
 import { OrderSummary } from '@/components/OrderSummary';
 import { confirmOrder } from '@/lib/checkout';
 import { data } from '@/lib/data';
-import { EXTERNAL_INVOICE_TEXT } from '@/lib/orders';
 import { getSite, hostOf } from '@/lib/site';
 import { hashToken, isToken, shopperKey } from '@/lib/tokens';
 import type { OrderView } from '@/lib/types';
+import { getT, type Dict } from '@/lib/i18n/t';
+import { langOf } from '@/lib/i18n/langs';
 
 /**
  * Back from the payment page (?o=<the order's token>). What the provider put in the address is ignored: the server asks the
- * provider itself about the order's page, and shows what the database then says.
+ * provider itself about the order's page, and shows what the database then says. 2.135: in the store's language.
  */
-export const metadata: Metadata = { title: 'ההזמנה שלך', robots: { index: false, follow: false }, referrer: 'no-referrer' };
 type Props = { params: Promise<{ host: string }>; searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  const site = await getSite(hostOf((await params).host)).catch(() => null);
+  return { title: getT(site?.store.lang).orders.yourOrder, robots: { index: false, follow: false }, referrer: 'no-referrer' };
+}
 
 export default async function ReturnPage({ params, searchParams }: Props) {
   const site = await getSite(hostOf((await params).host));
@@ -30,52 +35,54 @@ export default async function ReturnPage({ params, searchParams }: Props) {
       order = (await data.order(site.storeId, hashToken(o))) ?? order;
     }
   }
+  const lang = langOf(site.store.lang);
+  const t = getT(lang).orders;
   return (
     <div className="wrap narrow order-page">
-      <Status order={order} />
-      <OrderSummary order={order} />
+      <Status order={order} t={t} />
+      <OrderSummary order={order} lang={lang} />
       {(order.status === 'paid' || order.status === 'test_paid') && (order.invoice_external && !order.test
-        ? <p><a href={`/orders/${o}`}>לעמוד ההזמנה</a> — שם יופיע מצב המשלוח, ואפשר לבקש ביטול. {EXTERNAL_INVOICE_TEXT}</p>
-        : <p><a href={`/orders/${o}`}>לעמוד ההזמנה</a> — שם יופיעו המסמך, מצב המשלוח, ואפשר לבקש ביטול.</p>)}
-      <p><a href="/">חזרה לחנות</a></p>
+        ? <p><a href={`/orders/${o}`}>{t.toOrderPage}</a>{t.orderPageExternal}{t.externalInvoice}</p>
+        : <p><a href={`/orders/${o}`}>{t.toOrderPage}</a>{t.orderPageDoc}</p>)}
+      <p><a href="/">{t.backToStore}</a></p>
     </div>
   );
 }
 
-function Status({ order }: { order: OrderView }) {
+function Status({ order, t }: { order: OrderView; t: Dict['orders'] }) {
   if (order.status === 'paid' || order.status === 'test_paid') {
     return (
       <header className="page-head" role="status">
-        <h1 className="page-title">ההזמנה התקבלה</h1>
+        <h1 className="page-title">{t.received}</h1>
         <CartCount n={0} />
-        <p>תודה, {order.name}! מספר ההזמנה: <bdi>{order.number}</bdi>.</p>
-        {order.test && <p className="note note-test">זו הזמנת בדיקה: לא חויב כסף, לא נוצרה מכירה ולא הופק מסמך.</p>}
+        <p>{t.thanks(order.name)}<bdi>{order.number}</bdi>{t.thanksAfter}</p>
+        {order.test && <p className="note note-test">{t.testOrder}</p>}
       </header>
     );
   }
   if (order.status === 'failed') {
     return (
       <header className="page-head" role="status">
-        <h1 className="page-title">התשלום לא הושלם</h1>
-        <p>לא חויב כסף. המוצרים מחכים לכם בסל.</p>
-        <a href="/cart" className="btn btn-primary">חזרה לסל</a>
+        <h1 className="page-title">{t.failed}</h1>
+        <p>{t.failedText}</p>
+        <a href="/cart" className="btn btn-primary">{t.backToCart}</a>
       </header>
     );
   }
   if (order.status === 'expired') {
     return (
       <header className="page-head" role="status">
-        <h1 className="page-title">הזמן לתשלום עבר</h1>
-        <p>לא קיבלנו אישור תשלום. אם חויבתם — צרו איתנו קשר ונבדוק. אפשר גם לנסות שוב מהסל.</p>
-        <a href="/cart" className="btn btn-primary">חזרה לסל</a>
+        <h1 className="page-title">{t.expired}</h1>
+        <p>{t.expiredText}</p>
+        <a href="/cart" className="btn btn-primary">{t.backToCart}</a>
       </header>
     );
   }
   return (
     <header className="page-head" role="status">
-      <h1 className="page-title">בודקים את התשלום…</h1>
-      <p>זה לוקח בדרך כלל כמה שניות. אם חזרתם מעמוד התשלום לפני שסיימתם — אפשר לחזור לסל.</p>
-      <div className="actions"><a href="" className="btn btn-primary">רענון</a><a href="/cart" className="btn btn-ghost">חזרה לסל</a></div>
+      <h1 className="page-title">{t.checking}</h1>
+      <p>{t.checkingText}</p>
+      <div className="actions"><a href="" className="btn btn-primary">{t.refresh}</a><a href="/cart" className="btn btn-ghost">{t.backToCart}</a></div>
     </header>
   );
 }

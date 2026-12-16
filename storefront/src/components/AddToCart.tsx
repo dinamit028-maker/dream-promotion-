@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { announceCount, netMessage, postJson } from './cart-client';
 import { useT } from '@/lib/i18n/client';
+import { cartText } from '@/lib/shop-messages';
 
 /** "הוספה לסל": one unit of the chosen variant; the answer (and how many are left) comes from the store's server */
 export function AddToCart({ item, variant, disabled, label }: { item: string; variant: string | null; disabled: boolean; label?: string }) {
@@ -14,8 +15,8 @@ export function AddToCart({ item, variant, disabled, label }: { item: string; va
     const r = await postJson('/api/cart', { action: 'add', item, variant, qty: 1 });
     setBusy(false);
     if (r.ok && r.cart) { announceCount(r.cart.count); setMsg({ ok: true, text: t.added }); }
-    // the cart's server still answers in Hebrew (its words move to the store's language in 2.135)
-    else setMsg({ ok: false, text: netMessage(r.error, all.net) ?? (r.message || t.failed) });
+    // 2.135: the cart's server answers a code — its words in the page's language
+    else setMsg({ ok: false, text: netMessage(r.error, all.net) ?? (r.ok ? t.failed : cartText(all, r)) });
   }
   return (
     <div className="add-to-cart">

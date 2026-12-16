@@ -1,11 +1,15 @@
 /**
  * Stage 3 on the storefront's server: the sealed payment keys, the PayPlus adapter (what it sends, what counts as paid, the
- * notice's signature), the pretend provider's lock, the customer's form, and same-origin requests.
+ * notice's signature), the pretend provider's lock, the customer's form, and same-origin requests. 2.135: the answers' codes
+ * and their words in each language (lib/shop-messages.ts) — the Hebrew exactly as before; the provider's line in the store's language.
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { customerOf } from '../../src/lib/checkout';
+import { CART_ERRORS, CHECKOUT_ERRORS, COUPON_ERRORS, couponMessage, customerOf, FIELD_LABELS } from '../../src/lib/checkout';
+import { cartCouponText, cartText, checkoutText, couponText } from '../../src/lib/shop-messages';
+import { heClient } from '../../src/lib/i18n/dict/he.client';
+import { clientT } from '../../src/lib/i18n/t';
 import { providerOf } from '../../src/lib/pay';
 import { mockAllowed } from '../../src/lib/pay/mock';
 import { payplus } from '../../src/lib/pay/payplus';
@@ -197,4 +201,102 @@ test('2.128.1 — the logged answer: no customer detail PayPlus quotes, a key cu
     assert.equal((await payplus(fakeFetch({ results: { status: 'error', description: 'api key not allowed' } }, 403).f).createPage(keys, 'u', false, pageReq).catch((e) => e)).answer.kind, 'keys', 'a key named: keys, not IP');
     for (const l of logs) for (const x of [cust.email, cust.phone, longKeys.api_key, longKeys.api_key.slice(0, 8)]) assert.ok(!l.includes(x));
   } finally { console.warn = warn; }
+});
+
+// ---- 2.135: the cart's and the checkout's answers are codes; the page words them in its language ----------------------------
+
+/** the Hebrew the servers wrote before 2.135 — word for word (the answers' `message` and every page must keep it) */
+const OLD = {
+  cart: { gone: 'המוצר הזה כבר לא זמין באתר.', variant: 'צריך לבחור מידה / צבע.', not_enough: 'אין מספיק במלאי.', max_qty: 'אפשר עד 20 יחידות מכל מוצר.',
+    max_lines: 'בסל יש כבר 30 מוצרים שונים.', cart: 'הסל התחלף. נסו שוב.', store: 'החנות לא מוכרת כרגע באתר.', bad_request: 'משהו בבקשה לא תקין. נסו שוב.',
+    empty: 'הסל ריק.', rate: 'יותר מדי בקשות. חכו דקה ונסו שוב.' } as Record<string, string>,
+  coupon: { not_found: 'הקופון הזה לא קיים.', not_started: 'הקופון עוד לא בתוקף.', ended: 'הקופון כבר לא בתוקף.', used_up: 'הקופון כבר נוצל.',
+    min_subtotal: 'הקופון תקף מסכום מינימלי' } as Record<string, string>,
+  checkout: { checkout_off: 'החנות לא מקבלת הזמנות באתר כרגע.', payment: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.',
+    live_not_yet: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר.', live_not_ready: 'אי אפשר לשלם באתר כרגע. נסו שוב מאוחר יותר, או צרו איתנו קשר.',
+    details: 'יש פרטים שצריך לתקן.', too_many_open: 'יש כבר כמה הזמנות פתוחות מהמכשיר הזה. סיימו אחת מהן, או חכו רבע שעה.',
+    stock: 'חלק מהמוצרים כבר לא במלאי בכמות שבחרתם. עדכנו את הסל.', coupon: 'יש בעיה בקופון.', zero_total: 'הסכום לתשלום הוא 0. צרו איתנו קשר להשלמת ההזמנה.',
+    provider: 'לא הצלחנו לפתוח את עמוד התשלום. נסו שוב בעוד רגע.', bot: 'משהו בבקשה לא תקין. נסו שוב.' } as Record<string, string>,
+};
+
+test('2.135 — the Hebrew answers are exactly as before: every code of the cart, the coupon and the checkout', () => {
+  assert.deepEqual(CART_ERRORS, OLD.cart);
+  assert.deepEqual(COUPON_ERRORS, OLD.coupon);
+  assert.deepEqual(CHECKOUT_ERRORS, { ...OLD.cart, ...OLD.checkout });
+  assert.deepEqual(Object.keys(FIELD_LABELS).sort(), ['apartment', 'city', 'email', 'house', 'method', 'name', 'notes', 'phone', 'street', 'terms']);
+  // the cart (api/cart): a code, not_enough with the count left
+  for (const [code, words] of Object.entries(OLD.cart)) assert.equal(cartText(heClient, { error: code }), words, code);
+  assert.equal(cartText(heClient, { error: 'not_enough', available: 3 }), 'נשארו רק 3 במלאי.');
+  assert.equal(cartText(heClient, { error: 'not_enough', available: 0 }), 'המוצר אזל מהמלאי.');
+  assert.equal(cartText(heClient, { error: 'not_enough' }), 'אין מספיק במלאי.', 'no count: the code\'s words');
+  assert.equal(cartText(heClient, {}), OLD.cart.bad_request, 'no answer of the database');
+  assert.equal(cartText(heClient, { error: 'nonsense' }), OLD.cart.bad_request);
+  assert.equal(cartText(heClient, { error: 'toString' }), OLD.cart.bad_request, 'an inherited name is not a code');
+  // a coupon (api/cart, "coupon"): the cart's codes first, then the coupon's own; min_subtotal with its minimum
+  assert.equal(cartCouponText(heClient, { error: 'rate' }), OLD.cart.rate);
+  assert.equal(cartCouponText(heClient, { error: 'not_found' }), 'הקופון הזה לא קיים.');
+  assert.equal(cartCouponText(heClient, { error: 'min_subtotal', min: 100 }), 'הקופון תקף מסכום מינימלי של 100 ₪.');
+  assert.equal(cartCouponText(heClient, { error: 'min_subtotal' }), 'הקופון תקף מסכום מינימלי');
+  assert.equal(cartCouponText(heClient, { error: 'nonsense' }), '', 'unknown: no words (the page says "משהו השתבש")');
+  assert.equal(couponMessage({ code: '', error: 'ended' }), 'הקופון כבר לא בתוקף.');
+  assert.equal(couponMessage(null), '');
+  // the checkout (api/checkout): its codes and the cart's; a coupon by its reason
+  for (const [code, words] of Object.entries({ ...OLD.cart, ...OLD.checkout })) assert.equal(checkoutText(heClient, { error: code }), words, code);
+  assert.equal(checkoutText(heClient, { error: 'coupon', reason: 'used_up' }), 'הקופון כבר נוצל.');
+  assert.equal(checkoutText(heClient, { error: 'coupon', reason: 'min_subtotal', min: 50 }), 'הקופון תקף מסכום מינימלי של 50 ₪.');
+  assert.equal(checkoutText(heClient, { error: 'coupon', reason: 'nonsense' }), OLD.checkout.coupon, 'an unknown reason: the code\'s words');
+  assert.equal(checkoutText(heClient, { error: 'coupon' }), OLD.checkout.coupon);
+  assert.equal(checkoutText(heClient, { error: 'nonsense' }), OLD.cart.bad_request);
+  assert.equal(checkoutText(heClient, {}), OLD.cart.bad_request);
+});
+
+test('2.135 — the same codes in English and Arabic: every one has its words, none in Hebrew, the counts in Latin digits', () => {
+  const HEBREW = /[\u0590-\u05FF]/;
+  for (const lang of ['en', 'ar'] as const) {
+    const t = clientT(lang);
+    for (const code of Object.keys(OLD.cart)) { const w = cartText(t, { error: code }); assert.ok(w && !HEBREW.test(w), `${lang} cart ${code}`); }
+    for (const code of Object.keys({ ...OLD.cart, ...OLD.checkout })) { const w = checkoutText(t, { error: code }); assert.ok(w && !HEBREW.test(w), `${lang} checkout ${code}`); }
+    for (const code of Object.keys(OLD.coupon)) { const w = couponText(t, code); assert.ok(w && !HEBREW.test(w), `${lang} coupon ${code}`); }
+    assert.match(cartText(t, { error: 'not_enough', available: 3 }), /\b3\b/);
+    assert.match(checkoutText(t, { error: 'coupon', reason: 'min_subtotal', min: 1500 }), /1,500/);
+    assert.equal(checkoutText(t, { error: 'nonsense' }), t.checkout.errors.bad_request);
+  }
+  assert.equal(cartText(clientT('en'), { error: 'not_enough', available: 3 }), 'Only 3 left in stock.');
+  assert.equal(cartText(clientT('en'), { error: 'not_enough', available: 0 }), 'This product is out of stock.');
+  assert.equal(checkoutText(clientT('en'), { error: 'details' }), 'Some details need to be corrected.');
+  assert.equal(clientT('en').cart.link(1), 'Shopping cart, 1 item');
+  assert.equal(clientT('en').cart.link(3), 'Shopping cart, 3 items');
+  assert.equal(clientT('he').cart.link(1), 'סל הקניות, 1 פריטים', 'Hebrew as before');
+  assert.equal(clientT('he').cart.link(0), 'סל הקניות');
+  assert.equal(clientT('ar').cart.link(2), 'سلة التسوق، منتجان');
+});
+
+test('2.135 — the provider\'s page names the order in the store\'s language; Hebrew as before; no language_code sent', async () => {
+  const he = fakeFetch({ results: { status: 'success' }, data: { payment_page_link: 'https://p.test/a', page_request_uid: 'pr-a' } });
+  await payplus(he.f).createPage(keys, 'page-uid', true, pageReq);
+  const heBody = JSON.parse(String(he.calls[0].init.body));
+  assert.equal(heBody.items[0].name, 'הזמנה 1001 — חנות');
+  assert.equal('language_code' in heBody, false);
+  const en = fakeFetch({ results: { status: 'success' }, data: { payment_page_link: 'https://p.test/b', page_request_uid: 'pr-b' } });
+  await payplus(en.f).createPage(keys, 'page-uid', true, { ...pageReq, storeName: 'Shop', lang: 'en' });
+  const enBody = JSON.parse(String(en.calls[0].init.body));
+  assert.equal(enBody.items[0].name, 'Order 1001 — Shop');
+  assert.equal('language_code' in enBody, false, 'PayPlus\'s language is not sent until it is verified');
+  assert.equal(enBody.amount, heBody.amount, 'only the words change');
+  assert.deepEqual({ ...enBody, items: undefined, customer: undefined }, { ...heBody, items: undefined, customer: undefined });
+  const link = fakeFetch({ results: { status: 'success' }, data: { payment_page_link: 'https://p.test/c', page_request_uid: 'pr-c' } });
+  await payplus(link.f).createPage(keys, 'page-uid', true, { ...pageReq, itemName: 'X — Y', lang: 'en' });
+  assert.equal(JSON.parse(String(link.calls[0].init.body)).items[0].name, 'X — Y', 'a payment link keeps its own label');
+});
+
+test('2.135: the store\'s language reaches the provider — the checkout route gives it, startCheckout passes it to createPage', async () => {
+  const { readFileSync } = await import('node:fs');
+  const route = readFileSync(new URL('../../src/app/site/[host]/api/checkout/route.ts', import.meta.url), 'utf8');
+  const lib = readFileSync(new URL('../../src/lib/checkout.ts', import.meta.url), 'utf8');
+  assert.match(route, /startCheckout\(\{[\s\S]*?lang:\s*langOf\(site\.store\.lang\)/);
+  assert.match(lib, /provider\.createPage\([\s\S]*?lang:\s*o\.lang,[\s\S]*?\}\);/);
+});
+
+test('2.135: a coupon\'s minimum says its currency in every language', () => {
+  for (const lang of ['he', 'en', 'ar'] as const) assert.match(clientT(lang).coupon.minSubtotal(100), /₪/, lang);
 });

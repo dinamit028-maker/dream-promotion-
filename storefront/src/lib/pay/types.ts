@@ -1,4 +1,5 @@
 import type { PaymentKeys } from '../seal';
+import type { Lang } from '../i18n/langs';
 
 /**
  * A payment provider, as the checkout uses it (DREAM_COMMERCE_ARCHITECTURE §6.4): a payment page of the provider (a full
@@ -12,6 +13,9 @@ export interface PageRequest {
   storeName: string;
   /** what the customer pays, as the page shows it (a payment link: its label); an order: "הזמנה <number> — <store>" */
   itemName?: string;
+  /** 2.135: the language an order's line is named in (the store's own; Hebrew when not given). Never the page's language:
+   *  PayPlus's language_code is not sent until it is verified */
+  lang?: Lang;
   /** 2.128.1: "בדיקת חיבור" only — an empty email / phone is left out of the page (orders and links send them as before) */
   check?: boolean;
 }

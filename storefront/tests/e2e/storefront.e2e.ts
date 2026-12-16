@@ -3758,6 +3758,200 @@ async function main() {
       await ctx.close();
     });
 
+    // 2.135: the cart, the checkout and the orders in the store's language — a store in English buys (the pretend provider):
+    // the cart, a coupon refused, the checkout's refusal and its fields, the way back, the order's page and a request, /cancel;
+    // the servers' codes in English, the tabs' titles, axe clean at 390 and 1280; back in Hebrew — the steps above, unchanged
+    await step('2.135 — buying in English: cart, coupon, checkout (pretend provider), the way back, the order page, /cancel — the site\'s words in English, axe clean at 390 and 1280', async () => {
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      const HEBREW = /[\u0590-\u05FF]/;
+      // the site's own words on a page: headings, labels, buttons, sums, notes, alerts — the products' names and options are the business's
+      const ownWords = (page: any) => page.evaluate(() => Array.from(document.querySelectorAll(
+        'main h1, main h2, main label, main legend, main button, main dt, main dd, main .note, main [role="alert"], main [role="status"], main summary, main .muted, main a.btn, .cart-link'))
+        .filter((e) => !e.matches('.cart-info .muted, .choice .muted'))   // a variant's options, the store's pickup / shipping note
+        .map((e) => { const c = e.cloneNode(true) as Element; c.querySelectorAll('.muted').forEach((m) => m.remove()); return (e.getAttribute('aria-label') ?? '') + ' ' + (c.textContent ?? ''); })
+        .map((x) => x.replace(/\d+ × [^·\n]*/g, '').trim()).filter(Boolean));
+      const noHebrew = async (page: any, what: string) => {
+        const words = await ownWords(page);
+        assert.ok(words.length > 2, `${what}: the words were read`);
+        assert.deepEqual(words.filter((x: string) => HEBREW.test(x)), [], `${what}: the site's words in English`);
+      };
+      try {
+        psql(`update public.stores set lang = 'en' where id = '${FOLLOWME_STORE}';
+              delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%' or key like 'coupon:%' or key like 'order-request:%';`);
+        await refreshAll();
+        for (const width of [390, 1280]) {
+          const { ctx, page } = await phone(width);
+          // the product's "Add to cart": the server's code in English (more than the stock — "Only … left")
+          await page.goto(url('followme.test', '/products/tote-bag'));
+          assert.equal(await page.getAttribute('html', 'lang'), 'en');
+          assert.equal((await setCart(page, S_BLACK, 0)).ok, true);
+          const many = await setCart(page, S_BLACK, 20);
+          assert.equal(many.ok, false);
+          assert.ok(many.error, 'a code');
+          assert.match(String(many.message ?? ''), HEBREW, 'the Hebrew `message` kept for a tab loaded before the deploy');
+          assert.equal((await setCart(page, S_BLACK, 2)).ok, true);
+          // the cart
+          await page.goto(url('followme.test', '/cart'));
+          await page.getByRole('heading', { level: 1, name: 'Shopping cart' }).waitFor();
+          assert.match(await page.title(), /^Shopping cart \| /);
+          await page.getByRole('link', { name: 'Shopping cart, 2 items' }).waitFor();
+          await page.getByRole('group', { name: /^Quantity: / }).waitFor();
+          await page.getByLabel('Coupon code').fill('nope');
+          await page.getByRole('button', { name: 'Apply' }).click();
+          await page.getByRole('status').filter({ hasText: 'This coupon does not exist.' }).waitFor();
+          await page.getByText('Store in test mode: this is a test payment, and no money will be charged.').waitFor();
+          await noHebrew(page, `en cart ${width}`);
+          await axe(page, `en cart ${width}`);
+          await page.screenshot({ path: path.join(SHOTS, `en-cart-${width}.png`), fullPage: true });
+          // the checkout: nothing filled in — the server's code in English, each field what to fix
+          await page.getByRole('link', { name: 'Continue to checkout' }).click();
+          await page.getByRole('heading', { level: 1, name: 'Details and payment' }).waitFor();
+          assert.match(await page.title(), /^Checkout \| /);
+          await page.getByRole('button', { name: /^Secure payment · / }).click();
+          await page.getByRole('alert').filter({ hasText: 'Some details need to be corrected.' }).waitFor();
+          await page.getByText('Your full name, 2 to 80 characters.').waitFor();
+          await noHebrew(page, `en checkout ${width}`);
+          await axe(page, `en checkout errors ${width}`);
+          await page.screenshot({ path: path.join(SHOTS, `en-checkout-${width}.png`), fullPage: true });
+          await page.getByLabel('Full name').fill('Dana Cohen');
+          await page.getByLabel('Phone').fill('050-1234567');
+          await page.getByLabel('Email', { exact: true }).fill('dana@example.com');
+          await page.getByRole('radio', { name: /Pickup/ }).check();
+          await page.getByRole('checkbox', { name: /I have read and accept/ }).check();
+          await page.getByRole('button', { name: /^Secure payment · / }).click();
+          await page.waitForURL(/\/pay-mock\/mp_/);
+          // (the provider's line in the store's language: tests/unit/checkout.test.ts — the mock page does not show it)
+          const [orderId] = lastOrder();
+          await page.getByRole('button', { name: 'אישור התשלום' }).click();
+          await page.waitForURL(/\/checkout\/return\?o=/);
+          // back from paying
+          await page.getByRole('heading', { level: 1, name: 'Order received' }).waitFor();
+          assert.match(await page.title(), /^Your order \| /);
+          await page.getByText(/^Thank you, Dana Cohen! Order number: \d+\.$/).waitFor();
+          await page.getByText('This is a test order: no money was charged, no sale was recorded and no document was issued.').waitFor();
+          await noHebrew(page, `en return ${width}`);
+          await axe(page, `en return ${width}`);
+          assert.equal(psql(`select payment_status from public.orders where id = '${orderId}'`), 'test_paid');
+          // the order's page, and a request in English
+          await page.getByRole('link', { name: 'Go to your order page' }).click();
+          await page.waitForURL(/\/orders\//);
+          await page.getByRole('heading', { level: 1, name: /^Order \d+$/ }).waitFor();
+          assert.match(await page.title(), /^Your order \| /);
+          await page.getByText('Your order was received and is waiting to be handled.').waitFor();
+          await page.getByRole('heading', { level: 2, name: 'Cancellation or return' }).waitFor();
+          await noHebrew(page, `en order ${width}`);
+          await axe(page, `en order ${width}`);
+          await page.screenshot({ path: path.join(SHOTS, `en-order-${width}.png`), fullPage: true });
+          await page.getByRole('radio', { name: 'Return a product' }).check();
+          await page.getByRole('button', { name: 'Send request' }).click();
+          await page.getByRole('status').filter({ hasText: 'Your return request was received. We will get back to you with the details.' }).waitFor();
+          // /cancel: the store's footer link, the form, the server's code in English
+          await page.goto(url('followme.test', '/cancel'));
+          await page.getByRole('heading', { level: 1, name: 'Cancel a purchase' }).waitFor();
+          assert.match(await page.title(), /^Cancel a purchase \| /);
+          await page.getByLabel('Order number').fill('999999');
+          await page.getByLabel('The email you ordered with').fill('nobody@example.com');
+          await page.getByRole('button', { name: 'Send request' }).click();
+          await page.getByRole('alert').filter({ hasText: 'We could not find an order with these details.' }).waitFor();
+          await noHebrew(page, `en cancel ${width}`);
+          await axe(page, `en cancel ${width}`);
+          // the empty cart
+          await page.goto(url('followme.test', '/cart'));
+          await page.getByText('Your cart is empty.').waitFor();
+          await page.getByRole('link', { name: 'Shopping cart', exact: true }).waitFor();
+          await ctx.close();
+        }
+        // the document's address answers in the store's language too
+        assert.equal((await raw('followme.test', '/orders/nope/document')).body, 'The document was not found.');
+      } finally {
+        psql(`update public.stores set lang = 'he' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+      }
+      // back in Hebrew: the cart as before
+      const { ctx, page } = await phone();
+      await page.goto(url('followme.test', '/cart'));
+      await page.getByRole('heading', { level: 1, name: 'סל הקניות' }).waitFor();
+      assert.match(await page.title(), /^סל הקניות \| /);
+      assert.equal((await raw('followme.test', '/orders/nope/document')).body, 'המסמך לא נמצא.');
+      await ctx.close();
+    });
+
+    // QA 2.135: the coupon refusals (minimum, ended, used up, not started) and a coupon that fails at "pay" — in English,
+    // the answer keeps a Hebrew `message` for an old tab; a screenshot of each at 390 / 1280 (QA_SHOTS=<dir>)
+    await step('2.135 QA — coupon refusals and a coupon that fails at the checkout, in English; the old tab still gets Hebrew', async () => {
+      const HEBREW = /[\u0590-\u05FF]/;
+      const out = process.env.QA_SHOTS;
+      const coupon = (page: any, code: string) => page.evaluate((c: string) =>
+        fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'coupon', code: c }) }).then((r) => r.json()), code);
+      try {
+        psql(`delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%' or key like 'coupon:%';
+              insert into public.store_coupons (store_id, code, kind, value, min_subtotal) values ('${FOLLOWME_STORE}', 'QAMIN', 'amount', 5, 9999.5);
+              insert into public.store_coupons (store_id, code, kind, value, ends_at) values ('${FOLLOWME_STORE}', 'QAENDED', 'percent', 5, now() - interval '1 day');
+              insert into public.store_coupons (store_id, code, kind, value, starts_at) values ('${FOLLOWME_STORE}', 'QASOON', 'percent', 5, now() + interval '5 days');
+              insert into public.store_coupons (store_id, code, kind, value, max_uses, used_count) values ('${FOLLOWME_STORE}', 'QAUSED', 'percent', 5, 1, 1);
+              insert into public.store_coupons (store_id, code, kind, value) values ('${FOLLOWME_STORE}', 'QALATE', 'percent', 5);`);
+        for (const lang of ['he', 'en'] as const) {   // stores.lang allows only he / en (check constraint): Arabic cannot be set on a store yet
+          psql(`update public.stores set lang = '${lang}' where id = '${FOLLOWME_STORE}'`);
+          await refreshAll();
+          for (const width of [390, 1280]) {
+            psql(`delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%' or key like 'coupon:%'`);
+            const { ctx, page } = await phone(width);
+            await page.goto(url('followme.test', '/products/tote-bag'));
+            assert.equal((await setCart(page, S_BLACK, 2)).ok, true);
+            // the raw answers: a code + the Hebrew message, whatever the store's language
+            const min = await coupon(page, 'QAMIN');
+            assert.equal(min.ok, false); assert.equal(min.error, 'min_subtotal'); assert.equal(min.min, 9999.5);
+            assert.match(min.message, /^הקופון תקף מסכום מינימלי של 9999\.5 ₪\.$/, 'old tab: the Hebrew message, with the shekel');
+            for (const [c, e] of [['QAENDED', 'ended'], ['QASOON', 'not_started'], ['QAUSED', 'used_up'], ['NOPE', 'not_found']]) {
+              const r = await coupon(page, c); assert.equal(r.error, e); assert.match(r.message, HEBREW);
+            }
+            await page.goto(url('followme.test', '/cart'));
+            for (const c of ['QAMIN', 'QAENDED', 'QAUSED']) {
+              await page.locator('#coupon').fill(c);
+              await page.locator('form.coupon button[type="submit"]').click();
+              await page.waitForTimeout(700);
+              const txt = ((await page.locator('form.coupon').innerText()) + ' | ' + (await page.locator('p[role="status"].note').innerText().catch(() => ''))).replace(/\s+/g, ' ').trim();
+              console.log(`# QA ${lang} ${width} ${c}: ${txt}`);
+              if (lang !== 'he') assert.doesNotMatch(txt, HEBREW, `${lang} ${c}`);
+              if (out && c === 'QAMIN') await page.screenshot({ path: path.join(out, `coupon-min-${lang}-${width}.png`), fullPage: true });
+            }
+            const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+            assert.ok(sw <= cw, `${lang} cart ${width}: nothing sideways`);
+            // a coupon valid in the cart that is gone by "pay"
+            await page.locator('#coupon').fill('QALATE');
+            await page.locator('form.coupon button[type="submit"]').click();
+            await page.waitForTimeout(800);
+            psql(`update public.store_coupons set ends_at = now() - interval '1 minute', starts_at = now() - interval '2 days' where store_id = '${FOLLOWME_STORE}' and code = 'QALATE'`);
+            await page.goto(url('followme.test', '/checkout'));
+            const fill = async (sel: string, v: string) => page.locator(sel).first().fill(v);
+            await fill('#f-name', lang === 'he' ? 'דנה כהן' : 'Dana Cohen');
+            await fill('#f-phone', '050-1234567');
+            await fill('#f-email', 'dana@example.com');
+            await page.locator('form.checkout input[type="radio"]').first().check();
+            await page.locator('#f-terms').check();
+            await page.locator('form.checkout button[type="submit"]').click();
+            const al = page.getByRole('alert').filter({ hasText: /\S/ }).first();
+            await al.waitFor();
+            const at = (await al.innerText()).trim();
+            console.log(`# QA ${lang} ${width} checkout-coupon: ${at}`);
+            if (lang !== 'he') assert.doesNotMatch(at, HEBREW);
+            if (out) await page.screenshot({ path: path.join(out, `checkout-coupon-${lang}-${width}.png`), fullPage: true });
+            psql(`update public.store_coupons set ends_at = null, starts_at = null where store_id = '${FOLLOWME_STORE}' and code = 'QALATE'`);
+            await ctx.close();
+          }
+        }
+      } finally {
+        psql(`delete from public.store_coupons where store_id = '${FOLLOWME_STORE}' and code like 'QA%'; update public.stores set lang = 'he' where id = '${FOLLOWME_STORE}'`);
+        await refreshAll();
+      }
+    });
+
     await step('no errors in the browser (CSP included)', async () => {
       assert.deepEqual(errors, []);
     });

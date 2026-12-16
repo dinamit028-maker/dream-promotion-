@@ -1,12 +1,16 @@
-import { CART_ERRORS, couponMessage } from '@/lib/checkout';
+import { CART_ERRORS } from '@/lib/checkout';
 import { data } from '@/lib/data';
 import { readJson, sameOrigin } from '@/lib/request';
 import { allowed, cartJson, cartToken, shopSite } from '@/lib/shop';
 import { hashToken, newToken } from '@/lib/tokens';
+import { heClient } from '@/lib/i18n/dict/he.client';
+import { cartCouponText, cartText } from '@/lib/shop-messages';
 
 /**
  * The cart: GET reads it; POST changes it — { action: 'add' | 'set', item, variant, qty } or { action: 'coupon', code }.
  * The browser sends ids and quantities only; every price and every limit is the database's (sf_cart_set / sf_cart_coupon).
+ * 2.135: a refusal is a code (`error`, with `available` / `min`) — the page says it in its language (lib/shop-messages.ts);
+ * `message` (Hebrew, the same words as before) only for a tab loaded before the deploy.
  */
 type Ctx = { params: Promise<{ host: string }> };
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -33,8 +37,8 @@ export async function POST(req: Request, { params }: Ctx) {
   if (body.action === 'coupon') {
     if (!(await allowed(req, site, 'coupon', 10, 600))) return cartJson(req, { ok: false, error: 'rate', message: CART_ERRORS.rate }, { status: 429 });
     const r = await data.cartCoupon(site.storeId, hashToken(token), typeof body.code === 'string' ? body.code.slice(0, 40) : '', site.preview);
-    const message = r?.ok ? '' : r?.error && r.error in CART_ERRORS ? CART_ERRORS[r.error] : couponMessage({ code: '', error: r?.error as any, min: r?.min });
-    return cartJson(req, { ok: Boolean(r?.ok), error: r?.error, message, cart: r?.cart }, { cart: r?.cart });
+    const message = r?.ok ? '' : cartCouponText(heClient, { error: r?.error, min: r?.min });
+    return cartJson(req, { ok: Boolean(r?.ok), error: r?.error, min: r?.min, message, cart: r?.cart }, { cart: r?.cart });
   }
   const item = typeof body.item === 'string' && UUID.test(body.item) ? body.item : null;
   const variant = typeof body.variant === 'string' && UUID.test(body.variant) ? body.variant : null;
@@ -49,8 +53,7 @@ export async function POST(req: Request, { params }: Ctx) {
     r = await data.cartSet(site.storeId, hashToken(token), item, variant, qty, mode, site.preview);
   }
   const ok = Boolean(r?.ok);
-  let message = ok ? '' : CART_ERRORS[r?.error ?? 'bad_request'] ?? CART_ERRORS.bad_request;
-  if (r?.error === 'not_enough' && r.available != null) message = r.available > 0 ? `נשארו רק ${r.available} במלאי.` : 'המוצר אזל מהמלאי.';
+  const message = ok ? '' : cartText(heClient, { error: r?.error, available: r?.available });
   return cartJson(req, { ok, error: r?.error, message, available: r?.available, cart: r?.cart },
     { token: ok && changed ? token : null, cart: r?.cart });
 }

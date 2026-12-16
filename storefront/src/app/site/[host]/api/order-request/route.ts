@@ -1,10 +1,11 @@
 import { data } from '@/lib/data';
 import { orderRefOk } from '@/lib/order-link';
-import { REQUEST_ERRORS } from '@/lib/orders';
 import { readJson, sameOrigin } from '@/lib/request';
 import { allowed } from '@/lib/shop';
 import { getSite, hostOf } from '@/lib/site';
 import { hashToken, isToken } from '@/lib/tokens';
+import { heClient } from '@/lib/i18n/dict/he.client';
+import { requestDoneText, requestText } from '@/lib/shop-messages';
 
 /**
  * "ביטול / החזרה": the customer asks, from the order's page (its link) or from /cancel (the order's number + the email it
@@ -14,7 +15,8 @@ type Ctx = { params: Promise<{ host: string }> };
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 
 export async function POST(req: Request, { params }: Ctx) {
-  const fail = (error: string, status = 200) => answer({ ok: false, error, message: REQUEST_ERRORS[error] ?? REQUEST_ERRORS.bad_request }, status);
+  // 2.135: the code (the form words it); `message` — the Hebrew of before, for a tab loaded before the deploy
+  const fail = (error: string, status = 200) => answer({ ok: false, error, message: requestText(heClient, error) }, status);
   if (!sameOrigin(req)) return fail('bad_request', 403);
   const site = await getSite(hostOf((await params).host));
   if (!site?.live) return fail('not_found', 404);
@@ -39,5 +41,5 @@ export async function POST(req: Request, { params }: Ctx) {
   }
   if (!r) return fail('not_found');
   if (!r.ok) return fail(r.error);
-  return answer({ ok: true, kind: r.kind, message: kind === 'cancel' ? 'בקשת הביטול התקבלה. נחזור אליכם בהקדם.' : 'בקשת ההחזרה התקבלה. נחזור אליכם עם הפרטים.' });
+  return answer({ ok: true, kind: r.kind, message: requestDoneText(heClient, kind) });
 }

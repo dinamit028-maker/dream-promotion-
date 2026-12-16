@@ -3,6 +3,8 @@ import { data } from '@/lib/data';
 import { cleanSlug, isPlatformHost, PLATFORM_STORE_COOKIE } from '@/lib/host';
 import { PREVIEW_COOKIE } from '@/lib/preview';
 import { hostOf } from '@/lib/site';
+import { getT } from '@/lib/i18n/t';
+import { DEFAULT_LANG } from '@/lib/i18n/langs';
 
 /**
  * /s/<slug> on the storefront's own address (2.57.2): the store with that address opens here — no domain needed. The
@@ -14,7 +16,8 @@ type Ctx = { params: Promise<{ host: string; slug: string }> };
 export async function GET(req: Request, { params }: Ctx) {
   const { host, slug: raw } = await params;
   const slug = cleanSlug(decodeURIComponent(raw));
-  const none = () => new Response('לא נמצא', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' } });
+  // no store here (the storefront's own address): the default language
+  const none = () => new Response(getT(DEFAULT_LANG).shell.notFoundPlain, { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'X-Robots-Tag': 'noindex' } });
   if (!isPlatformHost(hostOf(host)) || !slug) return none();
   const found = await data.resolveSlug(slug).catch(() => null);
   if (!found) return none();
