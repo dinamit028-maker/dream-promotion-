@@ -8,6 +8,7 @@ import type { Site } from '@/lib/site';
 import type { Store } from '@/lib/types';
 import { resolveHref } from './chrome';
 import { LeadForm } from './LeadForm';
+import { getT } from '@/lib/i18n/t';
 
 /**
  * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
@@ -65,7 +66,7 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
           <div className="card3-body">
             <Title className="card3-title">{c.title}</Title>
             {c.text && <p className="card3-text">{c.text}</p>}
-            {to && <span className="card3-cta">{c.link!.label || 'לפרטים'}</span>}
+            {to && <span className="card3-cta">{c.link!.label || getT(ctx?.store.lang).rich.details}</span>}
           </div>
         );
         return <li key={i} className="card3 rt-card">{to ? <a className="card3-link" href={to} {...ext(to)}>{media}{body}</a> : <>{media}{body}</>}</li>;
@@ -75,17 +76,19 @@ function Cards({ cards, ctx, level }: { cards: RichCard[]; ctx: RichCtx | null; 
 }
 
 function Form({ subject, store }: { subject: string; store: Store }) {
-  const wa = whatsappHref(storeWhatsapp(store), subject ? `היי, אשמח לפרטים על ${subject}` : `היי, הגעתי מהאתר של ${store.name}`);
+  const T = getT(store.lang);
+  const t = T.rich;
+  const wa = whatsappHref(storeWhatsapp(store), subject ? T.client.wa.askAbout(subject) : T.client.wa.siteGreeting(store.name));
   return (
     <section className="rt-form" aria-labelledby="rt-form-t">
-      <h2 id="rt-form-t" className="rt-form-title">השאירו פרטים</h2>
-      {subject && <p className="muted rt-form-sub">בנושא: {subject}</p>}
+      <h2 id="rt-form-t" className="rt-form-title">{t.formTitle}</h2>
+      {subject && <p className="muted rt-form-sub">{t.formAbout} {subject}</p>}
       <div className="rt-form-row">
         <div className="rt-form-main"><LeadForm kind="contact" subject={subject} country={false} /></div>
         {wa && (
           <div className="rt-form-aside">
-            <p className="muted">מעדיפים לכתוב לנו?</p>
-            <a className="btn btn-ghost rt-wa" href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a>
+            <p className="muted">{t.preferWriting}</p>
+            <a className="btn btn-ghost rt-wa" href={wa} target="_blank" rel="noopener noreferrer">{t.whatsapp}</a>
           </div>
         )}
       </div>

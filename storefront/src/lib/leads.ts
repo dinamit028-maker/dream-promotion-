@@ -2,8 +2,12 @@
  * A request from the site (2.102, migration 20261017005400): "בקשת הצעת מחיר" of a product sold by a quote, or the contact form.
  * It becomes a contact in the business's leads (sf_lead_request), and the business's server sends it on to the person responsible
  * on WhatsApp. What the shopper typed is checked here first — the same rules as sf_lead_request, which checks it all again — so
- * the form says what to fix at once. Pure, no import (tests/unit/leads.test.ts): the forms carry nothing else to the browser.
+ * the form says what to fix at once. Pure (tests/unit/leads.test.ts): its one import is the dictionary's words (2.134), so the
+ * forms carry nothing else to the browser. The form says them in the store's language (useT — lead.*); the server's answer
+ * (api/lead) keeps these Hebrew ones until 2.135.
  */
+import { heClient } from './i18n/dict/he';
+
 export type LeadKind = 'quote' | 'contact';
 export interface LeadInput {
   kind: LeadKind;
@@ -18,37 +22,16 @@ export interface LeadInput {
 export type LeadField = 'name' | 'phone' | 'email' | 'qty' | 'topic' | 'notes' | 'model' | 'country';
 export type LeadRead = { ok: true; input: LeadInput } | { ok: false; error: 'bad_request' } | { ok: false; error: 'details'; fields: LeadField[] };
 
-/** what to fix, under each field */
-export const FIELD_ERRORS: Record<LeadField, string> = {
-  name: 'נא לכתוב שם (2–80 תווים).',
-  phone: 'נא לכתוב מספר טלפון תקין.',
-  email: 'כתובת האימייל לא תקינה.',
-  qty: 'הכמות צריכה להיות מספר שלם, מ-1 ומעלה.',
-  topic: 'הנושא ארוך מדי.',
-  notes: 'ההודעה ארוכה מדי (עד 1,000 תווים).',
-  model: 'קוד הדגם לא תקין.',
-  country: 'שם המדינה ארוך מדי (עד 60 תווים).',
-};
+/** what to fix, under each field (Hebrew — the dictionary's lead.fields; the form reads its own language's) */
+export const FIELD_ERRORS: Record<LeadField, string> = heClient.lead.fields;
 /** the answer of a request that was not recorded */
-export const LEAD_ERRORS: Record<string, string> = {
-  bad_request: 'משהו השתבש. נסו שוב.',
-  bot: 'משהו השתבש. נסו שוב.',
-  rate: 'נשלחו הרבה פניות בזמן קצר. נסו שוב בעוד כמה דקות.',
-  too_many: 'נשלחו הרבה פניות בזמן קצר. נסו שוב בעוד כמה דקות.',
-  store: 'האתר לא מקבל פניות כרגע.',
-  item: 'אי אפשר לבקש הצעת מחיר על המוצר הזה כרגע.',
-  details: 'יש פרטים שצריך לתקן.',
-  error: 'לא הצלחנו לשלוח. נסו שוב בעוד רגע.',
-};
-export const LEAD_SENT: Record<LeadKind, string> = {
-  quote: 'הבקשה התקבלה. נחזור אליכם עם הצעת מחיר בהקדם.',
-  contact: 'הפנייה התקבלה. נחזור אליכם בהקדם.',
-};
+export const LEAD_ERRORS: Record<string, string> = heClient.lead.errors;
+export const LEAD_SENT: Record<LeadKind, string> = heClient.lead.sent;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 /** a model's code as the contact form takes it from its address (?design=bag-032) — letters, digits, ".", "_", "/", "-" */
-export const MODEL = /^[A-Za-z0-9א-ת][A-Za-z0-9א-ת ._/-]{0,79}$/;
+export const MODEL = /^[A-Za-z0-9\u05d0-\u05ea][A-Za-z0-9\u05d0-\u05ea ._/-]{0,79}$/;
 const text = (v: unknown) => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : '');
 const line = (v: unknown) => text(v).replace(/\s+/g, ' ').trim();
 

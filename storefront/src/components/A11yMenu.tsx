@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useT } from '@/lib/i18n/client';
 import { A11Y_CLASSES, A11Y_KEY, A11Y_TOGGLES, NO_PREFS, isDefault, prefClasses, readPrefs, writePrefs, type A11yPrefs, type A11yToggle, type TextLevel } from '@/lib/a11y';
 
 /**
@@ -10,10 +11,8 @@ import { A11Y_CLASSES, A11Y_KEY, A11Y_TOGGLES, NO_PREFS, isDefault, prefClasses,
  * focus back to the button, a click outside or the focus leaving closes it. While the cookie banner is open, the button sits
  * above it (its height, by CSSOM — the CSP allows it, not a style attribute).
  */
-const SIZES: [TextLevel, string][] = [[0, 'רגיל'], [1, 'גדול'], [2, 'גדול יותר'], [3, 'גדול מאוד']];
-const TOGGLES: Record<A11yToggle, string> = {
-  contrast: 'ניגודיות גבוהה', links: 'הדגשת קישורים', font: 'פונט קריא', still: 'עצירת אנימציות', spacing: 'ריווח שורות מוגדל',
-};
+/** the text sizes, in order (their words: the dictionary's a11y.sizes — 2.134) */
+const SIZES: TextLevel[] = [0, 1, 2, 3];
 
 function load(): A11yPrefs {
   try { return readPrefs(localStorage.getItem(A11Y_KEY)); } catch { return { ...NO_PREFS }; }
@@ -37,6 +36,7 @@ export function A11yMenu({ statement }: { statement: string }) {
   const fab = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const id = useId();
+  const t = useT().a11y;
 
   // the boot script (<head>) already put the kept choices on the page: the menu only shows them
   useEffect(() => { const p = load(); setPrefs(p); apply(p); }, []);
@@ -96,22 +96,22 @@ export function A11yMenu({ statement }: { statement: string }) {
           <path d="M6.6 9.5c1.8.5 3.6.8 5.4.8s3.6-.3 5.4-.8" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
           <path d="M12 10.3v3.5m0 0-2.5 4.4m2.5-4.4 2.5 4.4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
-        <span className="sr-only">תפריט נגישות</span>
+        <span className="sr-only">{t.menu}</span>
       </button>
       <div ref={panel} id={`${id}-panel`} className="a11y-panel" role="dialog" aria-modal="false" aria-labelledby={`${id}-title`} hidden={!open}>
         <div className="a11y-head">
-          <h2 id={`${id}-title`} className="a11y-title">נגישות</h2>
+          <h2 id={`${id}-title`} className="a11y-title">{t.title}</h2>
           <button type="button" className="a11y-close" onClick={() => close(true)}>
-            <span aria-hidden="true">×</span><span className="sr-only">סגירת תפריט הנגישות</span>
+            <span aria-hidden="true">×</span><span className="sr-only">{t.close}</span>
           </button>
         </div>
         <fieldset className="a11y-sizes">
-          <legend className="a11y-legend">גודל טקסט</legend>
+          <legend className="a11y-legend">{t.textSize}</legend>
           <div className="a11y-size-row">
-            {SIZES.map(([v, label]) => (
+            {SIZES.map((v) => (
               <label key={v} className="a11y-size">
                 <input type="radio" name={`${id}-text`} value={v} checked={prefs.text === v} onChange={() => change({ ...prefs, text: v })} />
-                <span>{label}</span>
+                <span>{t.sizes[v]}</span>
               </label>
             ))}
           </div>
@@ -121,16 +121,16 @@ export function A11yMenu({ statement }: { statement: string }) {
             <li key={k}>
               <label className="a11y-toggle">
                 <input type="checkbox" checked={prefs[k]} onChange={(e) => change({ ...prefs, [k]: e.target.checked })} />
-                <span>{TOGGLES[k]}</span>
+                <span>{t.toggles[k]}</span>
               </label>
             </li>
           ))}
         </ul>
         <div className="a11y-foot">
-          <button type="button" className="btn btn-ghost a11y-reset" disabled={isDefault(prefs)} onClick={() => change({ ...NO_PREFS }, 'כל הבחירות בוטלו — האתר חזר לרגיל.')}>
-            איפוס הכול
+          <button type="button" className="btn btn-ghost a11y-reset" disabled={isDefault(prefs)} onClick={() => change({ ...NO_PREFS }, t.resetDone)}>
+            {t.reset}
           </button>
-          <a href={statement} className="a11y-statement">הצהרת נגישות</a>
+          <a href={statement} className="a11y-statement">{t.statement}</a>
         </div>
         <p className="sr-only" role="status">{said}</p>
       </div>

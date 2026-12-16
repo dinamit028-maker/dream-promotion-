@@ -16,12 +16,16 @@ import { BeforeAfterSlider } from '../BeforeAfter';
 import { linkOpen, type Published } from '@/lib/links';
 import { dirOf } from '@/lib/content';
 import { responsive } from '@/lib/responsive-image';
+import { getT } from '@/lib/i18n/t';
+import { langOf } from '@/lib/i18n/langs';
 
 type S = Record<string, unknown>;
 const str = (s: S, k: string) => (typeof s[k] === 'string' ? (s[k] as string) : '');
 /** published: what a shopper can open (lib/links.ts) — a button to a page that is not published is not shown; null = all */
 type Live = Site & { store: Store; published?: Published | null };
 const kitOf = (site: Live) => site.theme?.kit ?? null;
+/** 2.134: the site's own words in the store's language (the business's content stays as written) */
+const tOf = (site: Live) => getT(site.store.lang);
 /** a section's link → a safe address a shopper can follow, else null (nothing shown) */
 const go = (href: string, site: Live) => {
   const to = resolveHref(href, site.store);
@@ -102,7 +106,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
           {img
             // eslint-disable-next-line @next/next/no-img-element
             ? <img src={img} alt={altOf(s, str(s, 'title'), site.store.name)} className="hero-img" loading="eager" fetchPriority="high" decoding="async" />
-            : slides ? <div className="hero-slides" role="group" aria-label="תמונות" tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
+            : slides ? <div className="hero-slides" role="group" aria-label={tOf(site).home.pictures} tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
             : kit ? <KitImg pic={kit} className="hero-img" eager mobile={mobile} /> : <Art />}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" decoding="async" {...I(e, 'layer')} />}
@@ -114,6 +118,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
 
 async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
   const list = (await shared.collections(site.storeId, site.preview)) ?? [];
+  const t = tOf(site).home;
   // 2.69: no collections yet — the owner's preview shows where they will be (the kit's pictures, else drawings); a shopper nothing
   if (!list.length) {
     if (!site.preview) return null;
@@ -121,13 +126,13 @@ async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; 
     return (
       <section className="band" id={id} aria-labelledby={`${id}-t`}>
         <div className="wrap">
-          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || 'קולקציות'}</h2>
+          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || t.collections}</h2>
           {str(s, 'subtitle') && <p className="muted" {...F(Boolean(site.edit), 'subtitle')}>{str(s, 'subtitle')}</p>}
-          <ul className={`tiles tiles--${variant || site.theme?.commerce.collectionCard || 'grid'}`} role="list" aria-label="מקום לסוגי המוצרים">
+          <ul className={`tiles tiles--${variant || site.theme?.commerce.collectionCard || 'grid'}`} role="list" aria-label={t.place.collectionsList}>
             {(pics.length ? pics : [null, null, null]).map((pic, i) => (
               <li key={pic?.src ?? i}><span className="tile">
                 <span className="tile-media">{pic ? <KitImg pic={pic} /> : <Art className="tile-art" />}</span>
-                <span className="tile-title muted">כאן יופיע סוג מוצרים</span>
+                <span className="tile-title muted">{t.place.collection}</span>
               </span></li>
             ))}
           </ul>
@@ -138,7 +143,7 @@ async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; 
   return (
     <section className="band" id={id} aria-labelledby={`${id}-t`}>
       <div className="wrap">
-        <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || 'קולקציות'}</h2>
+        <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || t.collections}</h2>
         {str(s, 'subtitle') && <p className="muted" {...F(Boolean(site.edit), 'subtitle')}>{str(s, 'subtitle')}</p>}
         <ul className={`tiles tiles--${variant || site.theme?.commerce.collectionCard || 'grid'}`} role="list">
           {list.map((c) => (
@@ -149,7 +154,7 @@ async function CollectionsSection({ s, site, id, variant }: { s: S; site: Live; 
                   {c.image_url ? <img src={c.image_url} {...responsive(c.image_url, 'grid')} alt="" loading="lazy" decoding="async" /> : <CollectionArt kit={kitOf(site)} slug={c.slug} />}
                 </span>
                 <span className="tile-title">{c.title}</span>
-                {c.count > 0 && <span className="tile-count">{c.count === 1 ? 'מוצר אחד' : `${c.count} מוצרים`}</span>}
+                {c.count > 0 && <span className="tile-count">{t.productCount(c.count)}</span>}
               </a>
             </li>
           ))}
@@ -169,14 +174,16 @@ async function ProductsSection({ s, site, id, variant }: { s: S; site: Live; id:
   const collection = str(s, 'collection');
   const limit = typeof s.limit === 'number' ? s.limit : 8;
   const list = await data.products(site.storeId, { collection: collection || undefined, limit, sort: collection ? undefined : 'newest' }, site.preview);
+  const t = tOf(site).home;
+  const lang = langOf(site.store.lang);
   // no products yet: the owner's preview shows where they will be; a shopper sees nothing
   if (!list?.items.length) {
     if (!site.preview) return null;
     return (
       <section className="band" id={id} aria-labelledby={`${id}-t`}>
         <div className="wrap">
-          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || 'מוצרים'}</h2>
-          <PlaceholderGrid count={Math.min(limit, 4)} layout={variant} />
+          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || t.products}</h2>
+          <PlaceholderGrid count={Math.min(limit, 4)} layout={variant} lang={lang} />
         </div>
       </section>
     );
@@ -186,10 +193,10 @@ async function ProductsSection({ s, site, id, variant }: { s: S; site: Live; id:
     <section className="band" id={id} aria-labelledby={`${id}-t`}>
       <div className="wrap">
         <div className="band-head">
-          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || 'מוצרים'}</h2>
-          {list.total > list.items.length && <a href={more} className="more">{str(s, 'buttonLabel') || 'לכל המוצרים'}</a>}
+          <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || t.products}</h2>
+          {list.total > list.items.length && <a href={more} className="more">{str(s, 'buttonLabel') || t.toAllProducts}</a>}
         </div>
-        <ProductGrid items={list.items} currency={site.store.currency} layout={variant} />
+        <ProductGrid items={list.items} currency={site.store.currency} layout={variant} lang={lang} />
       </div>
     </section>
   );
@@ -251,25 +258,26 @@ function Faq({ s, id, e }: { s: S; id: string; e: boolean }) {
 /** the store's WhatsApp, phone and email — and (2.102, form 'on') a request form into the business's leads */
 function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; variant: string }) {
   const c = site.store.contact;
-  const wa = whatsappHref(storeWhatsapp(site.store), `היי, הגעתי מהאתר של ${site.store.name}`);
+  const T = tOf(site);
+  const wa = whatsappHref(storeWhatsapp(site.store), T.client.wa.siteGreeting(site.store.name));
   const form = s.form === 'on';
   if (!wa && !c.phone && !c.email && !form) return null;
   const light = variant === 'centered';
   return (
     <section className={`band contact--${variant || 'dark'} ${variant === 'centered' ? 'band-soft' : 'band-ink'}`} id="contact" aria-labelledby={`${id}-t`}>
       <div className="wrap narrow center">
-        <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || 'יצירת קשר'}</h2>
+        <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || T.home.contact}</h2>
         {str(s, 'text') && <p {...F(Boolean(site.edit), 'text')}>{str(s, 'text')}</p>}
         {form && <div className="contact-form"><LeadForm kind="contact" topics={str(s, 'topics')} tone={light ? 'light' : 'dark'} /></div>}
         {(wa || c.phone || c.email) && (
           <div className="actions center">
-            {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">וואטסאפ</a>}
+            {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">{T.home.whatsapp}</a>}
             {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi dir={dirOf(c.phone)}>{c.phone}</bdi></a>}
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}
         {/* 2.133: the opening hours, when the business set them (settings.business) */}
-        <OpeningHours business={site.theme?.business ?? null} id={`${id}-hours`} className="contact-hours" />
+        <OpeningHours business={site.theme?.business ?? null} id={`${id}-hours`} className="contact-hours" lang={langOf(site.store.lang)} />
       </div>
     </section>
   );
@@ -297,6 +305,7 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
   const button = str(s, 'buttonLabel') && go(str(s, 'buttonHref'), site) ? str(s, 'buttonLabel') : '';
   if (!items.length && !button && !site.preview) return null;
   const samples = !items.length && site.preview ? kitGallery(kitOf(site)) : [];
+  const t = tOf(site).home;
   return (
     <section className="band" id={id} aria-labelledby={`${id}-t`}>
       <div className="wrap">
@@ -309,7 +318,7 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
               // 2.129: a picture that leads to a page — the picture and its caption are the link, never a link without words
               const to = str(it, 'href') ? go(str(it, 'href'), site) : null;
               // eslint-disable-next-line @next/next/no-img-element
-              const img = <img src={safeImage(it.image)!} {...responsive(safeImage(it.image), 'grid')} alt={to && caption ? str(it, 'alt') && str(it, 'alt') !== caption ? str(it, 'alt') : '' : to ? altOf(it, caption, str(s, 'title'), 'תמונה') : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
+              const img = <img src={safeImage(it.image)!} {...responsive(safeImage(it.image), 'grid')} alt={to && caption ? str(it, 'alt') && str(it, 'alt') !== caption ? str(it, 'alt') : '' : to ? altOf(it, caption, str(s, 'title'), t.picture) : str(it, 'alt') || caption || ''} loading="lazy" decoding="async" />;
               const words = caption && <span className="gallery-caption">{caption}</span>;
               return (
                 <li key={i} className="gallery-item">
@@ -319,12 +328,12 @@ function Gallery({ s, site, id, variant }: { s: S; site: Live; id: string; varia
             })}
           </ul>
         ) : samples.length ? (
-          <ul className={`gallery gallery--${variant || 'grid'}`} role="list" aria-label="מקום לתמונות" {...F(Boolean(site.edit), 'items', false)}>
-            {samples.map((pic) => <li key={pic.src} className="gallery-item"><KitImg pic={pic} /><span className="gallery-caption muted">כאן תופיע תמונה שלכם</span></li>)}
+          <ul className={`gallery gallery--${variant || 'grid'}`} role="list" aria-label={t.place.galleryList} {...F(Boolean(site.edit), 'items', false)}>
+            {samples.map((pic) => <li key={pic.src} className="gallery-item"><KitImg pic={pic} /><span className="gallery-caption muted">{t.place.yourPicture}</span></li>)}
           </ul>
         ) : site.preview ? (
-          <ul className={`gallery gallery--${variant || 'grid'}`} role="list" aria-label="מקום לתמונות" {...F(Boolean(site.edit), 'items', false)}>
-            {[0, 1, 2, 3].map((i) => <li key={i} className="gallery-item gallery-empty"><Art /><span className="gallery-caption muted">כאן תופיע תמונה</span></li>)}
+          <ul className={`gallery gallery--${variant || 'grid'}`} role="list" aria-label={t.place.galleryList} {...F(Boolean(site.edit), 'items', false)}>
+            {[0, 1, 2, 3].map((i) => <li key={i} className="gallery-item gallery-empty"><Art /><span className="gallery-caption muted">{t.place.picture}</span></li>)}
           </ul>
         ) : null}
         {button && <div className="actions"><Button label={button} href={str(s, 'buttonHref')} site={site} kind="ghost" /></div>}
@@ -356,7 +365,7 @@ function BlockView({ b, site }: { b: Block; site: Live }) {
       // the owner's preview: where a picture will be — the kit's (as an image beside words), else the drawing
       if (!site.preview) return null;
       const kit = kitImage(kitOf(site), 'imageText');
-      return <div className="blk blk-img blk-img-empty" {...mark}>{kit ? <KitImg pic={kit} /> : <Art />}<span className="muted">כאן תופיע תמונה</span></div>;
+      return <div className="blk blk-img blk-img-empty" {...mark}>{kit ? <KitImg pic={kit} /> : <Art />}<span className="muted">{tOf(site).home.place.picture}</span></div>;
     }
     case 'badge': return t.text ? <div className="blk blk-badge" {...mark}><span className="blk-tag">{t.text}</span></div> : null;
     case 'spacer': return <div className={`blk blk-space blk-space-${t.size}`} aria-hidden="true" {...mark} />;
@@ -429,7 +438,7 @@ function CardsSection({ s, site, id, variant }: { s: S; site: Live; id: string; 
                 {media}
                 <div className="card3-body">
                   {body}
-                  {link && (c.label || v === 'banners') && <a className={v === 'banners' ? 'btn btn-primary card3-btn' : 'more card3-more'} {...link}>{c.label || 'לפרטים'}</a>}
+                  {link && (c.label || v === 'banners') && <a className={v === 'banners' ? 'btn btn-primary card3-btn' : 'more card3-more'} {...link}>{c.label || tOf(site).home.details}</a>}
                 </div>
               </li>
             );
@@ -450,13 +459,13 @@ function ShowcaseSection({ s, site, id }: { s: S; site: Live; id: string }) {
   return (
     <section className="band sc-band" id={id} aria-labelledby={`${id}-t`}>
       <div className="wrap">
-        <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{str(s, 'title') || 'קטלוג'}</h2>
+        <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{str(s, 'title') || tOf(site).home.catalog}</h2>
         {str(s, 'subtitle') && <p className="muted band-sub" {...F(e, 'subtitle')}>{str(s, 'subtitle')}</p>}
         {items.length ? (
           <div {...F(e, 'items', false)}>
             <Showcase id={id} items={items} store={site.store.name} whatsapp={storeWhatsapp(site.store)} contact={Boolean(c.phone || c.email)} buttonLabel={str(s, 'buttonLabel')} />
           </div>
-        ) : <PlaceholderGrid count={4} label="כאן יופיע דגם" />}
+        ) : <PlaceholderGrid count={4} label={tOf(site).home.place.model} lang={langOf(site.store.lang)} />}
       </div>
     </section>
   );
@@ -471,8 +480,9 @@ function BeforeAfterSection({ s, site, id }: { s: S; site: Live; id: string }) {
   const e = Boolean(site.edit);
   if (!items.length && !site.preview) return null;
   const title = str(s, 'title');
+  const t = tOf(site).home;
   return (
-    <section className="band ba-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': 'לפני ואחרי' })}>
+    <section className="band ba-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': t.beforeAfter })}>
       <div className="wrap">
         {title && <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{title}</h2>}
         {str(s, 'text') && <p className="muted band-sub" {...F(e, 'text')}>{str(s, 'text')}</p>}
@@ -488,8 +498,8 @@ function BeforeAfterSection({ s, site, id }: { s: S; site: Live; id: string }) {
             ))}
           </ul>
         ) : (
-          <ul className="ba-list" role="list" aria-label="מקום להשוואות" {...F(e, 'items', false)}>
-            {[0, 1].map((i) => <li key={i} className="ba-item ba-empty"><Art /><span className="muted">כאן תופיע השוואה: תמונה לפני ותמונה אחרי</span></li>)}
+          <ul className="ba-list" role="list" aria-label={t.place.compareList} {...F(e, 'items', false)}>
+            {[0, 1].map((i) => <li key={i} className="ba-item ba-empty"><Art /><span className="muted">{t.place.compare}</span></li>)}
           </ul>
         )}
       </div>
@@ -519,8 +529,8 @@ function TrustSection({ s, site, id }: { s: S; site: Live; id: string }) {
             ))}
           </ul>
         ) : (
-          <ul className="trust" role="list" aria-label="מקום למספרים" {...F(e, 'items', false)}>
-            {['שנים', 'לקוחות', 'תעודות'].map((w) => <li key={w} className="trust-item"><span className="trust-value" aria-hidden="true">—</span><span className="trust-label muted">כאן יופיעו {w}</span></li>)}
+          <ul className="trust" role="list" aria-label={tOf(site).home.place.trustList} {...F(e, 'items', false)}>
+            {tOf(site).home.place.trust.map((w) => <li key={w} className="trust-item"><span className="trust-value" aria-hidden="true">—</span><span className="trust-label muted">{w}</span></li>)}
           </ul>
         )}
       </div>
@@ -529,11 +539,11 @@ function TrustSection({ s, site, id }: { s: S; site: Live; id: string }) {
 }
 
 /** 2.132: the stars of a testimonial — drawn, and said in words ("דירוג: 4 מתוך 5") */
-function Stars({ n }: { n: number }) {
+function Stars({ n, label }: { n: number; label: string }) {
   return (
     <p className="tm-stars">
       <span aria-hidden="true">{'★'.repeat(n)}<span className="tm-stars-off">{'★'.repeat(5 - n)}</span></span>
-      <span className="sr-only">{`דירוג: ${n} מתוך 5`}</span>
+      <span className="sr-only">{label}</span>
     </p>
   );
 }
@@ -547,17 +557,18 @@ function TestimonialsSection({ s, site, id }: { s: S; site: Live; id: string }) 
   const e = Boolean(site.edit);
   if (!items.length && !site.preview) return null;
   const title = str(s, 'title');
+  const t = tOf(site).home;
   return (
-    <section className="band tm-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': 'המלצות' })}>
+    <section className="band tm-band" id={id} {...(title ? { 'aria-labelledby': `${id}-t` } : { 'aria-label': t.testimonials })}>
       <div className="wrap">
         {title && <h2 id={`${id}-t`} className="band-title" {...F(e, 'title')}>{title}</h2>}
         {items.length ? (
-          <div className="tm-scroll" role="region" aria-label="רשימת ההמלצות" tabIndex={0} {...F(e, 'items', false)}>
+          <div className="tm-scroll" role="region" aria-label={t.testimonialList} tabIndex={0} {...F(e, 'items', false)}>
             <ul className="tm-list" role="list">
               {items.map((it, i) => (
                 <li key={i} className="tm-item">
                   <figure className="tm-card">
-                    {it.rating && <Stars n={it.rating} />}
+                    {it.rating && <Stars n={it.rating} label={t.rating(it.rating)} />}
                     <blockquote className="tm-quote">{it.quote.split(/\n{2,}/).map((p, j) => <p key={j}>{p}</p>)}</blockquote>
                     {(it.name || it.detail || it.image) && (
                       <figcaption className="tm-who">
@@ -575,8 +586,8 @@ function TestimonialsSection({ s, site, id }: { s: S; site: Live; id: string }) 
             </ul>
           </div>
         ) : (
-          <ul className="tm-list tm-list--empty" role="list" aria-label="מקום להמלצות" {...F(e, 'items', false)}>
-            {[0, 1, 2].map((i) => <li key={i} className="tm-item"><div className="tm-card"><p className="muted">כאן תופיע המלצה של לקוח/ה — במילים שלהם, עם שם.</p></div></li>)}
+          <ul className="tm-list tm-list--empty" role="list" aria-label={t.place.testimonialList} {...F(e, 'items', false)}>
+            {[0, 1, 2].map((i) => <li key={i} className="tm-item"><div className="tm-card"><p className="muted">{t.place.testimonial}</p></div></li>)}
           </ul>
         )}
       </div>

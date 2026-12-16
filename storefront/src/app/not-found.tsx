@@ -1,23 +1,30 @@
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { getSite } from '@/lib/site';
+import { getT } from '@/lib/i18n/t';
 
-/** the tab's title of a 404 (Next takes a 404's metadata from here, not from the page that was not found); never indexed */
-const NOT_FOUND_TITLE = 'העמוד לא נמצא';
-export const metadata: Metadata = { title: NOT_FOUND_TITLE, robots: { index: false, follow: true } };
+const siteOf = async () => getSite((await headers()).get('x-sf-host') ?? '').catch(() => null);
+
+/** the tab's title of a 404 (Next takes a 404's metadata from here, not from the page that was not found); never indexed —
+ *  in the store's language (2.134) */
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await siteOf();
+  return { title: getT(site?.store.lang).shell.notFoundTitle, robots: { index: false, follow: true } };
+}
 
 /** 404 — inside the store's header and footer when the store is known; a neutral page (no platform name) when it is not */
 export default async function NotFound() {
-  const site = await getSite((await headers()).get('x-sf-host') ?? '').catch(() => null);
+  const site = await siteOf();
+  const t = getT(site?.store.lang).shell;
   return (
-    // data-sf-404: the WhatsApp bar names the store here, not "העמוד לא נמצא" (StickyCta)
+    // data-sf-404: the WhatsApp bar names the store here, not the page's title (StickyCta)
     <div className="wrap not-found" data-sf-404="">
-      <h1 className="page-title">{NOT_FOUND_TITLE}</h1>
-      <p className="muted">ייתכן שהכתובת השתנתה או שהדף הוסר.</p>
+      <h1 className="page-title">{t.notFoundTitle}</h1>
+      <p className="muted">{t.notFoundText}</p>
       <p className="actions">
-        <a href="/" className="btn btn-ghost">לדף הבית</a>
+        <a href="/" className="btn btn-ghost">{t.toHome}</a>
         {/* the store's catalog — only on a store that is open (a domain of no store has no catalog) */}
-        {site?.live && <a href="/collections" className="btn btn-ghost">לקטלוג</a>}
+        {site?.live && <a href="/collections" className="btn btn-ghost">{t.toCatalog}</a>}
       </p>
     </div>
   );

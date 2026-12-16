@@ -13,7 +13,8 @@ export default async function MockPay({ params }: Props) {
   const p = mockPages.get(page);
   if (!p) notFound();
   return (
-    <div className="wrap narrow">
+    // 2.134: the pretend provider's page speaks Hebrew whatever the store's language
+    <div className="wrap narrow" lang="he" dir="rtl">
       <h1 className="page-title">תשלום לבדיקה</h1>
       <p className="muted">עמוד מדומה של ספק הסליקה. לא מוזן כאן שום כרטיס.</p>
       <p>{p.req.itemName || `הזמנה ${p.req.number}`} · <bdi>{money(p.req.amount, p.req.currency)}</bdi></p>

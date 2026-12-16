@@ -27,6 +27,8 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
     document.documentElement.classList.add('edit-mode');
     const live = document.createElement('div');
     live.className = 'sr-only'; live.setAttribute('aria-live', 'assertive');
+    // 2.134: the editor's own words are Hebrew (the owner's), whatever the language of the site
+    live.lang = 'he'; live.dir = 'rtl';
     document.body.appendChild(live);
     const say = (text: string) => { live.textContent = ''; window.setTimeout(() => { live.textContent = text; }, 30); };
 
@@ -36,11 +38,13 @@ export function EditBridge({ dashboard }: { dashboard: string }) {
     const handle = document.createElement('button');
     handle.type = 'button'; handle.className = 'edit-drag'; handle.textContent = '⠿';
     handle.setAttribute('aria-label', 'גרירת החלק. במקלדת: רווח כדי להרים, חיצים כדי להזיז, רווח כדי להניח');
+    handle.lang = 'he';
     // 2.69: "+ חלק חדש כאן" at the bottom of the chosen section — only when the dashboard said sections may be added
     let canAdd = false;
     const add = document.createElement('button');
     add.type = 'button'; add.className = 'edit-add'; add.textContent = '+ חלק חדש כאן';
     add.setAttribute('aria-label', 'הוספת חלק חדש אחרי החלק הזה');
+    add.lang = 'he'; add.dir = 'rtl';
     const select = (el: HTMLElement | null) => {
       selected?.classList.remove('edit-selected'); selected = el; el?.classList.add('edit-selected');
       if (el) el.appendChild(handle); else handle.remove();

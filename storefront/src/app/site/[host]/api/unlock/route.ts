@@ -11,18 +11,21 @@ import { getSite, hostOf } from '@/lib/site';
  */
 type Ctx = { params: Promise<{ host: string }> };
 const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
+/** 2.134: a code only — the form (UnlockForm) says it in the store's language */
+type UnlockError = 'bad_request' | 'no_password' | 'rate' | 'wrong';
+const refuse = (error: UnlockError, status = 200) => answer({ ok: false, error }, status);
 
 export async function POST(req: Request, { params }: Ctx) {
-  if (!sameOrigin(req)) return answer({ ok: false, message: 'משהו בבקשה לא תקין. נסו שוב.' }, 403);
+  if (!sameOrigin(req)) return refuse('bad_request', 403);
   const site = await getSite(hostOf((await params).host));
-  if (!site || !site.passwordPage) return answer({ ok: false, message: 'אין כאן כניסה עם סיסמה.' }, 404);
-  if (!(await allowed(req, site, 'unlock', 10, 600))) return answer({ ok: false, message: 'יותר מדי ניסיונות. חכו כמה דקות ונסו שוב.' }, 429);
+  if (!site || !site.passwordPage) return refuse('no_password', 404);
+  if (!(await allowed(req, site, 'unlock', 10, 600))) return refuse('rate', 429);
   const body = await readJson(req);
-  if (!body || (typeof body.website === 'string' && body.website.trim() !== '')) return answer({ ok: false, message: 'משהו בבקשה לא תקין. נסו שוב.' }, 400);
+  if (!body || (typeof body.website === 'string' && body.website.trim() !== '')) return refuse('bad_request', 400);
   const password = typeof body.password === 'string' ? body.password.slice(0, 60) : '';
   const key = password ? await data.storeUnlock(site.storeId, password) : null;
   const value = key ? accessCookie(site.storeId, key) : null;
-  if (!value) return answer({ ok: false, message: 'הסיסמה לא נכונה.' });
+  if (!value) return refuse('wrong');
   const res = answer({ ok: true });
   const https = req.headers.get('x-forwarded-proto') === 'https' || new URL(req.url).protocol === 'https:';
   res.cookies.set(ACCESS_COOKIE, value, { httpOnly: true, secure: https, sameSite: 'lax', path: '/', maxAge: ACCESS_DAYS * 86400 });

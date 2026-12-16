@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
+import { useT } from '@/lib/i18n/client';
 
 /**
  * Google Analytics only after the shopper agreed: no script, no cookie of Google before "אישור". "דחייה" is as easy as
@@ -35,6 +36,7 @@ function loadAnalytics(id: string) {
 
 export function CookieConsent({ ga4 }: { ga4: string }) {
   const [choice, setChoice] = useState<Choice | null | 'unknown'>('unknown');
+  const t = useT().cookies;
   useEffect(() => {
     const c = readChoice();
     setChoice(c);
@@ -47,13 +49,13 @@ export function CookieConsent({ ga4 }: { ga4: string }) {
   const decide = (c: Choice) => { saveChoice(c); setChoice(c); if (c === 'analytics') loadAnalytics(ga4); };
   return (
     <div className="consent" role="dialog" aria-modal="false" aria-labelledby="consent-title">
-      <p id="consent-title" className="consent-title">עוגיות ומדידה</p>
+      <p id="consent-title" className="consent-title">{t.title}</p>
       <p className="consent-text">
-        נשמח למדוד בעזרת Google Analytics איך משתמשים באתר, כדי לשפר אותו. זה יקרה רק אם תאשרו. אפשר לשנות את הבחירה בכל רגע מתחתית העמוד.
+        {t.text}
       </p>
       <div className="consent-actions">
-        <button type="button" className="btn btn-primary" onClick={() => decide('analytics')}>אישור</button>
-        <button type="button" className="btn btn-ghost" onClick={() => decide('none')}>דחייה</button>
+        <button type="button" className="btn btn-primary" onClick={() => decide('analytics')}>{t.accept}</button>
+        <button type="button" className="btn btn-ghost" onClick={() => decide('none')}>{t.decline}</button>
       </div>
     </div>
   );
@@ -61,9 +63,10 @@ export function CookieConsent({ ga4 }: { ga4: string }) {
 
 /** "הגדרות עוגיות" in the footer: the banner again */
 export function CookieSettings() {
+  const t = useT().cookies;
   return (
     <button type="button" className="link-button" onClick={() => window.dispatchEvent(new Event('sf-cookie-settings'))}>
-      הגדרות עוגיות
+      {t.settings}
     </button>
   );
 }
