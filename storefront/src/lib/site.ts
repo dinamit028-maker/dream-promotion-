@@ -11,7 +11,7 @@ import { resolveTheme, type Theme } from './theme';
 import { KIT_COOKIE, previewTheme, readKitChoice, type KitChoice } from './kit-preview';
 import { isFullStore, type Store, type StoreAny } from './types';
 import { SUPPORTED, isLang, langOf, storeLanguages, type Lang } from './i18n/langs';
-import { prefixOf, redirectTarget } from './i18n/paths';
+import { isLocalPath, ownLangTarget, prefixOf, redirectTarget } from './i18n/paths';
 import { localizeStore, localizeTheme } from './i18n/content';
 
 /** 2.136: the proxy's headers of a page in another language (/en/…): its language, and its path without the prefix */
@@ -54,7 +54,9 @@ export interface Site {
   fallback: Set<string>;
   /** 2.136: the address asked for with a prefix that is not served here: the page answers as it did before (offLang — 404 / a
    *  store_redirects move of the whole address), or 308 to the same page without the store's own language's prefix */
-  langGate: null | { kind: 'off'; path: string } | { kind: 'own'; to: string };
+  langGate: null | { kind: 'off'; path: string } | { kind: 'own'; path: string; to: string };
+  /** 2.136 (review): the store's name in its own language (`store.name` is in the page's) — the provider's line of an order */
+  ownName: string;
 }
 
 const seen = new Map<string, number>();
@@ -107,9 +109,12 @@ export const getSite = cache(async (host: string): Promise<Site | null> => {
   let lang = defaultLang;
   let langGate: Site['langGate'] = null;
   if (isLang(asked)) {
-    if (asked === defaultLang && allowed.length > 1) langGate = { kind: 'own', to: lpath };
+    const whole = `/${asked}${lpath.split('?')[0] === '/' ? '' : lpath.split('?')[0]}`;
+    // 2.136 (review): a path that is another site's ("//evil.test" — the proxy never sends one) is never a language's page
+    if (!isLocalPath(lpath)) langGate = { kind: 'off', path: whole };
+    else if (asked === defaultLang && allowed.length > 1) langGate = { kind: 'own', path: whole, to: lpath };
     else if (asked !== defaultLang && allowed.includes(asked)) lang = asked;
-    else langGate = { kind: 'off', path: `/${asked}${lpath.split('?')[0] === '/' ? '' : lpath.split('?')[0]}` };
+    else langGate = { kind: 'off', path: whole };
   }
   const baseTheme = !isFullStore(store) ? null
     : kitPreview ? previewTheme(store.template, store.theme.settings, kitPreview, store.name)
@@ -121,7 +126,7 @@ export const getSite = cache(async (host: string): Promise<Site | null> => {
     store: localizeStore(store, lang),
     theme: localTheme?.theme ?? null,
     fallback: localTheme?.fallback ?? new Set<string>(),
-    lang, defaultLang, languages, prefix: prefixOf(lang, defaultLang), langGate,
+    lang, defaultLang, languages, prefix: prefixOf(lang, defaultLang), langGate, ownName: store.name,
     kitPreview,
     live: access.mode === 'public' || token || unlocked,
     locked: access.mode !== 'public',
@@ -154,15 +159,24 @@ export async function liveSite(param: string): Promise<Site & { store: Store; th
 
 /**
  * 2.136: a page asked for with a language prefix it does not serve. The store's own language's prefix (/he/… on a Hebrew store
- * with more languages): 308 to the same address without it. A language the store does not have (/ar/… while Arabic is off, or
- * any prefix on a single-language store): exactly what the whole address did before — a move of store_redirects, else 404.
+ * with more languages): a move of store_redirects for the whole address first (/he/old of an old site), else 308 to the same
+ * address without it. A language the store does not have (/ar/… while Arabic is off, or any prefix on a single-language
+ * store): exactly what the whole address did before — a move of store_redirects, else 404.
+ * `keepOff` (2.136 review — the way back from paying and the order's page only): a language turned off while the customer
+ * paid is no 404 there — the page is shown in the store's own language (getSite already made it so).
  */
-export async function langGate(site: Site): Promise<void> {
+export async function langGate(site: Site, { keepOff = false }: { keepOff?: boolean } = {}): Promise<void> {
   const g = site.langGate;
   if (!g) return;
-  if (g.kind === 'own') permanentRedirect(locationOf(g.to));
   // the address as [...rest] read it before 2.136: each segment decoded
-  await movedOr404({ ...site, prefix: '' }, g.path.split('/').map(decodeSlug).join('/'));
+  const whole = g.path.split('/').map(decodeSlug).join('/');
+  if (g.kind === 'own') {
+    const to = await ownLangTarget(whole, g.to, (p) => data.redirect(site.storeId, p));
+    if (!to) notFound();
+    permanentRedirect(locationOf(to));
+  }
+  if (keepOff) return;
+  await movedOr404({ ...site, prefix: '' }, whole);
 }
 
 /** an address that is gone: its 301 (permanent) if it moved, else 404 */

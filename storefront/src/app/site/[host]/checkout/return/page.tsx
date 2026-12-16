@@ -10,7 +10,7 @@ import { href } from '@/lib/i18n/paths';
 import { hashToken, isToken, shopperKey } from '@/lib/tokens';
 import type { OrderView } from '@/lib/types';
 import { getT, type Dict } from '@/lib/i18n/t';
-import { langOf } from '@/lib/i18n/langs';
+import { langOf, ownWordsLang } from '@/lib/i18n/langs';
 
 /**
  * Back from the payment page (?o=<the order's token>). What the provider put in the address is ignored: the server asks the
@@ -27,7 +27,8 @@ export default async function ReturnPage({ params, searchParams }: Props) {
   const site = await getSite(hostOf((await params).host));
   const o = (await searchParams).o;
   if (!site?.live || !isToken(o)) notFound();
-  await langGate(site);
+  // 2.136 (review): the language turned off while the customer paid — this page in the store's own language, never a 404
+  await langGate(site, { keepOff: true });
   let order = await data.order(site.storeId, hashToken(o));
   if (!order) notFound();
   if (['pending', 'expired', 'failed'].includes(order.status) && order.page) {
@@ -42,7 +43,7 @@ export default async function ReturnPage({ params, searchParams }: Props) {
   return (
     <div className="wrap narrow order-page">
       <Status order={order} t={t} cart={href(site, '/cart')} />
-      <OrderSummary order={order} lang={lang} />
+      <OrderSummary order={order} lang={lang} nameLang={ownWordsLang(site)} />
       {(order.status === 'paid' || order.status === 'test_paid') && (order.invoice_external && !order.test
         ? <p><a href={href(site, `/orders/${o}`)}>{t.toOrderPage}</a>{t.orderPageExternal}{t.externalInvoice}</p>
         : <p><a href={href(site, `/orders/${o}`)}>{t.toOrderPage}</a>{t.orderPageDoc}</p>)}

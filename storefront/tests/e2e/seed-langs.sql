@@ -48,7 +48,9 @@ insert into public.catalog_collections (id, user_id, business_id, title, slug, d
 insert into public.store_redirects (store_id, from_path, to_path) values
   ('dddddddd-0000-4000-8000-0000000000d1', '/old-mug', '/products/mug'),
   ('dddddddd-0000-4000-8000-0000000000d1', '/en/special', '/en/pages/about'),
-  ('dddddddd-0000-4000-8000-0000000000d1', '/כוס', '/products/mug');
+  ('dddddddd-0000-4000-8000-0000000000d1', '/כוס', '/products/mug'),
+  -- 2.136 review: an address of an old site that had /he/ itself (store_redirects imported) — its move wins over the 308
+  ('dddddddd-0000-4000-8000-0000000000d1', '/he/old-about', '/pages/about');
 insert into public.store_theme_versions (id, store_id, template, settings) values
   ('dddddddd-0000-4000-8000-000000000441', 'dddddddd-0000-4000-8000-0000000000d1', 'bags',
    '{"announcement": {"enabled": true, "text": "משלוח חינם מעל 200", "href": "/collections/all"},

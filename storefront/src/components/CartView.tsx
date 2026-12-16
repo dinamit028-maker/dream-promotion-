@@ -2,15 +2,17 @@
 import { useEffect, useState } from 'react';
 import { money } from '@/lib/format';
 import type { Cart, CartLine } from '@/lib/types';
+import { langAttrs, type Lang } from '@/lib/i18n/langs';
 import { useHref, useLang, useT } from '@/lib/i18n/client';
 import { cartCouponText, cartText } from '@/lib/shop-messages';
 import { announceCount, netMessage, postJson } from './cart-client';
 
 /**
  * the cart: change a quantity, remove a line, a coupon; the sums are always the ones the store's server returned. 2.135: in the
- * page's language — the server's refusals by their code (lib/shop-messages.ts)
+ * page's language — the server's refusals by their code (lib/shop-messages.ts). 2.136 (review): `nameLang` — the products'
+ * names are in the store's own language on a page in another one (their lang / dir; translated from 2.139)
  */
-export function CartView({ initial }: { initial: Cart }) {
+export function CartView({ initial, nameLang }: { initial: Cart; nameLang?: Lang }) {
   const all = useT();
   const t = all.cart;
   const lang = useLang();
@@ -54,8 +56,8 @@ export function CartView({ initial }: { initial: Cart }) {
               {l.image?.url ? <img src={l.image.sizes?.['400'] || l.image.url} alt="" width={72} height={90} loading="lazy" /> : <span className="cart-noimg" />}
             </a>
             <div className="cart-info">
-              <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-name">{l.name}</a>
-              {l.variant_label && <span className="muted">{l.variant_label}</span>}
+              <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-name" {...langAttrs(nameLang)}>{l.name}</a>
+              {l.variant_label && <span className="muted" {...langAttrs(nameLang)}>{l.variant_label}</span>}
               <span><bdi>{price(l.price)}</bdi></span>
               {l.problem && <span className="note note-bad">{t.problem[l.problem]}{l.problem === 'short' && l.available != null ? t.shortLeft(l.available) : ''}</span>}
             </div>

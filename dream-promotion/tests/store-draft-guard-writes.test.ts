@@ -123,3 +123,23 @@ test('normal flow from no draft: first save inserts a draft; the next save updat
   assert.equal(writes.filter((w) => w.startsWith('insert')).length, 1);
   assert.equal(rows.filter((r) => r.status === 'draft').length, 1);
 });
+
+test('2.136 review: saving the design keeps settings.i18n — draftOf → an edit → settingsOf → saveDraftGuarded → the row', async () => {
+  const { draftOf, settingsOf } = await import('../src/features/store/theme-fields');
+  const i18n = {
+    en: { announcement: { text: 'Free shipping' }, ctaText: 'Ask us', business: { area: 'Jerusalem' }, sections: { hero: { title: 'Dishes', items: [{ q: 'Why?' }], blocks: { b1: { text: 'Hi' } } } } },
+    ar: { sections: { hero: { title: 'أواني' } } },
+  };
+  reset([row('p', 'published', { colors: { primary: '#111111' }, i18n }), row('d', 'draft', { colors: { primary: '#111111' }, i18n }, 2)]);
+  let base = loaded();
+  // the editor: the draft as loaded, the owner changes a colour, the screen saves (StoreDesign / StoreVisual)
+  const d = draftOf('kit', rows[1].settings);
+  const s1 = await G.saveDraftGuarded(S, 'kit', settingsOf({ ...d, colors: { ...d.colors, primary: '#222222' } }), base);
+  assert.ok(s1.ok); base = (s1 as any).base;
+  assert.deepEqual(rows[1].settings.i18n, i18n, 'the translations are exactly as they were');
+  assert.equal(rows[1].settings.colors.primary, '#222222');
+  // and again from what was saved (the autosave, undo — a step is a Draft, history.ts keeps drafts as they are)
+  const s2 = await G.saveDraftGuarded(S, 'kit', settingsOf(draftOf('kit', rows[1].settings)), base);
+  assert.ok(s2.ok);
+  assert.deepEqual(rows[1].settings.i18n, i18n);
+});

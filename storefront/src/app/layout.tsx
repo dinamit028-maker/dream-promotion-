@@ -70,8 +70,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         {site?.theme && <style nonce={nonce} dangerouslySetInnerHTML={{ __html: themeCss(site.theme) + (lang === 'ar' ? arabicFontCss(site.theme.font) : '') }} />}
         {full && a11yMenuOn(full) && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: A11Y_BOOT }} />}
       </head>
-      {/* 2.63: the design choices as classes (every one from a fixed list — lib/variants.ts) */}
-      <body className={site?.theme ? themeClasses(site.theme) : undefined}>
+      {/* 2.63: the design choices as classes (every one from a fixed list — lib/variants.ts). 2.136 (review): "multi-lang" only
+          on a site with more than one language (globals.css — a single-language site's body exactly as before) */}
+      <body className={site?.theme ? [themeClasses(site.theme), full && full.languages.length > 1 ? 'multi-lang' : ''].filter(Boolean).join(' ') : undefined}>
         {/* 2.134: the browser's components read their words in this language (lib/i18n/client.tsx — useT) */}
         <I18nProvider lang={lang} prefix={site?.prefix || undefined}>
           {!site ? (

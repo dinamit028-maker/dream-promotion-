@@ -282,6 +282,10 @@ export interface Draft {
   overrides: Overrides;
   /** 2.133: "עסק מקומי (לגוגל)" — settings.business (business.ts); absent = nothing saved, as before */
   business?: BusinessDraft;
+  /** 2.136: the theme's texts in the site's other languages — settings.i18n ({en: {sections, announcement, ctaText, business}}),
+   *  read by the storefront (lib/i18n/content.ts localizeTheme). Not edited here: kept as it is (i18nOf), so saving the design
+   *  never erases a translation. Absent = none saved, as before */
+  i18n?: Record<string, unknown>;
 }
 const HEX = /^#[0-9a-fA-F]{6}$/;
 /** a kit picture's file name — the storefront's rule (lib/theme.ts) */
@@ -347,9 +351,29 @@ export function draftOf(templateId: string, saved: unknown): Draft {
     sections,
     overrides: { design: cleanGroup(DESIGN_OPTIONS, o.design), chrome: chromeOf(o.chrome), commerce: cleanGroup(COMMERCE_OPTIONS, o.commerce) },
     ...withBusiness(businessDraftOf(o.business)),
+    ...withI18n(i18nOf(o.i18n)),
   };
 }
 function withBusiness(b: BusinessDraft | undefined) { return b ? { business: b } : {}; }
+
+/** 2.136: the settings' whole size cap (store_theme_versions.settings, octet_length ≤ 200000 — migration 3400) */
+export const SETTINGS_MAX_BYTES = 200_000;
+const bytes = (s: string) => new TextEncoder().encode(s).length;
+/**
+ * 2.136 (review): settings.i18n as it is — a plain object (never an array, a class or a primitive) whose JSON fits the
+ * settings' cap; else none (it could never have been saved: the database refuses settings over the cap). Kept verbatim: the
+ * storefront checks every value again (localizeTheme), the dashboard never rewrites a translation it does not edit.
+ */
+export function i18nOf(v: unknown): Record<string, unknown> | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const proto = Object.getPrototypeOf(v);
+  if (proto !== Object.prototype && proto !== null) return undefined;
+  let json: string;
+  try { json = JSON.stringify(v); } catch { return undefined; }
+  if (json === '{}' || bytes(json) > SETTINGS_MAX_BYTES) return undefined;
+  return v as Record<string, unknown>;
+}
+function withI18n(t: Record<string, unknown> | undefined) { return t ? { i18n: t } : {}; }
 
 /** what is saved in store_theme_versions.settings: the whole state (the storefront checks it again) */
 export const settingsOf = (d: Draft) => ({
@@ -364,6 +388,8 @@ export const settingsOf = (d: Draft) => ({
   ...(Object.keys(d.overrides.commerce).length ? { commerce: d.overrides.commerce } : {}),
   // 2.133: the local business for Google — only when something is filled (business.ts)
   ...withBusinessSettings(businessSettings(d.business)),
+  // 2.136 (review): the translations of the theme's texts — as they were (never dropped by a save of the design)
+  ...withI18n(i18nOf(d.i18n)),
 });
 function withBusinessSettings(b: Record<string, unknown> | undefined) { return b ? { business: b } : {}; }
 

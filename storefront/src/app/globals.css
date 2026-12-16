@@ -1268,7 +1268,8 @@ ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
 @media (min-width: 1000px) { .prose ul.rt-more-cols { columns: 3; } }
 
 /* ---- 2.136 — a site in more than one language (nothing here applies to a single-language site: none of these elements is
-   on its pages, and :lang(ar) / [dir="ltr"] only match a page in that language) ------------------------------------------- */
+   on its pages, :lang(ar) only matches a page in Arabic, and the footer's room is scoped to body.multi-lang — layout.tsx puts it
+   only on a site with more than one language, so an English store of one language is exactly as before) ------------------ */
 /* the language switcher (LangSwitch.tsx): short codes in a computer's header, full names in the phone's menu and the footer */
 .lang-switch ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
 .lang-switch a { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding-inline: 10px;
@@ -1296,5 +1297,5 @@ html.a11y-font:lang(ar) body, html.a11y-font:lang(ar) body *:not(svg, svg *) { f
 /* left-to-right on a phone: the accessibility button stays at the bottom left (as on every site) — the page's end gets room
    below it, so the last lines (the footer's, which start on the left) can scroll up clear of it */
 @media (max-width: 639px) {
-  html[dir="ltr"] body:has(.a11y-fab) .site-footer { padding-bottom: 76px; }
+  html[dir="ltr"] body.multi-lang:has(.a11y-fab) .site-footer { padding-bottom: 76px; }
 }

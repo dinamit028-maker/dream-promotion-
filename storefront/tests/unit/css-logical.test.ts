@@ -73,7 +73,13 @@ test('the parser itself: finds a physical side and a logical one', () => {
 
 test('the accessibility button keeps its side, and a left-to-right phone page leaves room under it', () => {
   assert.match(CSS, /\.a11y-fab\s*\{[^}]*left:\s*16px;[^}]*bottom:\s*16px/);
-  assert.match(CSS, /@media \(max-width: 639px\)\s*\{\s*html\[dir="ltr"\] body:has\(\.a11y-fab\) \.site-footer \{ padding-bottom: 76px; \}/);
+  assert.match(CSS, /@media \(max-width: 639px\)\s*\{\s*html\[dir="ltr"\] body\.multi-lang:has\(\.a11y-fab\) \.site-footer \{ padding-bottom: 76px; \}/);
+});
+
+test('2.136 review: the footer\'s room is for a site with more than one language only — an English store of one language as before', () => {
+  assert.doesNotMatch(CSS, /html\[dir="ltr"\] body:has\(\.a11y-fab\)/, 'never every left-to-right page');
+  const layout = readFileSync(join(__dirname, '../../src/app/layout.tsx'), 'utf8');
+  assert.match(layout, /full && full\.languages\.length > 1 \? 'multi-lang' : ''/, 'the class only on a site with more than one language');
 });
 
 test('Arabic: its own font first, Rubik for the letters the store\'s font has not', () => {

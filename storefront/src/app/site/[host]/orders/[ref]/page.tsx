@@ -6,7 +6,7 @@ import { orderOfRef } from '@/lib/orders';
 import { getSite, hostOf, langGate } from '@/lib/site';
 import { href } from '@/lib/i18n/paths';
 import { getT } from '@/lib/i18n/t';
-import { langOf } from '@/lib/i18n/langs';
+import { langOf, ownWordsLang } from '@/lib/i18n/langs';
 
 /**
  * The customer's order (Dream Commerce stage 4): its status, the goods, its document (a PDF on this domain), and a request to
@@ -24,7 +24,8 @@ export default async function OrderPage({ params }: Props) {
   const { host, ref } = await params;
   const site = await getSite(hostOf(host));
   if (!site?.live) notFound();
-  await langGate(site);
+  // 2.136 (review): a link in a language the store turned off since — the order in the store's own language, never a 404
+  await langGate(site, { keepOff: true });
   const order = await orderOfRef(site.storeId, ref);
   if (!order) notFound();
   const paid = order.status === 'paid' || order.status === 'test_paid' || order.status === 'partially_refunded';
@@ -55,7 +56,7 @@ export default async function OrderPage({ params }: Props) {
             : <p className="muted">{t.docSoon}</p>)}
         </section>
       )}
-      <OrderSummary order={order} lang={lang} />
+      <OrderSummary order={order} lang={lang} nameLang={ownWordsLang(site)} />
       {paid && (
         <section aria-labelledby="rq-t">
           <h2 id="rq-t" className="summary-title">{t.requestTitle}</h2>

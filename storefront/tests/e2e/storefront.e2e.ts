@@ -4004,6 +4004,23 @@ async function main() {
       assert.equal(heb.status, 308, 'a Hebrew address\'s move: still 308');
       assert.equal(loc(heb), '/products/mug');
       assert.equal(loc(await raw(H, encodeURI('/en/כוס'))), '/en/products/mug');
+      // 2.136 review: /he/… of an old site (store_redirects) — its own move first, then the 308 without the prefix
+      const heOld = await raw(H, '/he/old-about');
+      assert.equal(heOld.status, 308);
+      assert.equal(loc(heOld), '/pages/about', 'the old site\'s /he/ address moved where the owner said');
+      // 2.136 review: never a Location to another site, never a link to one (the switcher's links of the address asked)
+      for (const p of ['/he//evil.test', '/en//evil.test', '/en/%2F%2Fevil.test', '/he/%5Cevil.test', '/en/%2f/evil.test', '//evil.test']) {
+        const r = await raw(H, p);
+        // Next itself may answer "//" with a 308 to the same address with one slash — on this site; never to another one
+        const where = String(r.headers.location ?? '');
+        if (where) assert.equal(new URL(where, `http://${H}:${PORT}`).host, `${H}:${PORT}`, `${p}: Location ${where} — another site`);
+        assert.ok(!/^(?:[/\\]{2}|https?:)/i.test(where) || where.includes(`//${H}`), `${p}: Location ${where}`);
+        const hrefs = [...r.body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+        assert.ok(hrefs.every((h) => !/^(?:[/\\]{2}|\/%2f|\/%5c)/i.test(h)), `${p}: a link to another site: ${hrefs.filter((h) => /^[/\\]{2}/.test(h)).join(' ')}`);
+      }
+      // 2.136 review: the footer's room under the accessibility button — a site with more than one language only
+      assert.match((await raw(H, '/en')).body, /<body class="[^"]*\bmulti-lang\b/);
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /multi-lang/, 'a single-language store: its body as before');
       const fm = await raw('followme.test', encodeURI('/שקיות-ישנות'));
       assert.equal(fm.status, 308, 'FollowMe\'s Hebrew move: as before');
       // a language the store has not: today's behaviour (a 404 — or its own move)
@@ -4226,9 +4243,13 @@ async function main() {
         await page.goto(url('langs.test', '/en/cart'));
         await page.getByRole('heading', { level: 1, name: 'Shopping cart' }).waitFor();
         assert.equal(await page.getAttribute('html', 'lang'), 'en');
+        // 2.136 review: the product's name is the store's own words (until 2.139) — marked in its language
+        assert.equal(await page.locator('.cart-name').first().getAttribute('lang'), 'he');
+        assert.equal(await page.locator('.cart-name').first().getAttribute('dir'), 'rtl');
         await page.getByRole('link', { name: 'Continue to checkout' }).click();
         await page.waitForURL(/\/en\/checkout$/);
         await page.getByRole('heading', { level: 1, name: 'Details and payment' }).waitFor();
+        assert.ok(await page.locator('.order-peek li [lang="he"][dir="rtl"]').count() >= 1, 'the checkout\'s lines: the names marked');
         await page.getByLabel('Full name').fill('Dana Cohen');
         await page.getByLabel('Phone').fill('050-1234567');
         await page.getByLabel('Email', { exact: true }).fill('dana@example.com');
@@ -4241,6 +4262,27 @@ async function main() {
         assert.equal(await page.getAttribute('html', 'lang'), 'en');
         const links = await page.evaluate(() => Array.from(document.querySelectorAll('main a[href^="/"]')).map((a) => a.getAttribute('href')!));
         assert.ok(links.length && links.every((h: string) => h.startsWith('/en')), `the way on in English: ${links.join(' ')}`);
+        assert.ok(await page.locator('.order-lines li [lang="he"][dir="rtl"]').count() >= 1, 'the order\'s lines: the names marked');
+        // 2.136 review: the owner turned English off while the customer paid — the way back and the order page are no 404:
+        // the store's own language
+        if (width === 390) {
+          const back = page.url();
+          const order = await page.locator('main a[href^="/en/orders/"]').first().getAttribute('href');
+          psql(`update public.stores set languages = '{ar}' where id = '${LANGS_STORE}';`);
+          await refreshAll();
+          try {
+            for (const p of [back, url('langs.test', order!)]) {
+              const res = await page.goto(p);
+              assert.equal(res?.status(), 200, `${p}: shown, not 404`);
+              assert.equal(await page.getAttribute('html', 'lang'), 'he', `${p}: in the store's own language`);
+              assert.equal(await page.locator('.order-lines li [lang]').count(), 0, 'the store\'s own language: the names as before');
+            }
+            assert.equal((await raw('langs.test', '/en/cart')).status, 404, 'any other page: the old behaviour (404)');
+          } finally {
+            psql(`update public.stores set languages = '{en,ar}' where id = '${LANGS_STORE}';`);
+            await refreshAll();
+          }
+        }
         await ctx.close();
       }
     });

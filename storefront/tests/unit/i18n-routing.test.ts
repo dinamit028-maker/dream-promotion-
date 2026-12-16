@@ -6,8 +6,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { NextRequest } from 'next/server';
 import { proxy } from '../../src/proxy';
-import { alternatesFor, href, langPath, prefixOf, redirectTarget, splitLang, translatedIn, withPrefix, type LangSite } from '../../src/lib/i18n/paths';
-import { SHORT_NAMES, storeLanguages } from '../../src/lib/i18n/langs';
+import { alternatesFor, href, isLocalPath, langPath, ownLangTarget, prefixOf, redirectTarget, splitLang, translatedIn, withPrefix, type LangSite } from '../../src/lib/i18n/paths';
+import { langAttrs, ownWordsLang, SHORT_NAMES, storeLanguages } from '../../src/lib/i18n/langs';
 
 const run = (path: string, headers: Record<string, string> = {}) =>
   proxy(new NextRequest(`https://shop.example.com${path}`, { headers: { host: 'shop.example.com', 'x-forwarded-proto': 'https', ...headers } }));
@@ -49,7 +49,7 @@ test('links of a page in its language: internal paths only, "/" is the prefix it
   assert.equal(withPrefix('/en', '/?q=1'), '/en?q=1');
   assert.equal(withPrefix('/en', '/#contact'), '/en#contact');
   assert.equal(withPrefix('/en', '/collections/all'), '/en/collections/all');
-  for (const p of ['#contact', 'whatsapp', 'https://x.test/a', '//evil.test/a', 'mailto:a@b.c', '/api/lead', '/sitemap.xml', ''])
+  for (const p of ['#contact', 'whatsapp', 'https://x.test/a', 'mailto:a@b.c', '/api/lead', '/sitemap.xml', '/orders/abc/document', ''])
     assert.equal(withPrefix('/en', p), p, p);
   for (const p of ['/', '/cart', '/products/x?variant=2', '#contact']) assert.equal(href(single, p), p, 'one language: every link as before');
   assert.equal(href(ar, '/cart'), '/ar/cart');
@@ -101,4 +101,77 @@ test('a gone address: the store\'s own language as before; another language — 
   assert.equal(await redirectTarget(en, '/special', lookup), '/en/landing', 'a move written for /en/… itself wins');
   assert.equal(await redirectTarget(en, '/abs', lookup), 'https://x.test/a', 'another site stays another site');
   assert.equal(await redirectTarget(en, '/', async (p) => (p === '/en' ? '/en/home' : null)), '/en/home');
+});
+
+// ---- 2.136 review: an open redirect / a link to another site from the address a page was asked at ----------------------------
+const EVIL = ['//evil.test', '/\\evil.test', '/%2F%2Fevil.test', '/%2f/evil.test', '/%5Cevil.test', '/%5c%5cevil.test', '/\\/evil.test', '///evil.test'];
+
+test('2.136 review: /he//evil.test, /en/\\evil.test and the encoded forms are no language — never a 308 to another site', () => {
+  for (const lang of ['he', 'en', 'ar']) {
+    for (const rest of EVIL) {
+      const p = `/${lang}${rest}`;
+      assert.deepEqual(splitLang(p), { lang: null, path: p }, `${p}: the whole address, as it is (404 / a move of the store's)`);
+    }
+  }
+  // the proxy: no language header, no path of another site
+  const r = run('/he//evil.test');
+  assert.equal(forwarded(r, 'x-sf-lang'), null);
+  assert.equal(forwarded(r, 'x-sf-lpath'), null);
+  // a browser makes "\" a "/" (WHATWG URL): /en/\evil.test arrives as /en//evil.test — no language either
+  const b = run('/en/\\evil.test');
+  assert.equal(forwarded(b, 'x-sf-lang'), null);
+  const e = run('/en/%2F%2Fevil.test');
+  assert.equal(forwarded(e, 'x-sf-lang'), null);
+  // an ordinary page is still a page in its language
+  assert.deepEqual(splitLang('/he/old'), { lang: 'he', path: '/old' });
+  assert.deepEqual(splitLang('/en/a//b'), { lang: 'en', path: '/a//b' }, 'a double slash later in the path is a path of the store');
+});
+
+test('2.136 review: a path of this site — one "/" first, never "//", "/\\" or an encoded one', () => {
+  for (const p of ['/', '/cart', '/a//b', '/products/%D7%90', '/?q=1']) assert.equal(isLocalPath(p), true, p);
+  for (const p of [...EVIL, '', 'https://evil.test', 'evil.test', '\\\\evil.test']) assert.equal(isLocalPath(p), false, p);
+});
+
+test('2.136 review: withPrefix / href / langPath never return another site from a path — with or without a prefix', () => {
+  for (const prefix of ['', '/en', '/ar']) {
+    for (const p of [...EVIL, '\\\\evil.test', '\\evil.test']) {
+      const out = withPrefix(prefix, p);
+      assert.equal(isLocalPath(out), true, `${prefix} ${p} → ${out}`);
+      assert.equal(out, `${prefix}/evil.test`, `${prefix} ${p}`);
+    }
+  }
+  assert.equal(withPrefix('/en', '//evil.test/a?x=1'), '/en/evil.test/a?x=1');
+  assert.equal(href(single, '//evil.test'), '/evil.test');
+  // the language switcher's links of a page asked at //evil.test (x-sf-path) — every language, a path of this site
+  for (const l of ['he', 'en', 'ar'] as const) assert.equal(isLocalPath(langPath(heHome, l, '//evil.test')), true, l);
+  assert.equal(langPath(heHome, 'en', '/\\evil.test'), '/en/evil.test');
+});
+
+test('2.136 review: /he/old on a Hebrew store with languages — the store\'s move of the whole address first, then 308 without the prefix', async () => {
+  const table: Record<string, string> = { '/he/old': '/new-page', '/he/self': '/he/self' };
+  const asked: string[] = [];
+  const lookup = async (p: string) => { asked.push(p); return table[p] ?? null; };
+  assert.equal(await ownLangTarget('/he/old', '/old?x=1', lookup), '/new-page', 'store_redirects of an old site win');
+  assert.deepEqual(asked, ['/he/old']);
+  assert.equal(await ownLangTarget('/he/cart', '/cart?x=1', lookup), '/cart?x=1', 'no move: the same page without the prefix');
+  assert.equal(await ownLangTarget('/he/self', '/self', lookup), '/self', 'a move to itself is no move');
+  for (const to of EVIL) assert.equal(await ownLangTarget(`/he${to}`, to, lookup), null, `${to}: never a Location to another site (404)`);
+});
+
+test('2.136 review: one list of addresses with no language — the links and the proxy agree', () => {
+  for (const p of ['/api/cart', '/sitemap.xml', '/robots.txt', '/feeds/google.xml', '/s/shop', '/orders/abc/document']) {
+    assert.equal(withPrefix('/en', p), p, `${p}: no prefix on a link`);
+    assert.deepEqual(splitLang(`/en${p}`), { lang: null, path: `/en${p}` }, `${p}: no language in the proxy`);
+  }
+  assert.equal(withPrefix('/en', '/orders/abc'), '/en/orders/abc', 'the order page is a page');
+  assert.equal(withPrefix('/en', '/orders/abc/document?x=1'), '/orders/abc/document?x=1');
+});
+
+test('2.136 review: product names on a page in another language carry the store\'s own lang / dir (cart, checkout, order)', () => {
+  assert.equal(ownWordsLang(heHome), undefined, 'the store\'s own language: as before');
+  assert.equal(ownWordsLang(single), undefined);
+  assert.equal(ownWordsLang(en), 'he');
+  assert.deepEqual(langAttrs(ownWordsLang(en)), { lang: 'he', dir: 'rtl' });
+  assert.deepEqual(langAttrs(ownWordsLang({ lang: 'he', defaultLang: 'en' })), { lang: 'en', dir: 'ltr' });
+  assert.deepEqual(langAttrs(ownWordsLang(heHome)), {});
 });

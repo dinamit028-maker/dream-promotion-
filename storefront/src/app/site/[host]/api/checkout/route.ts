@@ -25,12 +25,13 @@ export async function POST(req: Request, { params }: Ctx) {
   const token = await cartToken();
   if (!token) return fail('empty');
   // 2.136: the page's language (the form sends it from a page in another language of the store) — only one this store's site has
-  // (the owner's preview: any we speak); else the store's own, as before
+  // (the owner's preview: any we speak); else the store's own, as before. It chooses only the way back (the return address's
+  // prefix): the provider's line of the order is always in the store's own language, with its own name (2.136 review)
   const langs = site.via === 'token' ? SUPPORTED : site.languages;
-  const lang = isLang(body.lang) && langs.includes(body.lang) ? body.lang : site.defaultLang;
+  const pageLang = isLang(body.lang) && langs.includes(body.lang) ? body.lang : site.defaultLang;
   const r = await startCheckout({
-    storeId: site.storeId, storeName: site.store.name, preview: site.preview, origin: requestOrigin(req), cart: token,
-    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang, prefix: prefixOf(lang, site.defaultLang),
+    storeId: site.storeId, storeName: site.ownName, preview: site.preview, origin: requestOrigin(req), cart: token,
+    customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang: site.defaultLang, prefix: prefixOf(pageLang, site.defaultLang),
   });
   return cartJson(req, r);                 // a refusal of the shop (details, stock, coupon) is an answer, not a broken request
 }
