@@ -12,7 +12,7 @@ import { policyTitle } from '@/components/chrome';
 import { getT } from '@/lib/i18n/t';
 import { formatDate } from '@/lib/i18n/format';
 import { langOf } from '@/lib/i18n/langs';
-import { A11Y_STATEMENT_DATE, a11yStatement } from '@/lib/a11y-statement';
+import { A11Y_STATEMENT_DATES, a11yStatement } from '@/lib/a11y-statement';
 
 /**
  * a policy of the store (returns, privacy, accessibility…) — the business's own text, written in the dashboard. 2.104: every
@@ -24,7 +24,7 @@ function automatic(store: StoreAny) {
   if (!isFullStore(store)) return null;
   const lang = langOf(store.lang);
   const body = a11yStatement({ name: store.name, ...store.contact, widget: store.a11y_widget !== false }, lang);
-  return { title: policyTitle('accessibility', lang), body, seo_title: '', seo_description: '', updated_at: A11Y_STATEMENT_DATE };
+  return { title: policyTitle('accessibility', lang), body, seo_title: '', seo_description: '', updated_at: A11Y_STATEMENT_DATES[lang] };
 }
 const policyOrAuto = async (store: StoreAny, id: string, kind: PolicyKind, preview: boolean) =>
   (await policy(id, kind, preview)) ?? (kind === 'accessibility' ? automatic(store) : null);

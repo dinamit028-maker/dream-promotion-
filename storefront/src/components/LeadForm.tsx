@@ -1,8 +1,8 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formTopic, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
-import { useT } from '@/lib/i18n/client';
-import { postJson } from './cart-client';
+import { useLang, useT } from '@/lib/i18n/client';
+import { netMessage, postJson } from './cart-client';
 
 /** one id per filled form (a retry is the same request); crypto.randomUUID needs https, getRandomValues does not */
 function requestId(): string {
@@ -24,7 +24,10 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   autoFocus?: boolean; tone?: 'light' | 'dark'; subject?: string; country?: boolean;
 }) {
   const uid = useId();
-  const t = useT().lead;
+  const all = useT();
+  const t = all.lead;
+  const net = all.net;
+  const lang = useLang();
   const FIELD_ERRORS = t.fields;
   const request = useRef('');
   const form = useRef<HTMLFormElement>(null);
@@ -64,7 +67,8 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
       form.current?.querySelector<HTMLElement>(`[name="${fields[0] === 'model' ? 'notes' : fields[0]}"]`)?.focus();
       return;
     }
-    setError((r.error && t.errors[r.error]) || r.message || t.errors.error);
+    // a code this page does not know: the server's own words only in Hebrew (the server writes Hebrew)
+    setError(netMessage(r.error, net) ?? ((r.error && t.errors[r.error]) || (lang === 'he' ? r.message : undefined) || t.errors.error));
   }
   // a field being fixed loses its message (the others keep theirs until the next "שליחה")
   function fixing(e: React.FormEvent<HTMLFormElement>) {

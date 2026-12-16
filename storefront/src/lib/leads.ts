@@ -6,7 +6,7 @@
  * forms carry nothing else to the browser. The form says them in the store's language (useT — lead.*); the server's answer
  * (api/lead) keeps these Hebrew ones until 2.135.
  */
-import { heClient } from './i18n/dict/he';
+import { heClient } from './i18n/dict/he.client';
 
 export type LeadKind = 'quote' | 'contact';
 export interface LeadInput {

@@ -44,8 +44,11 @@ export type DayCode = keyof typeof DAY_INDEX;
  * a weekday's name in the language (Intl) — the short form a list of opening hours uses: in Hebrew "ראשון" (Intl's "יום ראשון"
  * without "יום", as the site always wrote it), in English "Sunday", in Arabic "الأحد"
  */
+const weekdays = new Map<Lang, Intl.DateTimeFormat>();
 export function weekdayName(day: DayCode, lang: Lang = 'he'): string {
-  const name = new Intl.DateTimeFormat(intlLocale(lang), { weekday: 'long', timeZone: 'UTC' }).format(new Date(SUNDAY + DAY_INDEX[day] * 86_400_000));
+  let f = weekdays.get(lang);
+  if (!f) { f = new Intl.DateTimeFormat(intlLocale(lang), { weekday: 'long', timeZone: 'UTC' }); weekdays.set(lang, f); }
+  const name = f.format(new Date(SUNDAY + DAY_INDEX[day] * 86_400_000));
   return lang === 'he' ? name.replace(/^\u05d9\u05d5\u05dd\s+/, '') : name;
 }
 

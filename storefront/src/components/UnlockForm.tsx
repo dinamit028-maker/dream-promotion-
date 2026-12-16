@@ -1,13 +1,14 @@
 'use client';
 import { useState } from 'react';
-import { postJson } from './cart-client';
+import { netMessage, postJson } from './cart-client';
 import { useT } from '@/lib/i18n/client';
 
 /** "בקרוב" with the password the owner shared: right → the store opens (a cookie of this address), wrong → says so */
 export function UnlockForm() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const t = useT().unlock;
+  const all = useT();
+  const t = all.unlock;
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -17,7 +18,7 @@ export function UnlockForm() {
     setBusy(false);
     // 2.134: the server answers with a code; the words are the store's language
     const code = (r.error ?? 'error') as keyof typeof t.errors;
-    setError(t.errors[code] ?? t.errors.error);
+    setError(netMessage(r.error, all.net) ?? t.errors[code] ?? t.errors.error);
   }
   return (
     <form onSubmit={submit} className="unlock" noValidate>

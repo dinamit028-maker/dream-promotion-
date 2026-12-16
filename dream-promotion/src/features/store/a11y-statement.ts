@@ -10,6 +10,8 @@ export type StatementLang = 'he' | 'en' | 'ar';
 
 /** when this text last changed (shown as the statement's date) */
 export const A11Y_STATEMENT_DATE = '2026-10-17';
+/** 2.134: each language's text has its own date (English and Arabic were written on 16.12.2026; Hebrew unchanged) */
+export const A11Y_STATEMENT_DATES: Record<StatementLang, string> = { he: A11Y_STATEMENT_DATE, en: '2026-12-16', ar: '2026-12-16' };
 
 /** what the accessibility menu offers — the same order as the menu */
 export const A11Y_MENU_OPTIONS: readonly string[] = [
@@ -32,7 +34,7 @@ const WORDS: Record<StatementLang, {
     problem: 'נתקלתם בבעיה?',
   },
   en: {
-    options: ['Larger text (three levels)', 'High contrast', 'Highlighted links', 'Readable font', 'Stop animations', 'Wider line spacing'],
+    options: ['Text size (three levels)', 'High contrast', 'Highlight links', 'Readable font', 'Stop animations', 'Wider line spacing'],
     phoneWa: 'Phone / WhatsApp', phone: 'Phone', wa: 'WhatsApp', email: 'Email',
     ask: 'If anything on the site is inconvenient or not accessible to you, please let us know and we will be glad to help',
     title: 'Accessibility on this site',

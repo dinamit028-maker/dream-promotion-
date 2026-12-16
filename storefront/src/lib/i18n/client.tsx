@@ -7,7 +7,7 @@
  */
 import { createContext, useContext, type ReactNode } from 'react';
 import { clientT } from './client-dicts';
-import type { ClientDict } from './dict/he';
+import type { ClientDict } from './dict/he.client';
 import { DEFAULT_LANG, type Lang } from './langs';
 
 const LangContext = createContext<Lang>(DEFAULT_LANG);

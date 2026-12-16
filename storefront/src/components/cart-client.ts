@@ -9,10 +9,15 @@ export async function postJson(path: string, body: unknown): Promise<CartAnswer>
   try {
     const res = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), credentials: 'same-origin' });
     const j = await res.json().catch(() => null);
-    return j && typeof j === 'object' ? j : { ok: false, message: 'משהו השתבש. נסו שוב.' };
+    return j && typeof j === 'object' ? j : { ok: false, error: 'net_error', message: 'משהו השתבש. נסו שוב.' };
   } catch {
-    return { ok: false, message: 'אין חיבור לאינטרנט. נסו שוב.' };
+    return { ok: false, error: 'net_offline', message: 'אין חיבור לאינטרנט. נסו שוב.' };
   }
+}
+
+/** the words of postJson's own two failures (`net_offline` / `net_error`) in the page's language — undefined for a server's code */
+export function netMessage(error: string | undefined, net: { offline: string; error: string }): string | undefined {
+  return error === 'net_offline' ? net.offline : error === 'net_error' ? net.error : undefined;
 }
 
 export const CART_EVENT = 'sf-cart';

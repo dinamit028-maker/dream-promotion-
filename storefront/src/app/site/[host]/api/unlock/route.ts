@@ -4,6 +4,7 @@ import { data } from '@/lib/data';
 import { readJson, sameOrigin } from '@/lib/request';
 import { allowed } from '@/lib/shop';
 import { getSite, hostOf } from '@/lib/site';
+import { heClient } from '@/lib/i18n/dict/he.client';
 
 /**
  * The password of a store before publishing (or locked by its owner). The database says whether it is right and gives the
@@ -13,7 +14,8 @@ type Ctx = { params: Promise<{ host: string }> };
 const answer = (body: unknown, status = 200) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 /** 2.134: a code only — the form (UnlockForm) says it in the store's language */
 type UnlockError = 'bad_request' | 'no_password' | 'rate' | 'wrong';
-const refuse = (error: UnlockError, status = 200) => answer({ ok: false, error }, status);
+// `message` (Hebrew, as before 2.134) only for a form a tab loaded before the deploy — the new form reads the code
+const refuse = (error: UnlockError, status = 200) => answer({ ok: false, error, message: heClient.unlock.errors[error] }, status);
 
 export async function POST(req: Request, { params }: Ctx) {
   if (!sameOrigin(req)) return refuse('bad_request', 403);
