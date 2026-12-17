@@ -293,7 +293,12 @@ test('2.135: the store\'s language reaches the provider — the checkout route g
   const { readFileSync } = await import('node:fs');
   const route = readFileSync(new URL('../../src/app/site/[host]/api/checkout/route.ts', import.meta.url), 'utf8');
   const lib = readFileSync(new URL('../../src/lib/checkout.ts', import.meta.url), 'utf8');
-  assert.match(route, /startCheckout\(\{[\s\S]*?lang:\s*langOf\(site\.store\.lang\)/);
+  // 2.136: the page's language when the form sends one this store's site has, else the store's own (site.defaultLang) — only
+  // for the way back (the return address's prefix). 2.136 review: the provider's line stays in the store's own language and
+  // name, even when bought on /en (never `lang` of the page, never the translated store.name)
+  assert.match(route, /const pageLang = isLang\(body\.lang\) && langs\.includes\(body\.lang\) \? body\.lang : site\.defaultLang;/);
+  assert.match(route, /startCheckout\(\{[\s\S]*?storeName: site\.ownName,[\s\S]*?\blang: site\.defaultLang,\s*prefix: prefixOf\(pageLang, site\.defaultLang\)/);
+  assert.doesNotMatch(route, /store\.name|\blang: pageLang|\blang,/, 'the page\'s language / name never reaches the provider\'s line');
   assert.match(lib, /provider\.createPage\([\s\S]*?lang:\s*o\.lang,[\s\S]*?\}\);/);
 });
 

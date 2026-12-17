@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { getSite } from '@/lib/site';
 import { getT } from '@/lib/i18n/t';
+import { href } from '@/lib/i18n/paths';
 
 const siteOf = async () => getSite((await headers()).get('x-sf-host') ?? '').catch(() => null);
 
@@ -22,9 +23,9 @@ export default async function NotFound() {
       <h1 className="page-title">{t.notFoundTitle}</h1>
       <p className="muted">{t.notFoundText}</p>
       <p className="actions">
-        <a href="/" className="btn btn-ghost">{t.toHome}</a>
+        <a href={site ? href(site, '/') : '/'} className="btn btn-ghost">{t.toHome}</a>
         {/* the store's catalog — only on a store that is open (a domain of no store has no catalog) */}
-        {site?.live && <a href="/collections" className="btn btn-ghost">{t.toCatalog}</a>}
+        {site?.live && <a href={href(site, '/collections')} className="btn btn-ghost">{t.toCatalog}</a>}
       </p>
     </div>
   );

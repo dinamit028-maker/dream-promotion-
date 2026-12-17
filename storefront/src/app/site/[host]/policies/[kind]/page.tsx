@@ -7,11 +7,14 @@ import { excerpt } from '@/lib/format';
 import { og, pageTitle } from '@/lib/seo';
 import { fillTokens, hasUpdatedLine } from '@/lib/content';
 import { getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
-import { POLICY_KINDS, isFullStore, type PolicyKind, type StoreAny } from '@/lib/types';
+import { POLICY_KINDS, isFullStore, type Page, type PolicyKind, type StoreAny } from '@/lib/types';
 import { policyTitle } from '@/components/chrome';
 import { getT } from '@/lib/i18n/t';
 import { formatDate } from '@/lib/i18n/format';
-import { langOf } from '@/lib/i18n/langs';
+import { langAttrs, langOf, SUPPORTED, type Lang } from '@/lib/i18n/langs';
+import { alternatesFor } from '@/lib/i18n/paths';
+import { localizePage, pageLangs } from '@/lib/i18n/content';
+import type { Site } from '@/lib/site';
 import { A11Y_STATEMENT_DATES, a11yStatement } from '@/lib/a11y-statement';
 
 /**
@@ -28,34 +31,55 @@ function automatic(store: StoreAny) {
 }
 const policyOrAuto = async (store: StoreAny, id: string, kind: PolicyKind, preview: boolean) =>
   (await policy(id, kind, preview)) ?? (kind === 'accessibility' ? automatic(store) : null);
+/**
+ * 2.136: the policy in the page's language — the business's translation when published there; else its own text (not indexed
+ * here). The automatic accessibility statement is written in every language (langs: all of them).
+ */
+async function localPolicy(site: Site, kind: PolicyKind) {
+  const raw = await policyOrAuto(site.store, site.storeId, kind, site.preview);
+  if (!raw) return null;
+  if (!('slug' in raw)) return { g: raw, translated: true, langs: [...SUPPORTED] as Lang[] };
+  const own = raw as Page;
+  const { page, translated } = localizePage(own, site.lang, site.defaultLang);
+  return { g: page, translated, langs: pageLangs(own, site.defaultLang) };
+}
 const known = (k: string): k is PolicyKind => (POLICY_KINDS as readonly string[]).includes(k);
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { host, kind } = await params;
   const site = await getSite(hostOf(host));
   if (!site?.live || !known(kind) || !isFullStore(site.store)) return {};
-  const g = await policyOrAuto(site.store, site.storeId, kind, site.preview);
-  if (!g) return {};
+  const p = await localPolicy(site, kind);
+  if (!p) return {};
+  const { g, translated, langs } = p;
   const description = g.seo_description || excerpt(fillTokens(g.body, site.store)) || undefined;
   const title = g.seo_title || g.title;
-  return { title: pageTitle(title, site.store.name), description, alternates: { canonical: `/policies/${kind}` }, openGraph: og(site, { url: `/policies/${kind}`, title, description }) };
+  return { title: pageTitle(title, site.store.name), description, alternates: alternatesFor(site, `/policies/${kind}`, langs), openGraph: og(site, { url: `/policies/${kind}`, title, description, langs }),
+    ...(translated ? {} : { robots: { index: false, follow: true } }) };
 }
 
 export default async function PolicyPage({ params }: Props) {
   const { host, kind } = await params;
   const site = await liveSite(host);
-  const g = known(kind) ? await policyOrAuto(site.store, site.storeId, kind, site.preview) : null;
-  if (!g) return movedOr404(site, `/policies/${kind}`);
+  const p = known(kind) ? await localPolicy(site, kind) : null;
+  if (!p) return movedOr404(site, `/policies/${kind}`);
+  const { g, translated } = p;
+  const own = translated ? undefined : site.defaultLang;
+  const T = getT(site.lang).shell.lang;
   // the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts)
   const body = fillTokens(g.body, site.store);
+  const title = <h1 className="page-title" {...langAttrs(own)}>{g.title}</h1>;
+  const text = <RichText text={body} ctx={await richCtx(site, body)} />;
   return (
     <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:policy:${kind}`)}>
+      {own && <p className="note lang-note">{T.notTranslated(T.names[site.defaultLang])}</p>}
       <header className="page-head">
-        <h1 className="page-title">{g.title}</h1>
-        {/* a text that says when it was updated itself ("עודכן: …") — not a second date beside it */}
-        {!hasUpdatedLine(body) && <p className="muted">{getT(site.store.lang).rich.updated} <time dateTime={g.updated_at}>{formatDate(g.updated_at, langOf(site.store.lang))}</time></p>}
+        {title}
+        {/* a text that says when it was updated itself ("עודכן: …", "Updated: …" — in the language it is written in) — not a
+            second date beside it */}
+        {!hasUpdatedLine(body, own ?? langOf(site.store.lang)) && <p className="muted">{getT(site.store.lang).rich.updated} <time dateTime={g.updated_at}>{formatDate(g.updated_at, langOf(site.store.lang))}</time></p>}
       </header>
-      <RichText text={body} ctx={await richCtx(site, body)} />
+      {own ? <div className="lang-fallback" {...langAttrs(own)}>{text}</div> : text}
     </div>
   );
 }

@@ -45,8 +45,11 @@ export interface StartResult extends Omit<CheckoutStart, 'order' | 'account'> { 
 
 export async function startCheckout(o: {
   storeId: string; storeName: string; preview: boolean; origin: string; cart: string; customer: Record<string, string>; shopper: string;
-  /** 2.135: the store's own language — what the provider's page names the order in (its default; Hebrew when not given) */
+  /** 2.135: the store's own language (site.defaultLang) — what the provider's page names the order in (Hebrew when not given).
+   *  Never the page's language: an order bought on /en is still named in the store's own (2.136 review); storeName likewise */
   lang?: Lang;
+  /** 2.136: the prefix of the page's language (/en, /ar — '' for the store's own): the way back from the provider's page */
+  prefix?: string;
 }): Promise<StartResult> {
   const token = newToken();
   const r = await data.checkoutStart(o.storeId, hashToken(o.cart), hashToken(token), o.customer, o.shopper, o.preview);
@@ -58,7 +61,7 @@ export async function startCheckout(o: {
   }
   const keys = openKeys(r.account.sealed);
   if (!keys) return { ok: false, error: 'payment', message: CHECKOUT_ERRORS.payment };
-  const back = `${o.origin}/checkout/return?o=${token}`;
+  const back = `${o.origin}${o.prefix ?? ''}/checkout/return?o=${token}`;
   try {
     const provider = providerOf(r.account.provider);
     const page = await provider.createPage(keys, r.account.page_uid, r.account.mode === 'test', {

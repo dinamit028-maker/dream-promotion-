@@ -3,6 +3,8 @@ import { Filters, Results } from '@/components/listing';
 import { data } from '@/lib/data';
 import { parseQuery } from '@/lib/query';
 import { getSite, hostOf, liveSite } from '@/lib/site';
+import { href } from '@/lib/i18n/paths';
+import { glossOf, localizeList } from '@/lib/i18n/content';
 import { getT } from '@/lib/i18n/t';
 import { langOf } from '@/lib/i18n/langs';
 
@@ -19,7 +21,10 @@ export default async function SearchPage({ params, searchParams }: Props) {
   const site = await liveSite((await params).host);
   const sp = await searchParams;
   const { page, ...q } = parseQuery(sp);
-  const l = await data.products(site.storeId, q, site.preview);
+  const raw = await data.products(site.storeId, q, site.preview);
+  // 2.136: the cards in the page's language, the links of the page's language
+  const l = raw && localizeList(raw, site.lang, site.defaultLang);
+  const path = href(site, '/search');
   const lang = langOf(site.store.lang);
   const t = getT(lang).catalog;
   return (
@@ -29,8 +34,8 @@ export default async function SearchPage({ params, searchParams }: Props) {
       </header>
       {l && (
         <>
-          <Filters list={l} query={q} sp={sp} path="/search" sorts={['newest', 'price_asc', 'price_desc', 'name']} showSearch lang={lang} />
-          {q.q || Object.keys(sp).length ? <Results list={l} currency={site.store.currency} page={page} path="/search" sp={sp} lang={lang} /> : <p className="empty">{t.searchEmpty}</p>}
+          <Filters list={l} query={q} sp={sp} path={path} sorts={['newest', 'price_asc', 'price_desc', 'name']} showSearch lang={lang} gloss={glossOf(site.store, site.lang, site.defaultLang)} />
+          {q.q || Object.keys(sp).length ? <Results list={l} currency={site.store.currency} page={page} path={path} sp={sp} lang={lang} prefix={site.prefix} /> : <p className="empty">{t.searchEmpty}</p>}
         </>
       )}
     </div>

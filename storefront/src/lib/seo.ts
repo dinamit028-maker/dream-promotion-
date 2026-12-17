@@ -1,7 +1,8 @@
 import { DAY_NAMES, type Business } from './business';
 import { excerpt, validTiers, variantLabel } from './format';
 import type { Site } from './site';
-import { BCP47, langOf, OG_LOCALE } from './i18n/langs';
+import { BCP47, langOf, OG_LOCALE, type Lang } from './i18n/langs';
+import { translatedIn, withPrefix } from './i18n/paths';
 import type { Product, Store, StoreAny } from './types';
 
 /** schema.org for search engines: who the business is, the site (with its search), a product, the breadcrumbs */
@@ -68,7 +69,7 @@ export function orgJsonLd(site: Live) {
         publisher: { '@id': `${origin}/#org` },
         potentialAction: {
           '@type': 'SearchAction',
-          target: { '@type': 'EntryPoint', urlTemplate: `${origin}/search?q={search_term_string}` },
+          target: { '@type': 'EntryPoint', urlTemplate: `${origin}${site.prefix}/search?q={search_term_string}` },
           'query-input': 'required name=search_term_string',
         },
       },
@@ -101,8 +102,10 @@ export function quoteOffer(q: NonNullable<Product['quote']>, storeCurrency: stri
   };
 }
 
-export function productJsonLd(site: Live, p: Product) {
-  const url = `${site.origin}/products/${enc(p.slug)}`;
+export function productJsonLd(site: Live, p: Product, inLang?: Lang) {
+  // 2.136: the same @id in every language (one product); its url and its language — the page's (a site in more than one)
+  const id = `${site.origin}/products/${enc(p.slug)}#product`;
+  const url = `${site.origin}${inLang && inLang !== site.defaultLang ? `/${inLang}` : ''}/products/${enc(p.slug)}`;
   const images = p.images.map((i) => i.sizes?.['1600'] || i.sizes?.['800'] || i.url).filter(Boolean);
   const currency = site.store.currency;
   // a product sold by a quote: no price to pay, but its "from" price of one unit (in its own currency) is an AggregateOffer's
@@ -114,7 +117,7 @@ export function productJsonLd(site: Live, p: Product) {
       }))
     : { '@type': 'Offer', url, price: p.price, priceCurrency: currency, availability: availability(p.in_stock), itemCondition: 'https://schema.org/NewCondition' };
   return {
-    '@context': 'https://schema.org', '@type': 'Product', '@id': `${url}#product`, name: p.name, url,
+    '@context': 'https://schema.org', '@type': 'Product', '@id': id, name: p.name, url, ...(inLang && site.languages.length > 1 ? { inLanguage: BCP47[inLang] } : {}),
     description: excerpt(p.seo_description || p.description, 500) || undefined,
     image: images.length ? images : undefined,
     sku: p.sku || undefined, gtin: gtin(p.barcode),
@@ -145,11 +148,16 @@ export const homeTitle = (store: StoreAny) => ((store as { seo_title?: string })
 
 /** Open Graph of a page: a page's own object replaces the layout's (Next merges metadata one key deep), so every page
  *  builds it here, with the store's name — and the store's default picture when the page has none (a product: its first) */
-export function og(site: Site, o: { url: string; title?: string; description?: string; image?: string | null; type?: 'website' | 'article' }) {
+export function og(site: Site, o: { url: string; title?: string; description?: string; image?: string | null; type?: 'website' | 'article'; langs?: readonly Lang[] }) {
   const image = https(o.image) ?? defaultOgImage(site.store);
+  // 2.136: a site in more than one language — the page's address in its language and the other languages it has
+  // (og:locale:alternate); a page with no translation here shares the store's own language's address. One language: as before.
+  const own = translatedIn(site, o.langs);
+  const alternateLocale = own && (site.languages?.length ?? 0) > 1
+    ? site.languages.filter((l) => l !== site.lang && (l === site.defaultLang || !o.langs || o.langs.includes(l))).map((l) => OG_LOCALE[l]) : [];
   return {
-    siteName: site.store.name, locale: OG_LOCALE[langOf(site.store.lang)], type: o.type ?? 'website',
-    url: o.url, title: o.title, description: o.description || undefined, images: image ? [image] : undefined,
+    siteName: site.store.name, locale: OG_LOCALE[own ? langOf(site.store.lang) : site.defaultLang], ...(alternateLocale.length ? { alternateLocale } : {}), type: o.type ?? 'website',
+    url: own ? withPrefix(site.prefix, o.url) : o.url, title: o.title, description: o.description || undefined, images: image ? [image] : undefined,
   };
 }
 

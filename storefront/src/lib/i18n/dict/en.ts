@@ -35,6 +35,15 @@ export const en: Dict = {
     comingSoon: 'Coming soon',
     comingSoonText: 'The site is being prepared. We look forward to seeing you here very soon.',
     notFoundPlain: 'Not found',
+    lang: {
+      switcher: 'Site language',
+      available: (name) => `This site is also available in ${name}`,
+      switchTo: (name) => `Switch to ${name}`,
+      close: 'Close',
+      names: { he: 'Hebrew', en: 'English', ar: 'Arabic' },
+      bar: 'Language suggestion',
+      notTranslated: (name) => `This page is not translated yet — it is shown in ${name}.`,
+    },
   },
   home: {
     collections: 'Collections',

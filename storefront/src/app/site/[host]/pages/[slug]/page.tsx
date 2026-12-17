@@ -8,6 +8,10 @@ import { og, pageTitle } from '@/lib/seo';
 import { fillTokens } from '@/lib/content';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
+import { alternatesFor } from '@/lib/i18n/paths';
+import { localizePage, pageLangs } from '@/lib/i18n/content';
+import { langAttrs } from '@/lib/i18n/langs';
+import { getT } from '@/lib/i18n/t';
 
 type Props = { params: Promise<{ host: string; slug: string }> };
 const page = cache((store: string, slug: string, preview: boolean) => shared.page(store, 'page', slug, preview));
@@ -16,27 +20,40 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { host, slug } = await params;
   const site = await getSite(hostOf(host));
   if (!site?.live || !isFullStore(site.store)) return {};
-  const g = await page(site.storeId, decodeSlug(slug), site.preview);
-  if (!g) return {};
+  const raw = await page(site.storeId, decodeSlug(slug), site.preview);
+  if (!raw) return {};
+  // 2.136: the page in the page's language — published there (sf_page), else the store's own text, not indexed here
+  const { page: g, translated } = localizePage(raw, site.lang, site.defaultLang);
+  const langs = pageLangs(raw, site.defaultLang);
   const path = `/pages/${encodeURIComponent(g.slug)}`;
   const description = g.seo_description || excerpt(fillTokens(g.body, site.store)) || undefined;
   const title = g.seo_title || g.title;
-  return { title: pageTitle(title, site.store.name), description, alternates: { canonical: path }, openGraph: og(site, { url: path, title, description }) };
+  return { title: pageTitle(title, site.store.name), description, alternates: alternatesFor(site, path, langs), openGraph: og(site, { url: path, title, description, langs }),
+    ...(translated ? {} : { robots: { index: false, follow: true } }) };
 }
 
 export default async function ContentPage({ params }: Props) {
   const { host, slug } = await params;
   const site = await liveSite(host);
   const s = decodeSlug(slug);
-  const g = await page(site.storeId, s, site.preview);
-  if (!g) return movedOr404(site, `/pages/${s}`);
+  const raw = await page(site.storeId, s, site.preview);
+  if (!raw) return movedOr404(site, `/pages/${s}`);
+  const { page: g, translated } = localizePage(raw, site.lang, site.defaultLang);
+  const own = translated ? undefined : site.defaultLang;
+  const T = getT(site.lang).shell.lang;
   const body = fillTokens(g.body, site.store);
-  return (
-    <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:page:${g.slug ?? s}`)}>
+  const content = (
+    <>
       <header className="page-head"><h1 className="page-title">{g.title}</h1></header>
       {/* the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts); 2.129: pictures, cards
           and the contact form (lib/rich-text.ts) */}
       <RichText text={body} rich title={g.title} ctx={await richCtx(site, body)} />
+    </>
+  );
+  return (
+    <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:page:${g.slug ?? s}`)}>
+      {/* 2.136: no translation in the page's language — a short note, and the store's own text with its lang / dir */}
+      {own ? <><p className="note lang-note">{T.notTranslated(T.names[site.defaultLang])}</p><div className="lang-fallback" {...langAttrs(own)}>{content}</div></> : content}
     </div>
   );
 }

@@ -69,13 +69,15 @@ q "insert into public.stores (id, user_id, business_id, name, slug) values ('000
 
 # every row of the tables 4600 touches, without the columns it adds (and the empty ones a later migration adds: 5500, the
 # company that runs the site — stores.legal_*; 7000, documents.series_location_id / deposit_id; 7400, stores.seo_title /
-# favicon_url / og_image_url; 7700, orders.invoice_external / external_invoice_* / live_account — checked empty below)
+# favicon_url / og_image_url; 7700, orders.invoice_external / external_invoice_* / live_account; 7900, stores.languages /
+# translations and orders.lang (only of orders — stores.lang is older and stays compared) — checked empty below)
 TABLES="sales register_shifts sale_refunds documents document_drafts payments expenses appointments orders stores"
-LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url' - 'invoice_external' - 'external_invoice_number' - 'external_invoice_at' - 'external_invoice_by' - 'live_account'"
+LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url' - 'invoice_external' - 'external_invoice_number' - 'external_invoice_at' - 'external_invoice_by' - 'live_account' - 'languages' - 'translations'"
 rows() {
   local out=""
   for t in $TABLES; do
-    out+="$t $(q "select count(*) || ' ' || md5(coalesce(string_agg((to_jsonb(x) - 'location_id' - 'register_id' $LATER)::text, '|' order by x.id::text), ''))
+    local only=""; [ "$t" = orders ] && only="- 'lang'"
+    out+="$t $(q "select count(*) || ' ' || md5(coalesce(string_agg((to_jsonb(x) - 'location_id' - 'register_id' $LATER $only)::text, '|' order by x.id::text), ''))
                   from public.$t x where x.business_id = '$B'")"$'\n'
   done
   # 5800 (later) adds attendance_role — null for everyone
@@ -125,5 +127,8 @@ r=$(q "select count(*) filter (where seo_title is not null or favicon_url is not
 r=$(q "select count(*) filter (where invoice_external or live_account or external_invoice_number <> '' or external_invoice_at is not null
                                      or external_invoice_by is not null) from public.orders where business_id = '$B'")
 [ "$r" = "0" ] || fail "7700 made an old order external, live or numbered (got $r)"
+r=$(q "select (select count(*) filter (where languages <> '{}' or translations <> '{}') from public.stores where business_id = '$B')
+              + (select count(*) filter (where lang is not null) from public.orders where business_id = '$B')")
+[ "$r" = "0" ] || fail "7900 gave an old store languages or translations, or an old order a language (got $r)"
 echo "ok: one location, before and after 4600 → $(echo "$before_rows" | wc -l) tables' rows unchanged; the owner and the cashier see the same rows, sums and summary"
 as_pg dropdb "$DB" >/dev/null

@@ -26,6 +26,15 @@ const FAMILY: Record<Font, string> = {
 };
 const HEX = /^#[0-9a-f]{6}$/;
 
+/**
+ * 2.136: a page in Arabic — the theme's font first (its Latin letters and digits), then Rubik for the Arabic letters (none of
+ * the other fonts has them), as one variable globals.css reads only under html:lang(ar). Nothing for any other language.
+ */
+export function arabicFontCss(font: unknown): string {
+  const f = FONTS.includes(font as Font) ? (font as Font) : 'heebo';
+  return `:root{--font-ar:${FAMILY[f]},'Rubik Variable','Rubik',system-ui,-apple-system,'Segoe UI',Arial,sans-serif}`;
+}
+
 /** the variables, in a fixed order — every value checked (a hex colour, a corner and a font from the lists); else null */
 export function tokenVars(colors: object, font: unknown, radius: unknown): [string, string][] | null {
   const src = colors as Record<string, unknown>;

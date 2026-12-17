@@ -2,7 +2,7 @@ import { cookies } from 'next/headers';
 import { NextResponse } from 'next/server';
 import { data } from './data';
 import { clientIp } from './request';
-import { getSite, hostOf, type Site } from './site';
+import { getSite, hostOf, langGate, type Site } from './site';
 import { CART_COOKIE, CART_COUNT_COOKIE, CART_DAYS, isToken, shopperKey } from './tokens';
 import { isFullStore, type Cart, type Store } from './types';
 
@@ -14,6 +14,7 @@ export type ShopSite = Site & { store: Store };
 export async function shopSite(param: string): Promise<ShopSite | null> {
   const site = await getSite(hostOf(param));
   if (!site?.live || !isFullStore(site.store) || !site.store.can_buy) return null;
+  await langGate(site);   // 2.136: a page asked for in a language this store's site does not have — as before (the servers: never)
   return site as ShopSite;
 }
 

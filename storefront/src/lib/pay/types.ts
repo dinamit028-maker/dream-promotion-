@@ -13,7 +13,8 @@ export interface PageRequest {
   storeName: string;
   /** what the customer pays, as the page shows it (a payment link: its label); an order: "הזמנה <number> — <store>" */
   itemName?: string;
-  /** 2.135: the language an order's line is named in (the store's own; Hebrew when not given). Never the page's language:
+  /** 2.135: the language an order's line is named in — the store's own (site.defaultLang; Hebrew when not given), with the
+   *  store's own name, even when bought on /en or /ar (2.136: the page's language only chooses the return address's prefix).
    *  PayPlus's language_code is not sent until it is verified */
   lang?: Lang;
   /** 2.128.1: "בדיקת חיבור" only — an empty email / phone is left out of the page (orders and links send them as before) */

@@ -6,6 +6,7 @@ import { cartToken, shopSite } from '@/lib/shop';
 import { getSite, hostOf } from '@/lib/site';
 import { hashToken, newToken } from '@/lib/tokens';
 import { getT } from '@/lib/i18n/t';
+import { ownWordsLang } from '@/lib/i18n/langs';
 
 type Props = { params: Promise<{ host: string }> };
 
@@ -23,7 +24,7 @@ export default async function CartPage({ params }: Props) {
   return (
     <div className="wrap">
       <header className="page-head"><h1 className="page-title">{getT(site.store.lang).client.cart.title}</h1></header>
-      <CartView initial={cart} />
+      <CartView initial={cart} nameLang={ownWordsLang(site)} />
     </div>
   );
 }

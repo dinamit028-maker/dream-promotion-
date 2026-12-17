@@ -18,7 +18,7 @@ import {
 } from './store';
 import { businessDraftOf, businessSettings } from './business';
 import { canonical } from './draft-guard';
-import { contrast, draftOf, fieldError, FONTS, SECTION_DEFS, settingsOf, type Art, type Colors, type Font, type Radius, type Section, type SectionType } from './theme-fields';
+import { contrast, draftOf, fieldError, FONTS, i18nOf, SECTION_DEFS, settingsOf, type Art, type Colors, type Font, type Radius, type Section, type SectionType } from './theme-fields';
 import { CHROME_OPTIONS, COMMERCE_OPTIONS, DESIGN_OPTIONS, sectionVariantOk, type KitVariants } from './variants';
 
 export interface KitCollection { slug: string; title: string; description: string; tags: string[] }
@@ -378,11 +378,26 @@ export function planKit(kit: Kit, state: KitState, ctx: KitContext, mode: ApplyM
   // 2.133: the business's details for Google (settings.business — hours, area) are facts about it, not the kit's: kept
   // normalized as designSwitch does (draftOf → settingsOf): an unknown type, a day not on the list, a non-text value — dropped
   const business = businessSettings(businessDraftOf(((draftRow ?? published)?.settings as Record<string, unknown> | undefined)?.business));
+  // 2.136 (review): of the translations (settings.i18n) only the business's details go on with them — the kit replaces every
+  // other text, so their translations would show words of the old design (the design switch keeps them all: draftOf → settingsOf)
+  const i18n = business ? businessI18n((draftRow ?? published)?.settings) : undefined;
   return {
-    kit, mode, settings: { ...kitSettings(kit, ctx), ...(business ? { business } : {}) }, draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
+    kit, mode, settings: { ...kitSettings(kit, ctx), ...(business ? { business } : {}), ...(i18n ? { i18n } : {}) }, draft: { id: draftRow?.id ?? null, edited }, publishTheme: !published,
     collections, keptCollections: kit.collections.filter((c) => haveCollections.has(c.slug)).map((c) => c.slug),
     pages, pageConflicts, keptPolicies, menus: { main: menu('main'), footer: menu('footer') },
   };
+}
+
+/** 2.136 (review): settings.i18n with each language's translation of the business's details only ({en: {business}}) */
+export function businessI18n(settings: unknown): Record<string, unknown> | undefined {
+  const all = i18nOf((settings as Record<string, unknown> | null | undefined)?.i18n);
+  if (!all) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const [lang, t] of Object.entries(all)) {
+    const b = t && typeof t === 'object' && !Array.isArray(t) ? (t as Record<string, unknown>).business : undefined;
+    if (b && typeof b === 'object' && !Array.isArray(b)) out[lang] = { business: b };
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** the owner's answers to what a plan asks: which pages and menus to replace, and whether an edited draft may go */

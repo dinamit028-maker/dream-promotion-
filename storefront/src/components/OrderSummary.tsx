@@ -1,19 +1,22 @@
 import { money } from '@/lib/format';
 import type { OrderView } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
-import type { Lang } from '@/lib/i18n/langs';
+import { langAttrs, type Lang } from '@/lib/i18n/langs';
 
-/** an order's lines and sums — the "back from paying" page and the customer's order page (2.135: in the store's language) */
-export function OrderSummary({ order, lang = 'he' }: { order: OrderView; lang?: Lang }) {
+/** an order's lines and sums — the "back from paying" page and the customer's order page (2.135: in the store's language).
+ *  2.136 (review): `nameLang` — the products' names in the store's own language on a page in another one (until 2.139) */
+export function OrderSummary({ order, lang = 'he', nameLang }: { order: OrderView; lang?: Lang; nameLang?: Lang }) {
   const all = getT(lang);
   const t = all.orders, c = all.client.cart;
   const price = (n: number) => money(n, order.currency, lang);
+  // a page in the store's own language: the words as before (no element of their own)
+  const own = (words: string) => (nameLang ? <span {...langAttrs(nameLang)}>{words}</span> : words);
   return (
     <section aria-labelledby="ol-t" className="order-lines">
       <h2 id="ol-t" className="summary-title">{t.orderNo(order.number)}</h2>
       <ul role="list">
         {order.lines.map((l, i) => (
-          <li key={i}><span>{l.qty} × {l.name}{l.variant ? ` — ${l.variant}` : ''}</span><bdi>{price(l.total)}</bdi></li>
+          <li key={i}><span>{l.qty} × {own(`${l.name}${l.variant ? ` — ${l.variant}` : ''}`)}</span><bdi>{price(l.total)}</bdi></li>
         ))}
       </ul>
       <dl className="sums">

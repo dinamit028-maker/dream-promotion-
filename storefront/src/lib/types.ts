@@ -6,7 +6,15 @@ export type StoreStatus = 'draft' | 'published' | 'paused';
 
 export interface HostInfo { store: string; status: StoreStatus; primary: boolean; primary_domain: string | null }
 
-export interface Link { label: string; href: string }
+/** 2.136 (migration 7900): a menu link's words in the store's other languages (t: {"en":"Shop"}); lang — set by the overlay when
+ *  the words shown are the store's own language's on a page of another one (lib/i18n/content.ts) */
+export interface Link { label: string; href: string; t?: Tr; lang?: Lang }
+
+/**
+ * 2.136 (migration 7900): translations of a store's content — by language, either the words themselves ({"en":"Shop"}) or an
+ * object of fields ({"en":{"name":"…","description":"…"}}). Every key optional: absent = no translation (the store's own words).
+ */
+export type Tr = Partial<Record<string, unknown>>;
 
 export interface StoreLite {
   id: string; status: StoreStatus; name: string; lang: Lang; logo_url: string; primary_domain: string | null;
@@ -14,6 +22,9 @@ export interface StoreLite {
   slug?: string; access?: StoreAccess;
   /** 2.126 (migration 7400): the tab icon (https) — only when set, also while the store is not on the air */
   favicon_url?: string;
+  /** 2.136 (migration 7900): the store's other languages (en / ar, never its own) and its translations; absent = none */
+  languages?: string[];
+  translations?: Tr;
 }
 
 /** ח.פ. / ע.מ. / an American company's EIN; '' — no number shown */
@@ -28,8 +39,8 @@ export interface Store extends StoreLite {
    *  the company's (two letters), absent before the migration */
   legal: { name: string; number: string; number_kind: LegalNumberKind; address: string; country?: string };
   menus: { main: Link[]; footer: Link[] };
-  policies: { policy: PolicyKind; title: string }[];
-  collections: { slug: string; title: string; image_url: string }[];
+  policies: { policy: PolicyKind; title: string; tr?: Tr; lang?: Lang }[];
+  collections: { slug: string; title: string; image_url: string; tr?: Tr; lang?: Lang }[];
   can_buy: boolean;          // sells on the site (stage 3): a cart in the header, "הוספה לסל" on a product
   /** 2.104 (migration 5600): the accessibility menu — false only when the owner turned it off; absent before the migration = on */
   a11y_widget?: boolean;
@@ -64,12 +75,14 @@ export interface Card {
   stock: number | null; image: Picture | null;
   /** absent before migration 20261017005400; null = sold as before */
   quote?: Quote | null;
+  /** 2.136 (migration 7900): its name in the store's other languages ({"en":"…"}) */
+  tr?: Tr;
 }
 
 export interface ProductList {
   total: number; sort: Sort; items: Card[];
   facets: { options: Record<string, string[]>; price: { min: number | null; max: number | null } };
-  collection: null | { slug: string; title: string; description: string; image_url: string; seo_title: string; seo_description: string; updated_at: string };
+  collection: null | { slug: string; title: string; description: string; image_url: string; seo_title: string; seo_description: string; updated_at: string; tr?: Tr };
 }
 
 export type Sort = 'manual' | 'newest' | 'price_asc' | 'price_desc' | 'name';
@@ -92,25 +105,30 @@ export interface Product {
   options: { name: string; position: number; values: string[] }[];
   variants: Variant[];
   fields: { label: string; value: string; kind: string }[];
-  collection: { slug: string; title: string } | null;
+  collection: { slug: string; title: string; tr?: Tr } | null;
   related: Card[];
   can_buy: boolean;
   /** absent before migration 20261017005400; null = sold as before */
   quote?: Quote | null;
+  /** 2.136 (migration 7900): {"en":{"name","description","seo_title","seo_description"}} */
+  tr?: Tr;
 }
 
-export interface CollectionCard { slug: string; title: string; description: string; image_url: string; count: number }
+export interface CollectionCard { slug: string; title: string; description: string; image_url: string; count: number; tr?: Tr }
 
 export interface Page {
   slug: string; kind: 'page' | 'policy'; policy: PolicyKind | null; title: string; body: string;
   seo_title: string; seo_description: string; updated_at: string;
+  /** 2.136 (migration 7900): {"en":{"title","body","seo_title","seo_description"}} — only the published languages (a preview: all) */
+  tr?: Tr;
 }
 
+/** 2.136 (migration 7900): langs — the store's other languages this address is translated into (absent = none) */
 export interface Sitemap {
   store: string;
-  products: { slug: string; updated_at: string }[];
-  collections: { slug: string; updated_at: string }[];
-  pages: { kind: 'page' | 'policy'; slug: string; policy: PolicyKind | null; updated_at: string }[];
+  products: { slug: string; updated_at: string; langs?: string[] }[];
+  collections: { slug: string; updated_at: string; langs?: string[] }[];
+  pages: { kind: 'page' | 'policy'; slug: string; policy: PolicyKind | null; updated_at: string; langs?: string[] }[];
 }
 
 // ---- stage 3: cart, checkout, orders --------------------------------------------------------------------------------------

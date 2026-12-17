@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { decodeSlug, getSite, hostOf, movedOr404 } from '@/lib/site';
+import { decodeSlug, getSite, hostOf, langGate, movedOr404 } from '@/lib/site';
 import { getT } from '@/lib/i18n/t';
 
 /** any other address: a 301 if it moved (store_redirects), else 404 (the status of notFound(); its page is app/not-found.tsx) */
@@ -16,5 +16,6 @@ export default async function Elsewhere({ params }: Props) {
   const { host, rest } = await params;
   const site = await getSite(hostOf(host));
   if (!site?.live) notFound();
+  await langGate(site);
   return movedOr404(site, `/${rest.map(decodeSlug).join('/')}`);
 }

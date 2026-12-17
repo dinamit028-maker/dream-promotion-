@@ -42,6 +42,9 @@ const VISUAL_MAX = 0.004;
 const visualRatios: [string, number][] = [];
 const DRAFT_STORE = 'cccccccc-0000-4000-8000-0000000000c1';
 const FOLLOWME_STORE = 'aaaaaaaa-0000-4000-8000-0000000000a1';
+const LANGS_STORE = 'dddddddd-0000-4000-8000-0000000000d1';
+/** 2.136: migration 20261216007900 is in the database (the store in three languages was seeded) */
+let LANGS = false;
 const url = (host: string, p = '/') => `http://${host}:${PORT}${p}`;
 
 // ---- the database ------------------------------------------------------------------------------------------------------
@@ -60,6 +63,15 @@ function prepareDatabase() {
   psql(readFileSync(SHIM, 'utf8'));
   for (const f of readdirSync(MIGRATIONS).filter((x) => x.endsWith('.sql')).sort()) psql(readFileSync(path.join(MIGRATIONS, f), 'utf8'));
   psql(readFileSync(path.join(__dirname, 'seed.sql'), 'utf8'));
+  // 2.136: the store in three languages — only with migration 20261216007900 in the repository (its steps are skipped without it);
+  // it sells (test) through the pretend provider, like FollowMe
+  LANGS = psql(`select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'stores' and column_name = 'languages'`) === '1';
+  if (LANGS) {
+    psql(readFileSync(path.join(__dirname, 'seed-langs.sql'), 'utf8'));
+    psql(`insert into public.payment_accounts (business_id, provider, mode, sealed, page_uid, hint)
+            values ('dddddddd-0000-4000-8000-00000000000d', 'mock', 'test', '${sealKeys(MOCK_KEYS, SEAL)}', 'mock-page', 'mapi');
+          update public.stores set checkout_enabled = true, pickup_enabled = true, pickup_note = 'הנביאים 4, ירושלים' where id = '${LANGS_STORE}';`);
+  }
   // FollowMe sells (test): a terminal of the pretend provider — its keys sealed as the dashboard seals them — pickup and delivery
   psql(`insert into public.payment_accounts (business_id, provider, mode, sealed, page_uid, hint)
           values ('aaaaaaaa-0000-4000-8000-00000000000a', 'mock', 'test', '${sealKeys(MOCK_KEYS, SEAL)}', 'mock-page', 'mapi');
@@ -3155,7 +3167,7 @@ async function main() {
     });
 
     await step('every store\'s own address: <slug>.stores.test — routing, isolation, and a 308 to its own domain once that works', async () => {
-      assert.equal(psql(`select string_agg(slug, ',' order by slug) from public.stores`), 'draft,followme,shoes', 'made from the businesses\' names');
+      assert.equal(psql(`select string_agg(slug, ',' order by slug) from public.stores`), LANGS ? 'draft,followme,langs,shoes' : 'draft,followme,shoes', 'made from the businesses\' names');
       // FollowMe's own domain works (followme.test is active): the subdomain redirects there, with the path, permanently
       const moved = await raw('followme.stores.test', '/products/tote-bag?variant=x');
       assert.equal(moved.status, 308);
@@ -3949,6 +3961,329 @@ async function main() {
       } finally {
         psql(`delete from public.store_coupons where store_id = '${FOLLOWME_STORE}' and code like 'QA%'; update public.stores set lang = 'he' where id = '${FOLLOWME_STORE}'`);
         await refreshAll();
+      }
+    });
+
+    // 2.136: a store in three languages (tests/e2e/seed-langs.sql) — the prefix, the 308s and the old behaviour elsewhere,
+    // hreflang / canonical, the sitemap, every page at 390 and 1280 in each language (lang / dir, axe, nothing sideways),
+    // the switcher by keyboard with its names, the suggestion bar, the untranslated page, and buying in English
+    if (!LANGS) console.log('# skipped: 2.136 steps — migration 20261216007900 is not in the repository');
+    if (LANGS) await step('2.136 — a store in three languages: routing, 308s, hreflang / canonical, sitemap; every page at 390 / 1280 in he / en / ar; the switcher; axe clean', async () => {
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const axe = async (page: any, what: string) => {
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, [], `${what}: ${bad.join('\n')}`);
+      };
+      const H = 'langs.test';
+      const loc = (r: { headers: http.IncomingHttpHeaders }) => decodeURI(new URL(String(r.headers.location ?? ''), 'http://x').pathname);
+      /** the page's <link rel="alternate" hreflang> and canonical, as paths */
+      const heads = (body: string) => {
+        const head = body.slice(0, body.indexOf('</head>'));
+        const alt: Record<string, string> = {};
+        for (const m of head.matchAll(/<link rel="alternate" hrefLang="([^"]+)" href="([^"]+)"/gi)) alt[m[1]] = new URL(m[2]).pathname;
+        const c = /<link rel="canonical" href="([^"]+)"/.exec(head);
+        const robots = /<meta name="robots" content="([^"]+)"/.exec(head)?.[1] ?? '';
+        return { alt, canonical: c ? new URL(c[1]).pathname : null, robots };
+      };
+
+      // ---- the addresses (Node, no browser) ----
+      for (const [p, to] of [['/he', '/'], ['/he/products/mug', '/products/mug'], ['/he/collections/ceramics?page=2', '/collections/ceramics']] as const) {
+        const r = await raw(H, encodeURI(p));
+        assert.equal(r.status, 308, `${p}: the store's own language has no prefix`);
+        assert.equal(loc(r), to, p);
+      }
+      const old = await raw(H, '/en/old-mug');
+      assert.equal(old.status, 308);
+      assert.equal(loc(old), '/en/products/mug', 'a move of the store\'s address, kept in the page\'s language');
+      const special = await raw(H, '/en/special');
+      assert.equal(special.status, 308);
+      assert.equal(loc(special), '/en/pages/about', 'a move written for /en itself first');
+      const heb = await raw(H, encodeURI('/כוס'));
+      assert.equal(heb.status, 308, 'a Hebrew address\'s move: still 308');
+      assert.equal(loc(heb), '/products/mug');
+      assert.equal(loc(await raw(H, encodeURI('/en/כוס'))), '/en/products/mug');
+      // 2.136 review: /he/… of an old site (store_redirects) — its own move first, then the 308 without the prefix
+      const heOld = await raw(H, '/he/old-about');
+      assert.equal(heOld.status, 308);
+      assert.equal(loc(heOld), '/pages/about', 'the old site\'s /he/ address moved where the owner said');
+      // 2.136 review: never a Location to another site, never a link to one (the switcher's links of the address asked)
+      for (const p of ['/he//evil.test', '/en//evil.test', '/en/%2F%2Fevil.test', '/he/%5Cevil.test', '/en/%2f/evil.test', '//evil.test']) {
+        const r = await raw(H, p);
+        // Next itself may answer "//" with a 308 to the same address with one slash — on this site; never to another one
+        const where = String(r.headers.location ?? '');
+        if (where) assert.equal(new URL(where, `http://${H}:${PORT}`).host, `${H}:${PORT}`, `${p}: Location ${where} — another site`);
+        assert.ok(!/^(?:[/\\]{2}|https?:)/i.test(where) || where.includes(`//${H}`), `${p}: Location ${where}`);
+        const hrefs = [...r.body.matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+        assert.ok(hrefs.every((h) => !/^(?:[/\\]{2}|\/%2f|\/%5c)/i.test(h)), `${p}: a link to another site: ${hrefs.filter((h) => /^[/\\]{2}/.test(h)).join(' ')}`);
+      }
+      // 2.136 review: the footer's room under the accessibility button — a site with more than one language only
+      assert.match((await raw(H, '/en')).body, /<body class="[^"]*\bmulti-lang\b/);
+      assert.doesNotMatch((await raw('followme.test', '/')).body, /multi-lang/, 'a single-language store: its body as before');
+      const fm = await raw('followme.test', encodeURI('/שקיות-ישנות'));
+      assert.equal(fm.status, 308, 'FollowMe\'s Hebrew move: as before');
+      // a language the store has not: today's behaviour (a 404 — or its own move)
+      for (const [host, p] of [['shoes.test', '/ar/products/tote-bag'], ['followme.test', '/en'], ['followme.test', '/en/products/tote-bag'], ['followme.test', '/ar/products/old-tote']] as const) {
+        assert.equal((await raw(host, p)).status, 404, `${host}${p}: not a language of the store`);
+      }
+      assert.equal((await raw('followme.test', '/products/old-tote')).status, 308, 'the store\'s own move: as before');
+      assert.equal((await raw(H, '/en/products/no-such')).status, 404);
+      // hreflang / canonical
+      const mugEn = heads((await raw(H, '/en/products/mug')).body);
+      assert.equal(mugEn.canonical, '/en/products/mug');
+      assert.deepEqual(mugEn.alt, { 'he-IL': '/products/mug', en: '/en/products/mug', ar: '/ar/products/mug', 'x-default': '/products/mug' });
+      assert.doesNotMatch(mugEn.robots, /noindex/);
+      const plateAr = await raw(H, '/ar/products/plate');
+      assert.equal(plateAr.status, 200, 'not translated: the store\'s own words, not a 404');
+      const pa = heads(plateAr.body);
+      assert.equal(pa.canonical, '/products/plate', 'not translated: its canonical is the store\'s own language');
+      assert.deepEqual(pa.alt, {}, 'and no hreflang');
+      assert.match(pa.robots, /noindex/);
+      assert.match(pa.robots, /follow/);
+      assert.deepEqual(heads((await raw(H, '/products/plate')).body).alt, { 'he-IL': '/products/plate', en: '/en/products/plate', 'x-default': '/products/plate' }, 'Arabic left out');
+      const homeAr = heads((await raw(H, '/ar')).body);
+      assert.equal(homeAr.canonical, '/ar', 'the home page: always indexable in every language');
+      assert.doesNotMatch(homeAr.robots, /noindex/);
+      assert.equal(heads((await raw(H, '/ar/pages/about')).body).canonical, '/pages/about', 'the Arabic page is written but not published');
+      const fmHome = heads((await raw('followme.test', '/')).body);
+      assert.deepEqual(fmHome.alt, {}, 'a single-language store: no hreflang, as before');
+      const homeEnBody = (await raw(H, '/en')).body;
+      assert.match(homeEnBody, /<meta property="og:locale" content="en_US"/);
+      assert.match(homeEnBody, /<meta property="og:locale:alternate" content="he_IL"/);
+      assert.match((await raw(H, '/en/products/mug')).body, /"inLanguage":"en"/);
+      // the sitemap: every address in the languages it has
+      const sm = (await raw(H, '/sitemap.xml')).body;
+      assert.match(sm, /xmlns:xhtml="http:\/\/www\.w3\.org\/1999\/xhtml"/);
+      for (const p of ['/en/products/mug', '/ar/products/mug', '/en/products/plate', '/en/pages/about', '/en/policies/returns', '/ar/collections/ceramics', '/ar'])
+        assert.ok(sm.includes(`${p}</loc>`), `${p} in the sitemap`);
+      for (const p of ['/ar/products/plate', '/ar/pages/about', '/ar/policies/returns', '/en/policies/privacy', '/en/policies/accessibility'])
+        assert.ok(!sm.includes(`${p}</loc>`), `${p}: not translated, not in the sitemap`);
+      assert.doesNotMatch((await raw('followme.test', '/sitemap.xml')).body, /xhtml/, 'a single-language store\'s sitemap: as before');
+      // the forms post to the servers without a prefix
+      assert.equal((await raw(H, '/en/api/cart')).status, 404, '/en/api/… is no address');
+
+      // ---- every page, each language, phone and computer ----
+      const LANG_DIR = { he: 'rtl', en: 'ltr', ar: 'rtl' } as const;
+      const NAMES = { he: 'עברית', en: 'English', ar: 'العربية' } as const;
+      const PREFIX = { he: '', en: '/en', ar: '/ar' } as const;
+      const H1 = {
+        he: { home: 'כלים לבית', product: 'ספל', collection: 'קרמיקה', page: 'אודות', policy: 'החזרות' },
+        en: { home: 'Dishes for the home', product: 'Mug', collection: 'Ceramics', page: 'About', policy: 'Returns' },
+        ar: { home: 'أواني للبيت', product: 'كوب', collection: 'خزف', page: 'אודות', policy: 'החזרות' },
+      } as const;
+      for (const lang of ['he', 'en', 'ar'] as const) {
+        for (const width of [390, 1280]) {
+          const { ctx, page } = await phone(width);
+          const pre = PREFIX[lang];
+          const check = async (p: string, what: string, h1?: string) => {
+            const res = await page.goto(url(H, `${pre}${p}`));
+            assert.ok([200, 404].includes(res.status()), `${lang} ${what}: ${res.status()}`);
+            assert.equal(await page.getAttribute('html', 'lang'), lang, `${lang} ${what}: lang`);
+            assert.equal(await page.getAttribute('html', 'dir'), LANG_DIR[lang], `${lang} ${what}: dir`);
+            if (h1) await page.getByRole('heading', { level: 1, name: h1 }).waitFor();
+            await axe(page, `${lang} ${what} ${width}`);
+            const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
+            assert.ok(sw <= cw, `${lang} ${what} ${width}: nothing sideways (${sw} > ${cw})`);
+            // every link of the store's own pages keeps the page's language
+            const own = await page.evaluate(() => Array.from(document.querySelectorAll('a[href^="/"]')).filter((a) => !a.closest('.lang-switch')).map((a) => a.getAttribute('href')!));
+            if (pre) assert.deepEqual(own.filter((h: string) => !(h === pre || h.startsWith(`${pre}/`) || h.startsWith(`${pre}?`) || h.startsWith(`${pre}#`))), [], `${lang} ${what}: links in the page's language`);
+            return res;
+          };
+          await check('/', 'home', H1[lang].home);
+          if (width === 1280 || lang !== 'he') await page.screenshot({ path: path.join(SHOTS, `langs-${lang}-home-${width}.png`), fullPage: true });
+          // the switcher: in the computer's header short codes, by its own name in the phone's menu and the footer
+          const footer = page.locator('footer nav.lang-switch');
+          assert.equal(await footer.getAttribute('aria-label'), { he: 'שפת האתר', en: 'Site language', ar: 'لغة الموقع' }[lang]);
+          for (const l of ['he', 'en', 'ar'] as const) {
+            const a = footer.getByRole('link', { name: NAMES[l], exact: true });
+            assert.equal(await a.getAttribute('href'), l === 'he' ? '/' : `/${l}`);
+            assert.equal(await a.getAttribute('aria-current'), l === lang ? 'true' : null);
+            assert.equal(await a.getAttribute('lang'), l);
+          }
+          const compact = page.locator('header nav.lang-switch--compact');
+          if (width === 1280) {
+            assert.ok(await compact.isVisible(), 'the computer\'s header: the short codes');
+            const other = lang === 'en' ? 'ar' : 'en';
+            const link = compact.getByRole('link', { name: NAMES[other], exact: true });
+            assert.equal((await link.locator('[aria-hidden="true"]').innerText()).trim(), { he: 'עב', en: 'EN', ar: 'ع' }[other], 'shown short, named in full');
+            const box = await link.boundingBox();
+            assert.ok(box && box.width >= 44 && box.height >= 44, `a target of 44px at least (${box?.width}×${box?.height})`);
+            // by keyboard: focus, Enter — the same page in the other language
+            await link.focus();
+            assert.ok(await link.evaluate((e: Element) => e === document.activeElement && getComputedStyle(e).outlineStyle !== 'none'), 'focus is seen');
+            await page.keyboard.press('Enter');
+            await page.waitForURL(url(H, PREFIX[other] || '/'));
+            assert.equal(await page.getAttribute('html', 'lang'), other);
+            await page.goBack();
+          } else {
+            assert.ok(!(await compact.isVisible()), 'a phone: not in the header');
+            await page.locator(`summary[aria-label="${{ he: 'פתיחת התפריט', en: 'Open the menu', ar: 'فتح القائمة' }[lang]}"]`).first().click();
+            const menu = page.locator('nav.lang-switch--menu');
+            await menu.getByRole('link', { name: NAMES[lang === 'en' ? 'ar' : 'en'], exact: true }).waitFor();
+            const box = await menu.getByRole('link').first().boundingBox();
+            assert.ok(box && box.height >= 44, 'the menu\'s languages: 44px high');
+            await axe(page, `${lang} menu open ${width}`);
+          }
+          await check('/collections/ceramics', 'collection', H1[lang].collection);
+          await check('/collections/all', 'all products');
+          await check('/products/mug', 'product', H1[lang].product);
+          if (lang !== 'he') {
+            // the option and its values through the glossary
+            await page.getByRole('button', { name: lang === 'en' ? 'White' : 'أبيض', exact: true }).waitFor();
+          }
+          const plate = await check('/products/plate', 'product (en only)');
+          assert.equal(plate.status(), 200);
+          if (lang === 'ar') {
+            await page.locator('.lang-note').first().waitFor();
+            assert.equal(await page.locator('h1').getAttribute('lang'), 'he', 'its name in Hebrew, marked');
+          } else assert.equal(await page.locator('.lang-note').count(), 0);
+          await check('/pages/about', 'page', H1[lang].page);
+          if (lang === 'ar') assert.equal(await page.locator('.lang-fallback[lang="he"]').count(), 1, 'the Hebrew page, marked');
+          await check('/policies/returns', 'policy', H1[lang].policy);
+          const main = await page.locator('main').innerText();
+          assert.equal((main.match(lang === 'he' || lang === 'ar' ? /עודכן/g : /Updated/g) ?? []).length, 1, `${lang} policy: its own "updated" line, once`);
+          await check('/policies/accessibility', 'statement');
+          await check(`/search?q=${encodeURIComponent(lang === 'en' ? 'Mug' : lang === 'ar' ? 'كوب' : 'ספל')}`, 'search');
+          if (lang !== 'he') {
+            const a = page.locator('main a[href*="/products/mug"]').first();
+            assert.equal(await a.getAttribute('href'), `${pre}/products/mug`);
+          }
+          await check('/cart', 'cart (empty)');
+          const nf = await check('/no-such-page', '404', { he: 'העמוד לא נמצא', en: 'Page not found', ar: undefined }[lang]);
+          assert.equal(nf.status(), 404);
+          if (lang === 'ar') {
+            // the home page's sections with no Arabic words: in Hebrew, marked; the announcement too
+            await page.goto(url(H, '/ar'));
+            assert.ok(await page.locator('.lang-fallback[lang="he"][dir="rtl"]').count() >= 1, 'untranslated sections marked');
+            assert.equal(await page.locator('.announce [lang="he"]').count(), 1, 'the announcement bar marked');
+          }
+          await ctx.close();
+        }
+      }
+    });
+
+    if (LANGS) await step('2.136 — the language suggestion bar: from the browser\'s languages, never a redirect, closed for good; not for robots', async () => {
+      const AXE = readFileSync(path.join(ROOT, 'node_modules/axe-core/axe.min.js'), 'utf8');
+      const H = 'langs.test';
+      const SAFARI = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
+      const shopper = async (locale: string) => {
+        const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, locale, userAgent: SAFARI });
+        await ctx.route('https://cdn.test/**', (r: any) => r.fulfill({ status: 200, contentType: 'image/png', body: picture }));
+        const page = await ctx.newPage();
+        page.on('pageerror', (e: Error) => errors.push(`${page.url()}: ${e.message}`));
+        return { ctx, page };
+      };
+      {
+        const { ctx, page } = await shopper('en-US');
+        await page.goto(url(H, '/products/mug'));
+        const bar = page.getByRole('region', { name: 'Language suggestion' });
+        await bar.waitFor();
+        assert.equal(await bar.getAttribute('lang'), 'en');
+        assert.equal(await bar.getAttribute('dir'), 'ltr');
+        await bar.getByText('This site is also available in English').waitFor();
+        assert.equal(await bar.getByRole('link', { name: 'Switch to English' }).getAttribute('href'), '/en/products/mug');
+        assert.equal(new URL(page.url()).pathname, '/products/mug', 'never moves anyone');
+        await page.evaluate(AXE);
+        const bad = await page.evaluate(async () => ((await (window as any).axe.run(document, { resultTypes: ['violations'],
+          runOnly: { type: 'tag', values: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22a', 'wcag22aa'] } })).violations as any[]).map((v) => `${v.id}: ${v.help}`));
+        assert.deepEqual(bad, []);
+        await page.screenshot({ path: path.join(SHOTS, 'langs-suggest-390.png') });
+        const close = bar.getByRole('button', { name: 'Close' });
+        const box = await close.boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44, 'close: 44px');
+        await close.click();
+        await bar.waitFor({ state: 'detached' });
+        await page.reload();
+        await page.waitForTimeout(400);
+        assert.equal(await page.getByRole('region', { name: 'Language suggestion' }).count(), 0, 'closed for good on this site');
+        // the switch: to the page in English — no bar there (its own language)
+        await page.goto(url(H, '/en/products/mug'));
+        await page.waitForTimeout(400);
+        assert.equal(await page.locator('.lang-suggest').count(), 0);
+        await ctx.close();
+      }
+      {
+        const { ctx, page } = await shopper('ar-EG');
+        await page.goto(url(H, '/en'));
+        const bar = page.getByRole('region', { name: 'اقتراح لغة' });
+        await bar.waitFor();
+        assert.equal(await bar.getAttribute('dir'), 'rtl');
+        assert.equal(await bar.getByRole('link').getAttribute('href'), '/ar');
+        await ctx.close();
+      }
+      {
+        // a Hebrew browser on the Hebrew page; a robot; a single-language store — nothing
+        const { ctx, page } = await shopper('he-IL');
+        await page.goto(url(H, '/'));
+        await page.waitForTimeout(400);
+        assert.equal(await page.locator('.lang-suggest').count(), 0);
+        await page.goto(url('followme.test', '/'));
+        await page.waitForTimeout(400);
+        assert.equal(await page.locator('.lang-suggest').count(), 0);
+        await ctx.close();
+        const bot = await phone();
+        await bot.page.goto(url(H, '/'));
+        await bot.page.waitForTimeout(400);
+        assert.equal(await bot.page.locator('.lang-suggest').count(), 0, 'HeadlessChrome: a robot');
+        await bot.ctx.close();
+      }
+      assert.doesNotMatch((await raw(H, '/')).body, /lang-suggest"/, 'nothing on the server\'s page');
+    });
+
+    if (LANGS) await step('2.136 — buying in English on a three-language store: the cart, the checkout and the way back keep /en', async () => {
+      const MUG = 'dddddddd-0000-4000-8000-000000000401', WHITE = 'dddddddd-0000-4000-8000-000000000411';
+      psql(`delete from public.rate_limits where key like 'checkout:%' or key like 'cart:%';`);
+      for (const width of [390, 1280]) {
+        const { ctx, page } = await phone(width);
+        await page.goto(url('langs.test', '/en/products/mug'));
+        const r = await page.evaluate(([item, v]: [string, string]) => fetch('/api/cart', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'set', item, variant: v, qty: 1 }) }).then((x) => x.json()), [MUG, WHITE]);
+        assert.equal(r.ok, true);
+        await page.goto(url('langs.test', '/en/cart'));
+        await page.getByRole('heading', { level: 1, name: 'Shopping cart' }).waitFor();
+        assert.equal(await page.getAttribute('html', 'lang'), 'en');
+        // 2.136 review: the product's name is the store's own words (until 2.139) — marked in its language
+        assert.equal(await page.locator('.cart-name').first().getAttribute('lang'), 'he');
+        assert.equal(await page.locator('.cart-name').first().getAttribute('dir'), 'rtl');
+        await page.getByRole('link', { name: 'Continue to checkout' }).click();
+        await page.waitForURL(/\/en\/checkout$/);
+        await page.getByRole('heading', { level: 1, name: 'Details and payment' }).waitFor();
+        assert.ok(await page.locator('.order-peek li [lang="he"][dir="rtl"]').count() >= 1, 'the checkout\'s lines: the names marked');
+        await page.getByLabel('Full name').fill('Dana Cohen');
+        await page.getByLabel('Phone').fill('050-1234567');
+        await page.getByLabel('Email', { exact: true }).fill('dana@example.com');
+        await page.getByRole('checkbox', { name: /I have read and accept/ }).check();
+        await page.getByRole('button', { name: /^Secure payment · / }).click();
+        await page.waitForURL(/\/pay-mock\/mp_/);
+        await page.getByRole('button', { name: 'אישור התשלום' }).click();
+        await page.waitForURL(/\/en\/checkout\/return\?o=/);
+        await page.getByRole('heading', { level: 1, name: 'Order received' }).waitFor();
+        assert.equal(await page.getAttribute('html', 'lang'), 'en');
+        const links = await page.evaluate(() => Array.from(document.querySelectorAll('main a[href^="/"]')).map((a) => a.getAttribute('href')!));
+        assert.ok(links.length && links.every((h: string) => h.startsWith('/en')), `the way on in English: ${links.join(' ')}`);
+        assert.ok(await page.locator('.order-lines li [lang="he"][dir="rtl"]').count() >= 1, 'the order\'s lines: the names marked');
+        // 2.136 review: the owner turned English off while the customer paid — the way back and the order page are no 404:
+        // the store's own language
+        if (width === 390) {
+          const back = page.url();
+          const order = await page.locator('main a[href^="/en/orders/"]').first().getAttribute('href');
+          psql(`update public.stores set languages = '{ar}' where id = '${LANGS_STORE}';`);
+          await refreshAll();
+          try {
+            for (const p of [back, url('langs.test', order!)]) {
+              const res = await page.goto(p);
+              assert.equal(res?.status(), 200, `${p}: shown, not 404`);
+              assert.equal(await page.getAttribute('html', 'lang'), 'he', `${p}: in the store's own language`);
+              assert.equal(await page.locator('.order-lines li [lang]').count(), 0, 'the store\'s own language: the names as before');
+            }
+            assert.equal((await raw('langs.test', '/en/cart')).status, 404, 'any other page: the old behaviour (404)');
+          } finally {
+            psql(`update public.stores set languages = '{en,ar}' where id = '${LANGS_STORE}';`);
+            await refreshAll();
+          }
+        }
+        await ctx.close();
       }
     });
 

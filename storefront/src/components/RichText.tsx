@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { withPrefix } from '@/lib/i18n/paths';
 import { mediaBase } from '@/lib/content';
 import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import { linkOpen, publishedOf, type Published } from '@/lib/links';
@@ -16,18 +17,20 @@ import { getT } from '@/lib/i18n/t';
  * width of the page — cards and the contact form. 2.133: a folded part (":::more") — a native <details>, closed, in the look of the home page's FAQ. A link to a page shoppers cannot open (not published) stays its words.
  * Never HTML: React escapes every value.
  */
-export interface RichCtx { store: Store; published: Published | null }
+export interface RichCtx { store: Store; published: Published | null; prefix?: string }
 
 /** what a page's links may open: in a preview every link; else only what is published (read only when the text has a link) */
 export async function richCtx(site: Site & { store: Store }, text: string): Promise<RichCtx> {
-  if (site.preview || !/\]\(/.test(text)) return { store: site.store, published: null };
-  return { store: site.store, published: publishedOf(site.store, await shared.sitemap(site.storeId).catch(() => null)) };
+  // 2.136: prefix — the page's language (/en, /ar); its links lead to the same language
+  const more = site.prefix ? { prefix: site.prefix } : {};
+  if (site.preview || !/\]\(/.test(text)) return { store: site.store, published: null, ...more };
+  return { store: site.store, published: publishedOf(site.store, await shared.sitemap(site.storeId).catch(() => null)), ...more };
 }
 
 const ext = (href: string) => (/^https:\/\//.test(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {});
 function go(href: string, ctx: RichCtx | null): string | null {
   const to = ctx ? resolveHref(href, ctx.store) : href === 'whatsapp' ? null : href;
-  return to && linkOpen(to, ctx?.published ?? null) ? to : null;
+  return to && linkOpen(to, ctx?.published ?? null) ? withPrefix(ctx?.prefix ?? '', to) : null;
 }
 
 function Line({ parts, ctx }: { parts: Inline[]; ctx: RichCtx | null }) {

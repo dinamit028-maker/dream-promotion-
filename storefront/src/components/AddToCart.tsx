@@ -1,7 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { announceCount, netMessage, postJson } from './cart-client';
-import { useT } from '@/lib/i18n/client';
+import { useHref, useT } from '@/lib/i18n/client';
 import { cartText } from '@/lib/shop-messages';
 
 /** "הוספה לסל": one unit of the chosen variant; the answer (and how many are left) comes from the store's server */
@@ -10,6 +10,7 @@ export function AddToCart({ item, variant, disabled, label }: { item: string; va
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const all = useT();
   const t = all.cart;
+  const to = useHref();
   async function add() {
     setBusy(true); setMsg(null);
     const r = await postJson('/api/cart', { action: 'add', item, variant, qty: 1 });
@@ -24,7 +25,7 @@ export function AddToCart({ item, variant, disabled, label }: { item: string; va
         {busy ? t.adding : label ?? t.add}
       </button>
       <p className={msg ? (msg.ok ? 'note note-ok' : 'note note-bad') : 'sr-only'} role="status" aria-live="polite">
-        {msg?.text}{msg?.ok && <> · <a href="/cart">{t.toCart}</a></>}
+        {msg?.text}{msg?.ok && <> · <a href={to('/cart')}>{t.toCart}</a></>}
       </p>
     </div>
   );

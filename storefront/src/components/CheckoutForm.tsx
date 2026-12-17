@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { money } from '@/lib/format';
 import type { Cart } from '@/lib/types';
-import { useLang, useT } from '@/lib/i18n/client';
+import { useHref, useLang, usePrefix, useT } from '@/lib/i18n/client';
 import { checkoutText } from '@/lib/shop-messages';
 import { netMessage, postJson } from './cart-client';
 
@@ -15,6 +15,8 @@ export function CheckoutForm({ cart, hasTerms }: { cart: Cart; hasTerms: boolean
   const all = useT();
   const t = all.checkout, c = all.cart;
   const lang = useLang();
+  const to = useHref();
+  const prefix = usePrefix();
   const LABEL = t.labels, FIX = t.fix;
   const pickup = cart.shipping.pickup, delivery = cart.shipping.delivery;
   const [method, setMethod] = useState<'pickup' | 'delivery'>(pickup ? 'pickup' : 'delivery');
@@ -32,6 +34,8 @@ export function CheckoutForm({ cart, hasTerms }: { cart: Cart; hasTerms: boolean
     const f = new FormData(e.currentTarget);
     const body: Record<string, unknown> = Object.fromEntries([...f.entries()].map(([k, v]) => [k, String(v)]));
     body.terms = f.get('terms') === 'on';
+    // 2.136: a page in another language of the store — the way back from the payment comes to that language
+    if (prefix) body.lang = lang;
     setBusy(true); setError(''); setBad([]); setStock([]);
     const r = await postJson('/api/checkout', body);
     if (r.ok && r.url) { window.location.assign(r.url); return; }
@@ -93,7 +97,7 @@ export function CheckoutForm({ cart, hasTerms }: { cart: Cart; hasTerms: boolean
       <div className="trap" aria-hidden="true"><label htmlFor="f-website">{t.trap}</label><input id="f-website" name="website" tabIndex={-1} autoComplete="off" /></div>
       <label className="choice terms">
         <input id="f-terms" type="checkbox" name="terms" aria-invalid={invalid('terms') || undefined} aria-describedby={invalid('terms') ? 'e-terms' : undefined} />
-        <span>{t.termsRead}{hasTerms ? <a href="/policies/terms" target="_blank">{t.terms}</a> : t.terms}{t.termsAnd}<a href="/policies/returns" target="_blank">{t.returns}</a></span>
+        <span>{t.termsRead}{hasTerms ? <a href={to('/policies/terms')} target="_blank">{t.terms}</a> : t.terms}{t.termsAnd}<a href={to('/policies/returns')} target="_blank">{t.returns}</a></span>
       </label>
       {invalid('terms') && <span id="e-terms" className="field-error">{FIX.terms}</span>}
 
@@ -106,7 +110,7 @@ export function CheckoutForm({ cart, hasTerms }: { cart: Cart; hasTerms: boolean
       <div role="alert" className={error ? 'note note-bad' : 'sr-only'}>
         {error}
         {stock.length > 0 && <ul>{stock.map((s, i) => <li key={i}>{s.name}: {s.available > 0 ? t.left(s.available) : t.out}</li>)}</ul>}
-        {stock.length > 0 && <a href="/cart">{t.toCart}</a>}
+        {stock.length > 0 && <a href={to('/cart')}>{t.toCart}</a>}
       </div>
       {cart.test && <p className="note note-test">{t.test}</p>}
       <button type="submit" className="btn btn-primary btn-wide" disabled={busy} aria-disabled={busy}>
