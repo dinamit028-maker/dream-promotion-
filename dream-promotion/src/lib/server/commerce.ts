@@ -162,6 +162,9 @@ async function sendOne(db: Db, e: OutboxRow) {
     storeOf('name, phone, email, address, pickup_note, lang, languages, translations'),
     db.from('store_email_domains').select('domain, status, from_name').eq('store_id', e.store_id).maybeSingle(),
   ]);
+  // only a missing column is read again; any other error (network, timeout) — retried later, in the same language
+  const noColumn = (err: { code?: string; message?: string } | null) => !!err && (err.code === '42703' || err.code === 'PGRST204' || /does not exist|schema cache/.test(String(err.message ?? '')));
+  for (const r of [l1, s1]) if (r.error && !noColumn(r.error)) return { error: 'read failed', final: false };
   const { data: lines } = l1.error ? await linesOf('name, variant_label, qty, unit_price, line_total, position') : l1;
   const { data: st0 } = s1.error ? await storeOf('name, phone, email, address, pickup_note') : s1;
   const st = st0 as any;

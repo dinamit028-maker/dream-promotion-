@@ -112,7 +112,8 @@ test('2.139: the order page\'s badge — only when the order\'s language is set 
 
 const BIZ = '00000000-0000-4000-8000-0000000000e1';
 const ORDER = '00000000-0000-4000-8000-0000000000f1';
-async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<string, unknown>, kind = 'order_confirmation', missing: string[] = []) {
+const errOf = (code: string) => code === '42703' ? { code, message: 'column does not exist' } : { code, message: 'fetch failed' };
+async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<string, unknown>, kind = 'order_confirmation', missing: string[] = [], errorCode = '42703') {
   const { sendQueuedEmails } = await import('../src/lib/server/commerce');
   Object.assign(process.env, { RESEND_API_KEY: 're_test', RESEND_FALLBACK_FROM: 'noreply@dream.test', ORDER_LINK_SECRET: 'order-link-secret-for-tests-0123' });
   const sent: any[] = [];
@@ -140,13 +141,15 @@ async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<stri
       db.from = (t: string) => {
         const q = from(t), select = q.select.bind(q);
         q.select = (cols?: string) => (cols && missing.some((c) => cols.includes(c))
-          ? { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: '42703', message: 'column does not exist' } }) }),
-                           order: async () => ({ data: null, error: { code: '42703', message: 'column does not exist' } }) }) }
+          ? { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: errOf(errorCode) }) }),
+                           order: async () => ({ data: null, error: errOf(errorCode) }) }) }
           : select(cols));
         return q;
       };
     }
-    assert.deepEqual(await sendQueuedEmails(), { sent: 1, failed: 0 });
+    const r = await sendQueuedEmails();
+    if (errorCode === '42703') assert.deepEqual(r, { sent: 1, failed: 0 });
+    else { assert.deepEqual(r, { sent: 0, failed: 1 }); assert.equal(sent.length, 0, 'nothing sent: retried later'); }
   } finally {
     (globalThis as any).fetch = saved;
   }
@@ -228,4 +231,8 @@ test('2.139 (review): a tracking address stays one link in en / ar; isolates nev
     assert.ok(!he.html.includes('<bdi') && he.html.includes('\u2066A\u2069') || kind !== 'order_confirmation', `${kind}: the characters as they are, no <bdi>`);
     assert.ok(!he.html.includes('<bdi'), `${kind}: Hebrew — no isolates run`);
   }
+});
+
+test('2.139 the outbox: a passing read error (not a missing column) — not sent in Hebrew; retried later, not a final failure', async () => {
+  await sendWith({ lang: 'en' }, {}, 'order_confirmation', ['shopper_name', 'translations'], '57014');   // 57014: a statement timeout
 });
