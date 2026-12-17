@@ -7,6 +7,7 @@ import { getSite, hostOf } from '@/lib/site';
 import { hashToken, newToken } from '@/lib/tokens';
 import { getT } from '@/lib/i18n/t';
 import { ownWordsLang } from '@/lib/i18n/langs';
+import { itemNamesFor } from '@/lib/item-names';
 
 type Props = { params: Promise<{ host: string }> };
 
@@ -21,10 +22,12 @@ export default async function CartPage({ params }: Props) {
   if (!site) notFound();
   const cart = await data.cart(site.storeId, hashToken((await cartToken()) ?? newToken()), site.preview);
   if (!cart) notFound();
+  // 2.139: the products' names in the page's language (where translated)
+  const names = await itemNamesFor(site, cart.lines.map((l) => l.item));
   return (
     <div className="wrap">
       <header className="page-head"><h1 className="page-title">{getT(site.store.lang).client.cart.title}</h1></header>
-      <CartView initial={cart} nameLang={ownWordsLang(site)} />
+      <CartView initial={cart} nameLang={ownWordsLang(site)} names={names} />
     </div>
   );
 }

@@ -50,6 +50,9 @@ export async function startCheckout(o: {
   lang?: Lang;
   /** 2.136: the prefix of the page's language (/en, /ar — '' for the store's own): the way back from the provider's page */
   prefix?: string;
+  /** 2.139: the language the order is bought in (the page's) — recorded on the order (sf_order_lang) right after it is made;
+   *  not given for a store with no other languages (exactly as before). Its failure never stops the payment */
+  orderLang?: Lang;
 }): Promise<StartResult> {
   const token = newToken();
   const r = await data.checkoutStart(o.storeId, hashToken(o.cart), hashToken(token), o.customer, o.shopper, o.preview);
@@ -59,6 +62,7 @@ export async function startCheckout(o: {
     const coupon = error === 'coupon' && r?.reason ? { reason: r.reason, min: r.min } : {};
     return { ok: false, error, ...coupon, fields: r?.fields, lines: r?.lines, message: checkoutText(heClient, { error, reason: r?.reason, min: r?.min }) };
   }
+  if (o.orderLang) await recordOrderLang(o.storeId, r.order.id, o.orderLang);
   const keys = openKeys(r.account.sealed);
   if (!keys) return { ok: false, error: 'payment', message: CHECKOUT_ERRORS.payment };
   const back = `${o.origin}${o.prefix ?? ''}/checkout/return?o=${token}`;
@@ -77,6 +81,27 @@ export async function startCheckout(o: {
     await data.orderFailed(o.storeId, r.order.id, e instanceof ProviderError ? e.message.slice(0, 100) : 'provider').catch(() => undefined);
     return { ok: false, error: 'provider', message: CHECKOUT_ERRORS.provider };
   }
+}
+
+/**
+ * 2.139: sf_order_lang — the order's language (and its lines' names in it, for the emails). Never stops the payment: a refusal
+ * or a failure is logged by its code only (no order, no customer detail).
+ */
+export async function recordOrderLang(storeId: string, orderId: string, lang: Lang): Promise<void> {
+  try {
+    const r = await data.orderLang(storeId, orderId, lang);
+    if (!r?.ok) console.warn('[order-lang]', orderLangCode(r?.error));
+  } catch (e) {
+    console.warn('[order-lang]', orderLangCode(e));
+  }
+}
+
+/** the code to log: the function's answer ('lang', 'state', …), a REST status (sf_order_lang: 500) or a Postgres code */
+export function orderLangCode(e: unknown): string {
+  if (typeof e === 'string') return /^[a-z_]{1,20}$/.test(e) ? e : 'error';
+  if (e instanceof Error && /^sf_order_lang: \d{3}$/.test(e.message)) return e.message.slice('sf_order_lang: '.length);
+  const code = String((e as { code?: unknown })?.code ?? '');
+  return /^[0-9A-Z]{5}$/.test(code) ? code : 'error';
 }
 
 // ---- confirm: ask the provider about the order's page -----------------------------------------------------------------------

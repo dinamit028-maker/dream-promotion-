@@ -167,6 +167,8 @@ export interface OrderRow {
   requestNote: string; requestedAt: string | null; refundedTotal: number;
   /** 2.79 (migration 4000): paid after its hold ran out, and stock was missing then — per product / size, ordered vs. free */
   stockShort: StockShort[];
+  /** 2.139 (migration 20261216007900): the language the order was bought in on the site (null = the store's own) */
+  lang: OrderLang | null;
   /** 2.128 (migration 7700): the invoice is issued outside (יש חשבונית) — fixed when the order was created; the number typed in
    *  by hand ('' until then); the payment company's transaction id (provider_txn); created on the store's own production terminal.
    *  All false / '' before the migration (an old order is never external). */
@@ -194,6 +196,7 @@ export const toOrder = (r: any): OrderRow => ({
   documentError: r.document_error ?? '', trackingNumber: r.tracking_number ?? '', trackingUrl: r.tracking_url ?? '', shippedAt: r.shipped_at ?? null,
   requestKind: r.request_kind === 'cancel' || r.request_kind === 'return' ? r.request_kind : '', requestNote: r.request_note ?? '',
   requestedAt: r.requested_at ?? null, refundedTotal: Number(r.refunded_total ?? 0), stockShort: toStockShort(r.stock_short),
+  lang: r.lang === 'he' || r.lang === 'en' || r.lang === 'ar' ? r.lang : null,
   invoiceExternal: r.invoice_external === true, externalInvoiceNumber: typeof r.external_invoice_number === 'string' ? r.external_invoice_number : '',
   externalInvoiceAt: r.external_invoice_at ?? null, providerTxn: typeof r.provider_txn === 'string' ? r.provider_txn : '', liveAccount: r.live_account === true,
 });
@@ -202,6 +205,17 @@ export const toOrderLine = (r: any): OrderLine => ({
   lineTotal: Number(r.line_total), imageUrl: r.image_url ?? '',
 });
 export const toOrderEvent = (r: any): OrderEvent => ({ kind: r.kind, data: (r.data ?? {}) as Record<string, unknown>, at: r.at });
+
+export type OrderLang = 'he' | 'en' | 'ar';
+const BOUGHT_IN: Record<OrderLang, string> = { he: 'בעברית', en: 'באנגלית', ar: 'בערבית' };
+/**
+ * 2.139: the badge on an order's page — the shopper bought on the site in another language than the store's own (orders.lang).
+ * null (no badge) when the order has no language, or it is the store's own: the page as before.
+ */
+export function shopperLangBadge(orderLang: OrderLang | null, storeLang: unknown): string | null {
+  const own = storeLang === 'en' || storeLang === 'ar' ? storeLang : 'he';
+  return orderLang && orderLang !== own ? `הקונה קנה/ה ${BOUGHT_IN[orderLang]}` : null;
+}
 
 /** one Hebrew label for the screen, and its tone (DREAM_COMMERCE_ARCHITECTURE §6.3) */
 export function orderLabel(o: Pick<OrderRow, 'paymentStatus' | 'isTest'>): { text: string; tone: 'ok' | 'warn' | 'bad' | 'muted' } {

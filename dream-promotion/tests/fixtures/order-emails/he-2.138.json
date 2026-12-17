@@ -1,0 +1,450 @@
+[
+ {
+  "id": "order_confirmation:plain",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:plain:bare",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:test",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:test:bare",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:pickup",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">איסוף עצמי</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">איסוף: א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nאיסוף עצמי\nסה״כ ששולם: ₪190\nאיסוף: א׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:pickup:bare",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">איסוף עצמי</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">איסוף: נעדכן כשההזמנה מוכנה</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nאיסוף עצמי\nסה״כ ששולם: ₪190\nאיסוף: נעדכן כשההזמנה מוכנה\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:freeShip",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · USD 80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · USD 100.5</p><br><p style=\"margin:0\">הנחה: −USD 20</p><p style=\"margin:0\">משלוח: חינם</p><p style=\"margin:0\">סה״כ ששולם: USD 190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · USD 80\nספל \"קרמיקה\" × 1 · USD 100.5\n\nהנחה: −USD 20\nמשלוח: חינם\nסה״כ ששולם: USD 190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:freeShip:bare",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · USD 80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · USD 100.5</p><br><p style=\"margin:0\">הנחה: −USD 20</p><p style=\"margin:0\">משלוח: חינם</p><p style=\"margin:0\">סה״כ ששולם: USD 190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · USD 80\nספל \"קרמיקה\" × 1 · USD 100.5\n\nהנחה: −USD 20\nמשלוח: חינם\nסה״כ ששולם: USD 190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:external",
+  "mail": {
+   "subject": "תודה שקנית — הזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">תודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪40 ליחידה · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">סכום המוצרים: ₪180</p><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nתודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪40 ליחידה · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nסכום המוצרים: ₪180\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nהחשבונית תישלח אלייך במייל לאחר שליחת ההזמנה\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:external:bare",
+  "mail": {
+   "subject": "תודה שקנית — הזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">תודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪40 ליחידה · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">סכום המוצרים: ₪180</p><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nתודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪40 ליחידה · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nסכום המוצרים: ₪180\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nהחשבונית תישלח אלייך במייל לאחר שליחת ההזמנה\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:externalTest",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:externalTest:bare",
+  "mail": {
+   "subject": "אישור הזמנה #1001 — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">קיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">משלוח: ₪30</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">כתובת למשלוח: הרצל 1 דירה 4 תל אביב</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nקיבלנו את ההזמנה שלך (#1001) והתשלום אושר. (הזמנת בדיקה)\n\nשקית בד — אדום × 2 · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nהנחה: −₪20\nמשלוח: ₪30\nסה״כ ששולם: ₪190\nכתובת למשלוח: הרצל 1 דירה 4 תל אביב\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_confirmation:externalPickup",
+  "mail": {
+   "subject": "תודה שקנית — הזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">תודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪40 ליחידה · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">סכום המוצרים: ₪180</p><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">איסוף עצמי</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">איסוף: א׳–ה׳ 10–18</p><br><p style=\"margin:0\">החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p><p style=\"margin:0\">מדיניות ביטולים והחזרות: <a href=\"https://shop.example.test/policies/returns\">https://shop.example.test/policies/returns</a></p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nתודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪40 ליחידה · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nסכום המוצרים: ₪180\nהנחה: −₪20\nאיסוף עצמי\nסה״כ ששולם: ₪190\nאיסוף: א׳–ה׳ 10–18\n\nהחשבונית תישלח אלייך במייל לאחר שליחת ההזמנה\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב\nמדיניות ביטולים והחזרות: https://shop.example.test/policies/returns"
+  }
+ },
+ {
+  "id": "order_confirmation:externalPickup:bare",
+  "mail": {
+   "subject": "תודה שקנית — הזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">תודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.</p><br><p style=\"margin:0\">שקית בד — אדום × 2 · ₪40 ליחידה · ₪80</p><p style=\"margin:0\">ספל &quot;קרמיקה&quot; × 1 · ₪100.5</p><br><p style=\"margin:0\">סכום המוצרים: ₪180</p><p style=\"margin:0\">הנחה: −₪20</p><p style=\"margin:0\">איסוף עצמי</p><p style=\"margin:0\">סה״כ ששולם: ₪190</p><p style=\"margin:0\">איסוף: נעדכן כשההזמנה מוכנה</p><br><p style=\"margin:0\">החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p><br></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nתודה שקנית! קיבלנו את ההזמנה שלך (#1001) והתשלום אושר.\n\nשקית בד — אדום × 2 · ₪40 ליחידה · ₪80\nספל \"קרמיקה\" × 1 · ₪100.5\n\nסכום המוצרים: ₪180\nהנחה: −₪20\nאיסוף עצמי\nסה״כ ששולם: ₪190\nאיסוף: נעדכן כשההזמנה מוכנה\n\nהחשבונית תישלח אלייך במייל לאחר שליחת ההזמנה\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:plain",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:plain:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:test",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:test:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:pickup",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:pickup:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:freeShip",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:freeShip:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:external",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:external:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:externalTest",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:externalTest:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_ready:externalPickup",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><p style=\"margin:0\">א׳–ה׳ 10–18</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\nא׳–ה׳ 10–18\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_ready:externalPickup:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 מוכנה לאיסוף — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) מוכנה לאיסוף.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) מוכנה לאיסוף.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:plain",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:plain:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:test",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:test:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:pickup",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:pickup:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:freeShip",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:freeShip:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:external",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:external:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:externalTest",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:externalTest:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_shipped:externalPickup",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_shipped:externalPickup:bare",
+  "mail": {
+   "subject": "ההזמנה #1001 נשלחה — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ההזמנה שלך (#1001) יצאה אלייך.</p><p style=\"margin:0\">מספר מעקב: RR000001IL</p><p style=\"margin:0\">מעקב: <a href=\"https://track.example.test/RR000001IL\">https://track.example.test/RR000001IL</a></p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nההזמנה שלך (#1001) יצאה אלייך.\nמספר מעקב: RR000001IL\nמעקב: https://track.example.test/RR000001IL\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:plain",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:plain:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:test",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:test:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:pickup",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:pickup:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:freeShip",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של USD 40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של USD 40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:freeShip:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של USD 0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של USD 0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:external",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><p style=\"margin:0\">חשבונית זיכוי תישלח אלייך במייל בנפרד.</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\nחשבונית זיכוי תישלח אלייך במייל בנפרד.\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:external:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><p style=\"margin:0\">חשבונית זיכוי תישלח אלייך במייל בנפרד.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\nחשבונית זיכוי תישלח אלייך במייל בנפרד.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:externalTest",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">לצפייה בהזמנה ובמסמך: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nלצפייה בהזמנה ובמסמך: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:externalTest:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b> (הזמנת בדיקה)",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\n\nפרטי המוכר: Shop <b>"
+  }
+ },
+ {
+  "id": "order_refunded:externalPickup",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — חנות הדוגמה",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><p style=\"margin:0\">חשבונית זיכוי תישלח אלייך במייל בנפרד.</p><br><p style=\"margin:0\">לצפייה בהזמנה: <a href=\"https://shop.example.test/orders/abc.def\">https://shop.example.test/orders/abc.def</a></p><br><p style=\"margin:0\">פרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪40.5 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\nחשבונית זיכוי תישלח אלייך במייל בנפרד.\n\nלצפייה בהזמנה: https://shop.example.test/orders/abc.def\n\nפרטי המוכר: חנות הדוגמה · טלפון 03-5555555 · מייל hi@shop.example.test · הרצל 1, תל אביב"
+  }
+ },
+ {
+  "id": "order_refunded:externalPickup:bare",
+  "mail": {
+   "subject": "החזר כספי להזמנה #1001 — Shop <b>",
+   "html": "<!doctype html><html lang=\"he\" dir=\"rtl\"><body style=\"font-family:Arial,sans-serif;line-height:1.6;color:#111\"><p style=\"margin:0\">שלום דנה &lt;script&gt;alert(1)&lt;/script&gt;,</p><p style=\"margin:0\">ביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.</p><p style=\"margin:0\">הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.</p><p style=\"margin:0\">חשבונית זיכוי תישלח אלייך במייל בנפרד.</p><br><p style=\"margin:0\">פרטי המוכר: Shop &lt;b&gt;</p></body></html>",
+   "text": "שלום דנה <script>alert(1)</script>,\nביצענו החזר של ₪0 להזמנה #1001, לכרטיס שבו שילמת.\nהזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.\nחשבונית זיכוי תישלח אלייך במייל בנפרד.\n\nפרטי המוכר: Shop <b>"
+  }
+ }
+]

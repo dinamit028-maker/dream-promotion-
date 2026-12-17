@@ -6,13 +6,15 @@ import { langAttrs, type Lang } from '@/lib/i18n/langs';
 import { useHref, useLang, useT } from '@/lib/i18n/client';
 import { cartCouponText, cartText } from '@/lib/shop-messages';
 import { announceCount, netMessage, postJson } from './cart-client';
+import { lineName, type ItemNames } from '@/lib/i18n/item-names';
 
 /**
  * the cart: change a quantity, remove a line, a coupon; the sums are always the ones the store's server returned. 2.135: in the
  * page's language — the server's refusals by their code (lib/shop-messages.ts). 2.136 (review): `nameLang` — the products'
- * names are in the store's own language on a page in another one (their lang / dir; translated from 2.139)
+ * names are in the store's own language on a page in another one (their lang / dir). 2.139: `names` — the translated names in
+ * the page's language (by item id; a line has no other item to become); only a name that is not translated keeps the marking
  */
-export function CartView({ initial, nameLang }: { initial: Cart; nameLang?: Lang }) {
+export function CartView({ initial, nameLang, names = {} }: { initial: Cart; nameLang?: Lang; names?: ItemNames }) {
   const all = useT();
   const t = all.cart;
   const lang = useLang();
@@ -49,20 +51,20 @@ export function CartView({ initial, nameLang }: { initial: Cart; nameLang?: Lang
   return (
     <div className="cart-grid">
       <ul className="cart-lines" role="list" aria-busy={busy}>
-        {lines.map((l) => (
+        {lines.map((l) => { const n = lineName(names, l.item, l.name); return (
           <li key={`${l.item}:${l.variant ?? ''}`} className={`cart-line${l.problem ? ' cart-line-bad' : ''}`}>
             <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-thumb" tabIndex={-1} aria-hidden="true">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               {l.image?.url ? <img src={l.image.sizes?.['400'] || l.image.url} alt="" width={72} height={90} loading="lazy" /> : <span className="cart-noimg" />}
             </a>
             <div className="cart-info">
-              <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-name" {...langAttrs(nameLang)}>{l.name}</a>
+              <a href={to(`/products/${encodeURIComponent(l.slug)}`)} className="cart-name" {...langAttrs(n.own ? nameLang : undefined)}>{n.name}</a>
               {l.variant_label && <span className="muted" {...langAttrs(nameLang)}>{l.variant_label}</span>}
               <span><bdi>{price(l.price)}</bdi></span>
               {l.problem && <span className="note note-bad">{t.problem[l.problem]}{l.problem === 'short' && l.available != null ? t.shortLeft(l.available) : ''}</span>}
             </div>
             <div className="cart-qty">
-              <div className="stepper" role="group" aria-label={t.qtyOf(l.name)}>
+              <div className="stepper" role="group" aria-label={t.qtyOf(n.name)}>
                 <button type="button" onClick={() => setQty(l, l.qty - 1)} disabled={busy} aria-label={t.less}>−</button>
                 <output aria-live="polite">{l.qty}</output>
                 <button type="button" onClick={() => setQty(l, l.qty + 1)} disabled={busy || l.qty >= l.max || Boolean(l.problem)} aria-label={t.more}>+</button>
@@ -71,7 +73,7 @@ export function CartView({ initial, nameLang }: { initial: Cart; nameLang?: Lang
               {l.line_total != null && <bdi className="cart-line-total">{price(l.line_total)}</bdi>}
             </div>
           </li>
-        ))}
+        ); })}
       </ul>
       <aside className="cart-summary" aria-labelledby="sum-t">
         <h2 id="sum-t" className="summary-title">{t.summary}</h2>
