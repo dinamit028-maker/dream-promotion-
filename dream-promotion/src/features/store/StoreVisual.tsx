@@ -101,8 +101,9 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
   const own = bundle.store?.lang ?? 'he';
   const frameLang = langOfPath(path, own);
   // a language turned off in the store (its prefix in the frame): nothing typed there is saved
-  const frameLangRef = useRef<Lang | 'off'>(frameLang); frameLangRef.current = frameLangOf(path, own, languages);
-  const other = frameLang !== own ? frameLang : undefined;
+  const frameState = frameLangOf(path, own, languages);
+  const frameLangRef = useRef<Lang | 'off'>(frameState); frameLangRef.current = frameState;
+  const other = frameState !== own && frameState !== 'off' ? frameState : undefined;
   const errors = useMemo(() => draftErrors(d), [d]);
 
   // the frame's token: signed by the server for this store, one hour — fetched again when it is about to end
@@ -430,6 +431,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
         )}
         {path !== '/' && path !== pathInLang('/', frameLang, own) && <Button size="sm" variant="ghost" onClick={() => { setPath(pathInLang('/', frameLang, own)); setSel(null); setFrameRev((n) => n + 1); }}>לדף הבית</Button>}
       </div>
+      {frameState === 'off' && <Notice tone="warn">{LANG_OFF_HE}</Notice>}
       {other && <Notice tone="info">החלון מציג את האתר {LANG_IN[other]}. טקסט שנערך במקום נשמר כתרגום, ומה שעוד לא תורגם מוצג {LANG_IN[own]}. בפאנל — לשונית התרגום של כל חלק.</Notice>}
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-4">
         <div ref={box} className="relative overflow-hidden rounded-xl border border-line bg-surface-2" style={{ height: space.height }}>
