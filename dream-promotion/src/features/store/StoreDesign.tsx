@@ -11,7 +11,7 @@ import { DesignChoices, SectionLayout } from './StoreVariants';
 import { kitById, kitPictureShown, kitSettings, type Kit } from './kits';
 import { currentKit, KitGallery, KitReady, useKitContext } from './StoreKits';
 import { contrast, draftErrors, draftOf, fieldShown, FONTS, SECTION_DEFS, TEMPLATES, type Draft, type FieldDef, type Section } from './theme-fields';
-import { ROWS_TR_LOST, savedSettings, settingsSizeProblem, syncI18n } from './theme-i18n';
+import { dropChangedFieldsTr, savedSettings, settingsSizeProblem, syncI18n, TR_LOST } from './theme-i18n';
 import { GlobalTr, SectionTr } from './ThemeTr';
 import { jpegStorePicture } from '@/features/catalog/images';
 import type { CollectionRow, ThemeVersion } from './store';
@@ -101,7 +101,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
   }, [d.kit, ctx, template]);
   useEffect(() => { const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
   // 2.138: the translations follow the structure (theme-i18n.ts syncI18n) — a list replaced loses the rows' that changed, and says so
-  const change = (next: Draft) => { const s = syncI18n(d, next); setD(s.draft); setDirty(true); setMsg(s.lost ? { tone: 'warn', text: ROWS_TR_LOST } : null); };
+  const change = (next: Draft, lost = false) => { const s = syncI18n(d, next); setD(s.draft); setDirty(true); setMsg(s.lost || lost ? { tone: 'warn', text: TR_LOST } : null); };
   const languages = bundle.store?.languages ?? [];
   const own = bundle.store?.lang ?? 'he';
   const setSection = (id: string, s: Partial<Section>) => change({ ...d, sections: d.sections.map((x) => (x.id === id ? { ...x, ...s } : x)) });
@@ -210,7 +210,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
         <BusinessEditor d={d} change={change} phone={bundle.store?.phone} address={bundle.store?.address} />
       </Block>
 
-      <GlobalTr d={d} keys={['announcement', 'ctaText', 'area']} languages={languages} own={own} onChange={change} />
+      <GlobalTr d={d} keys={['announcement', 'ctaText', 'area']} languages={languages} own={own} onChange={(next) => change(next)} />
 
       <Block title="עמוד הבית" sub="החלקים לפי הסדר. אפשר להסתיר, להזיז ולערוך כל אחד.">
         <ol className="stack-y-2">
@@ -238,9 +238,14 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
                     {s.type === 'custom' && <ColumnsField columns={s.columns ?? []} onChange={(columns) => setSection(s.id, { columns })} />}
                     {def.list && <ListInput def={def.list} rows={(Array.isArray(s.settings.items) ? s.settings.items : []) as Record<string, unknown>[]}
                       onChange={(rows) => setSection(s.id, { settings: { ...s.settings, items: rows } })} />}
-                    <SectionTr d={d} section={s} languages={languages} own={own} onChange={change} />
+                    <SectionTr d={d} section={s} languages={languages} own={own} onChange={(next) => change(next)} />
                     <button type="button" className="text-sm font-semibold text-primary underline underline-offset-2"
-                      onClick={() => setSection(s.id, { settings: { ...(origin.sections.find((x) => x.id === s.id)?.settings ?? {}) } })}>{d.kit ? 'חזרה לטקסט של הערכה' : 'חזרה לטקסט של התבנית'}</button>
+                      onClick={() => {
+                        // 2.138 review: the words that change lose their translations (an old translation never shows over new words)
+                        const next = { ...d, sections: d.sections.map((x) => (x.id === s.id ? { ...x, settings: { ...(origin.sections.find((o) => o.id === s.id)?.settings ?? {}) } } : x)) };
+                        const r = dropChangedFieldsTr(d, next, s.id);
+                        change(r.draft, r.lost);
+                      }}>{d.kit ? 'חזרה לטקסט של הערכה' : 'חזרה לטקסט של התבנית'}</button>
                   </div>
                 )}
               </li>

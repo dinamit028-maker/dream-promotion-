@@ -238,7 +238,25 @@ export function syncI18n(prev: Draft, next: Draft): { draft: Draft; lost: boolea
   const draft: Draft = { ...next, i18n: out };
   return { draft, lost };
 }
-export const ROWS_TR_LOST = 'התרגום של שורות ברשימה שהשתנו נמחק, כדי שתרגום לא יוצג על פריט אחר. אפשר לתרגם אותן שוב.';
+export const TR_LOST = 'התרגום של טקסטים ושורות שהשתנו בעברית נמחק, כדי שתרגום לא יוצג על טקסט אחר. אפשר לתרגם אותם שוב.';
+
+/**
+ * "חזרה לטקסט של הערכה" (2.138 review): a section's settings replaced at once — every field of its own whose default-language
+ * words changed loses its translations (in every language), so an old translation never shows over new words. The rows: syncI18n.
+ */
+export function dropChangedFieldsTr(prev: Draft, next: Draft, id: string): { draft: Draft; lost: boolean } {
+  const was = prev.sections.find((s) => s.id === id), now = next.sections.find((s) => s.id === id);
+  if (!was || !now) return { draft: next, lost: false };
+  let draft = next, lost = false;
+  for (const f of sectionTrFields(now.type)) {
+    if (str(was.settings[f.key]).trim() === str(now.settings[f.key]).trim()) continue;
+    for (const lang of LANGS) {
+      if (!sectionTrValue(draft, lang, id, f.key)) continue;
+      draft = setSectionTr(draft, lang, id, f.key, ''); lost = true;
+    }
+  }
+  return { draft, lost };
+}
 
 // ---- the visual editor: a text typed on the page in another language ----------------------------------------------------------
 /**
@@ -259,6 +277,15 @@ export function applyTextTr(d: Draft, lang: Lang, m: { section: string; field: s
 }
 
 /** the frame's language by its path: /en/… → en (a language other than the store's own); anything else — the store's own */
+/**
+ * 2.138 review: a frame on a language the store has turned off (/ar while only en is on) — nothing typed there is saved
+ * ('off'); else the language as langOfPath.
+ */
+export function frameLangOf(path: string, own: Lang, languages: readonly Lang[]): Lang | 'off' {
+  const l = langOfPath(path, own);
+  return l === own || languages.includes(l) ? l : 'off';
+}
+export const LANG_OFF_HE = 'השפה הזו כבויה בחנות — העריכה לא נשמרה';
 export function langOfPath(path: string, own: Lang): Lang {
   const m = /^\/(he|en|ar)(?=[/?#]|$)/.exec(path);
   return m && m[1] !== own ? (m[1] as Lang) : own;

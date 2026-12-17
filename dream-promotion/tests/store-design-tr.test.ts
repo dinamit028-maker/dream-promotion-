@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { createElement } from 'react';
 import {
-  ANNOUNCEMENT_MAX, applyTextTr, blockTrFields, copySectionTr, GLOBAL_TR, langOfPath, listTrFields, pathInLang, pruneI18n, remapRowsTr, rowTrValue,
+  ANNOUNCEMENT_MAX, applyTextTr, dropChangedFieldsTr, frameLangOf, LANG_OFF_HE, blockTrFields, copySectionTr, GLOBAL_TR, langOfPath, listTrFields, pathInLang, pruneI18n, remapRowsTr, rowTrValue,
   savedSettings, sectionTrFields, sectionTrValue, setBlockTr, setGlobalTr, setRowTr, setSectionTr, settingsSizeProblem, statusOf, syncI18n,
   THEME_TEXT_KINDS, themeSectionCount, themeTrCount,
 } from '../src/features/store/theme-i18n';
@@ -259,4 +259,33 @@ test('no other languages: no translation tabs at all (null), with them — tabs 
   }
   const visual = readFileSync(root('src/features/store/StoreVisual.tsx'), 'utf8');
   assert.match(visual, /languages\.length > 0 && \(/, 'the language picker only with other languages');
+});
+
+test('review: "חזרה לטקסט של הערכה" — a field whose Hebrew changed loses its translations (every language); unchanged ones keep them', () => {
+  let d = base();
+  d = setSectionTr(setSectionTr(setSectionTr(d, 'en', 'hero', 'title', 'Hello'), 'ar', 'hero', 'title', 'مرحبا'), 'en', 'hero', 'subtitle', 'Text');
+  const next = { ...d, sections: d.sections.map((s) => (s.id === 'hero' ? { ...s, settings: { ...s.settings, title: 'כותרת של הערכה' } } : s)) };
+  const r = dropChangedFieldsTr(d, next, 'hero');
+  assert.equal(r.lost, true);
+  assert.equal(sectionTrValue(r.draft, 'en', 'hero', 'title'), '');
+  assert.equal(sectionTrValue(r.draft, 'ar', 'hero', 'title'), '');
+  assert.equal(sectionTrValue(r.draft, 'en', 'hero', 'subtitle'), 'Text', 'the same Hebrew — kept');
+  const same = dropChangedFieldsTr(d, d, 'hero');
+  assert.deepEqual(same, { draft: d, lost: false });
+  // the editor uses it, and says so
+  const src = readFileSync(root('src/features/store/StoreDesign.tsx'), 'utf8');
+  assert.match(src, /dropChangedFieldsTr\(d, next, s\.id\)/);
+});
+
+test('review: a frame on a language turned off in the store — nothing is saved, a Hebrew notice', () => {
+  assert.equal(frameLangOf('/ar', 'he', ['en']), 'off');
+  assert.equal(frameLangOf('/ar/x', 'he', []), 'off');
+  assert.equal(frameLangOf('/en', 'he', ['en']), 'en');
+  assert.equal(frameLangOf('/', 'he', []), 'he');
+  assert.equal(LANG_OFF_HE, 'השפה הזו כבויה בחנות — העריכה לא נשמרה');
+  const src = readFileSync(root('src/features/store/StoreVisual.tsx'), 'utf8');
+  assert.match(src, /if \(lang === 'off'\) \{ setMsg\(\{ tone: 'warn', text: LANG_OFF_HE \}\); refreshFrame\(\); return; \}/);
+  // the history: one step per language and field
+  assert.match(src, /`tr:\$\{key\}`/);
+  assert.match(readFileSync(root('src/features/store/ThemeTr.tsx'), 'utf8'), /`\$\{lang\}:\$\{section\.id\}:\$\{f\.key\}`/);
 });

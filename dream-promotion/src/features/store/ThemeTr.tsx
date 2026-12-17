@@ -17,7 +17,9 @@ const has = (v: unknown) => typeof v === 'string' && v.trim() !== '';
  * before). Each field shows the default language's words above it; a field with no words there has nothing to translate.
  */
 export function SectionTr({ d, section, languages, own, current, onChange }: {
-  d: Draft; section: Section; languages: readonly Lang[]; own: Lang; current?: Lang; onChange: (next: Draft) => void;
+  d: Draft; section: Section; languages: readonly Lang[]; own: Lang; current?: Lang;
+  /** the draft after a change, and the step's key (one step per language and field: `<lang>:<section>:<field>`) */
+  onChange: (next: Draft, key: string) => void;
 }) {
   const uid = useId();
   if (!languages.length || themeSectionCount(d, section, own).total === 0) return null;
@@ -36,7 +38,7 @@ export function SectionTr({ d, section, languages, own, current, onChange }: {
               <TrChip status={statusOf(count)} />
               {sectionTrFields(section.type).filter((f) => has(section.settings[f.key])).map((f) => (
                 <TrInput key={f.key} id={`${uid}-${lang}-${f.key}`} field={f} lang={lang} own={own} base={String(section.settings[f.key])}
-                  value={sectionTrValue(d, lang, section.id, f.key)} onChange={(v) => onChange(setSectionTr(d, lang, section.id, f.key, v))} />
+                  value={sectionTrValue(d, lang, section.id, f.key)} onChange={(v) => onChange(setSectionTr(d, lang, section.id, f.key, v), `${lang}:${section.id}:${f.key}`)} />
               ))}
               {rows.map((row, i) => {
                 const fields = lf.filter((f) => has(row[f.key]));
@@ -46,7 +48,7 @@ export function SectionTr({ d, section, languages, own, current, onChange }: {
                     <legend className="text-sm font-semibold">{def.list!.label} — {i + 1}</legend>
                     {fields.map((f) => (
                       <TrInput key={f.key} id={`${uid}-${lang}-r${i}-${f.key}`} field={f} lang={lang} own={own} base={String(row[f.key])}
-                        value={rowTrValue(d, lang, section.id, i, f.key)} onChange={(v) => onChange(setRowTr(d, lang, section.id, i, f.key, v))} />
+                        value={rowTrValue(d, lang, section.id, i, f.key)} onChange={(v) => onChange(setRowTr(d, lang, section.id, i, f.key, v), `${lang}:${section.id}:${i}:${f.key}`)} />
                     ))}
                   </fieldset>
                 );
@@ -59,7 +61,7 @@ export function SectionTr({ d, section, languages, own, current, onChange }: {
                     <legend className="text-sm font-semibold">בלוק: {BLOCKS[b.type].label}</legend>
                     {fields.map((f) => (
                       <TrInput key={f.key} id={`${uid}-${lang}-b${b.id}-${f.key}`} field={f} lang={lang} own={own} base={b.settings[f.key]}
-                        value={blockTrValue(d, lang, section.id, b.id, f.key)} onChange={(v) => onChange(setBlockTr(d, lang, section.id, b.id, f.key, v))} />
+                        value={blockTrValue(d, lang, section.id, b.id, f.key)} onChange={(v) => onChange(setBlockTr(d, lang, section.id, b.id, f.key, v), `${lang}:${section.id}:${b.id}:${f.key}`)} />
                     ))}
                   </fieldset>
                 );
@@ -77,7 +79,7 @@ export function SectionTr({ d, section, languages, own, current, onChange }: {
  * the business's area. Only the ones that have words in the default language; none — null.
  */
 export function GlobalTr({ d, keys, languages, own, current, title = 'טקסטים כלליים של האתר — בשפות נוספות', level, onChange }: {
-  d: Draft; keys: readonly GlobalTrKey[]; languages: readonly Lang[]; own: Lang; current?: Lang; title?: string; level?: 3 | 4; onChange: (next: Draft) => void;
+  d: Draft; keys: readonly GlobalTrKey[]; languages: readonly Lang[]; own: Lang; current?: Lang; title?: string; level?: 3 | 4; onChange: (next: Draft, key: string) => void;
 }) {
   const uid = useId();
   const shown = keys.filter((k) => has(globalBase(d, k)));
@@ -93,7 +95,7 @@ export function GlobalTr({ d, keys, languages, own, current, title = 'טקסטי
               <TrChip status={statusOf(count)} />
               {shown.map((k) => (
                 <TrInput key={k} id={`${uid}-${lang}-${k}`} field={GLOBAL_TR[k]} lang={lang} own={own} base={globalBase(d, k)}
-                  value={globalTrValue(d, lang, k)} onChange={(v) => onChange(setGlobalTr(d, lang, k, v))} />
+                  value={globalTrValue(d, lang, k)} onChange={(v) => onChange(setGlobalTr(d, lang, k, v), `${lang}:@${k}`)} />
               ))}
             </div>
           ),

@@ -126,7 +126,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
                 { label: 'קולקציות', count: countShown(collectionsOn, 'collection', (c) => c.translations, l), href: storeHref('collections') },
                 { label: 'עמודים ומדיניות', count: countShown(pagesOn, 'page', (p) => p.translations, l), href: storeHref('pages') },
                 { label: 'קישורים בתפריטים', count: { done: links.filter((x) => linkStatus(x.t, l) === 'done').length, total: links.length }, href: storeHref('navigation') },
-                { label: 'עיצוב (טקסטים בעמוד הבית)', count: themeTrCount(theme, l), href: storeHref('design') },
+                { label: 'עיצוב (טקסטים בעמוד הבית, כפי שבאתר — אחרי פרסום)', count: themeTrCount(theme, l), href: storeHref('design') },
               ];
               const details = TR_STATUS[trStatus('store', base, store.translations, l).status];
               return (

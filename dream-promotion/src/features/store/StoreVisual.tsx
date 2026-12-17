@@ -9,9 +9,9 @@ import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishGuarded, saveDraftGuarded, type StoreBundle } from './data';
 import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, type Device, type Draft } from './theme-fields';
-import { applyTextTr, copySectionTr, langOfPath, pathInLang, ROWS_TR_LOST, savedSettings, settingsSizeProblem, syncI18n } from './theme-i18n';
+import { applyTextTr, copySectionTr, frameLangOf, LANG_OFF_HE, langOfPath, pathInLang, savedSettings, settingsSizeProblem, syncI18n, TR_LOST } from './theme-i18n';
 import { GlobalTr, SectionTr } from './ThemeTr';
-import { LANG_DIR, LANG_IN, LANG_LABEL } from './i18n';
+import { LANG_DIR, LANG_IN, LANG_LABEL, type Lang } from './i18n';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
 import { BusinessEditor } from './StoreBusiness';
@@ -100,7 +100,8 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
   const languages = bundle.store?.languages ?? [];
   const own = bundle.store?.lang ?? 'he';
   const frameLang = langOfPath(path, own);
-  const frameLangRef = useRef(frameLang); frameLangRef.current = frameLang;
+  // a language turned off in the store (its prefix in the frame): nothing typed there is saved
+  const frameLangRef = useRef<Lang | 'off'>(frameLang); frameLangRef.current = frameLangOf(path, own, languages);
   const other = frameLang !== own ? frameLang : undefined;
   const errors = useMemo(() => draftErrors(d), [d]);
 
@@ -167,7 +168,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
     const before = latest.current;   // read now: the updater runs later, after apply() has moved latest on
     setHist((h) => record(h, before, key));
     apply(next, live);
-    if (lost) setMsg({ tone: 'warn', text: ROWS_TR_LOST });
+    if (lost) setMsg({ tone: 'warn', text: TR_LOST });
   };
   /**
    * "עיצוב כללי" (2.66): colours, corners, font and the design choices show on the page at once — the variables and the
@@ -227,6 +228,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
       if (m.type === 'text') {
         // 2.138: on a page in another language the words typed there are that language's translation
         const lang = frameLangRef.current;
+        if (lang === 'off') { setMsg({ tone: 'warn', text: LANG_OFF_HE }); refreshFrame(); return; }
         const tr = lang !== own ? applyTextTr(latest.current, lang, m) : null;
         const next = lang !== own ? (tr === 'same' ? null : tr) : applyText(latest.current, m);
         setSel({ id: m.section, field: m.field });
@@ -298,7 +300,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
           {sel.chrome === 'footer' && <StickyCtaChoice d={d} change={changeGlobal} whatsapp={bundle.store?.whatsapp} />}
           {/* 2.133: the local business for Google — its opening hours show in the footer */}
           {sel.chrome === 'footer' && <GlobalTr d={d} keys={['ctaText', 'area']} languages={languages} own={own} current={other} title="מילים בתחתית — בשפות נוספות" level={3}
-            onChange={(next) => change(next, 'rerender', 'tr:footer')} />}
+            onChange={(next, key) => change(next, 'rerender', `tr:${key}`)} />}
           {sel.chrome === 'footer' && (
             <details className="rounded-md border border-line p-3">
               <summary className="min-h-11 cursor-pointer content-center font-semibold">עסק מקומי (לגוגל) ושעות פתיחה</summary>
@@ -328,7 +330,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
           <TextRow label="הטקסט" value={d.announcement.text} onChange={(v) => change({ ...d, announcement: { ...d.announcement, text: v } }, 'reload', 'announcement:text')} max={120} />
           <TextRow label="קישור (לא חובה)" value={d.announcement.href} onChange={(v) => change({ ...d, announcement: { ...d.announcement, href: v } }, 'reload', 'announcement:href')} dir="ltr" placeholder="/collections/all" />
           <GlobalTr d={d} keys={['announcement']} languages={languages} own={own} current={other} title="ההודעה בשפות נוספות" level={3}
-            onChange={(next) => change(next, 'reload', 'tr:announcement')} />
+            onChange={(next, key) => change(next, 'reload', `tr:${key}`)} />
         </>
       ) : section ? (
         <>
@@ -378,7 +380,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
             onBlock={(block) => { setSel({ id: section.id, ...(block ? { block } : {}) }); post({ type: 'select', id: section.id, block }); }} />}
           {SECTION_DEFS[section.type].list && <ListInput def={SECTION_DEFS[section.type].list!} rows={(Array.isArray(section.settings.items) ? section.settings.items : []) as Record<string, unknown>[]}
             onChange={(rows) => setSection({ settings: { ...section.settings, items: rows } })} />}
-          <SectionTr d={d} section={section} languages={languages} own={own} current={other} onChange={(next) => change(next, 'rerender', `tr:${section.id}`)} />
+          <SectionTr d={d} section={section} languages={languages} own={own} current={other} onChange={(next, key) => change(next, 'rerender', `tr:${key}`)} />
         </>
       ) : (
         <>
