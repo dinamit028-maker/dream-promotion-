@@ -33,6 +33,9 @@ import { useQuickCount } from '@/features/stock/useQuickCount';
 import Link from 'next/link';
 import { SerialsPanel } from './SerialsPanel';
 import { SkuAuto, useItemsReady } from './SkuAuto';
+import { storeLangs } from '@/features/store/data';
+import { LangTabs, TrFields } from '@/features/store/LangTabs';
+import { trStatus, withLang, type Lang } from '@/features/store/i18n';
 
 /**
  * THE product editor (Dream Commerce 2.54) — the only place a product is created and edited, opened from the register's
@@ -107,6 +110,10 @@ export function ProductEditor({ itemId, initial, focus, nextSort = 9999, onSaved
   // 2.126 (migration 20261212007400): the quote's price tiers — a probe of its own, so a database without 7400 still saves
   const [tiersOk, setTiersOk] = useState(false);
   useEffect(() => { let alive = true; void tiersReady().then((v) => { if (alive) setTiersOk(v); }); return () => { alive = false; }; }, []);
+  // 2.137 (migration 7900): the store's other languages — the product's translations are shown and written only when it has some
+  const [langs, setLangs] = useState<{ lang: Lang; languages: Lang[] } | null>(null);
+  useEffect(() => { let alive = true; void storeLangs().then((v) => { if (alive) setLangs(v); }); return () => { alive = false; }; }, []);
+  const trOk = Boolean(langs?.languages.length);
   const [newType, setNewType] = useState<{ name: string; busy: boolean; error: string | null } | null>(null);
   const [ai, setAi] = useState<{ busy: boolean; proposal: ProductCopy | null; error: string | null }>({ busy: false, proposal: null, error: null });
   const sections = useRef<Record<string, HTMLElement | null>>({});
@@ -233,7 +240,7 @@ export function ProductEditor({ itemId, initial, focus, nextSort = 9999, onSaved
         d = { ...d, slug: uniqueSlug(slugify(d.name), await takenSlugs(item?.id)) };
         setDraft(d);
       }
-      const all = itemColumns(d, fields, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk });
+      const all = itemColumns(d, fields, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk, translations: trOk });
       // before migration 3300 only the register's columns exist
       const cols: Record<string, unknown> = ready ? all : { name: all.name, kind: all.kind, price: all.price, active: all.active };
       let saved: CatalogItem;
@@ -242,7 +249,7 @@ export function ProductEditor({ itemId, initial, focus, nextSort = 9999, onSaved
         if (!r.ok) { fail(r.error); return null; }
         saved = r.data;
       } else {
-        const r = await updateItem(item.id, changedColumns(cols, itemColumnsOf(item, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk }) as Record<string, unknown>));
+        const r = await updateItem(item.id, changedColumns(cols, itemColumnsOf(item, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk, translations: trOk }) as Record<string, unknown>));
         if (!r.ok) { fail(r.error); return null; }
         saved = r.data;
         // the variants' own fields
@@ -324,7 +331,7 @@ export function ProductEditor({ itemId, initial, focus, nextSort = 9999, onSaved
   const router = useRouter();
   const [promoting, setPromoting] = useState(false);
   async function promote() {
-    const dirty = Boolean(item) && Object.keys(changedColumns(itemColumns(draft, fields, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk }), itemColumnsOf(item!, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk }) as Record<string, unknown>)).length > 0;
+    const dirty = Boolean(item) && Object.keys(changedColumns(itemColumns(draft, fields, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk, translations: trOk }), itemColumnsOf(item!, { packages: pkReady, types: typesOk, quote: quoteOk, tiers: tiersOk, translations: trOk }) as Record<string, unknown>)).length > 0;
     if (dirty && !window.confirm('יש שינויים שלא נשמרו. לעבור לאולפן היצירה בלי לשמור?')) return;
     setPromoting(true);
     const main = [...media].sort((a, b) => a.position - b.position)[0];
@@ -626,6 +633,18 @@ export function ProductEditor({ itemId, initial, focus, nextSort = 9999, onSaved
           <Field label="תגיות (בפסיקים)"><Input value={draft.tags} onChange={(e) => set('tags', e.target.value)} placeholder="קיץ, כותנה, מבצע" /></Field>
           {draft.seoTitle.length > SEO_SHOWN.title && <p className="text-xs text-warn">גוגל מציג בערך {SEO_SHOWN.title} תווים מהכותרת — השאר ייחתך.</p>}
         </Section>
+      )}
+
+      {ready && langs && trOk && (
+        <LangTabs languages={langs.languages} own={langs.lang} title="המוצר בשפות נוספות של האתר">
+          {(l) => {
+            const base = { name: draft.name, description: draft.description, seo_title: draft.seoTitle, seo_description: draft.seoDescription };
+            return { status: trStatus('item', base, draft.translations, l).status, panel: (
+              <TrFields entity="item" lang={l} own={langs.lang} base={base} values={draft.translations[l]}
+                onChange={(v) => setDraft((d) => ({ ...d, translations: withLang(d.translations, l, v) }))} />
+            ) };
+          }}
+        </LangTabs>
       )}
 
       {ready && (
