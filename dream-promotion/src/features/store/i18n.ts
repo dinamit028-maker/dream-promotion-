@@ -182,12 +182,12 @@ export function languagesProblem(langs: readonly unknown[], own: Lang): string |
 /** a value of the column → the store's other languages, in the order of LANGS (what is not allowed is left out) */
 export const cleanLanguages = (v: unknown, own: Lang): Lang[] =>
   LANGS.filter((l) => l !== own && Array.isArray(v) && v.includes(l)).slice(0, LANGUAGES_MAX);
-/** a new default language: it leaves the other languages (and nothing else changes) */
 /**
  * The other languages while the owner picks a default language on the screen (before a save): always from the list the owner
  * chose (`chosen` — the toggles), without the picked one. Picking it back brings that language back (never lost on the way).
  */
 export const languagesForPick = (chosen: readonly Lang[], pick: Lang): Lang[] => chosen.filter((l) => l !== pick);
+/** a new default language: it leaves the other languages (and nothing else changes) */
 export const languagesWithDefault = (langs: readonly Lang[], own: Lang): Lang[] => langs.filter((l) => l !== own);
 
 // ---- menu links --------------------------------------------------------------------------------------------------------------
