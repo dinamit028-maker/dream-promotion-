@@ -112,7 +112,7 @@ test('2.139: the order page\'s badge — only when the order\'s language is set 
 
 const BIZ = '00000000-0000-4000-8000-0000000000e1';
 const ORDER = '00000000-0000-4000-8000-0000000000f1';
-async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<string, unknown>, kind = 'order_confirmation') {
+async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<string, unknown>, kind = 'order_confirmation', missing: string[] = []) {
   const { sendQueuedEmails } = await import('../src/lib/server/commerce');
   Object.assign(process.env, { RESEND_API_KEY: 're_test', RESEND_FALLBACK_FROM: 'noreply@dream.test', ORDER_LINK_SECRET: 'order-link-secret-for-tests-0123' });
   const sent: any[] = [];
@@ -134,6 +134,18 @@ async function sendWith(orderRow: Record<string, unknown>, storeRow: Record<stri
       email_outbox_claim: () => [{ id: 'mail-1', order_id: ORDER, store_id: 's1', business_id: BIZ, kind, ref: '', to_email: 'dana@example.test' }],
       email_outbox_done: () => 'sent',
     } });
+    if (missing.length) {
+      // a database before migration 7900: a select naming one of its columns answers 42703 (PostgREST: column does not exist)
+      const db = (globalThis as any).__DP_TEST_ADMIN_DB__, from = db.from.bind(db);
+      db.from = (t: string) => {
+        const q = from(t), select = q.select.bind(q);
+        q.select = (cols?: string) => (cols && missing.some((c) => cols.includes(c))
+          ? { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: '42703', message: 'column does not exist' } }) }),
+                           order: async () => ({ data: null, error: { code: '42703', message: 'column does not exist' } }) }) }
+          : select(cols));
+        return q;
+      };
+    }
     assert.deepEqual(await sendQueuedEmails(), { sent: 1, failed: 0 });
   } finally {
     (globalThis as any).fetch = saved;
@@ -190,4 +202,30 @@ test('2.139 (QA): a phone, an email and a tracking number stay whole in an Arabi
   assert.ok(ar.text.includes('تفاصيل البائع: Clay Studio · هاتف \u206603-0000012\u2069'));
   const he = orderEmail('order_shipped', s, order, { orderUrl: null, lang: 'he' });
   assert.ok(!/[\u2066\u2069]|<bdi/.test(he.text + he.html), 'Hebrew: as before (the fixture test checks every byte)');
+});
+
+test('2.139 (review): a database without 7900\'s columns — read again without them, the Hebrew email as before (never a failure)', async () => {
+  const m = await sendWith({ lang: 'en' }, { lang: 'en' }, 'order_confirmation', ['shopper_name', 'translations']);
+  assert.equal(m.subject, 'אישור הזמנה #7 — סטודיו חימר');
+  assert.ok(m.html.startsWith('<!doctype html><html lang="he" dir="rtl">'));
+  assert.ok(m.text.includes('ספל — לבן × 2') && !m.text.includes('Mug'), 'the stored names');
+  assert.ok(m.text.includes(`https://shop.example.test/orders/${ORDER}.`));
+});
+
+test('2.139 (review): a tracking address stays one link in en / ar; isolates never touch a Hebrew email', () => {
+  const url = 'https://track.example.test/123';
+  for (const lang of ['en', 'ar'] as const) {
+    const m = orderEmail('order_shipped', store, { ...order, trackingNumber: url, trackingUrl: '' }, { orderUrl: null, lang });
+    const hrefs = [...m.html.matchAll(/<a href="([^"]*)">/g)].map((x) => x[1]);
+    assert.deepEqual(hrefs, [url], `${lang}: the href is exactly the address`);
+    assert.equal((m.html.match(/<bdi dir="ltr">/g) ?? []).length, (m.html.match(/<\/bdi>/g) ?? []).length, `${lang}: balanced <bdi>`);
+    assert.ok(!/[\u2066-\u2069]/.test(m.html));
+    assert.ok(m.text.includes(url) && !m.text.includes(`\u2066${url}`), 'a web address is not wrapped');
+  }
+  const named = { ...order, customerName: 'דנה \u2066X\u2069', lines: [{ ...order.lines[0], name: 'ספל \u2066A\u2069' }] };
+  for (const kind of KINDS) {
+    const he = orderEmail(kind, { ...store, name: 'סטודיו' }, named, { orderUrl: null, lang: 'he' });
+    assert.ok(!he.html.includes('<bdi') && he.html.includes('\u2066A\u2069') || kind !== 'order_confirmation', `${kind}: the characters as they are, no <bdi>`);
+    assert.ok(!he.html.includes('<bdi'), `${kind}: Hebrew — no isolates run`);
+  }
 });

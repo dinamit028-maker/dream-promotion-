@@ -128,7 +128,8 @@ export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { o
  * <bdi dir="ltr"> (emailOf). Hebrew: the value as it was — the Hebrew emails stay byte-identical to 2.138.
  */
 const LRI = '\u2066', PDI = '\u2069';
-const ltr = (v: string, lang: EmailLang) => (lang === 'he' || !v ? v : `${LRI}${v}${PDI}`);
+// a web address is never wrapped: linkify makes it a link of its own (and an isolate inside an href would break it)
+const ltr = (v: string, lang: EmailLang) => (lang === 'he' || !v || /^https?:\/\//i.test(v) ? v : `${LRI}${v}${PDI}`);
 /** the seller's details on one line */
 const sellerOf = (w: OrderEmailWords, s: EmailStore, lang: EmailLang) =>
   [s.name, s.phone && w.phone(ltr(s.phone, lang)), s.email && w.email(ltr(s.email, lang)), s.address].filter(Boolean).join(' · ');
@@ -143,11 +144,12 @@ function emailOf(subject: string, lines: string[], lang: EmailLang = 'he'): Emai
   const kept = lines.filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''));
   const text = kept.join('\n').trim();
   const html = `<!doctype html><html lang="${lang}" dir="${ORDER_EMAIL_WORDS[lang].dir}"><body style="font-family:Arial,sans-serif;line-height:1.6;color:#111">`
-    + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${isolates(linkify(l))}</p>`)).join('') + `</body></html>`;
+    + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${lang === 'he' ? linkify(l) : isolates(linkify(l))}</p>`)).join('') + `</body></html>`;
   return { subject: subject.slice(0, 200), html, text };
 }
 
-/** LRI … PDI (ltr(), only in a language other than Hebrew) → <bdi dir="ltr"> in the html; nothing else changes */
+/** LRI … PDI (ltr(), only in a language other than Hebrew) → <bdi dir="ltr"> in the html; nothing else changes. Never run on a
+ *  Hebrew email (emailOf): it stays byte-identical even when a name carries those characters */
 const isolates = (html: string) => html.replace(/\u2066([^\u2066\u2069]*)\u2069/g, '<bdi dir="ltr">$1</bdi>');
 
 /** the owner's sentence (12.12.2026) — from order-email-words.ts (2.139: with its English and Arabic) */
@@ -267,7 +269,8 @@ export function ownerCopyEmail(c: OwnerCopy, x: { orderUrl?: string | null } = {
 }
 /** a line with one https address in it: the address becomes a link (both escaped) */
 export function linkify(line: string): string {
-  const m = /https:\/\/[^\s<>"']+/.exec(line);
+  // 2.139: a link stops at a directional isolate (U+2066–U+2069) — never part of an address
+  const m = /https:\/\/[^\s<>"'\u2066-\u2069]+/.exec(line);
   if (!m) return esc(line);
   return `${esc(line.slice(0, m.index))}<a href="${esc(m[0])}">${esc(m[0])}</a>${esc(line.slice(m.index + m[0].length))}`;
 }

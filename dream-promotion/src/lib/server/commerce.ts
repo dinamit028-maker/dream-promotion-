@@ -152,12 +152,19 @@ async function sendOne(db: Db, e: OutboxRow) {
   if (e.kind === 'debt_reminder') return sendReminderEmail(db, e);
   // 2.128 (migration 7700): the business's own copy of an order whose invoice is issued in יש חשבונית — never the customer's text
   if (e.kind === 'order_owner_copy') return sendOwnerCopy(db, e);
-  const [{ data: o }, { data: lines }, { data: st }, { data: dom }] = await Promise.all([
+  // 2.139: shopper_name / languages / translations come with migration 20261216007900 — a database without them (a column that
+  // does not exist) is read again without them: the email goes out in Hebrew, as before, never a failure
+  const linesOf = (cols: string) => db.from('order_lines').select(cols).eq('order_id', e.order_id).order('position');
+  const storeOf = (cols: string) => db.from('stores').select(cols).eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle();
+  const [{ data: o }, l1, s1, { data: dom }] = await Promise.all([
     db.from('orders').select('*').eq('id', e.order_id).eq('business_id', e.business_id).maybeSingle(),
-    db.from('order_lines').select('name, shopper_name, variant_label, qty, unit_price, line_total, position').eq('order_id', e.order_id).order('position'),
-    db.from('stores').select('name, phone, email, address, pickup_note, lang, languages, translations').eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle(),
+    linesOf('name, shopper_name, variant_label, qty, unit_price, line_total, position'),
+    storeOf('name, phone, email, address, pickup_note, lang, languages, translations'),
     db.from('store_email_domains').select('domain, status, from_name').eq('store_id', e.store_id).maybeSingle(),
   ]);
+  const { data: lines } = l1.error ? await linesOf('name, variant_label, qty, unit_price, line_total, position') : l1;
+  const { data: st0 } = s1.error ? await storeOf('name, phone, email, address, pickup_note') : s1;
+  const st = st0 as any;
   if (!o || !st) return { error: 'order or store not found', final: true };
   const from = emailFrom(st.name, dom ? { domain: dom.domain, status: dom.status, fromName: dom.from_name ?? '' } : null, process.env.RESEND_FALLBACK_FROM);
   if (!from) return { error: 'אין דומיין שליחה מאומת לחנות (מגדירים ב"מכירה באתר")', final: true };
@@ -168,7 +175,7 @@ async function sendOne(db: Db, e: OutboxRow) {
   }
   // 2.139: in the order's language (orders.lang; null = the store's): its words, the store's name and address in it, the site's
   // pages in it (/en, /ar while the site has it), and each line's name as the shopper saw it (shopper_name, else the stored name)
-  const lang = orderEmailLang(o.lang, st.lang);
+  const lang = l1.error || s1.error ? 'he' : orderEmailLang(o.lang, st.lang);   // before 7900: Hebrew, exactly as before
   const own = storeWordsIn(lang, st.lang, st.translations, { name: st.name, address: st.address ?? '' });
   const home = await storeBaseUrl(e.store_id);
   const baseUrl = home ? `${home}${emailPrefix(lang, st.lang, st.languages)}` : home;
@@ -179,7 +186,7 @@ async function sendOne(db: Db, e: OutboxRow) {
       number: Number(o.number), isTest: Boolean(o.is_test), currency: o.currency ?? 'ILS', subtotal: Number(o.subtotal), discount: Number(o.discount),
       shipping: Number(o.shipping), total: Number(o.total), customerName: o.customer_name, deliveryMethod: o.delivery_method,
       address: (o.address ?? {}) as Record<string, string>,
-      lines: ((lines ?? []) as any[]).map((l) => ({ name: l.shopper_name || l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total),
+      lines: ((lines ?? []) as any[]).map((l) => ({ name: (l1.error ? '' : l.shopper_name) || l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total),
         ...(l.unit_price != null ? { unitPrice: Number(l.unit_price) } : {}) })),
       trackingNumber: o.tracking_number ?? '', trackingUrl: o.tracking_url ?? '',
       invoiceExternal: o.invoice_external === true,
