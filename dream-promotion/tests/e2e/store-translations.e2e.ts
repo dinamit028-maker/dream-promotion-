@@ -365,7 +365,7 @@ async function main() {
         await w.page.getByLabel('שפת ברירת המחדל').selectOption('ar');
         failWhen = { re: /\/rest\/v1\/stores/, status: 400, message: 'new row for relation "stores" violates check constraint "stores_lang_check"' };
         await w.page.getByRole('button', { name: 'שמירת השפות' }).click();
-        await w.page.getByText(/עוד אי אפשר לשמור את השפה הזו כשפת ברירת המחדל/).waitFor();
+        await w.page.getByText('ערבית כשפה הראשית של האתר עוד לא זמינה. שום דבר לא נשמר.').waitFor();
         assert.equal(await w.page.getByText('השפות נשמרו').count(), 0);
         assert.equal(await w.page.getByLabel('שפת ברירת המחדל').inputValue(), 'ar');
         failWhen = null;

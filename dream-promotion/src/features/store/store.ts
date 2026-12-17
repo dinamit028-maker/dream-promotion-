@@ -146,6 +146,17 @@ export const toCollection = (r: any, links: any[] = []): CollectionRow => ({
   items: links.filter((l) => l.collection_id === r.id).map((l) => ({ itemId: l.item_id, position: Number(l.position ?? 0) })).sort((a, b) => a.position - b.position),
   translations: cleanTr('collection', r.translations),
 });
+/**
+ * A link moved to another destination (the "לאן" list; OTHER = a free address). Its name follows the destination unless the
+ * owner wrote a name of their own — and so do its names in the other languages ("t"): an automatic name drops them (they named
+ * the old destination), the owner's own name keeps them.
+ */
+export function retargetLink(link: MenuLink, href: string, targets: readonly { href: string; label: string }[], free: string): MenuLink {
+  const own = link.label.trim() !== '' && link.label !== targets.find((x) => x.href === link.href)?.label;
+  const { t, ...rest } = link;
+  const next = targets.find((x) => x.href === href);
+  return { ...rest, label: own ? link.label : next?.label ?? '', href: href === free ? 'https://' : href, ...(own && t ? { t } : {}) };
+}
 /** a menu's items as the database keeps them → links (a link's "t" kept, cleaned) */
 export const toMenuLinks = (v: unknown): MenuLink[] => (Array.isArray(v) ? v : [])
   .filter((x) => x && typeof x === 'object')

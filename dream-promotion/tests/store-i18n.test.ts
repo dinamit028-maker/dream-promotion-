@@ -11,9 +11,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import {
   charLength, cleanGlossary, cleanLanguages, cleanLinkTr, cleanTr, countShown, GLOSSARY, jsonbBytes, LANG_DIR, LANG_LABEL, LANGS, languagesProblem,
-  languagesWithDefault, linkStatus, linkTrProblem, MENU_TR_MAX, mergeTr, LANGUAGES_MAX, shownTranslated, TR_SPECS, trProblem, trStatus, withLang, type TrEntity,
+  languagesForPick, languagesWithDefault, linkStatus, tabKey, linkTrProblem, MENU_TR_MAX, mergeTr, LANGUAGES_MAX, shownTranslated, TR_SPECS, trProblem, trStatus, withLang, type TrEntity,
 } from '../src/features/store/i18n';
-import { pageTrProblem, toCollection, toMenuLinks, toPage, toStore } from '../src/features/store/store';
+import { pageTrProblem, retargetLink, toCollection, toMenuLinks, toPage, toStore } from '../src/features/store/store';
 import { storeError } from '../src/features/store/data';
 import { changedColumns, draftOf, emptyDraft, itemColumns, itemColumnsOf, toCatalogItem, draftError } from '../src/features/catalog/catalog';
 
@@ -183,8 +183,8 @@ test('toStore / toPage / toCollection read the columns; i18nReady only when the 
 
 test('storeError: the old default-language check says in Hebrew that nothing was saved', () => {
   const m = storeError({ message: 'new row for relation "stores" violates check constraint "stores_lang_check"' });
-  assert.match(m, /שום דבר לא נשמר/);
-  assert.match(m, /20261216007900/);
+  assert.equal(m, 'ערבית כשפה הראשית של האתר עוד לא זמינה. שום דבר לא נשמר.');
+  assert.doesNotMatch(m, /SQL|מיגרציה|20261216007900/);
   assert.match(storeError({ message: 'violates check constraint "catalog_items_translations_check"' }), /תרגומים לא נשמר/);
   assert.match(storeError({ message: 'violates check constraint "store_menus_tr_check"' }), /1–40/);
   assert.match(storeError({ message: 'violates check constraint "stores_languages_check"' }), /עד 2 שפות/);
@@ -230,4 +230,56 @@ test('a store without other languages: no tabs, and the screens write no transla
   assert.match(editor, /translations: trOk/);
   const nav = readFileSync(root('src/features/store/StoreNavigation.tsx'), 'utf8');
   assert.match(nav, /languages\.length > 0 &&/);
+});
+
+// ---- review fixes (2.137.0) -----------------------------------------------------------------------------------------------------------
+test('a link moved to another destination: an automatic name drops the old translations; the owner\'s own name keeps them', () => {
+  const targets = [{ href: '/pages/about', label: 'אודות' }, { href: '/collections/bags', label: 'תיקים' }];
+  const auto = retargetLink({ label: 'אודות', href: '/pages/about', t: { en: 'About', ar: 'من نحن' } }, '/collections/bags', targets, '__other__');
+  assert.deepEqual(auto, { label: 'תיקים', href: '/collections/bags' }, '"About" never points to the bags');
+  const own = retargetLink({ label: 'הסיפור שלנו', href: '/pages/about', t: { en: 'Our story' } }, '/collections/bags', targets, '__other__');
+  assert.deepEqual(own, { label: 'הסיפור שלנו', href: '/collections/bags', t: { en: 'Our story' } });
+  assert.deepEqual(retargetLink({ label: 'אודות', href: '/pages/about', t: { en: 'About' } }, '__other__', targets, '__other__'), { label: '', href: 'https://' });
+});
+
+test('picking a default language and going back restores it as an extra language (before a save)', () => {
+  const chosen = ['en', 'ar'] as const;
+  assert.deepEqual(languagesForPick(chosen, 'en'), ['ar']);
+  assert.deepEqual(languagesForPick(chosen, 'he'), ['en', 'ar'], 'back to Hebrew — English is there again');
+  assert.deepEqual(languagesForPick(chosen, 'ar'), ['en']);
+  // the screen keeps the list of the toggles and derives from it
+  const src = readFileSync(root('src/features/store/StoreLanguages.tsx'), 'utf8');
+  assert.match(src, /setLangs\(languagesForPick\(chosen, l\)\)/);
+});
+
+test('"published" in a language with no text is said — the page checks the draft as typed, not the cleaned one', () => {
+  const typed = { en: { title: '  ', body: '', published: true } } as never;
+  assert.deepEqual(cleanTr('page', typed), {}, 'cleaning alone would drop it silently');
+  assert.match(pageTrProblem('page', typed, 'en', false, false)!, /צריך כותרת וטקסט/);
+  const src = readFileSync(root('src/features/store/StorePages.tsx'), 'utf8');
+  assert.match(src, /pageTrProblem\(d\.kind, d\.translations, l,/);
+});
+
+test('language tabs: arrows (right to left), Home and End', () => {
+  const l = ['en', 'ar'] as const;
+  assert.equal(tabKey(l, 'en', 'ArrowLeft'), 'ar');
+  assert.equal(tabKey(l, 'ar', 'ArrowLeft'), 'en', 'wraps');
+  assert.equal(tabKey(l, 'en', 'ArrowRight'), 'ar');
+  assert.equal(tabKey(l, 'ar', 'Home'), 'en');
+  assert.equal(tabKey(l, 'en', 'End'), 'ar');
+  assert.equal(tabKey(l, 'en', 'Enter'), null);
+  assert.equal(tabKey([], 'en', 'Home'), null);
+});
+
+test('a kit that would replace a translated page says the translations are of the old text', async () => {
+  const { planKit, KITS, KIT_PAGE_TR_WARNING } = await import('../src/features/store/kits');
+  const kit = KITS.find((k) => k.pages.length > 0)!;
+  const p = kit.pages[0];
+  const page = (tr: unknown) => ({ id: 'pg', kind: 'page' as const, policy: null, slug: p.slug, title: 'הטקסט שלי', body: 'משהו אחר', translations: tr as never });
+  const state = (tr: unknown) => ({ versions: [], pages: [page(tr)], menus: { main: [], footer: [] }, collections: [] });
+  const ctx = { name: 'חנות', booking: '', business: { name: 'חנות', phone: '', email: '', address: '' } } as never;
+  assert.equal(planKit(kit, state({ en: { title: 'Mine', body: 'x' } }) as never, ctx).pageConflicts[0].translated, true);
+  assert.equal(planKit(kit, state({}) as never, ctx).pageConflicts[0].translated, undefined);
+  assert.match(KIT_PAGE_TR_WARNING, /תרגומים של הטקסט הקודם/);
+  assert.match(readFileSync(root('src/features/store/StoreKits.tsx'), 'utf8'), /c\.translated \? .*KIT_PAGE_TR_WARNING/);
 });

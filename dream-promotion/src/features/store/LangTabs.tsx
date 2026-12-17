@@ -4,7 +4,7 @@ import { cx } from '@/lib/utils';
 import { Pill } from '@/components/ui/primitives';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import {
-  LANG_DIR, LANG_IN, LANG_LABEL, MISSING_TR_HE, TR_SPECS, TR_STATUS, trFlag, trStatus, trValue, type Lang, type TrEntity, type TrLang, type TrStatus,
+  LANG_DIR, LANG_IN, LANG_LABEL, MISSING_TR_HE, tabKey, TR_SPECS, TR_STATUS, trFlag, trStatus, trValue, type Lang, type TrEntity, type TrLang, type TrStatus,
 } from './i18n';
 
 /**
@@ -13,8 +13,10 @@ import {
  * languages; in a tab: the default language's text, read only, above each field (for reference), the fields with the language's
  * lang and dir, and a chip "מתורגם / חלקי / חסר". The values live in the screen's own draft and are saved by its own "שמירה".
  */
-export function LangTabs({ languages, own, title = 'שפות נוספות באתר', children }: {
+export function LangTabs({ languages, own, title = 'שפות נוספות באתר', level = 3, children }: {
   languages: readonly Lang[]; own: Lang; title?: string;
+  /** the heading's level: 3 beside the screen's sections (Block / Section), 4 inside one */
+  level?: 3 | 4;
   /** a status chip for each tab; the panel of a language */
   children: (lang: Lang) => { status?: TrStatus; panel: ReactNode };
 }) {
@@ -24,19 +26,20 @@ export function LangTabs({ languages, own, title = 'שפות נוספות באת
   const cur = active && languages.includes(active) ? active : languages[0];
   const tabs = languages.map((l) => ({ lang: l, ...children(l) }));
   const id = (l: Lang, k: 'tab' | 'panel') => `${base}-${k}-${l}`;
+  const Heading = level === 4 ? 'h4' : 'h3';
   return (
-    <section className="mb-5 rounded-lg border border-line bg-surface p-4 sm:p-6" aria-label={title}>
-      <h3 className="text-lg font-extrabold">{title}</h3>
-      <p className="mt-0.5 mb-3 text-sm text-muted">{MISSING_TR_HE} שפת ברירת המחדל: {LANG_LABEL[own]}.</p>
-      <div role="tablist" aria-label="שפה" className="mb-4 flex flex-wrap gap-2">
+    <section className="mb-5 rounded-lg border border-line bg-surface p-4 sm:p-6" aria-labelledby={`${base}-h`}>
+      <Heading id={`${base}-h`} className="text-lg font-extrabold">{title}</Heading>
+      <p className="mt-0.5 mb-3 text-sm text-muted">{MISSING_TR_HE} שפת ברירת המחדל: <span lang={own} dir={LANG_DIR[own]}>{LANG_LABEL[own]}</span>.</p>
+      {/* named "שפה — <title>": a screen with two of these tells them apart */}
+      <div role="tablist" aria-label={`שפה — ${title}`} className="mb-4 flex flex-wrap gap-2">
         {tabs.map((t) => (
           <button key={t.lang} type="button" role="tab" id={id(t.lang, 'tab')} aria-selected={t.lang === cur} aria-controls={id(t.lang, 'panel')}
             tabIndex={t.lang === cur ? 0 : -1}
             onKeyDown={(e) => {
-              if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
-              const i = languages.indexOf(t.lang);
-              // right-to-left: the left arrow goes to the next tab
-              const next = languages[(i + (e.key === 'ArrowLeft' ? 1 : -1) + languages.length) % languages.length];
+              const next = tabKey(languages, t.lang, e.key);
+              if (!next) return;
+              e.preventDefault();
               setActive(next);
               document.getElementById(id(next, 'tab'))?.focus();
             }}
@@ -95,7 +98,7 @@ export function TrFields({ entity, lang, own, base, values, onChange, publishNot
           className: 'w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed' };
         return (
           <div key={f.key} className="mb-4">
-            <label htmlFor={fid} className="mb-1 block text-sm font-semibold text-ink-2">{f.label} — {LANG_LABEL[lang]}</label>
+            <label htmlFor={fid} className="mb-1 block text-sm font-semibold text-ink-2">{f.label} — <span lang={lang} dir={LANG_DIR[lang]}>{LANG_LABEL[lang]}</span></label>
             {ref && (
               <p id={`${fid}-ref`} className="mb-2 max-h-32 overflow-y-auto whitespace-pre-line rounded-md bg-surface-2 px-3 py-2 text-xs text-muted">
                 <span className="font-semibold">{LANG_IN[own]}: </span><bdi lang={own} dir={LANG_DIR[own]}>{ref}</bdi>

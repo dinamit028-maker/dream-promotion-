@@ -8,7 +8,7 @@ import { loadCatalog } from '@/features/catalog/data';
 import { updateStore, type StoreBundle } from './data';
 import { LangTabs, TrFields } from './LangTabs';
 import {
-  cleanGlossary, cleanText, cleanTr, countShown, GLOSSARY, LANG_DIR, LANG_IN, LANG_LABEL, LANGS, languagesProblem, languagesWithDefault, linkStatus,
+  cleanGlossary, cleanText, cleanTr, countShown, GLOSSARY, LANG_DIR, LANG_IN, LANG_LABEL, LANGS, languagesForPick, languagesProblem, languagesWithDefault, linkStatus,
   MISSING_TR_HE, TR_STATUS, trProblem, trStatus, withLang, type Lang, type Tr, type TrCount, type TrLang,
 } from './i18n';
 import { storeHref } from './routes';
@@ -26,6 +26,8 @@ const glossRows = (tr: Tr, l: Lang): GlossRow[] => Object.entries(cleanGlossary(
 export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bundle: StoreBundle; onSaved: (s: StoreRow) => void }) {
   const [own, setOwn] = useState<Lang>(store.lang);
   const [langs, setLangs] = useState<Lang[]>(store.languages);
+  // what the toggles chose, before any pick of a default language: picking a language and then going back restores it
+  const [chosen, setChosen] = useState<Lang[]>(store.languages);
   const [tr, setTr] = useState<Tr>(store.translations);
   const [gloss, setGloss] = useState<Partial<Record<Lang, GlossRow[]>>>(() => Object.fromEntries(LANGS.map((l) => [l, glossRows(store.translations, l)])));
   const [busy, setBusy] = useState(false);
@@ -43,7 +45,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
     return () => { alive = false; };
   }, [store.languages.length]);
 
-  const toggle = (l: Lang) => { setLangs((x) => (x.includes(l) ? x.filter((y) => y !== l) : [...x, l])); setMsg(null); };
+  const toggle = (l: Lang) => { const next = langs.includes(l) ? langs.filter((y) => y !== l) : [...langs, l]; setLangs(next); setChosen(LANGS.filter((x) => next.includes(x) || (x === own && chosen.includes(own)))); setMsg(null); };
   const setLangTr = (l: Lang, v: TrLang) => { setTr((t) => withLang(t, l, { ...v, glossary: t[l]?.glossary ?? {} })); setMsg(null); };
   const setRows = (l: Lang, rows: GlossRow[]) => { setGloss((g) => ({ ...g, [l]: rows })); setMsg(null); };
 
@@ -69,7 +71,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
     // a refusal (e.g. Arabic as the default language before the database allows it) saved nothing: the screen keeps what was typed
     if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
     onSaved(r.data);
-    setOwn(r.data.lang); setLangs(r.data.languages); setTr(r.data.translations);
+    setOwn(r.data.lang); setLangs(r.data.languages); setChosen(r.data.languages); setTr(r.data.translations);
     setGloss(Object.fromEntries(LANGS.map((l) => [l, glossRows(r.data.translations, l)])));
     setMsg({ tone: 'ok', text: 'השפות נשמרו. האתר מתעדכן תוך רגע.' });
   };
@@ -87,7 +89,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
       <label className="mb-1 flex min-h-11 items-center justify-between gap-3">
         <span className="text-sm font-semibold text-ink-2">שפת ברירת המחדל</span>
         <SmallSelect value={own} disabled={!draftStore || busy} className="w-auto" aria-label="שפת ברירת המחדל"
-          onChange={(e) => { const l = e.target.value as Lang; setOwn(l); setLangs((x) => x.filter((y) => y !== l)); setMsg(null); }}>
+          onChange={(e) => { const l = e.target.value as Lang; setOwn(l); setLangs(languagesForPick(chosen, l)); setMsg(null); }}>
           {LANGS.map((l) => <option key={l} value={l} lang={l}>{LANG_LABEL[l]}</option>)}
         </SmallSelect>
       </label>
@@ -141,7 +143,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
         </div>
       )}
 
-      <LangTabs languages={active} own={own} title="פרטי החנות ומילון בשפות הנוספות">
+      <LangTabs languages={active} own={own} level={4} title="פרטי החנות ומילון בשפות הנוספות">
         {(l) => ({ status: trStatus('store', base, tr, l).status, panel: (
           <>
             <TrFields entity="store" lang={l} own={own} base={base} values={tr[l]} onChange={(v) => setLangTr(l, v)} />

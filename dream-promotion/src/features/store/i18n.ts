@@ -183,6 +183,11 @@ export function languagesProblem(langs: readonly unknown[], own: Lang): string |
 export const cleanLanguages = (v: unknown, own: Lang): Lang[] =>
   LANGS.filter((l) => l !== own && Array.isArray(v) && v.includes(l)).slice(0, LANGUAGES_MAX);
 /** a new default language: it leaves the other languages (and nothing else changes) */
+/**
+ * The other languages while the owner picks a default language on the screen (before a save): always from the list the owner
+ * chose (`chosen` — the toggles), without the picked one. Picking it back brings that language back (never lost on the way).
+ */
+export const languagesForPick = (chosen: readonly Lang[], pick: Lang): Lang[] => chosen.filter((l) => l !== pick);
 export const languagesWithDefault = (langs: readonly Lang[], own: Lang): Lang[] => langs.filter((l) => l !== own);
 
 // ---- menu links --------------------------------------------------------------------------------------------------------------
@@ -235,4 +240,19 @@ export function shownTranslated(entity: TrEntity, tr: unknown, lang: Lang): bool
 export interface TrCount { done: number; total: number }
 export function countShown<T>(list: readonly T[], entity: TrEntity, trOf: (x: T) => unknown, lang: Lang): TrCount {
   return { done: list.filter((x) => shownTranslated(entity, trOf(x), lang)).length, total: list.length };
+}
+
+// ---- the language tabs ---------------------------------------------------------------------------------------------------------
+/**
+ * The tab a key moves to (the WAI-ARIA tabs pattern, right to left): ← the next, → the previous (both wrap), Home the first,
+ * End the last; null — not a key of the tabs.
+ */
+export function tabKey(languages: readonly Lang[], cur: Lang, key: string): Lang | null {
+  const n = languages.length, i = languages.indexOf(cur);
+  if (!n || i < 0) return null;
+  if (key === 'Home') return languages[0];
+  if (key === 'End') return languages[n - 1];
+  if (key === 'ArrowLeft') return languages[(i + 1) % n];
+  if (key === 'ArrowRight') return languages[(i - 1 + n) % n];
+  return null;
 }

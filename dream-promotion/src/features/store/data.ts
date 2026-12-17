@@ -31,7 +31,7 @@ export function storeError(e: any, general = 'משהו השתבש. נסו שוב
   const sale = checkoutError(m) ?? couponError(m);
   if (sale) return sale;
   // 2.137 (migration 7900): the languages and translations
-  if (/stores_lang_check/.test(m)) return 'עוד אי אפשר לשמור את השפה הזו כשפת ברירת המחדל: מסד הנתונים מקבל כרגע רק עברית או אנגלית. שום דבר לא נשמר — צריך להריץ את החלק של שפת ברירת המחדל במיגרציה 20261216007900 ב-SQL Editor.';
+  if (/stores_lang_check/.test(m)) return 'ערבית כשפה הראשית של האתר עוד לא זמינה. שום דבר לא נשמר.';
   if (/stores_languages_check/.test(m)) return 'שפות האתר: עד 2 שפות נוספות, בלי שפת ברירת המחדל ובלי כפילות.';
   if (/stores_translations_check|catalog_items_translations_check|catalog_collections_translations_check|store_pages_translations_check/.test(m)) return 'אחד התרגומים לא נשמר: טקסט ארוך מדי, או מילון לא תקין. בדקו את השדות ונסו שוב.';
   if (/store_menus_tr_check/.test(m)) return 'השם של אחד הקישורים בשפה אחרת לא תקין (1–40 תווים).';

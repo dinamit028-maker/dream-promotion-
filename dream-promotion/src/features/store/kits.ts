@@ -306,12 +306,13 @@ export interface KitPlan {
   keptCollections: string[];
   pages: KitPageRow[];
   /** a page the business already has at the same address, with other text: replaced only if the owner says so */
-  pageConflicts: { id: string; slug: string; title: string; row: KitPageRow }[];
+  /** `translated` (2.137): the page has translations of its current text — the kit replaces the text only, so they are stale after */
+  pageConflicts: { id: string; slug: string; title: string; row: KitPageRow; translated?: boolean }[];
   keptPolicies: PolicyKind[];
   menus: Record<'main' | 'footer', { items: MenuLink[]; current: MenuLink[]; action: MenuAction }>;
 }
 export interface KitState {
-  versions: ThemeVersion[]; pages: Pick<PageRow, 'id' | 'kind' | 'policy' | 'slug' | 'title' | 'body'>[];
+  versions: ThemeVersion[]; pages: (Pick<PageRow, 'id' | 'kind' | 'policy' | 'slug' | 'title' | 'body'> & Partial<Pick<PageRow, 'translations'>>)[];
   menus: { main: MenuLink[]; footer: MenuLink[] }; collections: Pick<CollectionRow, 'slug'>[];
 }
 
@@ -361,7 +362,7 @@ export function planKit(kit: Kit, state: KitState, ctx: KitContext, mode: ApplyM
     const row: KitPageRow = { kind: 'page', policy: null, slug: p.slug, title: p.title, body: fill(p.body, ctx.name), seo_title: '', seo_description: '', published: false };
     const have = state.pages.find((g) => g.kind === 'page' && g.slug === p.slug);
     if (!have) pages.push(row);
-    else if (have.title !== row.title || have.body.trim() !== row.body.trim()) pageConflicts.push({ id: have.id, slug: have.slug, title: have.title, row });
+    else if (have.title !== row.title || have.body.trim() !== row.body.trim()) pageConflicts.push({ id: have.id, slug: have.slug, title: have.title, row, ...(Object.keys(have.translations ?? {}).length ? { translated: true } : {}) });
   }
   const keptPolicies: PolicyKind[] = [];
   for (const kind of POLICY_KINDS) {
@@ -400,6 +401,8 @@ export function businessI18n(settings: unknown): Record<string, unknown> | undef
   return Object.keys(out).length ? out : undefined;
 }
 
+/** 2.137: under a page the kit would replace, when that page has translations (the kit does not touch them) */
+export const KIT_PAGE_TR_WARNING = 'לעמוד הזה יש תרגומים של הטקסט הקודם — אחרי ההחלפה כדאי לעדכן אותם (עמודים ← העמוד ← לשוניות השפה).';
 /** the owner's answers to what a plan asks: which pages and menus to replace, and whether an edited draft may go */
 export interface KitChoices { replacePages: string[]; replaceMenus: ('main' | 'footer')[]; replaceDraft: boolean }
 /** a plan that asks for a decision the owner did not give is not applied (the screen asks first) */

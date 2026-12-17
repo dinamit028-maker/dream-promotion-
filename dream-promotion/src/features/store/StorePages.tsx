@@ -145,8 +145,9 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
   const save = async () => {
     const slug = d.slugTouched ? d.slug.trim() : suggestSlug(d.title, taken, 'עמוד');
     const tr = langs.length ? cleanTr('page', d.translations) : null;
+    // the per-language rules on the draft as typed: "published" with no text is said, never dropped quietly by cleanTr
     const problem = pageProblem({ ...d, slug }, taken) ?? policyAckProblem(d, draft.published, ack)
-      ?? (tr ? trProblem('page', tr) ?? langs.map((l) => pageTrProblem(d.kind, tr, l, trFlag(draft.translations, l, 'published'), Boolean(ackTr[l])))
+      ?? (tr ? trProblem('page', tr) ?? langs.map((l) => pageTrProblem(d.kind, d.translations, l, trFlag(draft.translations, l, 'published'), Boolean(ackTr[l])))
         .map((x, i) => (x ? `${LANG_IN[langs[i]]}: ${x}` : null)).find(Boolean) ?? null : null);
     if (problem) { setError(problem); return; }
     if (leavesLive(d.published) && !window.confirm('החנות באוויר, והעמוד הזה נדרש בה. להסתיר אותו בכל זאת?')) return;

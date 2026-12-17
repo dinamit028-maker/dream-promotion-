@@ -5,7 +5,7 @@ import { Button, Input, PageHead, Select } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { saveMenu, savePage } from './data';
 import { hiddenLinks, type HiddenLink } from './kits';
-import { hasPlaceholders, linkTargets, menuProblem, STORE_LIMITS, type MenuLink, type PageRow } from './store';
+import { hasPlaceholders, linkTargets, menuProblem, retargetLink, STORE_LIMITS, type MenuLink, type PageRow } from './store';
 import { storeHref } from './routes';
 import { Block, NeedsStore, Notice } from './ui';
 import { cleanLinkTr, LANG_DIR, LANG_IN, linkStatus, linkTrProblem, MENU_TR_MAX, TR_STATUS, type Lang } from './i18n';
@@ -130,11 +130,9 @@ function Menu({ storeId, kind, title, empty, initial, targets, languages, onSave
                 <label className="block">
                   <span className="mb-1 block text-xs font-semibold text-ink-2">לאן</span>
                   <Select value={other ? OTHER : r.href} onChange={(e) => {
+                    // a new destination brings its name (and drops the old one's translations) — unless the owner wrote a name of their own
                     const v = e.target.value;
-                    const t = targets.find((x) => x.href === v);
-                    // a new destination brings its name — unless the owner wrote a name of their own
-                    const own = r.label.trim() !== '' && r.label !== targets.find((x) => x.href === r.href)?.label;
-                    change(rows.map((x, j) => (j === i ? { ...x, label: own ? x.label : t?.label ?? '', href: v === OTHER ? 'https://' : v } : x)));
+                    change(rows.map((x, j) => (j === i ? retargetLink(x, v, targets, OTHER) : x)));
                   }}>
                     {targets.map((t) => <option key={t.href} value={t.href}>{t.label}{t.note ? ` (${t.note})` : ''}</option>)}
                     <option value={OTHER}>כתובת אחרת…</option>
