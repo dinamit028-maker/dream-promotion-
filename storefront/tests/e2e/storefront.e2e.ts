@@ -4266,7 +4266,10 @@ async function main() {
         assert.equal(await page.getAttribute('html', 'lang'), 'en');
         const links = await page.evaluate(() => Array.from(document.querySelectorAll('main a[href^="/"]')).map((a) => a.getAttribute('href')!));
         assert.ok(links.length && links.every((h: string) => h.startsWith('/en')), `the way on in English: ${links.join(' ')}`);
-        assert.ok(await page.locator('.order-lines li [lang="he"][dir="rtl"]').count() >= 1, 'the order\'s lines: the names marked (sf_order_view: no item ids)');
+        // 2.139 (migration 20261217008000, intended change): the order's line in English (shopper_name) — unmarked; only the
+        // variant's label is the store's own words, marked
+        assert.match((await page.locator('.order-lines li').first().textContent()) ?? '', /^1 × Mug — לבן/, 'the order\'s line: the translated name');
+        assert.equal(await page.locator('.order-lines li [lang="he"][dir="rtl"]').first().textContent(), 'לבן', 'only the variant\'s label marked');
         // 2.139: the order remembers its language (sf_order_lang) and its line's name in it — for the emails
         const ref = new URL(page.url()).searchParams.get('o')!;
         assert.equal(psql(`select o.lang || '|' || coalesce(string_agg(l.shopper_name, ','), '') from public.orders o join public.order_lines l on l.order_id = o.id

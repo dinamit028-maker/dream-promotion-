@@ -11,6 +11,7 @@ import { data, DataError } from '../../src/lib/data';
 import { orderLangCode, recordOrderLang } from '../../src/lib/checkout';
 import { lineName, namesIn } from '../../src/lib/i18n/item-names';
 import { itemNamesFor } from '../../src/lib/item-names';
+import { shopperName } from '../../src/components/OrderSummary';
 
 const SRC = path.resolve(__dirname, '../../src');
 const read = (p: string) => readFileSync(path.join(SRC, p), 'utf8');
@@ -106,4 +107,12 @@ test('2.139 the cart and the checkout use the translated names; the order\'s pag
   assert.doesNotMatch(cart, /from '@\/lib\/item-names'|from '\.\.\/lib\/data'|lib\/data'/, 'the browser component never imports the data layer');
   assert.doesNotMatch(read('lib/i18n/item-names.ts'), /from '\.\.\/data'/);
   assert.match(read('components/OrderSummary.tsx'), /nameLang \? <span \{\.\.\.langAttrs\(nameLang\)\}>/);
+});
+
+test('2.139 the order page: shopper_name (sf_order_view, migration 8000) only on a page in the order\'s own language', () => {
+  assert.equal(shopperName({ lang: 'en' }, { shopper_name: ' Mug ' }, 'en', 'he'), 'Mug');
+  assert.equal(shopperName({ lang: 'en' }, { shopper_name: 'Mug' }, 'ar', 'he'), '', 'an English name never on /ar');
+  assert.equal(shopperName({ lang: 'en' }, { shopper_name: 'Mug' }, 'he', undefined), '', 'the store\'s own page: the stored name, as before');
+  assert.equal(shopperName({}, {}, 'en', 'he'), '', 'before the migration: no key — as before');
+  assert.equal(shopperName({ lang: 'en' }, { shopper_name: '' }, 'en', 'he'), '');
 });

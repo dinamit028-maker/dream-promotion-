@@ -180,7 +180,11 @@ export interface OrderView {
   id: string; number: number; status: PaymentStatus; test: boolean; currency: string;
   subtotal: number; discount: number; shipping: number; total: number; coupon: string; method: 'pickup' | 'delivery'; name: string;
   provider: 'payplus' | 'mock'; page: string; created_at: string; expires_at: string; paid_at: string | null;
-  lines: { name: string; variant: string; qty: number; price: number; total: number; image: string }[];
+  lines: { name: string; variant: string; qty: number; price: number; total: number; image: string;
+    /** 2.139 (migration 20261217008000): the product's name in the order's language (order_lines.shopper_name) — absent when none */
+    shopper_name?: string }[];
+  /** 2.139 (migration 20261217008000): the language the order was bought in — absent when none (or before the migration) */
+  lang?: string;
   /** stage 4 (migration 3600) — absent before it runs */
   fulfillment?: 'unfulfilled' | 'processing' | 'ready' | 'shipped' | 'delivered' | 'returned'; tracking?: string; tracking_url?: string;
   document?: 'not_required' | 'pending' | 'issued' | 'blocked'; doc_token?: string | null; doc_awaiting?: boolean; request?: '' | 'cancel' | 'return';
