@@ -10,7 +10,9 @@ import { baseOf, draftPrint, serialQueue } from './draft-guard';
 import { DesignChoices, SectionLayout } from './StoreVariants';
 import { kitById, kitPictureShown, kitSettings, type Kit } from './kits';
 import { currentKit, KitGallery, KitReady, useKitContext } from './StoreKits';
-import { contrast, draftErrors, draftOf, fieldShown, FONTS, SECTION_DEFS, settingsOf, TEMPLATES, type Draft, type FieldDef, type Section } from './theme-fields';
+import { contrast, draftErrors, draftOf, fieldShown, FONTS, SECTION_DEFS, TEMPLATES, type Draft, type FieldDef, type Section } from './theme-fields';
+import { ROWS_TR_LOST, savedSettings, settingsSizeProblem, syncI18n } from './theme-i18n';
+import { GlobalTr, SectionTr } from './ThemeTr';
 import { jpegStorePicture } from '@/features/catalog/images';
 import type { CollectionRow, ThemeVersion } from './store';
 import { PreviewButton } from './StoreSettings';
@@ -98,7 +100,10 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
     return k && ctx ? draftOf('kit', kitSettings(k, ctx)) : draftOf(template, {});
   }, [d.kit, ctx, template]);
   useEffect(() => { const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); }; window.addEventListener('beforeunload', warn); return () => window.removeEventListener('beforeunload', warn); }, [dirty]);
-  const change = (next: Draft) => { setD(next); setDirty(true); setMsg(null); };
+  // 2.138: the translations follow the structure (theme-i18n.ts syncI18n) — a list replaced loses the rows' that changed, and says so
+  const change = (next: Draft) => { const s = syncI18n(d, next); setD(s.draft); setDirty(true); setMsg(s.lost ? { tone: 'warn', text: ROWS_TR_LOST } : null); };
+  const languages = bundle.store?.languages ?? [];
+  const own = bundle.store?.lang ?? 'he';
   const setSection = (id: string, s: Partial<Section>) => change({ ...d, sections: d.sections.map((x) => (x.id === id ? { ...x, ...s } : x)) });
   const move = (i: number, by: number) => {
     const j = i + by; if (j < 0 || j >= d.sections.length) return;
@@ -107,8 +112,10 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
 
   const save = async (): Promise<ThemeVersion | null> => {
     if (errors.length) { setMsg({ tone: 'error', text: errors[0] }); return null; }
+    const settings = savedSettings(d);
+    const big = settingsSizeProblem(settings);
+    if (big) { setMsg({ tone: 'error', text: big }); return null; }
     setBusy(true);
-    const settings = settingsOf(d);
     const r = await queue.current(async () => {
       const print = draftPrint({ template, settings });
       const own = unanswered.current;
@@ -203,6 +210,8 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
         <BusinessEditor d={d} change={change} phone={bundle.store?.phone} address={bundle.store?.address} />
       </Block>
 
+      <GlobalTr d={d} keys={['announcement', 'ctaText', 'area']} languages={languages} own={own} onChange={change} />
+
       <Block title="עמוד הבית" sub="החלקים לפי הסדר. אפשר להסתיר, להזיז ולערוך כל אחד.">
         <ol className="stack-y-2">
           {d.sections.map((s, i) => {
@@ -229,6 +238,7 @@ function Editor({ bundle, storeId, template, versions, collections, reload, onRe
                     {s.type === 'custom' && <ColumnsField columns={s.columns ?? []} onChange={(columns) => setSection(s.id, { columns })} />}
                     {def.list && <ListInput def={def.list} rows={(Array.isArray(s.settings.items) ? s.settings.items : []) as Record<string, unknown>[]}
                       onChange={(rows) => setSection(s.id, { settings: { ...s.settings, items: rows } })} />}
+                    <SectionTr d={d} section={s} languages={languages} own={own} onChange={change} />
                     <button type="button" className="text-sm font-semibold text-primary underline underline-offset-2"
                       onClick={() => setSection(s.id, { settings: { ...(origin.sections.find((x) => x.id === s.id)?.settings ?? {}) } })}>{d.kit ? 'חזרה לטקסט של הערכה' : 'חזרה לטקסט של התבנית'}</button>
                   </div>

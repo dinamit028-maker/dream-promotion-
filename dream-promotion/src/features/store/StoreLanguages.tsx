@@ -14,6 +14,8 @@ import {
 import { storeHref } from './routes';
 import type { StoreRow } from './store';
 import { Block, Notice } from './ui';
+import { draftOf } from './theme-fields';
+import { themeTrCount } from './theme-i18n';
 
 type GlossRow = { term: string; tr: string };
 const glossRows = (tr: Tr, l: Lang): GlossRow[] => Object.entries(cleanGlossary(tr[l]?.glossary)).map(([term, t]) => ({ term, tr: t }));
@@ -80,6 +82,11 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
   const pagesOn = bundle.pages.filter((p) => p.published);
   const collectionsOn = bundle.collections.filter((c) => c.publishOnline);
   const links = [...bundle.menus.main, ...bundle.menus.footer];
+  // 2.138: the design's texts — of the version on the site (before any is published: the draft)
+  const theme = useMemo(() => {
+    const v = bundle.versions.find((x) => x.status === 'published') ?? bundle.versions.find((x) => x.status === 'draft');
+    return draftOf(v?.template ?? store.template, v?.settings ?? {});
+  }, [bundle.versions, store.template]);
 
   return (
     <Block title="שפות האתר" id="languages" sub="האתר יכול להופיע בעוד עד שתי שפות. שפת ברירת המחדל בכתובת הרגילה, וכל שפה נוספת בכתובת משלה (/en, /ar).">
@@ -119,6 +126,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
                 { label: 'קולקציות', count: countShown(collectionsOn, 'collection', (c) => c.translations, l), href: storeHref('collections') },
                 { label: 'עמודים ומדיניות', count: countShown(pagesOn, 'page', (p) => p.translations, l), href: storeHref('pages') },
                 { label: 'קישורים בתפריטים', count: { done: links.filter((x) => linkStatus(x.t, l) === 'done').length, total: links.length }, href: storeHref('navigation') },
+                { label: 'עיצוב (טקסטים בעמוד הבית)', count: themeTrCount(theme, l), href: storeHref('design') },
               ];
               const details = TR_STATUS[trStatus('store', base, store.translations, l).status];
               return (

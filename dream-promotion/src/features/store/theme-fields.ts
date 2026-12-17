@@ -283,8 +283,8 @@ export interface Draft {
   /** 2.133: "עסק מקומי (לגוגל)" — settings.business (business.ts); absent = nothing saved, as before */
   business?: BusinessDraft;
   /** 2.136: the theme's texts in the site's other languages — settings.i18n ({en: {sections, announcement, ctaText, business}}),
-   *  read by the storefront (lib/i18n/content.ts localizeTheme). Not edited here: kept as it is (i18nOf), so saving the design
-   *  never erases a translation. Absent = none saved, as before */
+   *  read by the storefront (lib/i18n/content.ts localizeTheme). Kept as it is here (i18nOf) and by settingsOf; from 2.138 the
+   *  editors edit it and save through theme-i18n.ts savedSettings (pruned to what the site shows). Absent = none saved, as before */
   i18n?: Record<string, unknown>;
 }
 const HEX = /^#[0-9a-fA-F]{6}$/;
