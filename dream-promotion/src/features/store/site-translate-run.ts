@@ -11,7 +11,7 @@ import { loadOnlineItems, updateItem } from '@/features/catalog/data';
 import { draftOf as itemDraftOf, itemColumns, type CatalogItem } from '@/features/catalog/catalog';
 import { loadStore, readCollection, readMenu, readPage, saveDraftGuarded, saveMenu, saveTranslations, updateStore, type StoreBundle } from './data';
 import { cleanLinkTr, cleanText, cleanTr, linkTrProblem, trProblem, type Lang, type Tr, type TrEntity } from './i18n';
-import { baseOf } from './draft-guard';
+import { baseOf, DRAFT_CONFLICT_HE } from './draft-guard';
 import { draftOf as themeDraftOf } from './theme-fields';
 import { savedSettings, settingsSizeProblem } from './theme-i18n';
 import { entityUnit, fillEntity, fillMenu, fillTheme, menuUnit, themeTexts, themeUnit, type Job, type Unit } from './site-translate';
@@ -52,8 +52,13 @@ export async function loadSitePlan(lang: Lang): Promise<Result<{ units: Unit[]; 
 }
 
 /** the answers of one request saved, thing by thing; `got`: key → translation */
-export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly Job[], got: Record<string, string>): Promise<{ saved: Record<string, string>; failed: Record<string, string> }> {
+export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly Job[], got: Record<string, string>):
+  Promise<{ saved: Record<string, string>; failed: Record<string, string>; skipped: string[] }> {
   const saved: Record<string, string> = {}, failed: Record<string, string> = {};
+  // reasons that are not a failure to save (filled / changed / gone meanwhile, the design changed elsewhere, too big): they never
+  // count toward "nothing could be saved three times in a row"
+  const skipReasons = new Set([FILLED_HE, CHANGED_HE, GONE_HE, DRAFT_CONFLICT_HE]);
+  const content = (why: string) => { skipReasons.add(why); return why; };
   const byUnit = new Map<string, Job[]>();
   for (const j of batch) if (j.key in got) byUnit.set(j.unit, [...(byUnit.get(j.unit) ?? []), j]);
   const failAll = (jobs: Job[], why: string) => { for (const j of jobs) failed[j.key] = why; };
@@ -89,7 +94,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         const { tr, filled } = fillEntity('item', cleanTr('item', now.data.translations), lang, values);
         if (!filled.length) { done(filled, jobs); continue; }
         const problem = trProblem('item', tr);
-        if (problem) { failAll(jobs.filter((j) => !(j.key in failed)), problem); continue; }
+        if (problem) { failAll(jobs.filter((j) => !(j.key in failed)), content(problem)); continue; }
         // through the editor's own columns (only the translations column changes)
         const cols = itemColumns({ ...itemDraftOf(now.data), translations: tr }, [], { translations: true });
         const r = await updateItem(id!, { translations: cols.translations });
@@ -104,11 +109,12 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         const p = now.data;
         if (!p) { failAll(jobs, GONE_HE); continue; }
         const values = fresh(jobs, pageBase(p), (j) => j.text);
-        // a page: published in the language only when it is published in the default one and the language had nothing before;
-        // a policy: never here (the owner checks and acknowledges)
-        const { tr, filled } = fillEntity('page', cleanTr('page', p.translations ?? {}), lang, values, p.kind === 'page' ? p.published : false);
+        // a page: published in the language only when it is published in the default one and the language had nothing when the
+        // run was planned (publishIfEmpty — its title and body may come in different requests); a policy: never here
+        const publish = p.kind === 'page' && p.published && jobs.some((j) => j.publishIfEmpty);
+        const { tr, filled } = fillEntity('page', cleanTr('page', p.translations ?? {}), lang, values, publish);
         if (!filled.length) { done(filled, jobs); continue; }
-        if (await entitySave('page', tr, jobs, failed, () => saveTranslations('store_pages', p.id, cleanTr('page', tr)))) done(filled, jobs);
+        if (await entitySave('page', tr, jobs, failed, () => saveTranslations('store_pages', p.id, cleanTr('page', tr)), content)) done(filled, jobs);
         continue;
       }
       if (kind === 'collection') {
@@ -120,7 +126,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         const values = fresh(jobs, collectionBase(k), (j) => j.text);
         const { tr, filled } = fillEntity('collection', cleanTr('collection', k.translations ?? {}), lang, values);
         if (!filled.length) { done(filled, jobs); continue; }
-        if (await entitySave('collection', tr, jobs, failed, () => saveTranslations('catalog_collections', k.id, cleanTr('collection', tr)))) done(filled, jobs);
+        if (await entitySave('collection', tr, jobs, failed, () => saveTranslations('catalog_collections', k.id, cleanTr('collection', tr)), content)) done(filled, jobs);
         continue;
       }
       if (needsBundle(unit) && !bundle) continue;
@@ -129,7 +135,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         const values = fresh(jobs, storeBase(s), (j) => j.text);
         const { tr, filled } = fillEntity('store', cleanTr('store', s.translations), lang, values);
         if (!filled.length) { done(filled, jobs); continue; }
-        if (await entitySave('store', tr, jobs, failed, () => updateStore(s.id, { translations: cleanTr('store', tr) }))) done(filled, jobs);
+        if (await entitySave('store', tr, jobs, failed, () => updateStore(s.id, { translations: cleanTr('store', tr) }), content)) done(filled, jobs);
         continue;
       }
       if (kind === 'menu') {
@@ -147,7 +153,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         if (!r0.filled.length) continue;
         const items = r0.links.map((r) => { const t = cleanLinkTr(r.t); return { label: r.label.trim(), href: r.href.trim(), ...(t ? { t } : {}) }; });
         const problem = linkTrProblem(items);
-        const r = problem ? { ok: false as const, error: problem } : await saveMenu(storeId, m, items);
+        const r = problem ? { ok: false as const, error: content(problem) } : await saveMenu(storeId, m, items);
         for (const j of jobs) if (r0.filled.includes(j.path)) { if (r.ok) saved[j.key] = got[j.key]; else failed[j.key] = r.error; }
         continue;
       }
@@ -161,7 +167,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         const settings = savedSettings(t.draft);
         const big = settingsSizeProblem(settings);
         // the draft only — never published from here; it was read just now, so a change made elsewhere meanwhile is not overwritten
-        const r = big ? { ok: false as const, error: big } : await saveDraftGuarded(storeId, template, settings, baseOf(bundle.versions));
+        const r = big ? { ok: false as const, error: content(big) } : await saveDraftGuarded(storeId, template, settings, baseOf(bundle.versions));
         for (const j of jobs) if (t.filled.includes(j.path)) { if (r.ok) saved[j.key] = got[j.key]; else failed[j.key] = r.error; }
         // the next thing of this request reads the draft as it is now
         if (r.ok) bundle = { ...bundle, versions: [r.data, ...bundle.versions.filter((v) => v.id !== r.data.id)] };
@@ -172,14 +178,15 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
       failAll(jobs.filter((j) => !(j.key in failed) && !(j.key in saved)), String(e?.message ?? e) || 'לא נשמר');
     }
   }
-  return { saved, failed };
+  return { saved, failed, skipped: Object.keys(failed).filter((k) => skipReasons.has(failed[k])) };
 }
 
 /** a page / collection / the store's details: the size and lengths checked first (as the screens do), then the screen's saver */
-async function entitySave(entity: TrEntity, tr: Tr, jobs: Job[], failed: Record<string, string>, run: () => Promise<{ ok: boolean; error?: string }>): Promise<boolean> {
+async function entitySave(entity: TrEntity, tr: Tr, jobs: Job[], failed: Record<string, string>, run: () => Promise<{ ok: boolean; error?: string }>,
+  skip?: (why: string) => void): Promise<boolean> {
   const left = jobs.filter((j) => !(j.key in failed));
   const problem = trProblem(entity, cleanTr(entity, tr));
-  if (problem) { for (const j of left) failed[j.key] = problem; return false; }
+  if (problem) { for (const j of left) failed[j.key] = problem; skip?.(problem); return false; }
   const r = await run();
   if (!r.ok) { for (const j of left) failed[j.key] = (r as { error?: string }).error ?? 'לא נשמר'; return false; }
   return true;

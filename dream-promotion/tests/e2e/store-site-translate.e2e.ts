@@ -12,7 +12,8 @@
  *   4. "✨ תרגום" in a product's English tab fills its empty fields and writes nothing until "שמירה";
  *   5. only the translations are written: a hand-picked collection of 1,200 products (read page by page, PostgREST max 1000)
  *      keeps every product; a page whose Hebrew changed in another tab during the run is not overwritten (and its changed field
- *      not filled); a page someone had started in English stays unpublished; a menu link whose target changed is not filled;
+ *      not filled); a page someone had started in English stays unpublished; a page whose title and body go in different
+ *      requests is published once both are saved; a menu link whose target changed is not filled;
  *      Escape while it runs says "עוצר…" at once.
  * All fictitious data (example.test). Needs no env; starts `next dev` on port 3264.
  * Run: npx -y tsx tests/e2e/store-site-translate.e2e.ts   Screenshots: TR_SHOTS=<dir> (default tests/e2e/shots)
@@ -337,12 +338,15 @@ async function main() {
     {
       const STORY = 'd0000000-0000-4000-8000-0000000004a4';
       const TEAM = 'd0000000-0000-4000-8000-0000000004a5';
+      const ESSAY = 'd0000000-0000-4000-8000-0000000004a6';
+      const ESSAY_BODY = `${'מאמר ארוך על טיפוח העור. '.repeat(198)}סוף.`;   // ~4,950 characters: its own request, after its title's
       fake.maxRows = 1000;   // PostgREST's cut, as on Supabase
       fake.tables.catalog_collection_items = Array.from({ length: 1200 }, (_, n) => ({ collection_id: COLL, item_id: `f1000000-0000-4000-8000-${String(n).padStart(12, '0')}`, position: n }));
       const products = JSON.stringify(fake.tables.catalog_collection_items);
       const pageRow = (id: string, slug: string, title: string, body: string, translations: Record<string, unknown>) =>
         ({ id, business_id: BIZ, store_id: STORE, kind: 'page', policy: null, slug, title, body, seo_title: '', seo_description: '', published: true, translations, updated_at: '2026-01-01T00:00:00Z' });
-      fake.tables.store_pages.push(pageRow(STORY, 'story', 'הסיפור', 'הסיפור שלנו מההתחלה', {}), pageRow(TEAM, 'team', 'הצוות', 'מי אנחנו', { en: { title: 'Our team' } }));
+      fake.tables.store_pages.push(pageRow(STORY, 'story', 'הסיפור', 'הסיפור שלנו מההתחלה', {}), pageRow(TEAM, 'team', 'הצוות', 'מי אנחנו', { en: { title: 'Our team' } }),
+        pageRow(ESSAY, 'essay', 'מאמר', ESSAY_BODY, {}));
       const story = () => fake.tables.store_pages.find((g: any) => g.id === STORY)!;
       // another tab, while the run is on: the story's Hebrew body is rewritten, the contact link now leads elsewhere
       ai.onAsk = (fields) => {
@@ -380,6 +384,11 @@ async function main() {
         assert.deepEqual(story().translations, { en: { title: 'EN: הסיפור' } });
         // the page someone had started: filled, not published
         assert.deepEqual(fake.tables.store_pages.find((g: any) => g.id === TEAM)!.translations, { en: { title: 'Our team', body: 'EN: מי אנחנו' } });
+        // a page whose title and body went in different requests: published once both are there
+        const titleAsk = ai.asks.findIndex((a) => Object.values(a.fields).includes('מאמר'));
+        const bodyAsk = ai.asks.findIndex((a) => Object.values(a.fields).includes(ESSAY_BODY));
+        assert.ok(titleAsk >= 0 && bodyAsk > titleAsk, `title in request ${titleAsk}, body in request ${bodyAsk}`);
+        assert.deepEqual(fake.tables.store_pages.find((g: any) => g.id === ESSAY)!.translations, { en: { title: 'EN: מאמר', body: `EN: ${ESSAY_BODY}`, published: true } });
         // an untouched, published page: published in English
         assert.equal(fake.tables.store_pages.find((g: any) => g.id === PAGE)!.translations.en.published, true);
         // the menu link that now leads elsewhere: not filled; the menu as it is now

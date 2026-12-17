@@ -165,15 +165,29 @@ test('a page is published in the language like the default one (only with a titl
   // a policy: the caller passes false — and an earlier "published" of the language is kept as it was
   assert.deepEqual(fillEntity('page', { en: { title: 'Returns', body: 'Text', published: true } }, 'en', { seo_title: 'Returns' }, false).tr,
     { en: { title: 'Returns', body: 'Text', published: true, seo_title: 'Returns' } });
-  // someone had started the language (a title typed, not published): it stays unpublished — the owner publishes it
-  assert.deepEqual(fillEntity('page', { en: { title: 'About us' } }, 'en', { body: 'Text', seo_title: 'About' }, true).tr,
-    { en: { title: 'About us', body: 'Text', seo_title: 'About' } });
-  // published: false set by hand — the language is not empty: stays false
+  // published already set in the language (by hand, true or false): kept as it is
   assert.deepEqual(fillEntity('page', { en: { published: false } }, 'en', { title: 'About', body: 'Text' }, true).tr,
     { en: { published: false, title: 'About', body: 'Text' } });
-  // another language's text does not matter
-  assert.deepEqual(fillEntity('page', { ar: { title: 'عنا' } }, 'en', { title: 'About', body: 'Text' }, true).tr,
-    { ar: { title: 'عنا' }, en: { title: 'About', body: 'Text', published: true } });
+});
+
+test('a page\'s publishing is decided in the plan: title and body in different requests still publish; a page started by hand never', () => {
+  const base = { title: 'עלינו', body: 'טקסט', seo_title: '', seo_description: '' };
+  // empty at plan time: every job of the page carries the flag
+  const u = entityUnit('page', 'page', 'page:1', 'עלינו', base, {}, 'en');
+  assert.ok(u.jobs.length === 2 && u.jobs.every((j) => j.publishIfEmpty === true));
+  // request 1: the title only (not published yet — no body); request 2: the body → published
+  const r1 = fillEntity('page', {}, 'en', { title: 'About' }, u.jobs.some((j) => j.publishIfEmpty));
+  assert.deepEqual(r1.tr, { en: { title: 'About' } });
+  const r2 = fillEntity('page', r1.tr, 'en', { body: 'Text' }, u.jobs.some((j) => j.publishIfEmpty));
+  assert.deepEqual(r2.tr, { en: { title: 'About', body: 'Text', published: true } });
+  // started by hand before the run (a title typed): no flag → the run fills it but never publishes it
+  const typed = { en: { title: 'About us' } };
+  const t = entityUnit('page', 'page', 'page:1', 'עלינו', base, typed, 'en');
+  assert.ok(t.jobs.length === 1 && t.jobs.every((j) => !j.publishIfEmpty));
+  assert.deepEqual(fillEntity('page', typed, 'en', { body: 'Text' }, t.jobs.some((j) => j.publishIfEmpty)).tr, { en: { title: 'About us', body: 'Text' } });
+  // another language's text does not matter; a product / collection never gets the flag
+  assert.ok(entityUnit('page', 'page', 'page:1', 'עלינו', base, { ar: { title: 'عنا' } }, 'en').jobs.every((j) => j.publishIfEmpty));
+  assert.ok(entityUnit('item', 'item', 'item:1', 'x', { name: 'כוס' }, {}, 'en').jobs.every((j) => !j.publishIfEmpty));
 });
 
 test('fillMenu / fillEmpty: only links still empty and still with the same words', () => {
@@ -267,6 +281,20 @@ test('run: three batches in a row where nothing could be saved stop it; one save
   const k = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)], [job(4)]], async (b) => okAnswer(b), some, { cancelled: () => false });
   assert.equal(k.stopped, null);
   assert.deepEqual(Object.keys(k.saved), ['item.name.2']);
+});
+
+test('run: fields skipped as filled / changed / gone meanwhile are not save errors — they never stop the run', async () => {
+  const skipAll = async (b: readonly Job[]) => ({ saved: {}, failed: Object.fromEntries(b.map((j) => [j.key, 'השדה מולא בינתיים'])), skipped: b.map((j) => j.key) });
+  const asked: string[] = [];
+  const r = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)], [job(4)]], async (b) => { asked.push(b[0].key); return okAnswer(b); }, skipAll, { cancelled: () => false });
+  assert.equal(r.stopped, null);
+  assert.equal(asked.length, 5);
+  // skips between real errors neither count nor reset: error, skip, error, skip, error → stopped at the third error
+  let n = 0;
+  const mixed = async (b: readonly Job[]) => (n++ % 2 ? skipAll(b) : { saved: {}, failed: Object.fromEntries(b.map((j) => [j.key, 'לא נשמר'])) });
+  const m = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)], [job(4)], [job(5)]], async (b) => okAnswer(b), mixed, { cancelled: () => false });
+  assert.equal(m.stopped?.why, 'errors');
+  assert.equal(n, 5);
 });
 
 test('run: an answer cut by the output budget fails its fields as too long — the run goes on and it does not count toward the stop', async () => {

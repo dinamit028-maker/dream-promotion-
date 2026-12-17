@@ -168,7 +168,10 @@ export const TR_KIND_HE: Record<TrKind, string> = {
 /** one field to translate: `unit` — the thing it belongs to (one save), `path` — where it goes in that thing */
 export interface Job { key: string; unit: string; kind: TrKind; label: string; path: string; source: string; max: number; text: boolean;
   /** a menu link: where it led when the plan was made (it must still lead there when the words are saved) */
-  ref?: string }
+  ref?: string;
+  /** a page: its translation in the language was empty when the run was planned — it may be published in the language once it
+   *  has a title and a body (they may come in different requests) */
+  publishIfEmpty?: boolean }
 /** a thing (a product, a page, a menu, the design…) in the plan: what is left to translate and what was already filled */
 export interface Unit { id: string; kind: TrKind; label: string; jobs: Job[]; filled: number }
 
@@ -176,12 +179,14 @@ export interface Unit { id: string; kind: TrKind; label: string; jobs: Job[]; fi
 export function entityUnit(entity: TrEntity, kind: TrKind, id: string, label: string, base: Record<string, string>, tr: unknown, lang: Lang, skip: readonly string[] = []): Unit {
   const jobs: Job[] = [];
   let filled = 0;
+  const own = tr && typeof tr === 'object' ? (tr as Record<string, unknown>)[lang] : null;
+  const empty = entity === 'page' && !(own && typeof own === 'object' && Object.keys(own).length);
   for (const f of TR_SPECS[entity].fields) {
     if (skip.includes(f.key)) continue;
     const source = cleanText(base[f.key], f.text);
     if (!source) continue;
     if (cleanText(trValue(tr, lang, f.key), f.text)) { filled++; continue; }
-    jobs.push({ key: `${entity}.${f.key}`, unit: id, kind, label, path: f.key, source, max: f.max, text: Boolean(f.text) });
+    jobs.push({ key: `${entity}.${f.key}`, unit: id, kind, label, path: f.key, source, max: f.max, text: Boolean(f.text), ...(empty ? { publishIfEmpty: true } : {}) });
   }
   return { id, kind, label, jobs, filled };
 }
@@ -244,13 +249,12 @@ export function planCounts(units: readonly Unit[]): Record<TrKind, { units: numb
 /**
  * New values into an entity's translation in one language — ONLY into fields that are empty in `tr` (read again just before the
  * save: something typed meanwhile is never overwritten). Returns the translation and the fields that were filled.
- * `published` (a page): set to true only when `publishWith` (the default-language page is published — a policy passes false: it
- * is never published here), the language had NOTHING before (a page someone started translating stays as they left it), and it
- * now has a title and a body; otherwise as it was.
+ * `published` (a page): set to true only when `publishWith` (the caller's decision: the default-language page is published, it
+ * is not a policy, and the language had NOTHING when the run was planned — Job.publishIfEmpty), `published` is not set in the
+ * language yet, something was filled now and the language now has a title and a body; otherwise as it was.
  */
 export function fillEntity(entity: TrEntity, tr: Tr, lang: Lang, values: Record<string, string>, publishWith?: boolean): { tr: Tr; filled: string[] } {
   const one: TrLang = { ...(tr[lang] ?? {}) };
-  const wasEmpty = Object.keys(tr[lang] ?? {}).length === 0;
   const filled: string[] = [];
   for (const f of TR_SPECS[entity].fields) {
     const v = values[f.key];
@@ -258,7 +262,7 @@ export function fillEntity(entity: TrEntity, tr: Tr, lang: Lang, values: Record<
     if (cleanText(one[f.key], f.text)) continue;
     one[f.key] = v; filled.push(f.key);
   }
-  if (entity === 'page' && filled.length && publishWith && wasEmpty && cleanText(one.title) && cleanText(one.body, true)) one.published = true;
+  if (entity === 'page' && filled.length && publishWith && one.published === undefined && cleanText(one.title) && cleanText(one.body, true)) one.published = true;
   return { tr: filled.length ? { ...tr, [lang]: one } : tr, filled };
 }
 
@@ -373,7 +377,7 @@ export interface RunResult {
  * a second run skips it).
  */
 export async function runBatches(batches: readonly Job[][], ask: (b: readonly Job[]) => Promise<AskAnswer>,
-  save: (b: readonly Job[], got: Record<string, string>) => Promise<{ saved: Record<string, string>; failed: Record<string, string> }>,
+  save: (b: readonly Job[], got: Record<string, string>) => Promise<{ saved: Record<string, string>; failed: Record<string, string>; skipped?: readonly string[] }>,
   o: { cancelled: () => boolean; progress?: (done: number) => void } ): Promise<RunResult> {
   const out: RunResult = { failed: {}, saved: {}, stopped: null };
   let errorsInRow = 0, savesFailedInRow = 0;
@@ -396,11 +400,14 @@ export async function runBatches(batches: readonly Job[][], ask: (b: readonly Jo
     for (const j of b) if (!(j.key in a.translations)) out.failed[j.key] = REJECT_HE[(a.rejected[j.key] as RejectCode)] ?? REJECT_HE.empty;
     const got = Object.fromEntries(b.filter((j) => j.key in a.translations).map((j) => [j.key, a.translations[j.key]]));
     if (Object.keys(got).length) {
-      let r: { saved: Record<string, string>; failed: Record<string, string> };
+      let r: { saved: Record<string, string>; failed: Record<string, string>; skipped?: readonly string[] };
       try { r = await save(b, got); } catch (e: any) { r = { saved: {}, failed: Object.fromEntries(Object.keys(got).map((k) => [k, String(e?.message ?? e) || 'לא נשמר'])) }; }
       Object.assign(out.saved, r.saved); Object.assign(out.failed, r.failed);
+      // only real save errors count (not a field filled / changed / gone meanwhile — `skipped`)
+      const skipped = new Set(r.skipped ?? []);
+      const errors = Object.keys(r.failed).filter((k) => !skipped.has(k)).length;
       if (Object.keys(r.saved).length) savesFailedInRow = 0;
-      else if (++savesFailedInRow >= 3) {
+      else if (errors && ++savesFailedInRow >= 3) {
         out.stopped = { why: 'errors', message: 'שלוש פעמים ברצף לא הצלחנו לשמור את התרגום, ולכן התרגום נעצר. מה שנשמר עד עכשיו נשאר — בדקו את החיבור ונסו שוב.' };
         o.progress?.(i + 1); break;
       }
