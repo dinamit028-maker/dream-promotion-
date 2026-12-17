@@ -15,6 +15,7 @@ import {
   type DomainRow, type Missing, type OperatorKind, type StoreRow,
 } from './store';
 import { AiShort } from './AiShort';
+import { StoreLanguages } from './StoreLanguages';
 import { AreaRow, Block, Notice, PicturePicker, TextRow } from './ui';
 import { useStoreData } from './useStoreData';
 import { useLocations } from '@/features/locations/store';
@@ -69,6 +70,8 @@ export function StoreSettings({ root = '', storefrontUrl = '' }: { root?: string
       {msg && <Notice tone={msg.tone}>{msg.text}</Notice>}
       <Settings root={root} storefrontUrl={storefrontUrl} store={store} domains={data!.domains} reload={reload} setStore={(s) => setData((d) => (d ? { ...d, store: s } : d))}
         setDomains={(domains) => setData((d) => (d ? { ...d, domains } : d))} />
+      {/* only once the languages' migration is in the database; a store without other languages sees just this card, closed */}
+      {store.i18nReady && <StoreLanguages store={store} bundle={data!} onSaved={(s) => setData((d) => (d ? { ...d, store: s } : d))} />}
     </>
   );
 }
