@@ -8,7 +8,10 @@ import { Switch } from '@/features/catalog/PublishSwitch';
 import { loadCatalog } from '@/features/catalog/data';
 import { previewLink, publishGuarded, saveDraftGuarded, type StoreBundle } from './data';
 import { baseOf, draftPrint, serialQueue } from './draft-guard';
-import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, settingsOf, type Device, type Draft } from './theme-fields';
+import { DEVICES, draftErrors, draftOf, fieldShown, SECTION_DEFS, type Device, type Draft } from './theme-fields';
+import { applyTextTr, copySectionTr, frameLangOf, LANG_OFF_HE, langOfPath, pathInLang, savedSettings, settingsSizeProblem, syncI18n, TR_LOST } from './theme-i18n';
+import { GlobalTr, SectionTr } from './ThemeTr';
+import { LANG_DIR, LANG_IN, LANG_LABEL, type Lang } from './i18n';
 import type { ThemeVersion } from './store';
 import { GlobalDesign, liveClasses, LogoOnDarkChoice, OneChoice, SectionLayout, StickyCtaChoice } from './StoreVariants';
 import { BusinessEditor } from './StoreBusiness';
@@ -93,6 +96,14 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
   const [hist, setHist] = useState<History<Draft>>(emptyHistory);
   const products = useRef<Map<string, string> | null>(null);
   const grow = canGrow(template);
+  // 2.138: the site's other languages — the frame shows one of them by its path (/en/…); none: exactly as before
+  const languages = bundle.store?.languages ?? [];
+  const own = bundle.store?.lang ?? 'he';
+  const frameLang = langOfPath(path, own);
+  // a language turned off in the store (its prefix in the frame): nothing typed there is saved
+  const frameState = frameLangOf(path, own, languages);
+  const frameLangRef = useRef<Lang | 'off'>(frameState); frameLangRef.current = frameState;
+  const other = frameState !== own && frameState !== 'off' ? frameState : undefined;
   const errors = useMemo(() => draftErrors(d), [d]);
 
   // the frame's token: signed by the server for this store, one hour — fetched again when it is about to end
@@ -114,8 +125,10 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
       const problems = draftErrors(now);
       if (problems.length) { setState('error'); setMsg({ tone: 'error', text: problems[0] }); return null; }
       if (conflicted.current) { setState('error'); return null; }
+      const settings = savedSettings(now);
+      const big = settingsSizeProblem(settings);
+      if (big) { setState('error'); setMsg({ tone: 'error', text: big }); return null; }
       setState('saving');
-      const settings = settingsOf(now);
       const print = draftPrint({ template, settings });
       const own = unanswered.current;
       unanswered.current = [...own.filter((x) => x !== print), print].slice(-5);
@@ -149,11 +162,14 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
     timer.current = setTimeout(() => void save(), SAVE_AFTER);
   };
   /** every change: one step back in the history (typing in one field is one step), then the draft */
-  const change = (next: Draft, live: Live = 'rerender', key: string | null = null) => {
+  const change = (to: Draft, live: Live = 'rerender', key: string | null = null) => {
+    // 2.138: the translations follow the structure (theme-i18n.ts syncI18n)
+    const { draft: next, lost } = syncI18n(latest.current, to);
     if (next === latest.current) return;
     const before = latest.current;   // read now: the updater runs later, after apply() has moved latest on
     setHist((h) => record(h, before, key));
     apply(next, live);
+    if (lost) setMsg({ tone: 'warn', text: TR_LOST });
   };
   /**
    * "עיצוב כללי" (2.66): colours, corners, font and the design choices show on the page at once — the variables and the
@@ -211,9 +227,14 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
       if (m.type === 'add') { if (grow && latest.current.sections.some((s) => s.id === m.after)) setSel({ add: true, after: m.after }); return; }
       if (m.type === 'field' || m.type === 'image') { setSel({ id: m.section, field: m.field }); return; }
       if (m.type === 'text') {
-        const next = applyText(latest.current, m);
+        // 2.138: on a page in another language the words typed there are that language's translation
+        const lang = frameLangRef.current;
+        if (lang === 'off') { setMsg({ tone: 'warn', text: LANG_OFF_HE }); refreshFrame(); return; }
+        const tr = lang !== own ? applyTextTr(latest.current, lang, m) : null;
+        const next = lang !== own ? (tr === 'same' ? null : tr) : applyText(latest.current, m);
         setSel({ id: m.section, field: m.field });
-        if (next) change(next, 'none', `text:${m.section}:${m.field}`);
+        if (tr === 'same') return;
+        if (next) change(next, 'none', `text:${lang !== own ? `${lang}:` : ''}${m.section}:${m.field}`);
         else if (latest.current.sections.some((s) => s.id === m.section)) { setMsg({ tone: 'warn', text: 'הטקסט ארוך מדי לשדה הזה — לא נשמר. אפשר לקצר בפאנל.' }); refreshFrame(); }
         return;
       }
@@ -279,6 +300,8 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
           {/* 2.132: the WhatsApp bar at the bottom of a phone's screen */}
           {sel.chrome === 'footer' && <StickyCtaChoice d={d} change={changeGlobal} whatsapp={bundle.store?.whatsapp} />}
           {/* 2.133: the local business for Google — its opening hours show in the footer */}
+          {sel.chrome === 'footer' && <GlobalTr d={d} keys={['ctaText', 'area']} languages={languages} own={own} current={other} title="מילים בתחתית — בשפות נוספות" level={3}
+            onChange={(next, key) => change(next, 'rerender', `tr:${key}`)} />}
           {sel.chrome === 'footer' && (
             <details className="rounded-md border border-line p-3">
               <summary className="min-h-11 cursor-pointer content-center font-semibold">עסק מקומי (לגוגל) ושעות פתיחה</summary>
@@ -307,6 +330,8 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
           </label>
           <TextRow label="הטקסט" value={d.announcement.text} onChange={(v) => change({ ...d, announcement: { ...d.announcement, text: v } }, 'reload', 'announcement:text')} max={120} />
           <TextRow label="קישור (לא חובה)" value={d.announcement.href} onChange={(v) => change({ ...d, announcement: { ...d.announcement, href: v } }, 'reload', 'announcement:href')} dir="ltr" placeholder="/collections/all" />
+          <GlobalTr d={d} keys={['announcement']} languages={languages} own={own} current={other} title="ההודעה בשפות נוספות" level={3}
+            onChange={(next, key) => change(next, 'reload', `tr:${key}`)} />
         </>
       ) : section ? (
         <>
@@ -315,7 +340,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
             <Button size="sm" variant="soft" disabled={i <= 0} aria-label="להזיז למעלה" onClick={() => moveBy(section.id, -1)}>▲ למעלה</Button>
             <Button size="sm" variant="soft" disabled={i >= d.sections.length - 1} aria-label="להזיז למטה" onClick={() => moveBy(section.id, 1)}>▼ למטה</Button>
             <Button size="sm" variant="soft" onClick={() => setSection({ hidden: !section.hidden }, section.hidden ? 'rerender' : { remove: section.id })}>{section.hidden ? 'להציג באתר' : 'להסתיר'}</Button>
-            {grow && <Button size="sm" variant="soft" onClick={() => { const r = duplicateSection(d, section.id); if (r) { change(r.draft); choose(r.id); } }}>שכפול</Button>}
+            {grow && <Button size="sm" variant="soft" onClick={() => { const r = duplicateSection(d, section.id); if (r) { change(copySectionTr(r.draft, section.id, r.id)); choose(r.id); } }}>שכפול</Button>}
             {grow && <Button size="sm" variant="ghost" className="text-red-700" onClick={() => {
               if (!window.confirm(`למחוק את "${SECTION_DEFS[section.type].label}" מעמוד הבית?`)) return;
               change(removeSection(d, section.id), { remove: section.id }); setSel(null);
@@ -356,6 +381,7 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
             onBlock={(block) => { setSel({ id: section.id, ...(block ? { block } : {}) }); post({ type: 'select', id: section.id, block }); }} />}
           {SECTION_DEFS[section.type].list && <ListInput def={SECTION_DEFS[section.type].list!} rows={(Array.isArray(section.settings.items) ? section.settings.items : []) as Record<string, unknown>[]}
             onChange={(rows) => setSection({ settings: { ...section.settings, items: rows } })} />}
+          <SectionTr d={d} section={section} languages={languages} own={own} current={other} onChange={(next, key) => change(next, 'rerender', `tr:${key}`)} />
         </>
       ) : (
         <>
@@ -396,8 +422,17 @@ export function VisualEditor({ bundle, template, versions, reload, onRefresh, on
         <span className="ms-auto flex gap-1" role="group" aria-label="גודל המסך">
           {DEVICES.map((dv) => <Button key={dv.id} size="sm" variant={device === dv.id ? 'primary' : 'ghost'} aria-pressed={device === dv.id} onClick={() => setDevice(dv.id)}>{dv.label}</Button>)}
         </span>
-        {path !== '/' && <Button size="sm" variant="ghost" onClick={() => { setPath('/'); setSel(null); setFrameRev((n) => n + 1); }}>לדף הבית</Button>}
+        {languages.length > 0 && (
+          <span className="flex gap-1" role="group" aria-label="שפת האתר בחלון">
+            {[own, ...languages].map((l) => <Button key={l} size="sm" variant={frameLang === l ? 'primary' : 'ghost'} aria-pressed={frameLang === l}
+              onClick={() => { if (l === frameLang) return; setPath(pathInLang(path, l, own)); setFrameRev((n) => n + 1); }}>
+              <span lang={l} dir={LANG_DIR[l]}>{LANG_LABEL[l]}</span></Button>)}
+          </span>
+        )}
+        {path !== '/' && path !== pathInLang('/', frameLang, own) && <Button size="sm" variant="ghost" onClick={() => { setPath(pathInLang('/', frameLang, own)); setSel(null); setFrameRev((n) => n + 1); }}>לדף הבית</Button>}
       </div>
+      {frameState === 'off' && <Notice tone="warn">{LANG_OFF_HE}</Notice>}
+      {other && <Notice tone="info">החלון מציג את האתר {LANG_IN[other]}. טקסט שנערך במקום נשמר כתרגום, ומה שעוד לא תורגם מוצג {LANG_IN[own]}. בפאנל — לשונית התרגום של כל חלק.</Notice>}
       <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-4">
         <div ref={box} className="relative overflow-hidden rounded-xl border border-line bg-surface-2" style={{ height: space.height }}>
           {link ? (

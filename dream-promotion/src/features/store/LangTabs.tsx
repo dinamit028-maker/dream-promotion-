@@ -13,8 +13,10 @@ import {
  * languages; in a tab: the default language's text, read only, above each field (for reference), the fields with the language's
  * lang and dir, and a chip "מתורגם / חלקי / חסר". The values live in the screen's own draft and are saved by its own "שמירה".
  */
-export function LangTabs({ languages, own, title = 'שפות נוספות באתר', level = 3, children }: {
+export function LangTabs({ languages, own, title = 'שפות נוספות באתר', level = 3, current, children }: {
   languages: readonly Lang[]; own: Lang; title?: string;
+  /** 2.138: the tab open at first (the visual editor: the language its frame shows) — else the first */
+  current?: Lang;
   /** the heading's level: 3 beside the screen's sections (Block / Section), 4 inside one */
   level?: 3 | 4;
   /** a status chip for each tab; the panel of a language */
@@ -23,7 +25,7 @@ export function LangTabs({ languages, own, title = 'שפות נוספות באת
   const [active, setActive] = useState<Lang | null>(null);
   const base = useId();
   if (!languages.length) return null;
-  const cur = active && languages.includes(active) ? active : languages[0];
+  const cur = active && languages.includes(active) ? active : current && languages.includes(current) ? current : languages[0];
   const tabs = languages.map((l) => ({ lang: l, ...children(l) }));
   const id = (l: Lang, k: 'tab' | 'panel') => `${base}-${k}-${l}`;
   const Heading = level === 4 ? 'h4' : 'h3';
@@ -89,28 +91,10 @@ export function TrFields({ entity, lang, own, base, values, onChange, publishNot
   return (
     <div>
       <TrChip status={st.status} missing={st.fields} />
-      {TR_SPECS[entity].fields.filter((f) => !skip.includes(f.key)).map((f) => {
-        const fid = `${uid}-${f.key}`;
-        const value = trValue(tr, lang, f.key);
-        const ref = base[f.key] ?? '';
-        const common = { id: fid, value, lang, dir: LANG_DIR[lang], maxLength: f.max, 'aria-describedby': ref ? `${fid}-ref` : undefined,
-          onChange: (e: { target: { value: string } }) => set(f.key, e.target.value),
-          className: 'w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed' };
-        return (
-          <div key={f.key} className="mb-4">
-            <label htmlFor={fid} className="mb-1 block text-sm font-semibold text-ink-2">{f.label} — <span lang={lang} dir={LANG_DIR[lang]}>{LANG_LABEL[lang]}</span></label>
-            {ref && (
-              <p id={`${fid}-ref`} className="mb-2 max-h-32 overflow-y-auto whitespace-pre-line rounded-md bg-surface-2 px-3 py-2 text-xs text-muted">
-                <span className="font-semibold">{LANG_IN[own]}: </span><bdi lang={own} dir={LANG_DIR[own]}>{ref}</bdi>
-              </p>
-            )}
-            {f.text
-              ? <textarea {...common} rows={f.key === 'body' ? 12 : f.max > 400 ? 5 : 2} className={cx(common.className, f.key === 'body' && '[unicode-bidi:plaintext]')} />
-              : <input type="text" {...common} />}
-            <span className="mt-1 block text-xs text-muted tabular-nums">{[...value].length}/{f.max.toLocaleString('he-IL')}</span>
-          </div>
-        );
-      })}
+      {TR_SPECS[entity].fields.filter((f) => !skip.includes(f.key)).map((f) => (
+        <TrInput key={f.key} id={`${uid}-${f.key}`} field={f} lang={lang} own={own} base={base[f.key] ?? ''} value={trValue(tr, lang, f.key)}
+          onChange={(v) => set(f.key, v)} tall={f.key === 'body'} />
+      ))}
       {(TR_SPECS[entity].bools ?? []).includes('published') && (
         <>
           <label className="flex min-h-11 items-center justify-between gap-3">
@@ -120,6 +104,34 @@ export function TrFields({ entity, lang, own, base, values, onChange, publishNot
           {publishNote}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * One translated field: its label with the language, the default language's text above it (read only, for reference), the input
+ * with the language's lang / dir and length, and a counter. TrFields and the design's translations (ThemeTr) draw it the same.
+ */
+export function TrInput({ id, field, lang, own, base, value, onChange, tall = false }: {
+  id: string; field: { label: string; max: number; text?: boolean }; lang: Lang; own: Lang; base: string; value: string; onChange: (v: string) => void;
+  /** a page's body: a tall box, each line in its own direction */
+  tall?: boolean;
+}) {
+  const common = { id, value, lang, dir: LANG_DIR[lang], maxLength: field.max, 'aria-describedby': base ? `${id}-ref` : undefined,
+    onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+    className: 'w-full rounded-md border-[1.5px] border-line bg-surface px-4 py-3 text-[15px] leading-relaxed' };
+  return (
+    <div className="mb-4">
+      <label htmlFor={id} className="mb-1 block text-sm font-semibold text-ink-2">{field.label} — <span lang={lang} dir={LANG_DIR[lang]}>{LANG_LABEL[lang]}</span></label>
+      {base && (
+        <p id={`${id}-ref`} className="mb-2 max-h-32 overflow-y-auto whitespace-pre-line rounded-md bg-surface-2 px-3 py-2 text-xs text-muted">
+          <span className="font-semibold">{LANG_IN[own]}: </span><bdi lang={own} dir={LANG_DIR[own]}>{base}</bdi>
+        </p>
+      )}
+      {field.text
+        ? <textarea {...common} rows={tall ? 12 : field.max > 400 ? 5 : 2} className={cx(common.className, tall && '[unicode-bidi:plaintext]')} />
+        : <input type="text" {...common} />}
+      <span className="mt-1 block text-xs text-muted tabular-nums">{[...value].length}/{field.max.toLocaleString('he-IL')}</span>
     </div>
   );
 }
