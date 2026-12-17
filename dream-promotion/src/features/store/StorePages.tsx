@@ -15,6 +15,9 @@ import {
   type PageRow, type PolicyKind, type StoreRow,
 } from './store';
 import { AreaRow, Block, NeedsStore, Notice, TextRow } from './ui';
+import { LangTabs, TrFields } from './LangTabs';
+import { cleanTr, LANG_IN, withLang, trFlag, trProblem, trStatus, type Lang, type Tr } from './i18n';
+import { pageTrProblem } from './store';
 import { CardsDialog, type PageLink } from './CardsDialog';
 import { cardsBlockAt, FACTS_TEMPLATE, formCount, MORE_TEMPLATE, formatCards, insertBlock, mediaBaseOf, richProblems, type CardDraft } from './rich-text';
 import { uploadStorePicture } from '@/features/catalog/upload';
@@ -32,14 +35,14 @@ export function StorePages() {
 
 const POLICIES: PolicyKind[] = ['returns', 'privacy', 'accessibility', 'shipping', 'terms'];
 type Draft = { id: string | null; kind: 'page' | 'policy'; policy: PolicyKind | null; title: string; slug: string; slugTouched: boolean; body: string;
-  seoTitle: string; seoDescription: string; published: boolean };
+  seoTitle: string; seoDescription: string; published: boolean; translations: Tr };
 const draftOfPage = (p: PageRow): Draft => ({ id: p.id, kind: p.kind, policy: p.policy, title: p.title, slug: p.slug, slugTouched: true, body: p.body,
-  seoTitle: p.seoTitle, seoDescription: p.seoDescription, published: p.published });
+  seoTitle: p.seoTitle, seoDescription: p.seoDescription, published: p.published, translations: p.translations ?? {} });
 const newPolicy = (kind: PolicyKind, store: StoreRow): Draft => {
   const t = policyDraft(kind, { name: store.name, phone: store.phone, email: store.email, address: store.address, whatsapp: store.whatsapp, widget: store.a11yWidget });
-  return { id: null, kind: 'policy', policy: kind, title: t.title, slug: policySlug(kind), slugTouched: true, body: t.body, seoTitle: '', seoDescription: '', published: false };
+  return { id: null, kind: 'policy', policy: kind, title: t.title, slug: policySlug(kind), slugTouched: true, body: t.body, seoTitle: '', seoDescription: '', published: false, translations: {} };
 };
-const newPage = (): Draft => ({ id: null, kind: 'page', policy: null, title: '', slug: '', slugTouched: false, body: '', seoTitle: '', seoDescription: '', published: false });
+const newPage = (): Draft => ({ id: null, kind: 'page', policy: null, title: '', slug: '', slugTouched: false, body: '', seoTitle: '', seoDescription: '', published: false, translations: {} });
 const status = (p: PageRow | undefined) => (!p ? { label: 'לא נכתב', tone: 'default' as const } : p.published ? { label: 'באתר', tone: 'ok' as const } : { label: 'טיוטה', tone: 'warn' as const });
 
 function Pages() {
@@ -128,6 +131,9 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [ack, setAck] = useState(false);
+  // 2.137: "קראתי ואני מאשר/ת" of a policy in each of the site's other languages
+  const [ackTr, setAckTr] = useState<Partial<Record<Lang, boolean>>>({});
+  const langs = store.languages;
   const ai = usePageAi(d, draft);
   const set = (patch: Partial<Draft>) => { setD((x) => ({ ...x, ...patch })); setError(''); };
   const policy = d.kind === 'policy';
@@ -138,12 +144,16 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
 
   const save = async () => {
     const slug = d.slugTouched ? d.slug.trim() : suggestSlug(d.title, taken, 'עמוד');
-    const problem = pageProblem({ ...d, slug }, taken) ?? policyAckProblem(d, draft.published, ack);
+    const tr = langs.length ? cleanTr('page', d.translations) : null;
+    // the per-language rules on the draft as typed: "published" with no text is said, never dropped quietly by cleanTr
+    const problem = pageProblem({ ...d, slug }, taken) ?? policyAckProblem(d, draft.published, ack)
+      ?? (tr ? trProblem('page', tr) ?? langs.map((l) => pageTrProblem(d.kind, d.translations, l, trFlag(draft.translations, l, 'published'), Boolean(ackTr[l])))
+        .map((x, i) => (x ? `${LANG_IN[langs[i]]}: ${x}` : null)).find(Boolean) ?? null : null);
     if (problem) { setError(problem); return; }
     if (leavesLive(d.published) && !window.confirm('החנות באוויר, והעמוד הזה נדרש בה. להסתיר אותו בכל זאת?')) return;
     setBusy(true);
     const r = await savePage(store.id, d.id, { kind: d.kind, policy: d.policy, slug, title: d.title.trim(), body: d.body.trim(),
-      seo_title: d.seoTitle.trim(), seo_description: d.seoDescription.trim(), published: d.published });
+      seo_title: d.seoTitle.trim(), seo_description: d.seoDescription.trim(), published: d.published, ...(tr ? { translations: tr } : {}) });
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
     await onSaved(d.published ? 'העמוד נשמר ומוצג באתר.' : 'העמוד נשמר כטיוטה (לא מוצג באתר).');
@@ -189,6 +199,27 @@ function Editor({ draft, store, taken, links, onClose, onSaved }: { draft: Draft
         <AreaRow label="תיאור" value={d.seoDescription} onChange={(v) => set({ seoDescription: v })} rows={2} max={STORE_LIMITS.seoDescription}
           hint={`${d.seoDescription.length} תווים · גוגל מציג בערך ${SEO_SHOWN.description}`} />
       </Block>
+
+      <LangTabs languages={langs} own={store.lang}>
+        {(l) => {
+          const base = { title: d.title, body: d.body, seo_title: d.seoTitle, seo_description: d.seoDescription };
+          const st = trStatus('page', base, d.translations, l).status;
+          const on = trFlag(d.translations, l, 'published'), was = trFlag(draft.translations, l, 'published');
+          return { status: st, panel: (
+            <TrFields entity="page" lang={l} own={store.lang} base={base} values={d.translations[l]}
+              onChange={(v) => set({ translations: withLang(d.translations, l, v) })}
+              publishNote={<>
+                {on && !d.published && <p className="mt-1 text-xs text-muted">העמוד עצמו עוד לא באתר: הוא יוצג בשפה הזו רק אחרי שיפורסם גם {LANG_IN[store.lang]}.</p>}
+                {policy && on && !was && (
+                  <label className="mt-2 flex min-h-11 cursor-pointer items-start gap-3 rounded-md border border-line p-3">
+                    <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={Boolean(ackTr[l])} onChange={() => { setAckTr((a) => ({ ...a, [l]: !a[l] })); setError(''); }} />
+                    <span className="text-sm"><span className="block font-semibold">קראתי ואני מאשר/ת ({LANG_IN[l]})</span><span className="block text-xs text-muted">{POLICY_ACK}</span></span>
+                  </label>
+                )}
+              </>} />
+          ) };
+        }}
+      </LangTabs>
 
       <div className="sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4">
         {d.id && (

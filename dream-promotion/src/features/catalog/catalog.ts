@@ -14,6 +14,8 @@ import { serialError } from './serials';
  *  - a SKU / barcode is one product of the business (unique across items and variants).
  */
 
+import { cleanTr, trProblem, type Tr } from '@/features/store/i18n';
+
 export type ItemKind = 'service' | 'product' | 'package' | 'other';
 export const KIND_HE: Record<ItemKind, string> = { service: 'טיפול/שירות', product: 'מוצר', package: 'חבילה', other: 'אחר' };
 
@@ -37,6 +39,8 @@ export interface CatalogItem {
   quoteMode: boolean; quoteFrom: number | null; quoteCurrency: string; quoteMinQty: number | null;
   /** 2.126 (migration 20261212007400): the price of one unit from a quantity on — shown only, as quoteFrom; null = none */
   quoteTiers: QuoteTier[] | null;
+  /** 2.137 (migration 20261216007900): the name, description and SEO in the site's other languages — {en: {name, …}} (store/i18n.ts) */
+  translations: Tr;
 }
 export interface QuoteTier { min: number; price: number }
 export interface CatalogOption { id: string; itemId: string; position: number; name: string; choices: string[] }
@@ -89,6 +93,7 @@ export function toCatalogItem(r: any): CatalogItem {
     quoteMode: Boolean(r.quote_mode), quoteFrom: numOrNull(r.quote_from), quoteCurrency: str(r.quote_currency), quoteMinQty: numOrNull(r.quote_min_qty),
     quoteTiers: Array.isArray(r.quote_tiers) && r.quote_tiers.length
       ? r.quote_tiers.map((t: any) => ({ min: num(t?.min), price: num(t?.price) })) : null,
+    translations: cleanTr('item', r.translations),
   };
 }
 export const toOption = (r: any): CatalogOption => ({ id: str(r.id), itemId: str(r.item_id), position: num(r.position, 1), name: str(r.name), choices: Array.isArray(r.choices) ? r.choices.map(str) : [] });
@@ -266,12 +271,14 @@ export interface ItemDraft {
   quoteMode: boolean; quoteFrom: string; quoteCurrency: string; quoteMinQty: string;
   /** 2.126: the price tiers, as typed (a row with both fields empty is no row) — written only when the database has 7400 */
   quoteTiers: { min: string; price: string }[];
+  /** 2.137: the translations as typed — written only when the store has other languages (opts.translations) */
+  translations: Tr;
 }
 export const emptyDraft = (p: Partial<ItemDraft> = {}): ItemDraft => ({
   name: '', kind: 'product', price: '', active: true, description: '', seoTitle: '', seoDescription: '', slug: '', publishOnline: false,
   onlinePrice: '', compareAtPrice: '', sku: '', barcode: '', tags: '', customFields: {}, manufacturer: '', countryOfOrigin: '',
   packageSessions: '', packageTypeId: '', packageValidMonths: '', treatmentTypeId: '',
-  quoteMode: false, quoteFrom: '', quoteCurrency: '', quoteMinQty: '', quoteTiers: [], ...p,
+  quoteMode: false, quoteFrom: '', quoteCurrency: '', quoteMinQty: '', quoteTiers: [], translations: {}, ...p,
 });
 export const draftOf = (i: CatalogItem): ItemDraft => ({
   name: i.name, kind: i.kind, price: String(i.price), active: i.active, description: i.description, seoTitle: i.seoTitle, seoDescription: i.seoDescription,
@@ -284,6 +291,7 @@ export const draftOf = (i: CatalogItem): ItemDraft => ({
   quoteMode: i.quoteMode, quoteFrom: i.quoteFrom == null ? '' : String(i.quoteFrom), quoteCurrency: i.quoteCurrency,
   quoteMinQty: i.quoteMinQty == null ? '' : String(i.quoteMinQty),
   quoteTiers: (i.quoteTiers ?? []).map((t) => ({ min: String(t.min), price: String(t.price) })),
+  translations: i.translations,
 });
 
 const money = (s: string) => { const t = s.replace(/[₪,\s]/g, ''); return t === '' ? null : Number(t); };
@@ -326,7 +334,8 @@ export function draftError(d: ItemDraft): string | null {
   // the rows are on screen only while quote mode is on — never block a save on rows the owner cannot see
   const tiers = d.quoteMode ? quoteTiersOf(d.quoteTiers) : null;
   if (tiers && !tiers.ok) return tiers.error;
-  return null;
+  // 2.137: the translations (store/i18n.ts — the limits of migration 7900)
+  return trProblem('item', cleanTr('item', d.translations ?? {}));
 }
 
 /**
@@ -352,6 +361,7 @@ export function quoteTiersOf(rows: { min: string; price: string }[]): { ok: true
   return { ok: true, value: out.length ? out : null };
 }
 
+export interface ItemColumnOpts { packages?: boolean; types?: boolean; quote?: boolean; tiers?: boolean; translations?: boolean }
 /** the package columns of a draft (migration 20261010004200) — written only for a package, and only when the database has them */
 const packageColumns = (d: ItemDraft) => ({
   package_sessions: d.packageSessions.trim() ? Number(d.packageSessions) : null,
@@ -368,10 +378,13 @@ const tierColumns = (d: ItemDraft) => { const t = quoteTiersOf(d.quoteTiers); re
 /**
  * the columns of catalog_items a draft writes (only after draftError(d) === null); opts.packages: the database has 4200;
  * opts.types: it has 4900 — a service's treatment type (any other kind has none: the database refuses it); opts.quote: it has 5400;
- * opts.tiers: it has 7400 — the quote's price tiers (a separate probe: a database without 7400 still saves the rest)
+ * opts.tiers: it has 7400 — the quote's price tiers (a separate probe: a database without 7400 still saves the rest);
+ * opts.translations (2.137): the store has other languages (so 7900 is in) — the product's translations. Never set by an
+ * importer: the file import and the site import (lib/server/site-import/writer.ts) never write translations.
  */
-export function itemColumns(d: ItemDraft, defs: Pick<FieldDef, 'key'>[], opts: { packages?: boolean; types?: boolean; quote?: boolean; tiers?: boolean } = {}) {
+export function itemColumns(d: ItemDraft, defs: Pick<FieldDef, 'key'>[], opts: ItemColumnOpts = {}) {
   return {
+    ...(opts.translations ? { translations: cleanTr('item', d.translations ?? {}) } : {}),
     ...(opts.tiers ? tierColumns(d) : {}),
     ...(opts.packages && d.kind === 'package' ? packageColumns(d) : {}),
     ...(opts.types ? { treatment_type_id: d.kind === 'service' ? d.treatmentTypeId || null : null } : {}),
@@ -393,8 +406,9 @@ export function changedColumns<T extends Record<string, unknown>>(next: T, befor
 const stable = (v: unknown): string => JSON.stringify(v ?? null, (_k, x) =>
   x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x);
 /** the columns of an item as they are in the database, in the shape itemColumns() returns — to compare */
-export function itemColumnsOf(i: CatalogItem, opts: { packages?: boolean; types?: boolean; quote?: boolean; tiers?: boolean } = {}) {
+export function itemColumnsOf(i: CatalogItem, opts: ItemColumnOpts = {}) {
   return {
+    ...(opts.translations ? { translations: cleanTr('item', i.translations) } : {}),
     ...(opts.tiers ? { quote_tiers: i.quoteTiers && i.quoteTiers.length ? i.quoteTiers : null } : {}),
     ...(opts.packages ? { package_sessions: i.packageSessions, package_type_id: i.packageTypeId, package_valid_months: i.packageValidMonths } : {}),
     ...(opts.types ? { treatment_type_id: i.treatmentTypeId } : {}),
@@ -431,6 +445,7 @@ export function catalogError(e: { message?: string; code?: string } | null | und
   if (/catalog_options_item_id_position_key/.test(m)) return 'לכל מוצר עד 3 אפשרויות (למשל מידה, צבע, חומר).';
   if (/catalog_field_defs_key_uq/.test(m)) return 'שדה בשם הזה כבר קיים.';
   if (/does not exist|schema cache|PGRST20[2-5]|42703/i.test(m) && /package_(sessions|type_id|valid_months)/.test(m)) return MIGRATION_4200;
+  if (/catalog_items_translations_check/.test(m)) return 'התרגומים לא נשמרו: אחד הטקסטים בשפה אחרת ארוך מדי.';
   if (/catalog_items_package_check/.test(m)) return `מספר טיפולים 1–${PACKAGE_LIMITS.sessions}, תוקף 1–${PACKAGE_LIMITS.months} חודשים.`;
   if (/catalog_items_package_type_fk/.test(m)) return 'סוג הטיפול לא נמצא בעסק.';
   const serial = serialError(e);

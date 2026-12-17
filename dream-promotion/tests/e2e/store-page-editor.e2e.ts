@@ -323,6 +323,52 @@ async function main() {
       console.log(`info - saved page, dark, ${tag}: ${known.length ? known.join(' ;; ') : 'no axe violation'}`);
       await k.ctx.close();
     }
+
+    // ============================ 2.137: the same store with English and Arabic — the page's translations ============================
+    // (everything above ran on a store without other languages: no tabs — the screen as before)
+    Object.assign(fake.tables.stores[0], { languages: ['en', 'ar'], translations: {} });
+    {
+      const w = await open(DESK, 'light', `page=${ABOUT}`);
+      const q = w.page;
+      await step('languages: a tab per language, the Hebrew text as reference, inputs with lang/dir, a chip', async () => {
+        const tabs = q.getByRole('tablist', { name: 'שפה' }).getByRole('tab');
+        assert.equal(await tabs.count(), 2);
+        assert.match(await tabs.first().innerText(), /English\s*· חסר/);
+        const title = q.getByLabel('כותרת — English');
+        assert.equal(await title.getAttribute('lang'), 'en');
+        assert.equal(await title.getAttribute('dir'), 'ltr');
+        await q.getByText('על הקליניקה', { exact: true }).first().waitFor();
+        await tabs.nth(1).click();
+        assert.equal(await q.getByLabel('כותרת — العربية').getAttribute('dir'), 'rtl');
+        await tabs.first().click();
+      });
+      await step('languages: "published" in English needs a title and a text; saved as translations.en', async () => {
+        await q.getByLabel('כותרת — English').fill('About');
+        await q.getByRole('switch', { name: 'פורסם באנגלית' }).click();
+        await q.getByRole('button', { name: 'שמירה', exact: true }).click();
+        await q.getByText(/כותרת וטקסט בשפה הזו/).waitFor();
+        await q.getByLabel('טקסט — English').fill('About the clinic');
+        await q.getByRole('button', { name: 'שמירה', exact: true }).click();
+        await q.getByRole('heading', { name: 'עמודים', exact: true }).waitFor();
+        const row = fake.tables.store_pages.find((g) => g.id === ABOUT)!;
+        assert.deepEqual(row.translations, { en: { title: 'About', body: 'About the clinic', published: true } });
+      });
+      await w.ctx.close();
+    }
+    for (const [vp, tag] of [[DESK, '1280'], [PHONE, '390']] as const) {
+      for (const theme of ['light', 'dark'] as const) {
+        const w = await open(vp, theme, 'new=1');
+        await step(`axe + layout: translations tabs, ${theme}, ${tag}`, async () => {
+          await w.page.getByRole('tablist', { name: 'שפה' }).waitFor();
+          await w.page.getByLabel('כותרת — English').fill('New page');
+          await away(w.page); await w.page.waitForTimeout(200);
+          await noSideScroll(w.page, `translations ${theme} ${tag}`);
+          await w.page.screenshot({ path: path.join(SHOTS, `page-editor-langs-${theme}-${tag}.png`), fullPage: true });
+          await axe(w.page, `translations/${theme}/${tag}`);
+        });
+        await w.ctx.close();
+      }
+    }
   } catch (e: any) {
     results.push({ name: 'harness', ok: false, error: e.stack ?? e.message }); console.log(`not ok - harness\n${e.stack ?? e.message}`);
   } finally {

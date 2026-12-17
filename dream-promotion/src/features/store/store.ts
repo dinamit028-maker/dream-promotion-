@@ -6,13 +6,14 @@
 import { toCheckout, type CheckoutSettings } from './checkout';
 import { isSlug, slugify, uniqueSlug } from '@/features/catalog/catalog';
 import { a11yStatement } from './a11y-statement';
+import { cleanLanguages, cleanLinkTr, cleanTr, cleanText, langOf, trValue, type Lang, type Tr } from './i18n';
 
 export type StoreStatus = 'draft' | 'published' | 'paused';
 export type DomainStatus = 'pending' | 'verifying' | 'active' | 'error';
 export type PolicyKind = 'returns' | 'privacy' | 'accessibility' | 'terms' | 'shipping';
 
 export interface StoreRow {
-  id: string; businessId: string; name: string; status: StoreStatus; template: string; lang: 'he' | 'en'; logoUrl: string;
+  id: string; businessId: string; name: string; status: StoreStatus; template: string; lang: Lang; logoUrl: string;
   description: string; phone: string; whatsapp: string; email: string; address: string; ga4Id: string; gscCode: string;
   showStockCount: boolean; publishedAt: string | null; updatedAt: string;
   checkout: CheckoutSettings;                 // selling on the site (2.56)
@@ -26,6 +27,8 @@ export interface StoreRow {
   a11yWidget: boolean;
   /** 2.126 (migration 7400): the home page's title for Google, the tab icon and the share picture — '' = none (the name, the logo) */
   seoTitle: string; faviconUrl: string; ogImageUrl: string;
+  /** 2.137 (migration 7900): the site's other languages and the store's own translations; i18nReady — the columns exist */
+  languages: Lang[]; translations: Tr; i18nReady: boolean;
 }
 
 /** ח.פ. / ע.מ. / an American company's EIN; '' — no number shown */
@@ -81,16 +84,19 @@ export interface DomainRow {
   lastCheckedAt: string | null; vercel: Record<string, unknown>;
 }
 export interface ThemeVersion { id: string; version: number; status: 'draft' | 'published' | 'archived'; template: string; settings: Record<string, unknown>; createdAt: string; publishedAt: string | null; note: string }
-export interface PageRow { id: string; kind: 'page' | 'policy'; policy: PolicyKind | null; slug: string; title: string; body: string; seoTitle: string; seoDescription: string; published: boolean; updatedAt: string }
-export interface MenuLink { label: string; href: string }
+export interface PageRow { id: string; kind: 'page' | 'policy'; policy: PolicyKind | null; slug: string; title: string; body: string; seoTitle: string; seoDescription: string; published: boolean; updatedAt: string; translations?: Tr }
+/** t (2.137, migration 7900): the link's words in the site's other languages — {"en": "Shop"} */
+export interface MenuLink { label: string; href: string; t?: Partial<Record<Lang, string>> }
 export interface CollectionRow {
   id: string; title: string; slug: string; description: string; imageUrl: string; kind: 'manual' | 'auto'; tags: string[];
   sort: 'manual' | 'newest' | 'price_asc' | 'price_desc' | 'name'; publishOnline: boolean; seoTitle: string; seoDescription: string; position: number;
   items: { itemId: string; position: number }[];
+  /** 2.137 (migration 7900) — absent in rows made elsewhere (a kit's plan) */
+  translations?: Tr;
 }
 
 export const toStore = (r: any): StoreRow => ({
-  id: r.id, businessId: r.business_id, name: r.name ?? '', status: r.status ?? 'draft', template: r.template ?? 'bags', lang: r.lang ?? 'he',
+  id: r.id, businessId: r.business_id, name: r.name ?? '', status: r.status ?? 'draft', template: r.template ?? 'bags', lang: langOf(r.lang),
   logoUrl: r.logo_url ?? '', description: r.description ?? '', phone: r.phone ?? '', whatsapp: r.whatsapp ?? '', email: r.email ?? '',
   address: r.address ?? '', ga4Id: r.ga4_id ?? '', gscCode: r.gsc_code ?? '', showStockCount: Boolean(r.show_stock_count),
   publishedAt: r.published_at ?? null, updatedAt: r.updated_at ?? '', checkout: toCheckout(r),
@@ -102,6 +108,7 @@ export const toStore = (r: any): StoreRow => ({
   },
   a11yWidget: r.a11y_widget !== false,
   seoTitle: r.seo_title ?? '', faviconUrl: r.favicon_url ?? '', ogImageUrl: r.og_image_url ?? '',
+  languages: cleanLanguages(r.languages, langOf(r.lang)), translations: cleanTr('store', r.translations), i18nReady: Array.isArray(r.languages),
 });
 
 /** the longest home-page title for Google (stores_seo_check, migration 7400) */
@@ -130,14 +137,30 @@ export const toVersion = (r: any): ThemeVersion => ({
 });
 export const toPage = (r: any): PageRow => ({
   id: r.id, kind: r.kind, policy: r.policy ?? null, slug: r.slug, title: r.title, body: r.body ?? '', seoTitle: r.seo_title ?? '',
-  seoDescription: r.seo_description ?? '', published: Boolean(r.published), updatedAt: r.updated_at ?? '',
+  seoDescription: r.seo_description ?? '', published: Boolean(r.published), updatedAt: r.updated_at ?? '', translations: cleanTr('page', r.translations),
 });
 export const toCollection = (r: any, links: any[] = []): CollectionRow => ({
   id: r.id, title: r.title, slug: r.slug, description: r.description ?? '', imageUrl: r.image_url ?? '', kind: r.kind === 'auto' ? 'auto' : 'manual',
   tags: Array.isArray(r.rules?.tags) ? r.rules.tags.filter((t: unknown) => typeof t === 'string') : [], sort: r.sort ?? 'manual',
   publishOnline: Boolean(r.publish_online), seoTitle: r.seo_title ?? '', seoDescription: r.seo_description ?? '', position: Number(r.position ?? 0),
   items: links.filter((l) => l.collection_id === r.id).map((l) => ({ itemId: l.item_id, position: Number(l.position ?? 0) })).sort((a, b) => a.position - b.position),
+  translations: cleanTr('collection', r.translations),
 });
+/**
+ * A link moved to another destination (the "לאן" list; OTHER = a free address). Its name follows the destination unless the
+ * owner wrote a name of their own — and so do its names in the other languages ("t"): an automatic name drops them (they named
+ * the old destination), the owner's own name keeps them.
+ */
+export function retargetLink(link: MenuLink, href: string, targets: readonly { href: string; label: string }[], free: string): MenuLink {
+  const own = link.label.trim() !== '' && link.label !== targets.find((x) => x.href === link.href)?.label;
+  const { t, ...rest } = link;
+  const next = targets.find((x) => x.href === href);
+  return { ...rest, label: own ? link.label : next?.label ?? '', href: href === free ? 'https://' : href, ...(own && t ? { t } : {}) };
+}
+/** a menu's items as the database keeps them → links (a link's "t" kept, cleaned) */
+export const toMenuLinks = (v: unknown): MenuLink[] => (Array.isArray(v) ? v : [])
+  .filter((x) => x && typeof x === 'object')
+  .map((x: any) => { const t = cleanLinkTr(x.t); return { label: String(x.label ?? ''), href: String(x.href ?? ''), ...(t ? { t } : {}) }; });
 
 // ---- the domain ----------------------------------------------------------------------------------------------------------
 /** second-level suffixes of Israel: example.co.il is a "bare" domain, like example.com */
@@ -311,6 +334,21 @@ export function pageProblem(p: { kind: 'page' | 'policy'; title: string; slug: s
 export const POLICY_ACK = 'קראתי את הנוסח ואני מאשר/ת לפרסם אותו באתר. ידוע לי שזו נקודת התחלה ולא בדיקה משפטית.';
 export function policyAckProblem(p: { kind: 'page' | 'policy'; published: boolean }, wasPublished: boolean, acknowledged: boolean): string | null {
   return p.kind === 'policy' && p.published && !wasPublished && !acknowledged ? 'כדי לפרסם מדיניות באתר, סמנו "קראתי ואני מאשר/ת".' : null;
+}
+
+/**
+ * 2.137: a page's translation in one language before a save — the same publishing rules as the page in its own language:
+ * "published" there needs a title and a text; a policy is not published there while a [ … ] is left in that language's text,
+ * and only after "קראתי ואני מאשר/ת" when it goes on the site in that language now (wasPublished: it already was).
+ */
+export function pageTrProblem(kind: 'page' | 'policy', tr: Tr, lang: Lang, wasPublished: boolean, acknowledged: boolean): string | null {
+  const one = tr[lang];
+  if (!one || one.published !== true) return null;
+  const title = cleanText(trValue(tr, lang, 'title')), body = cleanText(trValue(tr, lang, 'body'), true);
+  if (!title || !body) return 'כדי לפרסם בשפה הזו צריך כותרת וטקסט בשפה הזו.';
+  if (kind === 'policy' && hasPlaceholders(body)) return 'בתרגום עוד יש סימונים בסוגריים מרובעים [ … ] שצריך להשלים או למחוק. אחרי זה אפשר לפרסם בשפה הזו.';
+  if (kind === 'policy' && !wasPublished && !acknowledged) return 'כדי לפרסם את המדיניות בשפה הזו, סמנו "קראתי ואני מאשר/ת".';
+  return null;
 }
 
 function seoProblem(title: string, description: string): string | null {

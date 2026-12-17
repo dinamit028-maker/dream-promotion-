@@ -6,9 +6,10 @@ import {
 } from './checkout';
 import { afterPublish, afterSave, baseOf, draftConflict, DRAFT_CONFLICT_HE, type DraftBase, type VersionLike } from './draft-guard';
 import { kitPayload, planBlocked, type KitChoices, type KitPlan } from './kits';
+import { cleanLanguages, langOf, type Lang, type Tr } from './i18n';
 import { externalInvoiceDue, liveError, missingRpc, toLiveState, LIVE_ACK_HE, type LiveState } from './live';
 import {
-  missingFromError, toCollection, toDomain, toPage, toStore, toVersion,
+  missingFromError, toCollection, toDomain, toMenuLinks, toPage, toStore, toVersion,
   type CollectionRow, type DomainRow, type MenuLink, type Missing, type PageRow, type PolicyKind, type StoreRow, type ThemeVersion,
 } from './store';
 
@@ -29,6 +30,11 @@ export function storeError(e: any, general = 'משהו השתבש. נסו שוב
   const m = String(e.message ?? '');
   const sale = checkoutError(m) ?? couponError(m);
   if (sale) return sale;
+  // 2.137 (migration 7900): the languages and translations
+  if (/stores_lang_check/.test(m)) return 'ערבית כשפה הראשית של האתר עוד לא זמינה. שום דבר לא נשמר.';
+  if (/stores_languages_check/.test(m)) return 'שפות האתר: עד 2 שפות נוספות, בלי שפת ברירת המחדל ובלי כפילות.';
+  if (/stores_translations_check|catalog_items_translations_check|catalog_collections_translations_check|store_pages_translations_check/.test(m)) return 'אחד התרגומים לא נשמר: טקסט ארוך מדי, או מילון לא תקין. בדקו את השדות ונסו שוב.';
+  if (/store_menus_tr_check/.test(m)) return 'השם של אחד הקישורים בשפה אחרת לא תקין (1–40 תווים).';
   if (/store_slug_reserved/.test(m)) return 'השם הזה שמור למערכת. בחרו כתובת אחרת.';
   if (/store_slug_invalid|stores_slug_check/.test(m)) return 'הכתובת לא תקינה: 3–40 אותיות באנגלית, ספרות ומקף.';
   if (/stores_slug_uq/.test(m)) return 'הכתובת הזו כבר של חנות אחרת. בחרו אחרת.';
@@ -72,7 +78,7 @@ export async function loadStore(): Promise<Result<StoreBundle>> {
   const bad = [d, v, p, m, c, ci].find((x) => x.error);
   if (bad) return fail(bad.error, 'החנות לא נטענה — בדקו את החיבור ונסו שוב.');
   const menus = { main: [] as MenuLink[], footer: [] as MenuLink[] };
-  for (const r of (m.data ?? []) as any[]) if (r.kind === 'main' || r.kind === 'footer') menus[r.kind as 'main' | 'footer'] = Array.isArray(r.items) ? r.items : [];
+  for (const r of (m.data ?? []) as any[]) if (r.kind === 'main' || r.kind === 'footer') menus[r.kind as 'main' | 'footer'] = toMenuLinks(r.items);
   return { ok: true, data: {
     store: toStore(s.data), domains: ((d.data ?? []) as any[]).map(toDomain), versions: ((v.data ?? []) as any[]).map(toVersion),
     pages: ((p.data ?? []) as any[]).map(toPage), menus, collections: ((c.data ?? []) as any[]).map((r) => toCollection(r, (ci.data ?? []) as any[])),
@@ -89,7 +95,8 @@ export type StorePatch = Partial<{ name: string; description: string; logo_url: 
   ga4_id: string; gsc_code: string; show_stock_count: boolean; status: 'draft' | 'published' | 'paused' } & CheckoutPatch & { checkout_enabled: boolean }
   & { slug: string; storefront_password: string; password_lock: boolean } & { location_id: string }
   & { legal_name: string; legal_number: string; legal_number_kind: string; legal_address: string; legal_country: string }
-  & { a11y_widget: boolean } & { seo_title: string | null; favicon_url: string | null; og_image_url: string | null }>;
+  & { a11y_widget: boolean } & { seo_title: string | null; favicon_url: string | null; og_image_url: string | null }
+  & { lang: Lang; languages: Lang[]; translations: Tr }>;
 
 /** is migration 20261017005500 in this database? (a probe of one column: "החברה שמפעילה את האתר" is shown only when it is) */
 let operatorCache: boolean | null = null;
@@ -116,6 +123,24 @@ export async function seoReady(): Promise<boolean> {
   return seoCache;
 }
 /**
+ * 2.137: the store's languages, for a screen outside the store's (the product editor): its default and its other languages —
+ * null when there is no store, or the database has no migration 7900 (then no translation is shown or written).
+ */
+let langsCache: Promise<{ lang: Lang; languages: Lang[] } | null> | null = null;
+export function storeLangs(): Promise<{ lang: Lang; languages: Lang[] } | null> {
+  langsCache ??= (async () => {
+    try {
+      const { data, error } = await supabase().from('stores').select('lang, languages').maybeSingle();
+      if (error || !data || !Array.isArray((data as any).languages)) return null;
+      const lang = langOf((data as any).lang);
+      return { lang, languages: cleanLanguages((data as any).languages, lang) };
+    } catch { return null; }
+  })();
+  const p = langsCache;
+  void p.then((v) => { if (v === null && langsCache === p) langsCache = null; });   // a failure is asked again next time
+  return p;
+}
+/**
  * 2.74: after a change the shoppers see, the storefront drops what it keeps of this store (its shared cache, at most five
  * minutes) — one request, shortly after the last of several writes (/api/store/revalidate signs it on the server). A request
  * that fails changes nothing here: the site shows the change within those minutes anyway.
@@ -129,6 +154,7 @@ export function refreshSite(): void {
 const refreshed = <const R extends { ok: boolean }>(r: R): R => { if (r.ok) refreshSite(); return r; };
 
 export async function updateStore(id: string, patch: StorePatch): Promise<Result<StoreRow> & { missing?: Missing[] }> {
+  if ('lang' in patch || 'languages' in patch) langsCache = null;
   const { data, error } = await supabase().from('stores').update(patch).eq('id', id).select('*').single();
   if (error) return { ...fail(error, 'לא נשמר — נסו שוב.'), missing: missingFromError(String(error.message ?? '')) };
   return refreshed({ ok: true, data: toStore(data) });
@@ -193,7 +219,9 @@ export async function applyKitGuarded(storeId: string, plan: KitPlan, choices: K
 }
 
 // ---- pages, menus, collections -------------------------------------------------------------------------------------------
-export type PageInput = { kind: 'page' | 'policy'; policy: PolicyKind | null; slug: string; title: string; body: string; seo_title: string; seo_description: string; published: boolean };
+export type PageInput = { kind: 'page' | 'policy'; policy: PolicyKind | null; slug: string; title: string; body: string; seo_title: string; seo_description: string; published: boolean;
+  /** 2.137: written only by a screen of a store with languages (never by a kit — what is there stays) */
+  translations?: Tr };
 export async function savePage(storeId: string, id: string | null, row: PageInput): Promise<Result<PageRow>> {
   const sb = supabase();
   const q = id ? sb.from('store_pages').update(row).eq('id', id).select('*').single() : sb.from('store_pages').insert({ ...row, store_id: storeId }).select('*').single();
@@ -211,7 +239,9 @@ export async function saveMenu(storeId: string, kind: 'main' | 'footer', items: 
 }
 
 export type CollectionInput = { title: string; slug: string; description: string; image_url: string; kind: 'manual' | 'auto'; rules: { tags?: string[] };
-  sort: CollectionRow['sort']; publish_online: boolean; seo_title: string; seo_description: string; position: number };
+  sort: CollectionRow['sort']; publish_online: boolean; seo_title: string; seo_description: string; position: number;
+  /** 2.137: written only by a screen of a store with languages (never by a kit) */
+  translations?: Tr };
 export async function saveCollection(id: string | null, row: CollectionInput, items: string[]): Promise<Result<CollectionRow>> {
   const sb = supabase();
   if (!id) {

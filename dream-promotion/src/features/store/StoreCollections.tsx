@@ -11,6 +11,8 @@ import { deleteCollection, orderCollections, saveCollection, type CollectionInpu
 import { allTags, COLLECTION_SORT, collectionProblem, matchesTags, STORE_LIMITS, suggestSlug, type CollectionRow } from './store';
 import { AiShort } from './AiShort';
 import { AreaRow, Block, NeedsStore, Notice, PicturePicker, TextRow } from './ui';
+import { LangTabs, TrFields } from './LangTabs';
+import { cleanTr, trProblem, trStatus, withLang, type Lang, type Tr } from './i18n';
 import { useStoreData } from './useStoreData';
 
 /**
@@ -23,12 +25,12 @@ export function StoreCollections() {
 }
 
 type Draft = { id: string | null; title: string; slug: string; slugTouched: boolean; description: string; imageUrl: string; kind: 'manual' | 'auto';
-  tags: string[]; sort: CollectionRow['sort']; publishOnline: boolean; seoTitle: string; seoDescription: string; position: number; items: string[] };
+  tags: string[]; sort: CollectionRow['sort']; publishOnline: boolean; seoTitle: string; seoDescription: string; position: number; items: string[]; translations: Tr };
 const draftOf = (c: CollectionRow | null, position: number): Draft => c
   ? { id: c.id, title: c.title, slug: c.slug, slugTouched: true, description: c.description, imageUrl: c.imageUrl, kind: c.kind, tags: c.tags, sort: c.sort,
-      publishOnline: c.publishOnline, seoTitle: c.seoTitle, seoDescription: c.seoDescription, position: c.position, items: c.items.map((x) => x.itemId) }
+      publishOnline: c.publishOnline, seoTitle: c.seoTitle, seoDescription: c.seoDescription, position: c.position, items: c.items.map((x) => x.itemId), translations: c.translations ?? {} }
   : { id: null, title: '', slug: '', slugTouched: false, description: '', imageUrl: '', kind: 'manual', tags: [], sort: 'manual', publishOnline: false,
-      seoTitle: '', seoDescription: '', position, items: [] };
+      seoTitle: '', seoDescription: '', position, items: [], translations: {} };
 
 function Collections() {
   const router = useRouter();
@@ -58,7 +60,7 @@ function Collections() {
   if (!data?.store) return <><PageHead title="קולקציות" /><NeedsStore /></>;
 
   if (edit) {
-    return <Editor draft={edit} items={items} taken={list.filter((c) => c.id !== edit.id).map((c) => c.slug)} onClose={() => setEdit(null)}
+    return <Editor draft={edit} items={items} languages={data.store.languages} own={data.store.lang} taken={list.filter((c) => c.id !== edit.id).map((c) => c.slug)} onClose={() => setEdit(null)}
       onSaved={async (text) => { await reload(); setEdit(null); setMsg({ tone: 'ok', text }); }} />;
   }
 
@@ -111,8 +113,8 @@ function Collections() {
   );
 }
 
-function Editor({ draft, items, taken, onClose, onSaved }: {
-  draft: Draft; items: CatalogItem[] | null; taken: string[]; onClose: () => void; onSaved: (text: string) => Promise<void>;
+function Editor({ draft, items, languages, own, taken, onClose, onSaved }: {
+  draft: Draft; items: CatalogItem[] | null; languages: Lang[]; own: Lang; taken: string[]; onClose: () => void; onSaved: (text: string) => Promise<void>;
 }) {
   const [d, setD] = useState<Draft>(draft);
   const [busy, setBusy] = useState(false);
@@ -134,11 +136,13 @@ function Editor({ draft, items, taken, onClose, onSaved }: {
 
   const save = async () => {
     const slug = d.slugTouched ? d.slug.trim() : suggestSlug(d.title, taken, 'קולקציה');
-    const problem = collectionProblem({ ...d, slug }, taken);
+    const tr = languages.length ? cleanTr('collection', d.translations) : null;
+    const problem = collectionProblem({ ...d, slug }, taken) ?? (tr ? trProblem('collection', tr) : null);
     if (problem) { setError(problem); return; }
     const row: CollectionInput = {
       title: d.title.trim(), slug, description: d.description.trim(), image_url: d.imageUrl, kind: d.kind, rules: d.kind === 'auto' ? { tags: d.tags } : {},
       sort: d.sort, publish_online: d.publishOnline, seo_title: d.seoTitle.trim(), seo_description: d.seoDescription.trim(), position: d.position,
+      ...(tr ? { translations: tr } : {}),
     };
     setBusy(true);
     const r = await saveCollection(d.id, row, d.kind === 'manual' ? d.items : []);
@@ -245,6 +249,16 @@ function Editor({ draft, items, taken, onClose, onSaved }: {
         <AreaRow label="תיאור" value={d.seoDescription} onChange={(v) => set({ seoDescription: v })} rows={2} max={STORE_LIMITS.seoDescription}
           hint={`${d.seoDescription.length} תווים · גוגל מציג בערך ${SEO_SHOWN.description}`} />
       </Block>
+
+      <LangTabs languages={languages} own={own}>
+        {(l) => {
+          const base = { title: d.title, description: d.description, seo_title: d.seoTitle, seo_description: d.seoDescription };
+          return { status: trStatus('collection', base, d.translations, l).status, panel: (
+            <TrFields entity="collection" lang={l} own={own} base={base} values={d.translations[l]}
+              onChange={(v) => set({ translations: withLang(d.translations, l, v) })} />
+          ) };
+        }}
+      </LangTabs>
 
       <div className={cx('sticky bottom-20 z-10 flex flex-wrap justify-end gap-2 rounded-lg bg-(--glass) py-2 backdrop-blur-sm sm:bottom-4')}>
         {d.id && (

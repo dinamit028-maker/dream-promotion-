@@ -6,7 +6,7 @@ import { cx } from '@/lib/utils';
 import { Button, Pill } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { applyKit, applyKitGuarded, bookingUrl, loadStore, type KitApplied, type StoreBundle } from './data';
-import { KITS, kitById, kitFor, planKit, type ApplyMode, type Kit, type KitChoices, type KitContext, type KitPlan } from './kits';
+import { KIT_PAGE_TR_WARNING, KITS, kitById, kitFor, planKit, type ApplyMode, type Kit, type KitChoices, type KitContext, type KitPlan } from './kits';
 import { PreviewButton } from './StoreSettings';
 import { POLICY_LABEL, type StoreRow } from './store';
 import { Block, DraftConflict, Notice } from './ui';
@@ -172,7 +172,7 @@ function KitPlanView({ kit, mode, bundle, ctx, onBack, onApplied, onRefresh }: {
           ))}
           {plan.pageConflicts.map((c) => (
             <li key={c.id}><Check on={choices.replacePages.includes(c.id)} onChange={() => toggle('replacePages', c.id)} label={`להחליף את העמוד "${c.title}"`}
-              sub={`כבר יש עמוד בכתובת /pages/${c.slug}. בלי סימון — העמוד שלכם נשאר.`} /></li>
+              sub={`כבר יש עמוד בכתובת /pages/${c.slug}. בלי סימון — העמוד שלכם נשאר.${c.translated ? ` ${KIT_PAGE_TR_WARNING}` : ''}`} /></li>
           ))}
         </ul>
       </>}
