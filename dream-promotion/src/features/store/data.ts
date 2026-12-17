@@ -458,6 +458,8 @@ export interface OrderDetail {
   order: OrderRow; lines: OrderLine[]; events: OrderEvent[];
   /** stage 4 (migration 3600): what was sent to the customer, the documents and refunds of its sale */
   emails: OrderEmail[]; docs: OrderDoc[]; refunds: OrderRefund[]; saleItems: { name: string; qty: number; price: number }[]; storeName: string;
+  /** 2.139: the store's own language (stores.lang) — the badge "הקונה קנה/ה באנגלית" when the order's differs */
+  storeLang: string;
 }
 export async function loadOrder(id: string): Promise<Result<OrderDetail | null>> {
   const sb = supabase();
@@ -476,7 +478,7 @@ export async function loadOrder(id: string): Promise<Result<OrderDetail | null>>
     order.saleId ? sb.from('documents').select('id, doc_type, doc_number, share_token').eq('sale_id', order.saleId).order('issued_at') : Promise.resolve({ data: [], error: null }),
     order.saleId ? sb.from('sale_refunds').select('id, amount, created_at, restock, reason').eq('sale_id', order.saleId).order('created_at') : Promise.resolve({ data: [], error: null }),
     order.saleId ? sb.from('sales').select('items').eq('id', order.saleId).maybeSingle() : Promise.resolve({ data: null, error: null }),
-    sb.from('stores').select('name').eq('id', (o.data as any).store_id).maybeSingle(),
+    sb.from('stores').select('name, lang').eq('id', (o.data as any).store_id).maybeSingle(),
   ]);
   return { ok: true, data: {
     order, lines: ((l.data ?? []) as any[]).map(toOrderLine), events: ((e.data ?? []) as any[]).map(toOrderEvent),
@@ -484,7 +486,7 @@ export async function loadOrder(id: string): Promise<Result<OrderDetail | null>>
     docs: ((d.data ?? []) as any[]).map((x) => ({ id: x.id, type: Number(x.doc_type), number: Number(x.doc_number), token: x.share_token })),
     refunds: ((r.data ?? []) as any[]).map((x) => ({ id: x.id, amount: Number(x.amount), at: x.created_at, restock: Boolean(x.restock), reason: x.reason ?? '' })),
     saleItems: (((s.data as any)?.items ?? []) as any[]).map((x) => ({ name: String(x.name ?? ''), qty: Number(x.qty ?? 0), price: Number(x.price ?? 0) })),
-    storeName: String((st.data as any)?.name ?? ''),
+    storeName: String((st.data as any)?.name ?? ''), storeLang: String((st.data as any)?.lang ?? 'he'),
   } };
 }
 

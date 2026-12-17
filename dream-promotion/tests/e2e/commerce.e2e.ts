@@ -1163,7 +1163,7 @@ async function main() {
       fake.tables.orders = [{ id, business_id: BIZ, store_id: store().id, number: 1001, is_test: true, payment_status: 'test_paid', fulfillment_status: 'unfulfilled',
         currency: 'ILS', subtotal: 240, discount: 24, shipping: 30, total: 246, coupon_code: 'WELCOME10', customer_name: 'דנה כהן', customer_phone: '0501234567',
         customer_email: 'dana@example.com', delivery_method: 'delivery', address: { city: 'תל אביב', street: 'הרצל', house: '5', apartment: '' }, notes: 'בבקשה להשאיר ליד הדלת',
-        provider: 'payplus', created_at: '2026-10-06T09:00:00Z', paid_at: '2026-10-06T09:03:00Z', expires_at: '2026-10-06T09:15:00Z' },
+        provider: 'payplus', created_at: '2026-10-06T09:00:00Z', paid_at: '2026-10-06T09:03:00Z', expires_at: '2026-10-06T09:15:00Z', lang: 'en' },
         { id: randomUUID(), business_id: BIZ, store_id: store().id, number: 1002, is_test: true, payment_status: 'failed', currency: 'ILS', subtotal: 120, discount: 0,
           shipping: 0, total: 120, coupon_code: '', customer_name: 'בני', customer_phone: '0521111111', customer_email: 'b@example.com', delivery_method: 'pickup',
           address: {}, notes: '', provider: 'payplus', created_at: '2026-10-06T10:00:00Z', paid_at: null, expires_at: '2026-10-06T10:15:00Z' }];
@@ -1183,6 +1183,8 @@ async function main() {
       await st.waitForURL(new RegExp(`/store/orders/${id}$`));
       await st.getByText('הזמנת בדיקה: לא חויב כסף, לא נוצרה מכירה, המלאי לא זז ולא הופק מסמך.').waitFor({ timeout: 60_000 });
       await st.getByText('2 × חולצת כותנה — M / שחור').waitFor();
+      // 2.139: bought on the site in English (orders.lang) — a small badge by the shopper
+      await st.getByText('הקונה קנה/ה באנגלית', { exact: true }).waitFor();
       await st.getByText(/משלוח: הרצל 5, תל אביב/).waitFor();
       await st.getByText(/התשלום אושר ע״י חברת הסליקה \(סביבת בדיקה\)/).waitFor();
       assert.equal(await st.getByRole('button', { name: /שולם|החזר|ביטול/ }).count(), 0, 'nothing here changes an order');
@@ -1210,6 +1212,7 @@ async function main() {
       await st.getByText(/חסרים פרטי העסק למסמכים/).first().waitFor({ timeout: 60_000 });
       await block(st, 'מסמך').getByRole('button', { name: 'נסו שוב' }).waitFor();
       await st.getByText(/הלקוח ביקש לבטל את ההזמנה .*הזמנתי בטעות/).waitFor();
+      assert.equal(await st.getByText(/הקונה קנה\/ה/).count(), 0, '2.139: no language on the order — no badge, the page as before');
       // 2.79: paid after its hold ran out, and the shirt was gone by then — said on the order and in its timeline
       await st.getByText(/חסר במלאי: חולצת כותנה \(L \/ לבן\) — הוזמנה 1, אין\./).waitFor();
       await st.getByText(/אחרי שזמן השמירה עבר, וחסר מלאי/).waitFor();

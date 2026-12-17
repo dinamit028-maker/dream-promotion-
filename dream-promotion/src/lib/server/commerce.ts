@@ -16,6 +16,7 @@ import {
   type EmailKind, type StoreAlert,
 } from '@/features/store/commerce';
 import { missingRpc } from '@/features/store/live';
+import { emailPrefix, orderEmailLang, storeWordsIn } from '@/features/store/order-email-words';
 import type { RefundPlan } from '@/features/register/refunds';
 
 /**
@@ -153,8 +154,8 @@ async function sendOne(db: Db, e: OutboxRow) {
   if (e.kind === 'order_owner_copy') return sendOwnerCopy(db, e);
   const [{ data: o }, { data: lines }, { data: st }, { data: dom }] = await Promise.all([
     db.from('orders').select('*').eq('id', e.order_id).eq('business_id', e.business_id).maybeSingle(),
-    db.from('order_lines').select('name, variant_label, qty, unit_price, line_total, position').eq('order_id', e.order_id).order('position'),
-    db.from('stores').select('name, phone, email, address, pickup_note').eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle(),
+    db.from('order_lines').select('name, shopper_name, variant_label, qty, unit_price, line_total, position').eq('order_id', e.order_id).order('position'),
+    db.from('stores').select('name, phone, email, address, pickup_note, lang, languages, translations').eq('id', e.store_id).eq('business_id', e.business_id).maybeSingle(),
     db.from('store_email_domains').select('domain, status, from_name').eq('store_id', e.store_id).maybeSingle(),
   ]);
   if (!o || !st) return { error: 'order or store not found', final: true };
@@ -165,20 +166,25 @@ async function sendOne(db: Db, e: OutboxRow) {
     const { data: r } = await db.from('sale_refunds').select('amount').eq('id', e.ref).eq('business_id', e.business_id).maybeSingle();
     refundAmount = Number(r?.amount ?? 0);
   }
-  const baseUrl = await storeBaseUrl(e.store_id);
+  // 2.139: in the order's language (orders.lang; null = the store's): its words, the store's name and address in it, the site's
+  // pages in it (/en, /ar while the site has it), and each line's name as the shopper saw it (shopper_name, else the stored name)
+  const lang = orderEmailLang(o.lang, st.lang);
+  const own = storeWordsIn(lang, st.lang, st.translations, { name: st.name, address: st.address ?? '' });
+  const home = await storeBaseUrl(e.store_id);
+  const baseUrl = home ? `${home}${emailPrefix(lang, st.lang, st.languages)}` : home;
   const ref = orderRef(o.id);
   const mail = orderEmail(e.kind,
-    { name: st.name, phone: st.phone ?? '', email: st.email ?? '', address: st.address ?? '', pickupNote: st.pickup_note ?? '', baseUrl },
+    { name: own.name, phone: st.phone ?? '', email: st.email ?? '', address: own.address, pickupNote: st.pickup_note ?? '', baseUrl },
     {
       number: Number(o.number), isTest: Boolean(o.is_test), currency: o.currency ?? 'ILS', subtotal: Number(o.subtotal), discount: Number(o.discount),
       shipping: Number(o.shipping), total: Number(o.total), customerName: o.customer_name, deliveryMethod: o.delivery_method,
       address: (o.address ?? {}) as Record<string, string>,
-      lines: ((lines ?? []) as any[]).map((l) => ({ name: l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total),
+      lines: ((lines ?? []) as any[]).map((l) => ({ name: l.shopper_name || l.name, variantLabel: l.variant_label ?? '', qty: Number(l.qty), lineTotal: Number(l.line_total),
         ...(l.unit_price != null ? { unitPrice: Number(l.unit_price) } : {}) })),
       trackingNumber: o.tracking_number ?? '', trackingUrl: o.tracking_url ?? '',
       invoiceExternal: o.invoice_external === true,
     },
-    { orderUrl: baseUrl && ref ? `${baseUrl}/orders/${ref}` : null, refundAmount });
+    { orderUrl: baseUrl && ref ? `${baseUrl}/orders/${ref}` : null, refundAmount, lang });
   return sendEmail({ from, to: e.to_email, subject: mail.subject, html: mail.html, text: mail.text, replyTo: st.email || undefined, key: `dp-email-${e.id}` });
 }
 

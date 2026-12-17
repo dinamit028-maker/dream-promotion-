@@ -5,7 +5,7 @@ import { Button, Field, Input, PageHead, Pill, Select } from '@/components/ui/pr
 import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { DOC_LABEL, docNumberLabel } from '@/features/documents/documents';
-import { DOCUMENT_STATUS_HE, EMAIL_KIND_HE, FULFILLMENT_HE, eventText, ORDER_FILTERS, orderLabel, stockShortText, type OrderRow } from './checkout';
+import { DOCUMENT_STATUS_HE, EMAIL_KIND_HE, FULFILLMENT_HE, eventText, ORDER_FILTERS, orderLabel, shopperLangBadge, stockShortText, type OrderRow } from './checkout';
 import { packingSlip } from './commerce';
 import { alertsSeen, loadExternalDue, loadLiveState, loadOrder, loadOrders, refundOrder, retryOrderDocument, setFulfillment, setOrderExternalInvoice, type OrderDetail } from './data';
 import { EXTERNAL_DOC_LABEL, externalNumberError, needsExternalNumber, orderDocLabel } from './live';
@@ -125,6 +125,7 @@ export function StoreOrder({ id }: { id: string }) {
       {!o.isTest && paid && (o.invoiceExternal ? <ExternalInvoiceBlock o={o} onChange={reload} /> : <DocumentBlock d={d} onChange={reload} />)}
       <Block title="הקונה">
         <p className="font-semibold">{o.customerName}</p>
+        {shopperLangBadge(o.lang, d.storeLang) && <p className="mt-1"><Pill>{shopperLangBadge(o.lang, d.storeLang)}</Pill></p>}
         <p><a href={`tel:${o.customerPhone}`} className="text-primary" dir="ltr">{o.customerPhone}</a> · <a href={`mailto:${o.customerEmail}`} className="text-primary" dir="ltr">{o.customerEmail}</a></p>
         <p className="mt-2 text-sm">{o.deliveryMethod === 'delivery' ? `משלוח: ${[a.street, a.house].filter(Boolean).join(' ')}${a.apartment ? `, דירה ${a.apartment}` : ''}, ${a.city ?? ''}` : 'איסוף עצמי'}</p>
         {o.notes && <p className="mt-2 rounded-md bg-surface-2 p-3 text-sm">{o.notes}</p>}

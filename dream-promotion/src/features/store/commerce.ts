@@ -5,6 +5,7 @@ import type { NewDoc } from '@/features/finance/compose';
 import type { Sale } from '@/features/register/money';
 import { planRefund, type RefundRequest, type RefundPlan, REFUND_ERROR_HE } from '@/features/register/refunds';
 import type { Refund } from '@/features/register/money';
+import { EXTERNAL_INVOICE_SENTENCE, ORDER_EMAIL_WORDS, type EmailLang, type OrderEmailWords } from './order-email-words';
 
 /**
  * Dream Commerce stage 4 (2.57.0): what happens to a paid order on the dashboard's server — the rules only (no database,
@@ -80,97 +81,100 @@ export interface Email { subject: string; html: string; text: string }
  * A service email (confirmation, ready, shipped, refund): no advertising in it, ever (stage 5 adds marketing, with consent).
  * The confirmation carries the seller's details and the link to the returns policy — the disclosure of a distance sale
  * (NEEDS_LEGAL_VERIFICATION: the exact content is the lawyer's). A test order says so in the subject and on top.
+ * 2.139: in the order's language (`x.lang` — orderEmailLang; Hebrew when not given): the words from order-email-words.ts only,
+ * `lang` / `dir` on the html. Hebrew is the text of before, byte for byte.
  */
-export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number }): Email {
-  if (o.invoiceExternal && !o.isTest) return externalOrderEmail(kind, s, o, x);
-  const test = o.isTest ? ' (הזמנת בדיקה)' : '';
-  const hi = `שלום ${o.customerName},`;
-  const link = x.orderUrl ? `לצפייה בהזמנה ובמסמך: ${x.orderUrl}` : '';
-  const seller = [s.name, s.phone && `טלפון ${s.phone}`, s.email && `מייל ${s.email}`, s.address].filter(Boolean).join(' · ');
-  const policies = s.baseUrl ? `מדיניות ביטולים והחזרות: ${s.baseUrl}/policies/returns` : '';
+export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number; lang?: EmailLang }): Email {
+  const lang = x.lang ?? 'he';
+  const w = ORDER_EMAIL_WORDS[lang];
+  if (o.invoiceExternal && !o.isTest) return externalOrderEmail(kind, s, o, x, lang);
+  const test = o.isTest ? w.testTag : '';
+  const hi = w.hi(o.customerName);
+  const link = x.orderUrl ? w.viewOrderDoc(x.orderUrl) : '';
+  const seller = sellerOf(w, s);
+  const policies = s.baseUrl ? w.policies(`${s.baseUrl}/policies/returns`) : '';
   let subject: string; let lines: string[];
   switch (kind) {
     case 'order_confirmation': {
-      subject = `אישור הזמנה #${o.number} — ${s.name}${test}`;
+      subject = w.confirmSubject(o.number, s.name, test);
       const items = o.lines.map((l) => `${l.name}${l.variantLabel ? ` — ${l.variantLabel}` : ''} × ${l.qty} · ${money(l.lineTotal, o.currency)}`);
       const sums = [
-        o.discount > 0 ? `הנחה: −${money(o.discount, o.currency)}` : '',
-        o.deliveryMethod === 'delivery' ? `משלוח: ${o.shipping > 0 ? money(o.shipping, o.currency) : 'חינם'}` : 'איסוף עצמי',
-        `סה״כ ששולם: ${money(o.total, o.currency)}`,
+        o.discount > 0 ? w.discount(money(o.discount, o.currency)) : '',
+        o.deliveryMethod === 'delivery' ? w.shipping(o.shipping > 0 ? money(o.shipping, o.currency) : w.free) : w.pickupSelf,
+        w.totalPaid(money(o.total, o.currency)),
       ].filter(Boolean);
-      const where = o.deliveryMethod === 'delivery'
-        ? `כתובת למשלוח: ${[o.address.street, o.address.house, o.address.apartment && `דירה ${o.address.apartment}`, o.address.city].filter(Boolean).join(' ')}`
-        : `איסוף: ${s.pickupNote || s.address || 'נעדכן כשההזמנה מוכנה'}`;
-      lines = [hi, `קיבלנו את ההזמנה שלך (#${o.number}) והתשלום אושר.${test}`, '', ...items, '', ...sums, where, '', link, '', `פרטי המוכר: ${seller}`, policies];
+      lines = [hi, w.confirmed(o.number, test), '', ...items, '', ...sums, whereOf(w, s, o), '', link, '', w.seller(seller), policies];
       break;
     }
     case 'order_ready':
-      subject = `ההזמנה #${o.number} מוכנה לאיסוף — ${s.name}${test}`;
-      lines = [hi, `ההזמנה שלך (#${o.number}) מוכנה לאיסוף.`, s.pickupNote || s.address, '', link, '', `פרטי המוכר: ${seller}`];
+      subject = w.readySubject(o.number, s.name, test);
+      lines = [hi, w.ready(o.number), s.pickupNote || s.address, '', link, '', w.seller(seller)];
       break;
     case 'order_shipped':
-      subject = `ההזמנה #${o.number} נשלחה — ${s.name}${test}`;
-      lines = [hi, `ההזמנה שלך (#${o.number}) יצאה אלייך.`, o.trackingNumber ? `מספר מעקב: ${o.trackingNumber}` : '', o.trackingUrl ? `מעקב: ${o.trackingUrl}` : '',
-        '', link, '', `פרטי המוכר: ${seller}`];
+      subject = w.shippedSubject(o.number, s.name, test);
+      lines = [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(o.trackingNumber) : '', o.trackingUrl ? w.trackingAt(o.trackingUrl) : '',
+        '', link, '', w.seller(seller)];
       break;
     case 'order_refunded':
-      subject = `החזר כספי להזמנה #${o.number} — ${s.name}${test}`;
-      lines = [hi, `ביצענו החזר של ${money(x.refundAmount ?? 0, o.currency)} להזמנה #${o.number}, לכרטיס שבו שילמת.`,
-        'הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.', '', link, '', `פרטי המוכר: ${seller}`];
+      subject = w.refundSubject(o.number, s.name, test);
+      lines = [hi, w.refunded(money(x.refundAmount ?? 0, o.currency), o.number), w.refundTiming, '', link, '', w.seller(seller)];
       break;
   }
-  return emailOf(subject, lines);
+  return emailOf(subject, lines, lang);
+}
+/** the seller's details on one line */
+const sellerOf = (w: OrderEmailWords, s: EmailStore) => [s.name, s.phone && w.phone(s.phone), s.email && w.email(s.email), s.address].filter(Boolean).join(' · ');
+/** where the order goes: the delivery address, or where it is picked up */
+function whereOf(w: OrderEmailWords, s: EmailStore, o: EmailOrder): string {
+  return o.deliveryMethod === 'delivery'
+    ? w.shipTo([o.address.street, o.address.house, o.address.apartment && w.apartment(o.address.apartment), o.address.city].filter(Boolean).join(' '))
+    : w.pickupAt(s.pickupNote || s.address || w.pickupLater);
 }
 /** the lines of an email as its text and its HTML (every value escaped; an https address becomes a link) */
-function emailOf(subject: string, lines: string[]): Email {
+function emailOf(subject: string, lines: string[], lang: EmailLang = 'he'): Email {
   const kept = lines.filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''));
   const text = kept.join('\n').trim();
-  const html = `<!doctype html><html lang="he" dir="rtl"><body style="font-family:Arial,sans-serif;line-height:1.6;color:#111">`
+  const html = `<!doctype html><html lang="${lang}" dir="${ORDER_EMAIL_WORDS[lang].dir}"><body style="font-family:Arial,sans-serif;line-height:1.6;color:#111">`
     + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${linkify(l)}</p>`)).join('') + `</body></html>`;
   return { subject: subject.slice(0, 200), html, text };
 }
 
-/**
- * The owner's sentence (12.12.2026), word for word: an order whose invoice is issued in יש חשבונית tells the customer the invoice
- * comes by email after the order is sent — Dream never sends it (the business does, from יש חשבונית).
- */
-export const EXTERNAL_INVOICE_SENTENCE = 'החשבונית תישלח אלייך במייל לאחר שליחת ההזמנה';
+/** the owner's sentence (12.12.2026) — from order-email-words.ts (2.139: with its English and Arabic) */
+export { EXTERNAL_INVOICE_SENTENCE };
 
 /**
  * 2.128: the customer's emails of an order whose invoice is issued outside (יש חשבונית). "תודה שקנית": the products, their quantities
  * and prices, the delivery or pickup, the total — and NO document and no link to one (there is none in Dream), with the owner's
  * sentence. "ready" / "shipped" are the same as for every order, except the link reads "לצפייה בהזמנה" (no document there).
+ * 2.139: in the order's language, the 'יש חשבונית' sentence too.
  */
-function externalOrderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number }): Email {
-  const hi = `שלום ${o.customerName},`;
-  const link = x.orderUrl ? `לצפייה בהזמנה: ${x.orderUrl}` : '';
-  const seller = [s.name, s.phone && `טלפון ${s.phone}`, s.email && `מייל ${s.email}`, s.address].filter(Boolean).join(' · ');
-  const policies = s.baseUrl ? `מדיניות ביטולים והחזרות: ${s.baseUrl}/policies/returns` : '';
+function externalOrderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { orderUrl: string | null; refundAmount?: number }, lang: EmailLang): Email {
+  const w = ORDER_EMAIL_WORDS[lang];
+  const hi = w.hi(o.customerName);
+  const link = x.orderUrl ? w.viewOrder(x.orderUrl) : '';
+  const seller = sellerOf(w, s);
+  const policies = s.baseUrl ? w.policies(`${s.baseUrl}/policies/returns`) : '';
   switch (kind) {
     case 'order_confirmation': {
       const items = o.lines.map((l) => `${l.name}${l.variantLabel ? ` — ${l.variantLabel}` : ''} × ${l.qty}`
-        + `${l.unitPrice != null ? ` · ${money(l.unitPrice, o.currency)} ליחידה` : ''} · ${money(l.lineTotal, o.currency)}`);
+        + `${l.unitPrice != null ? ` · ${w.perUnit(money(l.unitPrice, o.currency))}` : ''} · ${money(l.lineTotal, o.currency)}`);
       const sums = [
-        `סכום המוצרים: ${money(o.subtotal, o.currency)}`,
-        o.discount > 0 ? `הנחה: −${money(o.discount, o.currency)}` : '',
-        o.deliveryMethod === 'delivery' ? `משלוח: ${o.shipping > 0 ? money(o.shipping, o.currency) : 'חינם'}` : 'איסוף עצמי',
-        `סה״כ ששולם: ${money(o.total, o.currency)}`,
+        w.subtotal(money(o.subtotal, o.currency)),
+        o.discount > 0 ? w.discount(money(o.discount, o.currency)) : '',
+        o.deliveryMethod === 'delivery' ? w.shipping(o.shipping > 0 ? money(o.shipping, o.currency) : w.free) : w.pickupSelf,
+        w.totalPaid(money(o.total, o.currency)),
       ].filter(Boolean);
-      const where = o.deliveryMethod === 'delivery'
-        ? `כתובת למשלוח: ${[o.address.street, o.address.house, o.address.apartment && `דירה ${o.address.apartment}`, o.address.city].filter(Boolean).join(' ')}`
-        : `איסוף: ${s.pickupNote || s.address || 'נעדכן כשההזמנה מוכנה'}`;
-      return emailOf(`תודה שקנית — הזמנה #${o.number} — ${s.name}`, [hi, `תודה שקנית! קיבלנו את ההזמנה שלך (#${o.number}) והתשלום אושר.`, '',
-        ...items, '', ...sums, where, '', EXTERNAL_INVOICE_SENTENCE, '', link, '', `פרטי המוכר: ${seller}`, policies]);
+      return emailOf(w.thanksSubject(o.number, s.name), [hi, w.thanks(o.number), '',
+        ...items, '', ...sums, whereOf(w, s, o), '', w.externalInvoice, '', link, '', w.seller(seller), policies], lang);
     }
     case 'order_ready':
-      return emailOf(`ההזמנה #${o.number} מוכנה לאיסוף — ${s.name}`,
-        [hi, `ההזמנה שלך (#${o.number}) מוכנה לאיסוף.`, s.pickupNote || s.address, '', link, '', `פרטי המוכר: ${seller}`]);
+      return emailOf(w.readySubject(o.number, s.name, ''), [hi, w.ready(o.number), s.pickupNote || s.address, '', link, '', w.seller(seller)], lang);
     case 'order_shipped':
-      return emailOf(`ההזמנה #${o.number} נשלחה — ${s.name}`, [hi, `ההזמנה שלך (#${o.number}) יצאה אלייך.`, o.trackingNumber ? `מספר מעקב: ${o.trackingNumber}` : '',
-        o.trackingUrl ? `מעקב: ${o.trackingUrl}` : '', '', link, '', `פרטי המוכר: ${seller}`]);
+      return emailOf(w.shippedSubject(o.number, s.name, ''), [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(o.trackingNumber) : '',
+        o.trackingUrl ? w.trackingAt(o.trackingUrl) : '', '', link, '', w.seller(seller)], lang);
     case 'order_refunded':
-      return emailOf(`החזר כספי להזמנה #${o.number} — ${s.name}`, [hi, `ביצענו החזר של ${money(x.refundAmount ?? 0, o.currency)} להזמנה #${o.number}, לכרטיס שבו שילמת.`,
-        'הזמן עד שההחזר מופיע בפירוט החיובים תלוי בחברת האשראי.', 'חשבונית זיכוי תישלח אלייך במייל בנפרד.', '', link, '', `פרטי המוכר: ${seller}`]);
+      return emailOf(w.refundSubject(o.number, s.name, ''), [hi, w.refunded(money(x.refundAmount ?? 0, o.currency), o.number),
+        w.refundTiming, w.externalCredit, '', link, '', w.seller(seller)], lang);
   }
 }
 
