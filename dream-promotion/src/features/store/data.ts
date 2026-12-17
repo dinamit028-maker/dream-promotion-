@@ -6,7 +6,7 @@ import {
 } from './checkout';
 import { afterPublish, afterSave, baseOf, draftConflict, DRAFT_CONFLICT_HE, type DraftBase, type VersionLike } from './draft-guard';
 import { kitPayload, planBlocked, type KitChoices, type KitPlan } from './kits';
-import { cleanLanguages, langOf, type Lang, type Tr } from './i18n';
+import { cleanGlossary, cleanLanguages, langOf, type Lang, type Tr } from './i18n';
 import { externalInvoiceDue, liveError, missingRpc, toLiveState, LIVE_ACK_HE, type LiveState } from './live';
 import {
   missingFromError, toCollection, toDomain, toMenuLinks, toPage, toStore, toVersion,
@@ -139,6 +139,14 @@ export function storeLangs(): Promise<{ lang: Lang; languages: Lang[] } | null> 
   const p = langsCache;
   void p.then((v) => { if (v === null && langsCache === p) langsCache = null; });   // a failure is asked again next time
   return p;
+}
+/** 2.140: the store's glossary in one language (option names and values), for the AI's translation — {} when none or unreadable */
+export async function storeGlossary(lang: Lang): Promise<Record<string, string>> {
+  try {
+    const { data, error } = await supabase().from('stores').select('translations').maybeSingle();
+    if (error || !data) return {};
+    return cleanGlossary(((data as any).translations ?? {})[lang]?.glossary);
+  } catch { return {}; }
 }
 /**
  * 2.74: after a change the shoppers see, the storefront drops what it keeps of this store (its shared cache, at most five

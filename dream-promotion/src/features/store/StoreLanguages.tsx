@@ -6,6 +6,9 @@ import { Spinner } from '@/components/ui/feedback';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import { loadCatalog } from '@/features/catalog/data';
 import { updateStore, type StoreBundle } from './data';
+import { SiteTranslate } from './SiteTranslate';
+import { useAiAvailable } from './TrAi';
+import { translateTargets } from './site-translate';
 import { LangTabs, TrFields } from './LangTabs';
 import {
   cleanGlossary, cleanText, cleanTr, countShown, GLOSSARY, LANG_DIR, LANG_IN, LANG_LABEL, LANGS, languagesForPick, languagesProblem, languagesWithDefault, linkStatus,
@@ -25,7 +28,11 @@ const glossRows = (tr: Tr, l: Lang): GlossRow[] => Object.entries(cleanGlossary(
  * the other languages (up to 2), how far each one is translated (with links to the screens), the store's details in each, and
  * its glossary (option names and values: "צבע" → "Color"). Saved by its own button, through updateStore (the site refreshes).
  */
-export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bundle: StoreBundle; onSaved: (s: StoreRow) => void }) {
+export function StoreLanguages({ store, bundle, onSaved, reload }: {
+  store: StoreRow; bundle: StoreBundle; onSaved: (s: StoreRow) => void;
+  /** 2.140: after "✨ תרגום כל האתר" — the store's data again (the card then shows what was saved) */
+  reload?: () => Promise<{ ok: boolean; data?: StoreBundle }>;
+}) {
   const [own, setOwn] = useState<Lang>(store.lang);
   const [langs, setLangs] = useState<Lang[]>(store.languages);
   // what the toggles chose, before any pick of a default language: picking a language and then going back restores it
@@ -34,6 +41,9 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
   const [gloss, setGloss] = useState<Partial<Record<Lang, GlossRow[]>>>(() => Object.fromEntries(LANGS.map((l) => [l, glossRows(store.translations, l)])));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error' | 'warn'; text: string } | null>(null);
+  // 2.140: a change on this card that is not saved yet — the whole-site translation waits for it (it would be overwritten after)
+  const [dirty, setDirty] = useState(false);
+  const [tick, setTick] = useState(0);
   const draftStore = store.status === 'draft';
   const others = LANGS.filter((l) => l !== own);
   const active = langs.filter((l) => l !== own);
@@ -45,11 +55,11 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
     let alive = true;
     void loadCatalog().then((r) => { if (alive) setItems(r.ok ? r.data.items.filter((i) => i.publishOnline) : []); });
     return () => { alive = false; };
-  }, [store.languages.length]);
+  }, [store.languages.length, tick]);
 
-  const toggle = (l: Lang) => { const next = langs.includes(l) ? langs.filter((y) => y !== l) : [...langs, l]; setLangs(next); setChosen(LANGS.filter((x) => next.includes(x) || (x === own && chosen.includes(own)))); setMsg(null); };
-  const setLangTr = (l: Lang, v: TrLang) => { setTr((t) => withLang(t, l, { ...v, glossary: t[l]?.glossary ?? {} })); setMsg(null); };
-  const setRows = (l: Lang, rows: GlossRow[]) => { setGloss((g) => ({ ...g, [l]: rows })); setMsg(null); };
+  const toggle = (l: Lang) => { setDirty(true); const next = langs.includes(l) ? langs.filter((y) => y !== l) : [...langs, l]; setLangs(next); setChosen(LANGS.filter((x) => next.includes(x) || (x === own && chosen.includes(own)))); setMsg(null); };
+  const setLangTr = (l: Lang, v: TrLang) => { setDirty(true); setTr((t) => withLang(t, l, { ...v, glossary: t[l]?.glossary ?? {} })); setMsg(null); };
+  const setRows = (l: Lang, rows: GlossRow[]) => { setDirty(true); setGloss((g) => ({ ...g, [l]: rows })); setMsg(null); };
 
   const save = async () => {
     const languages = languagesWithDefault(active, own);
@@ -72,11 +82,21 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
     setBusy(false);
     // a refusal (e.g. Arabic as the default language before the database allows it) saved nothing: the screen keeps what was typed
     if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
-    onSaved(r.data);
+    onSaved(r.data); setDirty(false);
     setOwn(r.data.lang); setLangs(r.data.languages); setChosen(r.data.languages); setTr(r.data.translations);
     setGloss(Object.fromEntries(LANGS.map((l) => [l, glossRows(r.data.translations, l)])));
     setMsg({ tone: 'ok', text: 'השפות נשמרו. האתר מתעדכן תוך רגע.' });
   };
+
+  // after a whole-site translation: the data again, and this card's own fields from what is saved now
+  const translated = async () => {
+    const r = reload ? await reload() : null;
+    const s = r?.ok && r.data?.store ? r.data.store : null;
+    if (s) { setTr(s.translations); setGloss(Object.fromEntries(LANGS.map((l) => [l, glossRows(s.translations, l)]))); setDirty(false); }
+    setTick((t) => t + 1);
+  };
+  const aiOk = useAiAvailable();
+  const targets = aiOk ? translateTargets(store.languages).filter((l) => l !== store.lang) : [];
 
   const base = { name: store.name, description: store.description, seo_title: store.seoTitle, address: store.address };
   const pagesOn = bundle.pages.filter((p) => p.published);
@@ -96,7 +116,7 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
       <label className="mb-1 flex min-h-11 items-center justify-between gap-3">
         <span className="text-sm font-semibold text-ink-2">שפת ברירת המחדל</span>
         <SmallSelect value={own} disabled={!draftStore || busy} className="w-auto" aria-label="שפת ברירת המחדל"
-          onChange={(e) => { const l = e.target.value as Lang; setOwn(l); setLangs(languagesForPick(chosen, l)); setMsg(null); }}>
+          onChange={(e) => { const l = e.target.value as Lang; setDirty(true); setOwn(l); setLangs(languagesForPick(chosen, l)); setMsg(null); }}>
           {LANGS.map((l) => <option key={l} value={l} lang={l}>{LANG_LABEL[l]}</option>)}
         </SmallSelect>
       </label>
@@ -148,6 +168,12 @@ export function StoreLanguages({ store, bundle, onSaved }: { store: StoreRow; bu
             })}
           </ul>
           <p className="mt-2 text-xs text-muted">עמוד נחשב מתורגם כשיש לו כותרת וטקסט בשפה, והוא סומן "פורסם בשפה הזו".</p>
+          {targets.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+              {targets.map((l) => <SiteTranslate key={l} lang={l} disabled={dirty || busy} onDone={translated} />)}
+              {dirty && <span className="text-xs text-muted">קודם לשמור את השינויים בכרטיס הזה.</span>}
+            </div>
+          )}
         </div>
       )}
 

@@ -71,7 +71,7 @@ export function StoreSettings({ root = '', storefrontUrl = '' }: { root?: string
       <Settings root={root} storefrontUrl={storefrontUrl} store={store} domains={data!.domains} reload={reload} setStore={(s) => setData((d) => (d ? { ...d, store: s } : d))}
         setDomains={(domains) => setData((d) => (d ? { ...d, domains } : d))} />
       {/* only once the languages' migration is in the database; a store without other languages sees the card with its default language and the switches (no tabs) */}
-      {store.i18nReady && <StoreLanguages store={store} bundle={data!} onSaved={(s) => setData((d) => (d ? { ...d, store: s } : d))} />}
+      {store.i18nReady && <StoreLanguages store={store} bundle={data!} reload={reload} onSaved={(s) => setData((d) => (d ? { ...d, store: s } : d))} />}
     </>
   );
 }
