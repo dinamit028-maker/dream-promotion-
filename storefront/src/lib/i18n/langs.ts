@@ -33,7 +33,8 @@ export const intlLocale = (lang: Lang): string => INTL_LOCALE[lang] ?? INTL_LOCA
  *  for undefined (so a page in the store's own language is exactly as before) */
 export const langAttrs = (lang: Lang | undefined): { lang?: Lang; dir?: 'rtl' | 'ltr' } => (lang ? { lang, dir: dirOf(lang) } : {});
 /** 2.136 (review): the language of the store's own words that have no translation yet — product names in the cart, the
- *  checkout and an order (until 2.139): the store's own language on a page in another one; undefined on a page in its own */
+ *  checkout and an order: the store's own language on a page in another one; undefined on a page in its own. 2.139: the cart and
+ *  the checkout mark only a name that is not translated (lib/i18n/item-names.ts); an order's page marks them all */
 export const ownWordsLang = (site: { lang: Lang; defaultLang: Lang }): Lang | undefined => (site.lang === site.defaultLang ? undefined : site.defaultLang);
 
 /** 2.136: each language by a short code of its own — the switcher in a computer's header (עב / EN / ع); its full name is read */

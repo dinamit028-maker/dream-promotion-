@@ -4243,13 +4243,17 @@ async function main() {
         await page.goto(url('langs.test', '/en/cart'));
         await page.getByRole('heading', { level: 1, name: 'Shopping cart' }).waitFor();
         assert.equal(await page.getAttribute('html', 'lang'), 'en');
-        // 2.136 review: the product's name is the store's own words (until 2.139) — marked in its language
-        assert.equal(await page.locator('.cart-name').first().getAttribute('lang'), 'he');
-        assert.equal(await page.locator('.cart-name').first().getAttribute('dir'), 'rtl');
+        // 2.139: the product's name in the page's language (sf_item_names) — no marking; the variant's label is the store's own
+        // words, still marked in its language (2.136 review)
+        assert.equal((await page.locator('.cart-name').first().textContent())?.trim(), 'Mug');
+        assert.equal(await page.locator('.cart-name').first().getAttribute('lang'), null);
+        assert.equal(await page.locator('.cart-info .muted[lang="he"][dir="rtl"]').first().textContent(), 'לבן');
+        assert.ok(await page.getByRole('group', { name: /Mug/ }).count() >= 1, 'the quantity\'s name: the translated one');
         await page.getByRole('link', { name: 'Continue to checkout' }).click();
         await page.waitForURL(/\/en\/checkout$/);
         await page.getByRole('heading', { level: 1, name: 'Details and payment' }).waitFor();
-        assert.ok(await page.locator('.order-peek li [lang="he"][dir="rtl"]').count() >= 1, 'the checkout\'s lines: the names marked');
+        assert.match((await page.locator('.order-peek li').first().textContent()) ?? '', /^1 × Mug — לבן · /, 'the checkout\'s line: the translated name');
+        assert.equal(await page.locator('.order-peek li [lang="he"][dir="rtl"]').first().textContent(), 'לבן', 'only the variant\'s label marked');
         await page.getByLabel('Full name').fill('Dana Cohen');
         await page.getByLabel('Phone').fill('050-1234567');
         await page.getByLabel('Email', { exact: true }).fill('dana@example.com');
@@ -4262,7 +4266,11 @@ async function main() {
         assert.equal(await page.getAttribute('html', 'lang'), 'en');
         const links = await page.evaluate(() => Array.from(document.querySelectorAll('main a[href^="/"]')).map((a) => a.getAttribute('href')!));
         assert.ok(links.length && links.every((h: string) => h.startsWith('/en')), `the way on in English: ${links.join(' ')}`);
-        assert.ok(await page.locator('.order-lines li [lang="he"][dir="rtl"]').count() >= 1, 'the order\'s lines: the names marked');
+        assert.ok(await page.locator('.order-lines li [lang="he"][dir="rtl"]').count() >= 1, 'the order\'s lines: the names marked (sf_order_view: no item ids)');
+        // 2.139: the order remembers its language (sf_order_lang) and its line's name in it — for the emails
+        const ref = new URL(page.url()).searchParams.get('o')!;
+        assert.equal(psql(`select o.lang || '|' || coalesce(string_agg(l.shopper_name, ','), '') from public.orders o join public.order_lines l on l.order_id = o.id
+                            where o.store_id = '${LANGS_STORE}' and o.token_hash = encode(sha256(convert_to('${ref}', 'UTF8')), 'hex') group by o.lang`), 'en|Mug');
         // 2.136 review: the owner turned English off while the customer paid — the way back and the order page are no 404:
         // the store's own language
         if (width === 390) {

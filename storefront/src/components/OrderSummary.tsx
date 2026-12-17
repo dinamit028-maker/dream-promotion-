@@ -4,7 +4,8 @@ import { getT } from '@/lib/i18n/t';
 import { langAttrs, type Lang } from '@/lib/i18n/langs';
 
 /** an order's lines and sums — the "back from paying" page and the customer's order page (2.135: in the store's language).
- *  2.136 (review): `nameLang` — the products' names in the store's own language on a page in another one (until 2.139) */
+ *  2.136 (review): `nameLang` — the products' names in the store's own language on a page in another one. 2.139: still so —
+ *  sf_order_view gives an order's lines no item id and no shopper_name (the cart and the checkout are translated) */
 export function OrderSummary({ order, lang = 'he', nameLang }: { order: OrderView; lang?: Lang; nameLang?: Lang }) {
   const all = getT(lang);
   const t = all.orders, c = all.client.cart;

@@ -32,6 +32,9 @@ export async function POST(req: Request, { params }: Ctx) {
   const r = await startCheckout({
     storeId: site.storeId, storeName: site.ownName, preview: site.preview, origin: requestOrigin(req), cart: token,
     customer: customerOf(body), shopper: shopperKey(clientIp(req), site.storeId), lang: site.defaultLang, prefix: prefixOf(pageLang, site.defaultLang),
+    // 2.139: the order remembers the language it was bought in — only on a store with other languages, and only one of its own
+    // (the owner's preview of a language the store has not turned on: not recorded)
+    orderLang: site.languages.length > 1 && site.languages.includes(pageLang) ? pageLang : undefined,
   });
   return cartJson(req, r);                 // a refusal of the shop (details, stock, coupon) is an answer, not a broken request
 }

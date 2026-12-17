@@ -18,7 +18,8 @@ type SfFunction = 'sf_resolve_host' | 'sf_domain_seen' | 'sf_store' | 'sf_produc
   | 'sf_paylink' | 'sf_paylink_page' | 'sf_paylink_event' | 'sf_paylink_paid' | 'sf_paylink_failed' | 'sf_paylinks_unconfirmed'
   | 'sf_paylink_account' | 'sf_paylink_verified'
   | 'sf_lead_request'
-  | 'sf_order_account' | 'sf_live_account' | 'sf_live_verified';
+  | 'sf_order_account' | 'sf_live_account' | 'sf_live_verified'
+  | 'sf_item_names' | 'sf_order_lang';
 
 export class DataError extends Error {}
 
@@ -54,6 +55,7 @@ const CASTS: Record<string, string> = {
   p_signature_ok: 'boolean', p_payload: 'jsonb', p_txn: 'text', p_amount: 'numeric', p_currency: 'text', p_reason: 'text',
   p_limit: 'int', p_window: 'int', p_max: 'int', p_number: 'int', p_email: 'text', p_note: 'text',
   p_request: 'uuid', p_url: 'text', p_business: 'uuid', p_sealed: 'text', p_details: 'jsonb',
+  p_items: 'uuid[]', p_lang: 'text',
 };
 /** the functions that return text (the rest return JSON) */
 const TEXT_RESULT = new Set<SfFunction>(['sf_redirect', 'sf_store_unlock', 'sf_paylink_page']);
@@ -115,6 +117,12 @@ export const data = {
     call<CartResult>('sf_cart_coupon', { p_store: store, p_cart: cart, p_code: code, p_preview: preview }),
   checkoutStart: (store: string, cart: string, orderToken: string, customer: Record<string, string>, ipHash: string, preview: boolean) =>
     call<CheckoutStart>('sf_checkout_start', { p_store: store, p_cart: cart, p_order_token: orderToken, p_customer: customer, p_ip_hash: ipHash, p_preview: preview }),
+  /** 2.139 (migration 20261216007900): the products' translated names — {"<item id>": {"en": "…", "ar": "…"}}, only the names
+   *  that have a translation; the first 200 ids */
+  itemNames: (store: string, items: string[]) => call<Record<string, Partial<Record<string, string>>>>('sf_item_names', { p_store: store, p_items: items }),
+  /** 2.139: the language the order was bought in (once, while it is open and unpaid) — also its lines' names in that language */
+  orderLang: (store: string, order: string, lang: string) =>
+    call<{ ok: boolean; error?: string; lang?: string; changed?: boolean }>('sf_order_lang', { p_store: store, p_order: order, p_lang: lang }),
   orderPage: (store: string, order: string, page: string) => call<null>('sf_order_page', { p_store: store, p_order: order, p_page: page }),
   paymentAccount: (store: string) => call<PaymentAccount>('sf_payment_account', { p_store: store }),
   /**
