@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261217008000 — 2.139.0: the storefront's order pages ("order received", "my order") in the shopper's language.
--- Prepared only: NOT applied to the live database (the owner runs it in the SQL Editor, as ONE script; lock_timeout 5s).
+-- APPLIED to the live database on 2026-12-17 (owner's approval, via the MCP; md5 after = 20492f02… checked).
 -- Runs after 20261216007900 (orders.lang, order_lines.shopper_name) and 20261214007700 (sf_order_view's latest text): it stops
 -- at the top without them, changing nothing. No table, column, row, check or grant changes — one function is replaced, with the
 -- same signature (create or replace). Idempotent.
