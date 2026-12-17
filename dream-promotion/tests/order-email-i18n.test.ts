@@ -176,3 +176,18 @@ test('2.139: the owner\'s copy stays Hebrew; documents keep the stored name (no 
   for (const f of ['src/features/store/commerce.ts', 'src/features/documents/documents.ts', 'src/features/finance/rows.ts'])
     assert.doesNotMatch(readFileSync(path.join(ROOT, f), 'utf8'), /shopper_name/, `${f}: documents name the line by \`name\``);
 });
+
+test('2.139 (QA): a phone, an email and a tracking number stay whole in an Arabic / English line — isolated; Hebrew untouched', () => {
+  const s: EmailStore = { ...store, phone: '03-0000012', email: 'hi@shop.example.test' };
+  for (const lang of ['ar', 'en'] as const) {
+    const m = orderEmail('order_shipped', s, order, { orderUrl: 'https://shop.example.test/en/orders/abc.def', lang });
+    assert.ok(m.text.includes('\u206603-0000012\u2069') && m.text.includes('\u2066hi@shop.example.test\u2069') && m.text.includes('\u2066RR1\u2069'), `${lang}: text isolates`);
+    assert.ok(m.html.includes('<bdi dir="ltr">03-0000012</bdi>') && m.html.includes('<bdi dir="ltr">hi@shop.example.test</bdi>') && m.html.includes('<bdi dir="ltr">RR1</bdi>'), `${lang}: html bdi`);
+    assert.ok(!/[\u2066\u2069]/.test(m.html), `${lang}: no bare isolate left in the html`);
+    assert.ok(m.html.includes('<a href="https://shop.example.test/en/orders/abc.def">'), 'links untouched');
+  }
+  const ar = orderEmail('order_confirmation', s, order, { orderUrl: null, lang: 'ar' });
+  assert.ok(ar.text.includes('تفاصيل البائع: Clay Studio · هاتف \u206603-0000012\u2069'));
+  const he = orderEmail('order_shipped', s, order, { orderUrl: null, lang: 'he' });
+  assert.ok(!/[\u2066\u2069]|<bdi/.test(he.text + he.html), 'Hebrew: as before (the fixture test checks every byte)');
+});

@@ -91,7 +91,7 @@ export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { o
   const test = o.isTest ? w.testTag : '';
   const hi = w.hi(o.customerName);
   const link = x.orderUrl ? w.viewOrderDoc(x.orderUrl) : '';
-  const seller = sellerOf(w, s);
+  const seller = sellerOf(w, s, lang);
   const policies = s.baseUrl ? w.policies(`${s.baseUrl}/policies/returns`) : '';
   let subject: string; let lines: string[];
   switch (kind) {
@@ -112,7 +112,7 @@ export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { o
       break;
     case 'order_shipped':
       subject = w.shippedSubject(o.number, s.name, test);
-      lines = [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(o.trackingNumber) : '', o.trackingUrl ? w.trackingAt(o.trackingUrl) : '',
+      lines = [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(ltr(o.trackingNumber, lang)) : '', o.trackingUrl ? w.trackingAt(o.trackingUrl) : '',
         '', link, '', w.seller(seller)];
       break;
     case 'order_refunded':
@@ -122,8 +122,16 @@ export function orderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { o
   }
   return emailOf(subject, lines, lang);
 }
+/**
+ * 2.139 (QA): a left-to-right value (a phone, an email, a tracking number) inside a line in another language than Hebrew — kept
+ * whole (an Arabic line showed "03-0000012" as "0000012-03"): in the text between U+2066 / U+2069 (LRI / PDI), in the html as
+ * <bdi dir="ltr"> (emailOf). Hebrew: the value as it was — the Hebrew emails stay byte-identical to 2.138.
+ */
+const LRI = '\u2066', PDI = '\u2069';
+const ltr = (v: string, lang: EmailLang) => (lang === 'he' || !v ? v : `${LRI}${v}${PDI}`);
 /** the seller's details on one line */
-const sellerOf = (w: OrderEmailWords, s: EmailStore) => [s.name, s.phone && w.phone(s.phone), s.email && w.email(s.email), s.address].filter(Boolean).join(' · ');
+const sellerOf = (w: OrderEmailWords, s: EmailStore, lang: EmailLang) =>
+  [s.name, s.phone && w.phone(ltr(s.phone, lang)), s.email && w.email(ltr(s.email, lang)), s.address].filter(Boolean).join(' · ');
 /** where the order goes: the delivery address, or where it is picked up */
 function whereOf(w: OrderEmailWords, s: EmailStore, o: EmailOrder): string {
   return o.deliveryMethod === 'delivery'
@@ -135,9 +143,12 @@ function emailOf(subject: string, lines: string[], lang: EmailLang = 'he'): Emai
   const kept = lines.filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== ''));
   const text = kept.join('\n').trim();
   const html = `<!doctype html><html lang="${lang}" dir="${ORDER_EMAIL_WORDS[lang].dir}"><body style="font-family:Arial,sans-serif;line-height:1.6;color:#111">`
-    + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${linkify(l)}</p>`)).join('') + `</body></html>`;
+    + kept.map((l) => (l === '' ? '<br>' : `<p style="margin:0">${isolates(linkify(l))}</p>`)).join('') + `</body></html>`;
   return { subject: subject.slice(0, 200), html, text };
 }
+
+/** LRI … PDI (ltr(), only in a language other than Hebrew) → <bdi dir="ltr"> in the html; nothing else changes */
+const isolates = (html: string) => html.replace(/\u2066([^\u2066\u2069]*)\u2069/g, '<bdi dir="ltr">$1</bdi>');
 
 /** the owner's sentence (12.12.2026) — from order-email-words.ts (2.139: with its English and Arabic) */
 export { EXTERNAL_INVOICE_SENTENCE };
@@ -152,7 +163,7 @@ function externalOrderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { 
   const w = ORDER_EMAIL_WORDS[lang];
   const hi = w.hi(o.customerName);
   const link = x.orderUrl ? w.viewOrder(x.orderUrl) : '';
-  const seller = sellerOf(w, s);
+  const seller = sellerOf(w, s, lang);
   const policies = s.baseUrl ? w.policies(`${s.baseUrl}/policies/returns`) : '';
   switch (kind) {
     case 'order_confirmation': {
@@ -170,7 +181,7 @@ function externalOrderEmail(kind: EmailKind, s: EmailStore, o: EmailOrder, x: { 
     case 'order_ready':
       return emailOf(w.readySubject(o.number, s.name, ''), [hi, w.ready(o.number), s.pickupNote || s.address, '', link, '', w.seller(seller)], lang);
     case 'order_shipped':
-      return emailOf(w.shippedSubject(o.number, s.name, ''), [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(o.trackingNumber) : '',
+      return emailOf(w.shippedSubject(o.number, s.name, ''), [hi, w.shipped(o.number), o.trackingNumber ? w.trackingNo(ltr(o.trackingNumber, lang)) : '',
         o.trackingUrl ? w.trackingAt(o.trackingUrl) : '', '', link, '', w.seller(seller)], lang);
     case 'order_refunded':
       return emailOf(w.refundSubject(o.number, s.name, ''), [hi, w.refunded(money(x.refundAmount ?? 0, o.currency), o.number),
