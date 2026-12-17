@@ -8,6 +8,7 @@ import { hiddenLinks, type HiddenLink } from './kits';
 import { hasPlaceholders, linkTargets, menuProblem, STORE_LIMITS, type MenuLink, type PageRow } from './store';
 import { storeHref } from './routes';
 import { Block, NeedsStore, Notice } from './ui';
+import { cleanLinkTr, LANG_DIR, LANG_IN, linkStatus, linkTrProblem, MENU_TR_MAX, TR_STATUS, type Lang } from './i18n';
 import { useStoreData } from './useStoreData';
 
 /**
@@ -25,11 +26,12 @@ export function StoreNavigation() {
   return (
     <>
       <PageHead title="תפריטים" sub="הקישורים בראש האתר ובתחתית שלו." />
+      {data.store.languages.length > 0 && <Notice tone="info">לכל קישור אפשר לכתוב שם בכל שפה של האתר. קישור בלי שם בשפה מסוימת מוצג בה בשפת ברירת המחדל.</Notice>}
       <HiddenLinks storeId={data.store.id} links={hiddenLinks(data.menus, data.pages, data.collections)} pages={data.pages} reload={reload} />
       <Menu key={`main-${data.store.id}`} storeId={data.store.id} kind="main" title="תפריט ראשי" empty='ריק — האתר מציג: "כל המוצרים", עד 4 קולקציות ו"צרו קשר".'
-        initial={data.menus.main} targets={targets} onSaved={(items) => saved('main', items)} />
+        initial={data.menus.main} targets={targets} languages={data.store.languages} onSaved={(items) => saved('main', items)} />
       <Menu key={`footer-${data.store.id}`} storeId={data.store.id} kind="footer" title="תפריט בתחתית" empty="ריק — האתר מציג עד 6 קולקציות. המדיניות ופרטי הקשר מוצגים בתחתית תמיד."
-        initial={data.menus.footer} targets={targets} onSaved={(items) => saved('footer', items)} />
+        initial={data.menus.footer} targets={targets} languages={data.store.languages} onSaved={(items) => saved('footer', items)} />
     </>
   );
 }
@@ -84,9 +86,9 @@ function HiddenLinks({ storeId, links, pages, reload }: { storeId: string; links
 
 const OTHER = '__other__';
 
-function Menu({ storeId, kind, title, empty, initial, targets, onSaved }: {
+function Menu({ storeId, kind, title, empty, initial, targets, languages, onSaved }: {
   storeId: string; kind: 'main' | 'footer'; title: string; empty: string; initial: MenuLink[];
-  targets: { href: string; label: string; note?: string }[]; onSaved: (items: MenuLink[]) => void;
+  targets: { href: string; label: string; note?: string }[]; languages: Lang[]; onSaved: (items: MenuLink[]) => void;
 }) {
   const [rows, setRows] = useState<MenuLink[]>(initial);
   const [dirty, setDirty] = useState(false);
@@ -99,8 +101,9 @@ function Menu({ storeId, kind, title, empty, initial, targets, onSaved }: {
     const next = rows.slice(); [next[i], next[j]] = [next[j], next[i]]; change(next);
   };
   const save = async () => {
-    const items = rows.map((r) => ({ label: r.label.trim(), href: r.href.trim() }));
-    const problem = menuProblem(items);
+    // 2.137: a link keeps its words in the other languages ("t") — also in a store that turned its languages off
+    const items = rows.map((r) => { const t = cleanLinkTr(r.t); return { label: r.label.trim(), href: r.href.trim(), ...(t ? { t } : {}) }; });
+    const problem = menuProblem(items) ?? linkTrProblem(items);
     if (problem) { setMsg({ tone: 'error', text: problem }); return; }
     setBusy(true);
     const r = await saveMenu(storeId, kind, items);
@@ -131,7 +134,7 @@ function Menu({ storeId, kind, title, empty, initial, targets, onSaved }: {
                     const t = targets.find((x) => x.href === v);
                     // a new destination brings its name — unless the owner wrote a name of their own
                     const own = r.label.trim() !== '' && r.label !== targets.find((x) => x.href === r.href)?.label;
-                    change(rows.map((x, j) => (j === i ? { label: own ? x.label : t?.label ?? '', href: v === OTHER ? 'https://' : v } : x)));
+                    change(rows.map((x, j) => (j === i ? { ...x, label: own ? x.label : t?.label ?? '', href: v === OTHER ? 'https://' : v } : x)));
                   }}>
                     {targets.map((t) => <option key={t.href} value={t.href}>{t.label}{t.note ? ` (${t.note})` : ''}</option>)}
                     <option value={OTHER}>כתובת אחרת…</option>
@@ -144,6 +147,20 @@ function Menu({ storeId, kind, title, empty, initial, targets, onSaved }: {
                   <Input dir="ltr" value={r.href} maxLength={STORE_LIMITS.href} placeholder="https://… או /pages/…"
                     onChange={(e) => change(rows.map((x, j) => (j === i ? { ...x, href: e.target.value } : x)))} />
                 </label>
+              )}
+              {languages.length > 0 && (
+                <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                  {languages.map((l) => (
+                    <label key={l} className="block">
+                      <span className="mb-1 flex items-center gap-2 text-xs font-semibold text-ink-2">
+                        שם הקישור {LANG_IN[l]}
+                        <span className="text-muted">· {TR_STATUS[linkStatus(r.t, l)].label}</span>
+                      </span>
+                      <Input value={r.t?.[l] ?? ''} maxLength={MENU_TR_MAX} lang={l} dir={LANG_DIR[l]} placeholder={r.label}
+                        onChange={(e) => change(rows.map((x, j) => (j === i ? { ...x, t: { ...x.t, [l]: e.target.value } } : x)))} />
+                    </label>
+                  ))}
+                </div>
               )}
               <div className="mt-2 flex gap-1">
                 <Button variant="soft" size="sm" aria-label={`להזיז למעלה: ${r.label}`} disabled={i === 0} onClick={() => move(i, -1)}>▲</Button>
