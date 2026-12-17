@@ -27,8 +27,16 @@ export async function GET() {
   return NextResponse.json({ available: Boolean(KEY), model: KEY ? MODEL : null });
 }
 
-/** tests only (tests/store-translate-route.test.ts): the provider's HTTP replaced by a fake — never set in production */
-const testFetch = (): { fetch?: any } => ((globalThis as any).__DP_TEST_AI_FETCH__ ? { fetch: (globalThis as any).__DP_TEST_AI_FETCH__ } : {});
+/**
+ * tests only (tests/store-translate-route.test.ts): the provider's HTTP replaced by a fake — read only outside production and
+ * outside Vercel, and only as the global's own property
+ */
+const testFetch = (): { fetch?: any } => {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) return {};
+  if (!Object.hasOwn(globalThis, '__DP_TEST_AI_FETCH__')) return {};
+  const f = (globalThis as any).__DP_TEST_AI_FETCH__;
+  return typeof f === 'function' ? { fetch: f } : {};
+};
 
 const shortField = (v: unknown): ShortField => (v === 'store' ? 'store' : 'collection');
 
@@ -121,6 +129,10 @@ export async function POST(req: Request) {
       .trim();
 
     if (!json) return NextResponse.json({ text });
+    // a translation cut off by the output budget: its own code (the batch fails and the run goes on) — never "invalid JSON"
+    if (task === 'storeTranslate' && res.stop_reason === 'max_tokens') {
+      return NextResponse.json({ code: 'answer_too_long', message: 'the translation did not fit the answer' }, { status: 422 });
+    }
 
     // take the JSON object even if the model wrapped it in fences or a sentence
     const start = text.indexOf('{'), end = text.lastIndexOf('}');
@@ -141,7 +153,7 @@ export async function POST(req: Request) {
         const copy = cleanShortCopy(parsed, shortField(payload?.field));
         return copy ? NextResponse.json(copy) : NextResponse.json({ code: 'unsafe_draft', message: 'the draft was empty or made a claim' }, { status: 422 });
       }
-      // a translation: each asked key checked against its source (links, {tokens}, ::: blocks kept; cut to the field's limit)
+      // a translation: each asked key checked against its source (links, {tokens}, ::: blocks kept; longer than the field — refused)
       if (task === 'storeTranslate') return NextResponse.json(checkAnswer((ask as TranslateAsk).fields, parsed));
       if (task === 'storePage') {
         const copy = cleanPageCopy(parsed, facts!.kind);

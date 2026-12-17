@@ -9,7 +9,11 @@
  *      policy is not ("מדיניות תורגמה — לבדוק ולפרסם ידנית"); the design's texts go into a DRAFT, nothing is published; a third
  *      run has nothing left;
  *   3. the quota running out stops the run cleanly, with what was saved kept;
- *   4. "✨ תרגום" in a product's English tab fills its empty fields and writes nothing until "שמירה".
+ *   4. "✨ תרגום" in a product's English tab fills its empty fields and writes nothing until "שמירה";
+ *   5. only the translations are written: a hand-picked collection of 1,200 products (read page by page, PostgREST max 1000)
+ *      keeps every product; a page whose Hebrew changed in another tab during the run is not overwritten (and its changed field
+ *      not filled); a page someone had started in English stays unpublished; a menu link whose target changed is not filled;
+ *      Escape while it runs says "עוצר…" at once.
  * All fictitious data (example.test). Needs no env; starts `next dev` on port 3264.
  * Run: npx -y tsx tests/e2e/store-site-translate.e2e.ts   Screenshots: TR_SHOTS=<dir> (default tests/e2e/shots)
  */
@@ -98,14 +102,16 @@ async function main() {
   let fake = new FakeSupabase(seed([]), { businessId: BIZ, userId: OWNER, email: 'owner@example.test' });
   const log: Req[] = [];
   // the fake AI: what it was asked, how long it takes, and after how many requests the quota is gone (null — never)
-  const ai = { asks: [] as { lang: string; fields: Record<string, string> }[], delay: 0, quotaAfter: null as number | null };
+  const ai = { asks: [] as { lang: string; fields: Record<string, string> }[], delay: 0, quotaAfter: null as number | null,
+    /** called with each request's texts before it is answered (another tab changing things meanwhile) */
+    onAsk: null as null | ((fields: Record<string, string>) => void) };
   let refreshes = 0;
   let browser: any;
   const stop = () => { try { process.kill(-dev.pid!, 'SIGTERM'); } catch { /* gone */ } };
   process.on('exit', stop);
   const reset = (languages: string[]) => {
     fake = new FakeSupabase(seed(languages), { businessId: BIZ, userId: OWNER, email: 'owner@example.test' });
-    log.length = 0; ai.asks = []; ai.delay = 0; ai.quotaAfter = null; refreshes = 0;
+    log.length = 0; ai.asks = []; ai.delay = 0; ai.quotaAfter = null; ai.onAsk = null; refreshes = 0;
   };
   const writes = (re: RegExp) => log.filter((r) => r.method !== 'GET' && re.test(r.path));
   try {
@@ -138,6 +144,7 @@ async function main() {
         const { task, payload } = JSON.parse(req.postData() ?? '{}');
         if (task !== 'storeTranslate') return r.fulfill({ status: 400, json: { code: 'unknown_task' } });
         ai.asks.push({ lang: payload.lang, fields: payload.fields });
+        ai.onAsk?.(payload.fields);
         if (ai.delay) await new Promise((res) => setTimeout(res, ai.delay));
         if (ai.quotaAfter !== null && ai.asks.length > ai.quotaAfter) return r.fulfill({ status: 429, json: { code: 'quota_exceeded', message: 'הגעתם למכסה החודשית' } });
         const tag = payload.lang === 'ar' ? 'AR' : 'EN';
@@ -321,6 +328,64 @@ async function main() {
         await w.page.waitForTimeout(1500);
         assert.deepEqual(item(3).translations, { en: { name: 'Cream three', description: 'EN: תיאור קצר של מוצר 3' } });
         await axe(w.page, 'product tab with the AI button');
+      });
+      await w.ctx.close();
+    }
+
+    // ============================ 5. only the translations are written ============================
+    reset(['en', 'ar']);
+    {
+      const STORY = 'd0000000-0000-4000-8000-0000000004a4';
+      const TEAM = 'd0000000-0000-4000-8000-0000000004a5';
+      fake.maxRows = 1000;   // PostgREST's cut, as on Supabase
+      fake.tables.catalog_collection_items = Array.from({ length: 1200 }, (_, n) => ({ collection_id: COLL, item_id: `f1000000-0000-4000-8000-${String(n).padStart(12, '0')}`, position: n }));
+      const products = JSON.stringify(fake.tables.catalog_collection_items);
+      const pageRow = (id: string, slug: string, title: string, body: string, translations: Record<string, unknown>) =>
+        ({ id, business_id: BIZ, store_id: STORE, kind: 'page', policy: null, slug, title, body, seo_title: '', seo_description: '', published: true, translations, updated_at: '2026-01-01T00:00:00Z' });
+      fake.tables.store_pages.push(pageRow(STORY, 'story', 'הסיפור', 'הסיפור שלנו מההתחלה', {}), pageRow(TEAM, 'team', 'הצוות', 'מי אנחנו', { en: { title: 'Our team' } }));
+      const story = () => fake.tables.store_pages.find((g: any) => g.id === STORY)!;
+      // another tab, while the run is on: the story's Hebrew body is rewritten, the contact link now leads elsewhere
+      ai.onAsk = (fields) => {
+        const v = Object.values(fields);
+        if (v.includes('הסיפור שלנו מההתחלה')) story().body = 'סיפור חדש שנכתב בלשונית אחרת';
+        if (v.includes('צרו קשר')) fake.tables.store_menus.find((m: any) => m.kind === 'main')!.items[1].href = '/pages/contact-us';
+      };
+      const w = await open(DESK, '/store/settings', 'שפות האתר');
+      await step('Escape while it runs: the dialog says it is stopping at once, then stops', async () => {
+        ai.delay = 1500;
+        await runButton(w.page).click();
+        const d = dialog(w.page);
+        await d.getByRole('button', { name: 'להתחיל בתרגום' }).click();
+        await d.getByRole('progressbar', { name: 'התקדמות התרגום' }).waitFor();
+        await w.page.keyboard.press('Escape');
+        await d.getByText(/עוצר אחרי הבקשה הנוכחית/).waitFor({ timeout: 2_000 });
+        assert.equal(await d.getByRole('button', { name: 'עוצר…' }).isDisabled(), true);
+        await d.getByText(/התרגום הופסק/).waitFor({ timeout: 30_000 });
+      });
+      await step('only translations written: 1,200 collection products kept, a page changed meanwhile not overwritten, a started page unpublished', async () => {
+        ai.delay = 0;
+        const d = dialog(w.page);
+        await d.getByRole('button', { name: /להמשיך/ }).click();
+        await d.getByRole('button', { name: 'להתחיל בתרגום' }).click();
+        await d.getByText(/תורגמו ונשמרו/).waitFor({ timeout: 60_000 });
+        // the collection: every product as it was (read page by page), nothing written to its products
+        assert.ok(log.some((r) => r.method === 'GET' && /catalog_collection_items/.test(r.path) && /offset=1000/.test(r.path)), 'read past the first 1000');
+        assert.equal(JSON.stringify(fake.tables.catalog_collection_items), products);
+        assert.equal(writes(/catalog_collection_items/).length, 0);
+        assert.deepEqual(fake.tables.catalog_collections[0].translations, { en: { title: 'EN: קרמים', description: 'EN: כל הקרמים' } });
+        // pages and collections: the translations column only
+        for (const r of writes(/store_pages|catalog_collections/)) assert.deepEqual(Object.keys(r.body ?? {}), ['translations'], `${r.method} ${r.path}`);
+        // the page changed in another tab: its new Hebrew stays, its body is not filled from the old text, nothing published
+        assert.equal(story().body, 'סיפור חדש שנכתב בלשונית אחרת');
+        assert.deepEqual(story().translations, { en: { title: 'EN: הסיפור' } });
+        // the page someone had started: filled, not published
+        assert.deepEqual(fake.tables.store_pages.find((g: any) => g.id === TEAM)!.translations, { en: { title: 'Our team', body: 'EN: מי אנחנו' } });
+        // an untouched, published page: published in English
+        assert.equal(fake.tables.store_pages.find((g: any) => g.id === PAGE)!.translations.en.published, true);
+        // the menu link that now leads elsewhere: not filled; the menu as it is now
+        assert.deepEqual(fake.tables.store_menus.find((m: any) => m.kind === 'main')!.items,
+          [{ label: 'חנות', href: '/products', t: { en: 'Our shop' } }, { label: 'צרו קשר', href: '/pages/contact-us' }]);
+        assert.match(await d.evaluate((el: HTMLElement) => el.textContent ?? ''), /השתנה בינתיים/);
       });
       await w.ctx.close();
     }

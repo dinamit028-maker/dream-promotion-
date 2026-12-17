@@ -1,5 +1,5 @@
 'use client';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/primitives';
 import { Modal, Spinner } from '@/components/ui/feedback';
 import { AIService } from '@/lib/services/ai.service';
@@ -16,7 +16,7 @@ type Phase =
   | { t: 'loading' }
   | { t: 'error'; message: string }
   | { t: 'ready'; units: Unit[]; storeId: string; own: Lang }
-  | { t: 'running'; done: number; total: number }
+  | { t: 'running'; done: number; total: number; stopping: boolean }
   | { t: 'done'; summary: RunSummary[]; stopped: RunResult['stopped']; policies: number; theme: boolean };
 
 /** a field's Hebrew label, for the summary */
@@ -32,7 +32,7 @@ function fieldLabel(j: Job): string {
  * (per kind) and that it uses the business's AI quota; then it runs here, in the browser, request after request — with progress
  * and a stop button. Only empty fields are filled (a second run goes on from where the first stopped and overwrites nothing), and
  * everything is saved through the screens' own paths (site-translate-run.ts). A page is published in the language when it is
- * published in the default one; a policy never is — the owner checks it and publishes it by hand. The design's texts go into the
+ * published in the default one and the language had nothing of it before; a policy never is — the owner checks it and publishes it by hand. The design's texts go into the
  * design's draft (not published).
  */
 export function SiteTranslate({ lang, disabled, onDone }: { lang: Exclude<Lang, 'he'>; disabled?: boolean; onDone: () => void | Promise<void> }) {
@@ -42,6 +42,16 @@ export function SiteTranslate({ lang, disabled, onDone }: { lang: Exclude<Lang, 
   const stop = useRef(false);
   const ran = useRef(false);
   const h = useId();
+  const running = phase.t === 'running';
+  // leaving the screen stops the run (after the request in flight — what was saved stays saved)
+  useEffect(() => () => { stop.current = true; }, []);
+  // closing or reloading the tab while it runs: the browser asks first
+  useEffect(() => {
+    if (!running) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [running]);
   if (!ok) return null;
 
   const plan = async () => {
@@ -50,8 +60,10 @@ export function SiteTranslate({ lang, disabled, onDone }: { lang: Exclude<Lang, 
     setPhase(r.ok ? { t: 'ready', ...r.data } : { t: 'error', message: r.error });
   };
   const start = () => { setOpen(true); stop.current = false; void plan(); };
+  // stopping: the run ends after the request in flight; the dialog says so at once
+  const askStop = () => { stop.current = true; setPhase((x) => (x.t === 'running' ? { ...x, stopping: true } : x)); };
   const close = () => {
-    if (phase.t === 'running') { stop.current = true; return; }   // closing while it runs = stop (it ends after the request in flight)
+    if (phase.t === 'running') { askStop(); return; }   // Escape / the backdrop while it runs = stop
     setOpen(false);
     if (ran.current) { ran.current = false; void onDone(); }
   };
@@ -59,12 +71,12 @@ export function SiteTranslate({ lang, disabled, onDone }: { lang: Exclude<Lang, 
   const run = async (p: Extract<Phase, { t: 'ready' }>) => {
     const { batches, tooLong } = batchJobs(p.units);
     stop.current = false; ran.current = true;
-    setPhase({ t: 'running', done: 0, total: batches.length });
+    setPhase({ t: 'running', done: 0, total: batches.length, stopping: false });
     const glossary = await storeGlossary(lang);
     const result = await runBatches(batches,
       (b) => AIService.storeTranslate({ lang, source: p.own, glossary, fields: Object.fromEntries(b.map((j) => [j.key, j.source])) }),
       (b, got) => saveSiteBatch(p.storeId, lang, b, got),
-      { cancelled: () => stop.current, progress: (done) => setPhase({ t: 'running', done, total: batches.length }) });
+      { cancelled: () => stop.current, progress: (done) => setPhase({ t: 'running', done, total: batches.length, stopping: stop.current }) });
     const jobs = batches.flat();
     setPhase({
       t: 'done', summary: summarize(p.units, batches, tooLong, result, fieldLabel), stopped: result.stopped,
@@ -84,11 +96,14 @@ export function SiteTranslate({ lang, disabled, onDone }: { lang: Exclude<Lang, 
         {phase.t === 'ready' && <Ready p={phase} lang={lang} onRun={() => void run(phase)} onClose={close} />}
         {phase.t === 'running' && (
           <div>
-            <p className="mb-2 text-sm" role="status">מתרגם ושומר… {phase.done} מתוך {phase.total} בקשות</p>
-            <progress className="mb-4 h-2 w-full accent-primary" value={phase.done} max={Math.max(1, phase.total)} aria-label="התקדמות התרגום" />
+            <p className="mb-2 text-sm" role="status">
+              {phase.stopping ? `עוצר אחרי הבקשה הנוכחית… ${phase.done} מתוך ${phase.total} בקשות` : `מתרגם ושומר… ${phase.done} מתוך ${phase.total} בקשות`}
+            </p>
+            <progress value={phase.done} max={Math.max(1, phase.total)} aria-label="התקדמות התרגום"
+              className="mb-4 block h-2 w-full appearance-none overflow-hidden rounded-full bg-surface-2 [&::-moz-progress-bar]:bg-primary [&::-webkit-progress-bar]:bg-surface-2 [&::-webkit-progress-value]:bg-primary" />
             <p className="mb-4 text-xs text-muted">כל מה שמתורגם נשמר מיד. אפשר לעצור — הפעלה נוספת תמשיך מאיפה שעצר.</p>
             <div className="flex justify-end">
-              <Button variant="ghost" disabled={stop.current} onClick={() => { stop.current = true; setPhase({ ...phase }); }}>{stop.current ? 'עוצר אחרי הבקשה הנוכחית…' : 'עצירה'}</Button>
+              <Button variant="ghost" disabled={phase.stopping} onClick={askStop}>{phase.stopping ? 'עוצר…' : 'עצירה'}</Button>
             </div>
           </div>
         )}
@@ -119,7 +134,7 @@ function Ready({ p, lang, onRun, onClose }: { p: Extract<Phase, { t: 'ready' }>;
           {filled > 0 && <p className="mb-2 text-xs text-muted">{filled} שדות כבר מתורגמים — הם לא משתנים.</p>}
           <ul className="mb-4 list-disc stack-y-1 ps-5 text-xs text-muted">
             <li>התרגום משתמש במכסת ה-AI של העסק: בערך {requests} בקשות.</li>
-            <li>כל מה שמתורגם נשמר מיד. עמוד שמוצג באתר יוצג גם {LANG_IN[lang]}.</li>
+            <li>כל מה שמתורגם נשמר מיד. עמוד שמוצג באתר ועוד לא התחילו לתרגם אותו יוצג גם {LANG_IN[lang]}; עמוד שכבר התחילו לתרגם נשאר כמו שהוא — מפרסמים אותו ידנית.</li>
             {counts.policy.fields > 0 && <li>מדיניות מתורגמת אבל לא מתפרסמת {LANG_IN[lang]} — צריך לקרוא ולפרסם ידנית.</li>}
             {counts.theme.fields > 0 && <li>טקסטי העיצוב נשמרים בטיוטת העיצוב — באתר אחרי "פרסום" במסך העיצוב.</li>}
             <li>כדאי לעבור על התרגום: הוא אוטומטי.</li>

@@ -30,10 +30,13 @@ test('every TR_SPECS field has a key with its own limit; menu and theme keys too
 });
 
 // ---- the check of one translation ----------------------------------------------------------------------------------------------
-test('a translation is cut to its field and cleaned as saved (one line — spaces collapsed)', () => {
+test('a translation is cleaned as saved (one line — spaces collapsed); longer than its field — refused (too_long), never cut', () => {
   assert.deepEqual(checkTranslation('שם', 'A   name\n here', line), { ok: 'A name here' });
-  const r = checkTranslation('שם', 'x'.repeat(200), { max: 80, text: false });
-  assert.ok('ok' in r && [...r.ok].length === 80);
+  assert.deepEqual(checkTranslation('שם', 'x'.repeat(81), { max: 80, text: false }), { reason: 'too_long' });
+  assert.deepEqual(checkTranslation('שם', 'x'.repeat(80), { max: 80, text: false }), { ok: 'x'.repeat(80) });
+  // counted in characters (an emoji is one), after the cleaning (collapsed spaces do not count)
+  assert.deepEqual(checkTranslation('שם', `${'😀'.repeat(80)}`, { max: 80, text: false }), { ok: '😀'.repeat(80) });
+  assert.deepEqual(checkTranslation('שם', `${'x'.repeat(40)}     ${'y'.repeat(39)}`, { max: 80, text: false }), { ok: `${'x'.repeat(40)} ${'y'.repeat(39)}` });
   assert.deepEqual(checkTranslation('שם', '   ', line), { reason: 'empty' });
   assert.deepEqual(checkTranslation('שם', 42, line), { reason: 'empty' });
   assert.deepEqual(checkTranslation('a\r\nb', 'A\r\nB', long), { ok: 'A\nB' });
@@ -87,8 +90,9 @@ test('headings and [placeholders] are kept', () => {
 test('checkAnswer: only the asked keys, each checked; a key nobody asked for is dropped; a non-object answer fills nothing', () => {
   const asked = { 'item.name.0': 'כוס', 'item.description.1': 'ראו {email}', 'menu.2': 'חנות' };
   const r = checkAnswer(asked, { 'item.name.0': 'Mug', 'item.description.1': 'See us', 'menu.2': 'x'.repeat(90), 'item.name.9': 'Extra', 'store.name.5': 'Hack' });
-  assert.deepEqual(r.translations, { 'item.name.0': 'Mug', 'menu.2': 'x'.repeat(MENU_TR_MAX) });
-  assert.deepEqual(r.rejected, { 'item.description.1': 'token' });
+  assert.deepEqual(r.translations, { 'item.name.0': 'Mug' });
+  assert.deepEqual(r.rejected, { 'item.description.1': 'token', 'menu.2': 'too_long' });
+  assert.deepEqual(checkAnswer({ 'menu.2': 'חנות' }, { 'menu.2': 'x'.repeat(MENU_TR_MAX) }).translations, { 'menu.2': 'x'.repeat(MENU_TR_MAX) });
   assert.deepEqual(checkAnswer(asked, ['Mug']).translations, {});
   assert.deepEqual(checkAnswer({ 'bad.key.1': 'x' }, { 'bad.key.1': 'y' }), { translations: {}, rejected: { 'bad.key.1': 'unknown' } });
 });
@@ -154,13 +158,22 @@ test('fillEntity fills only empty fields — never an existing (manual or earlie
   assert.equal(fillEntity('item', same, 'en', { name: 'y' }).tr, same, 'nothing filled → the same object');
 });
 
-test('a page is published in the language like the default one (only with a title and a body); a policy never', () => {
+test('a page is published in the language like the default one (only with a title and a body, only when the language was empty); a policy never', () => {
   assert.deepEqual(fillEntity('page', {}, 'en', { title: 'About', body: 'Text' }, true).tr, { en: { title: 'About', body: 'Text', published: true } });
   assert.deepEqual(fillEntity('page', {}, 'en', { title: 'About', body: 'Text' }, false).tr, { en: { title: 'About', body: 'Text' } });
   assert.deepEqual(fillEntity('page', {}, 'en', { title: 'About' }, true).tr, { en: { title: 'About' } }, 'no body — not published');
   // a policy: the caller passes false — and an earlier "published" of the language is kept as it was
   assert.deepEqual(fillEntity('page', { en: { title: 'Returns', body: 'Text', published: true } }, 'en', { seo_title: 'Returns' }, false).tr,
     { en: { title: 'Returns', body: 'Text', published: true, seo_title: 'Returns' } });
+  // someone had started the language (a title typed, not published): it stays unpublished — the owner publishes it
+  assert.deepEqual(fillEntity('page', { en: { title: 'About us' } }, 'en', { body: 'Text', seo_title: 'About' }, true).tr,
+    { en: { title: 'About us', body: 'Text', seo_title: 'About' } });
+  // published: false set by hand — the language is not empty: stays false
+  assert.deepEqual(fillEntity('page', { en: { published: false } }, 'en', { title: 'About', body: 'Text' }, true).tr,
+    { en: { published: false, title: 'About', body: 'Text' } });
+  // another language's text does not matter
+  assert.deepEqual(fillEntity('page', { ar: { title: 'عنا' } }, 'en', { title: 'About', body: 'Text' }, true).tr,
+    { ar: { title: 'عنا' }, en: { title: 'About', body: 'Text', published: true } });
 });
 
 test('fillMenu / fillEmpty: only links still empty and still with the same words', () => {
@@ -170,6 +183,12 @@ test('fillMenu / fillEmpty: only links still empty and still with the same words
   assert.deepEqual(r.links[0], { label: 'חנות', href: '/products', t: { en: 'Shop' } });
   assert.equal(r.links[1], links[1]);
   assert.equal(r.links[2], links[2], 'the words changed meanwhile — not filled');
+  // with the targets of the plan: a link that now leads elsewhere is not filled
+  const h = fillMenu(links, 'en', { 0: 'Shop', 2: 'Blog' }, { 0: 'חנות', 2: 'בלוג' }, { 0: '/collections/all', 2: '/pages/blog' });
+  assert.deepEqual(h.filled, ['2']);
+  assert.equal(h.links[0], links[0]);
+  // the menu unit carries each link's target
+  assert.deepEqual(menuUnit('menu:main', 'ת', [{ label: 'חנות', href: ' /products ' }], 'en').jobs[0].ref, '/products');
   assert.deepEqual(fillEmpty({ name: 'Typed', description: ' ' }, { name: 'AI', description: 'AI text', seo_title: 'AI seo' }), { name: 'Typed', description: 'AI text', seo_title: 'AI seo' });
 });
 
@@ -234,6 +253,29 @@ test('run: cancel stops before the next request; three failures in a row stop it
   assert.deepEqual(s.failed, { 'item.name.0': 'לא נשמר — נסו שוב.' });
   const t = await runBatches([[job(0)]], async () => { throw new Error('network'); }, saveAll, { cancelled: () => false });
   assert.ok(t.failed['item.name.0']);
+});
+
+test('run: three batches in a row where nothing could be saved stop it; one save between resets the count', async () => {
+  const none = async (b: readonly Job[]) => ({ saved: {}, failed: Object.fromEntries(b.map((j) => [j.key, 'לא נשמר'])) });
+  const asked: string[] = [];
+  const r = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)]], async (b) => { asked.push(b[0].key); return okAnswer(b); }, none, { cancelled: () => false });
+  assert.deepEqual(asked, ['item.name.0', 'item.name.1', 'item.name.2'], 'the fourth is never asked (no quota spent on it)');
+  assert.equal(r.stopped?.why, 'errors');
+  assert.match(r.stopped!.message, /לשמור/);
+  let n = 0;
+  const some = async (b: readonly Job[], got: Record<string, string>) => (++n === 3 ? { saved: got, failed: {} } : none(b));
+  const k = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)], [job(4)]], async (b) => okAnswer(b), some, { cancelled: () => false });
+  assert.equal(k.stopped, null);
+  assert.deepEqual(Object.keys(k.saved), ['item.name.2']);
+});
+
+test('run: an answer cut by the output budget fails its fields as too long — the run goes on and it does not count toward the stop', async () => {
+  const r = await runBatches([[job(0)], [job(1)], [job(2)], [job(3)]], async (b) => (b[0].key === 'item.name.3' ? okAnswer(b) : { ok: false, code: 'answer_too_long', message: 'x' }),
+    saveAll, { cancelled: () => false });
+  assert.equal(r.stopped, null);
+  assert.match(r.failed['item.name.0'], /ארוך מדי/);
+  assert.deepEqual(Object.keys(r.saved), ['item.name.3']);
+  assert.equal(TRANSLATE_BATCH.fieldMax, 6000, 'one field fits an 8000-token answer');
 });
 
 test('summary: per kind — saved, already filled (skipped), failed with reasons (too long included)', () => {

@@ -81,8 +81,8 @@ function blocksOf(s: string): { marks: string[]; pipes: number[] } {
 const headingsOf = (s: string) => s.split('\n').filter((l) => /^\s*#{2,3}\s/.test(l)).map((l) => /^\s*(#{2,3})/.exec(l)![1]);
 
 /** why a translation was refused (a code — REJECT_HE says it in Hebrew) */
-export type RejectCode = 'empty' | 'url' | 'token' | 'block' | 'heading' | 'placeholder' | 'unknown';
-export const REJECT_HE: Record<RejectCode | 'failed' | 'too_long', string> = {
+export type RejectCode = 'empty' | 'url' | 'token' | 'block' | 'heading' | 'placeholder' | 'unknown' | 'too_long';
+export const REJECT_HE: Record<RejectCode | 'failed', string> = {
   empty: 'לא חזר תרגום',
   url: 'התרגום שינה או השמיט קישור, כתובת או מייל',
   token: 'התרגום שינה סימן של פרטי העסק ({…})',
@@ -96,11 +96,13 @@ export const REJECT_HE: Record<RejectCode | 'failed' | 'too_long', string> = {
 
 /**
  * One returned value against its source: cleaned as the field is saved (one line — spaces collapsed; more lines — \r\n → \n),
- * cut to the field's limit, then refused when it does not keep what the source has. `{ ok }` or `{ reason }`.
+ * then refused when it is longer than the field's limit (`too_long` — never cut mid-word) or does not keep what the source has.
+ * `{ ok }` or `{ reason }`.
  */
 export function checkTranslation(source: string, value: unknown, field: { max: number; text: boolean }): { ok: string } | { reason: RejectCode } {
-  const v = [...cleanText(value, field.text)].slice(0, field.max).join('').trim();
+  const v = cleanText(value, field.text).trim();
   if (!v) return { reason: 'empty' };
+  if ([...v].length > field.max) return { reason: 'too_long' };
   if (!same(urlsOf(source), urlsOf(v))) return { reason: 'url' };
   if (!same(all(TOKEN, source), all(TOKEN, v))) return { reason: 'token' };
   const a = blocksOf(source), b = blocksOf(v);
@@ -124,8 +126,11 @@ export function checkAnswer(asked: Record<string, string>, answer: unknown): { t
 }
 
 // ---- the request ---------------------------------------------------------------------------------------------------------------
-/** one request: at most this many fields and characters of source (a longer field goes alone, up to FIELD_MAX) */
-export const TRANSLATE_BATCH = { fields: 24, chars: 5000, fieldMax: 12000, glossary: 300 } as const;
+/**
+ * one request: at most this many fields and characters of source (a longer field goes alone, up to .fieldMax — small enough that
+ * its translation fits the answer's output budget)
+ */
+export const TRANSLATE_BATCH = { fields: 24, chars: 5000, fieldMax: 6000, glossary: 300 } as const;
 export interface TranslateAsk { lang: Exclude<Lang, 'he'>; source: Lang; glossary: Record<string, string>; fields: Record<string, string> }
 
 /** a request from the browser → what the server sends the model, or the problem (a code) */
@@ -161,7 +166,9 @@ export const TR_KIND_HE: Record<TrKind, string> = {
   item: 'מוצרים', page: 'עמודים', policy: 'מדיניות', collection: 'קולקציות', menu: 'קישורים בתפריטים', theme: 'טקסטים של העיצוב', store: 'פרטי החנות',
 };
 /** one field to translate: `unit` — the thing it belongs to (one save), `path` — where it goes in that thing */
-export interface Job { key: string; unit: string; kind: TrKind; label: string; path: string; source: string; max: number; text: boolean }
+export interface Job { key: string; unit: string; kind: TrKind; label: string; path: string; source: string; max: number; text: boolean;
+  /** a menu link: where it led when the plan was made (it must still lead there when the words are saved) */
+  ref?: string }
 /** a thing (a product, a page, a menu, the design…) in the plan: what is left to translate and what was already filled */
 export interface Unit { id: string; kind: TrKind; label: string; jobs: Job[]; filled: number }
 
@@ -180,14 +187,14 @@ export function entityUnit(entity: TrEntity, kind: TrKind, id: string, label: st
 }
 
 /** a menu's links: the ones with no words in the language */
-export function menuUnit(id: string, label: string, links: readonly { label: string; t?: Partial<Record<Lang, string>> }[], lang: Lang): Unit {
+export function menuUnit(id: string, label: string, links: readonly { label: string; href?: string; t?: Partial<Record<Lang, string>> }[], lang: Lang): Unit {
   const jobs: Job[] = [];
   let filled = 0;
   links.forEach((l, i) => {
     const source = cleanText(l.label);
     if (!source) return;
     if (cleanText(l.t?.[lang])) { filled++; return; }
-    jobs.push({ key: 'menu', unit: id, kind: 'menu', label, path: String(i), source, max: MENU_TR_MAX, text: false });
+    jobs.push({ key: 'menu', unit: id, kind: 'menu', label, path: String(i), source, max: MENU_TR_MAX, text: false, ref: (l.href ?? '').trim() });
   });
   return { id, kind: 'menu', label, jobs, filled };
 }
@@ -237,11 +244,13 @@ export function planCounts(units: readonly Unit[]): Record<TrKind, { units: numb
 /**
  * New values into an entity's translation in one language — ONLY into fields that are empty in `tr` (read again just before the
  * save: something typed meanwhile is never overwritten). Returns the translation and the fields that were filled.
- * `published` (a page): set to `publishWith` only when something was filled and the language then has a title and a body;
- * otherwise as it was. A policy passes publishWith = false: it is never published here.
+ * `published` (a page): set to true only when `publishWith` (the default-language page is published — a policy passes false: it
+ * is never published here), the language had NOTHING before (a page someone started translating stays as they left it), and it
+ * now has a title and a body; otherwise as it was.
  */
 export function fillEntity(entity: TrEntity, tr: Tr, lang: Lang, values: Record<string, string>, publishWith?: boolean): { tr: Tr; filled: string[] } {
   const one: TrLang = { ...(tr[lang] ?? {}) };
+  const wasEmpty = Object.keys(tr[lang] ?? {}).length === 0;
   const filled: string[] = [];
   for (const f of TR_SPECS[entity].fields) {
     const v = values[f.key];
@@ -249,18 +258,22 @@ export function fillEntity(entity: TrEntity, tr: Tr, lang: Lang, values: Record<
     if (cleanText(one[f.key], f.text)) continue;
     one[f.key] = v; filled.push(f.key);
   }
-  if (entity === 'page' && filled.length && publishWith && cleanText(one.title) && cleanText(one.body, true)) one.published = true;
+  if (entity === 'page' && filled.length && publishWith && wasEmpty && cleanText(one.title) && cleanText(one.body, true)) one.published = true;
   return { tr: filled.length ? { ...tr, [lang]: one } : tr, filled };
 }
 
-/** a menu's links with words filled where the language has none (by index; a link whose words changed meanwhile keeps its own) */
-export function fillMenu<T extends { label: string; t?: Partial<Record<Lang, string>> }>(links: readonly T[], lang: Lang, values: Record<string, string>,
-  sources: Record<string, string>): { links: T[]; filled: string[] } {
+/**
+ * a menu's links with words filled where the language has none (by index; a link whose words — or, with `hrefs`, whose target —
+ * changed meanwhile keeps its own)
+ */
+export function fillMenu<T extends { label: string; href?: string; t?: Partial<Record<Lang, string>> }>(links: readonly T[], lang: Lang, values: Record<string, string>,
+  sources: Record<string, string>, hrefs?: Record<string, string>): { links: T[]; filled: string[] } {
   const filled: string[] = [];
   const next = links.map((l, i) => {
     const v = values[String(i)];
     // the link must still be the one that was translated (same words in the default language) and still empty in the language
     if (!v || cleanText(l.label) !== sources[String(i)] || cleanText(l.t?.[lang])) return l;
+    if (hrefs && (l.href ?? '').trim() !== hrefs[String(i)]) return l;
     filled.push(String(i));
     return { ...l, t: { ...(l.t ?? {}), [lang]: v } };
   });
@@ -356,13 +369,14 @@ export interface RunResult {
 /**
  * The batches one after the other: ask → save (`save` gets the batch and what came back, and returns the keys it saved and the
  * ones it could not, with the reason). A failed request fails its fields and the run goes on; a STOP_CODES answer, three failed
- * requests in a row, or `cancelled()` stop it (what was saved stays saved — a second run skips it).
+ * requests in a row, three batches in a row where nothing could be saved, or `cancelled()` stop it (what was saved stays saved —
+ * a second run skips it).
  */
 export async function runBatches(batches: readonly Job[][], ask: (b: readonly Job[]) => Promise<AskAnswer>,
   save: (b: readonly Job[], got: Record<string, string>) => Promise<{ saved: Record<string, string>; failed: Record<string, string> }>,
   o: { cancelled: () => boolean; progress?: (done: number) => void } ): Promise<RunResult> {
   const out: RunResult = { failed: {}, saved: {}, stopped: null };
-  let errorsInRow = 0;
+  let errorsInRow = 0, savesFailedInRow = 0;
   for (let i = 0; i < batches.length; i++) {
     if (o.cancelled()) { out.stopped = { why: 'cancel', message: 'התרגום הופסק. מה שתורגם נשמר — הפעלה נוספת תמשיך מאיפה שעצר.' }; break; }
     const b = batches[i];
@@ -370,6 +384,9 @@ export async function runBatches(batches: readonly Job[][], ask: (b: readonly Jo
     try { a = await ask(b); } catch (e: any) { a = { ok: false, code: 'ai_error', message: String(e?.message ?? e) }; }
     if (!a.ok) {
       if ((STOP_CODES as readonly string[]).includes(a.code)) { out.stopped = { why: 'stop', message: stopHe(a.code, a.message) }; break; }
+      // the answer did not fit (the model stopped at its output budget): these texts are too long to translate automatically —
+      // not a failure of the service, so it does not count toward the stop
+      if (a.code === 'answer_too_long') { for (const j of b) out.failed[j.key] = REJECT_HE.too_long; o.progress?.(i + 1); continue; }
       for (const j of b) out.failed[j.key] = REJECT_HE.failed;
       if (++errorsInRow >= 3) { out.stopped = { why: 'errors', message: 'שלוש בקשות תרגום נכשלו ברצף, ולכן התרגום נעצר. מה שתורגם נשמר — נסו שוב מאוחר יותר.' }; o.progress?.(i + 1); break; }
       o.progress?.(i + 1);
@@ -382,6 +399,11 @@ export async function runBatches(batches: readonly Job[][], ask: (b: readonly Jo
       let r: { saved: Record<string, string>; failed: Record<string, string> };
       try { r = await save(b, got); } catch (e: any) { r = { saved: {}, failed: Object.fromEntries(Object.keys(got).map((k) => [k, String(e?.message ?? e) || 'לא נשמר'])) }; }
       Object.assign(out.saved, r.saved); Object.assign(out.failed, r.failed);
+      if (Object.keys(r.saved).length) savesFailedInRow = 0;
+      else if (++savesFailedInRow >= 3) {
+        out.stopped = { why: 'errors', message: 'שלוש פעמים ברצף לא הצלחנו לשמור את התרגום, ולכן התרגום נעצר. מה שנשמר עד עכשיו נשאר — בדקו את החיבור ונסו שוב.' };
+        o.progress?.(i + 1); break;
+      }
     }
     o.progress?.(i + 1);
   }

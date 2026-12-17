@@ -1,14 +1,15 @@
 /**
  * 2.140: "✨ תרגום כל האתר" — reading what to translate and saving what came back, in the browser, through the screens' own save
- * paths only: a product — itemColumns(..., { translations }) → updateItem; a page / policy — savePage; a collection —
- * saveCollection; a menu — saveMenu; the store's details — updateStore; the design — the DRAFT (savedSettings + syncI18n →
- * saveDraftGuarded), never published. Every save reads the thing again first and fills ONLY fields that are still empty (and whose
- * default-language text is still the one that was translated): nothing typed meanwhile is overwritten. The rules are in
+ * paths only: a product — itemColumns(..., { translations }) → updateItem; a page / policy / collection — its `translations` column
+ * only (saveTranslations — never its default-language text, slug, publishing or products); a menu — saveMenu, read again just
+ * before; the store's details — updateStore; the design — the DRAFT (savedSettings + syncI18n → saveDraftGuarded), never
+ * published. Every save reads the thing again first and fills ONLY fields that are still empty (and whose default-language text
+ * is still the one that was translated): nothing typed meanwhile is overwritten. The rules are in
  * site-translate.ts (pure, tested); this file only moves data.
  */
-import { loadCatalog, updateItem } from '@/features/catalog/data';
+import { loadOnlineItems, updateItem } from '@/features/catalog/data';
 import { draftOf as itemDraftOf, itemColumns, type CatalogItem } from '@/features/catalog/catalog';
-import { loadStore, saveCollection, saveDraftGuarded, saveMenu, savePage, updateStore, type StoreBundle } from './data';
+import { loadStore, readCollection, readMenu, readPage, saveDraftGuarded, saveMenu, saveTranslations, updateStore, type StoreBundle } from './data';
 import { cleanLinkTr, cleanText, cleanTr, linkTrProblem, trProblem, type Lang, type Tr, type TrEntity } from './i18n';
 import { baseOf } from './draft-guard';
 import { draftOf as themeDraftOf } from './theme-fields';
@@ -35,13 +36,13 @@ function themeOf(b: StoreBundle) {
 
 /** what is on the site in the default language, and what of it is still empty in `lang` */
 export async function loadSitePlan(lang: Lang): Promise<Result<{ units: Unit[]; storeId: string; own: Lang }>> {
-  const [b, c] = await Promise.all([loadStore(), loadCatalog()]);
+  const [b, c] = await Promise.all([loadStore(), loadOnlineItems()]);
   if (!b.ok) return b;
   if (!c.ok) return { ok: false, error: c.error };
   const store = b.data.store;
   if (!store) return { ok: false, error: 'אין חנות.' };
   const units: Unit[] = [];
-  for (const i of c.data.items.filter((x) => x.publishOnline)) units.push(entityUnit('item', 'item', `item:${i.id}`, i.name, itemBase(i), i.translations, lang));
+  for (const i of c.data.filter((x) => x.publishOnline)) units.push(entityUnit('item', 'item', `item:${i.id}`, i.name, itemBase(i), i.translations, lang));
   for (const p of b.data.pages.filter((x) => x.published)) units.push(entityUnit('page', p.kind === 'policy' ? 'policy' : 'page', `page:${p.id}`, p.title, pageBase(p), p.translations, lang));
   for (const k of b.data.collections.filter((x) => x.publishOnline)) units.push(entityUnit('collection', 'collection', `collection:${k.id}`, k.title, collectionBase(k), k.translations, lang));
   for (const m of ['main', 'footer'] as const) units.push(menuUnit(`menu:${m}`, MENU_HE[m], b.data.menus[m], lang));
@@ -69,11 +70,12 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
     for (const j of jobs) if (!(j.key in failed)) { if (filled.includes(j.path)) saved[j.key] = got[j.key]; else failed[j.key] = FILLED_HE; }
   };
 
-  // the store's own rows, read once for this request (pages, collections, menus, the design, the store's details)
+  // the store's details and the design, read once for this request (pages, collections and menus are read one by one below)
   let bundle: StoreBundle | null = null;
-  if ([...byUnit.keys()].some((u) => !u.startsWith('item:'))) {
+  const needsBundle = (u: string) => u === 'store' || u === 'theme';
+  if ([...byUnit.keys()].some(needsBundle)) {
     const r = await loadStore();
-    if (!r.ok || !r.data.store) { for (const [, jobs] of byUnit) if (!jobs[0].unit.startsWith('item:')) failAll(jobs, r.ok ? GONE_HE : r.error); }
+    if (!r.ok || !r.data.store) { for (const [u, jobs] of byUnit) if (needsBundle(u)) failAll(jobs, r.ok ? GONE_HE : r.error); }
     else bundle = r.data;
   }
 
@@ -95,31 +97,34 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         done(filled, jobs);
         continue;
       }
-      if (!bundle) continue;
       if (kind === 'page') {
-        const p = bundle.pages.find((x) => x.id === id);
+        // read NOW (another tab may have changed it since the plan); its default-language text must still be what was sent
+        const now = await readPage(id!);
+        if (!now.ok) { failAll(jobs, now.error); continue; }
+        const p = now.data;
         if (!p) { failAll(jobs, GONE_HE); continue; }
         const values = fresh(jobs, pageBase(p), (j) => j.text);
-        // a page: published in the language as it is in the default one; a policy: never here (the owner checks and acknowledges)
+        // a page: published in the language only when it is published in the default one and the language had nothing before;
+        // a policy: never here (the owner checks and acknowledges)
         const { tr, filled } = fillEntity('page', cleanTr('page', p.translations ?? {}), lang, values, p.kind === 'page' ? p.published : false);
         if (!filled.length) { done(filled, jobs); continue; }
-        if (await entitySave('page', tr, jobs, failed, () => savePage(storeId, p.id, { kind: p.kind, policy: p.policy, slug: p.slug, title: p.title, body: p.body,
-          seo_title: p.seoTitle, seo_description: p.seoDescription, published: p.published, translations: cleanTr('page', tr) }))) done(filled, jobs);
+        if (await entitySave('page', tr, jobs, failed, () => saveTranslations('store_pages', p.id, cleanTr('page', tr)))) done(filled, jobs);
         continue;
       }
       if (kind === 'collection') {
-        const k = bundle.collections.find((x) => x.id === id);
+        // read NOW, and only its translations are written — its products are never touched here
+        const now = await readCollection(id!);
+        if (!now.ok) { failAll(jobs, now.error); continue; }
+        const k = now.data;
         if (!k) { failAll(jobs, GONE_HE); continue; }
         const values = fresh(jobs, collectionBase(k), (j) => j.text);
         const { tr, filled } = fillEntity('collection', cleanTr('collection', k.translations ?? {}), lang, values);
         if (!filled.length) { done(filled, jobs); continue; }
-        const items = k.kind === 'manual' ? [...k.items].sort((a, b) => a.position - b.position).map((x) => x.itemId) : [];
-        if (await entitySave('collection', tr, jobs, failed, () => saveCollection(k.id, { title: k.title, slug: k.slug, description: k.description, image_url: k.imageUrl,
-          kind: k.kind, rules: k.kind === 'auto' ? { tags: k.tags } : {}, sort: k.sort, publish_online: k.publishOnline, seo_title: k.seoTitle,
-          seo_description: k.seoDescription, position: k.position, translations: cleanTr('collection', tr) }, items))) done(filled, jobs);
+        if (await entitySave('collection', tr, jobs, failed, () => saveTranslations('catalog_collections', k.id, cleanTr('collection', tr)))) done(filled, jobs);
         continue;
       }
-      if (kind === 'store') {
+      if (needsBundle(unit) && !bundle) continue;
+      if (kind === 'store' && bundle) {
         const s = bundle.store!;
         const values = fresh(jobs, storeBase(s), (j) => j.text);
         const { tr, filled } = fillEntity('store', cleanTr('store', s.translations), lang, values);
@@ -129,11 +134,16 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
       }
       if (kind === 'menu') {
         const m = id as 'main' | 'footer';
-        const links: MenuLink[] = bundle.menus[m] ?? [];
-        const values: Record<string, string> = {}, sources: Record<string, string> = {};
-        for (const j of jobs) { values[j.path] = got[j.key]; sources[j.path] = j.source; }
-        const r0 = fillMenu(links, lang, values, sources);
-        for (const j of jobs) if (!r0.filled.includes(j.path)) failed[j.key] = links[Number(j.path)] && cleanText(links[Number(j.path)].label) === j.source ? FILLED_HE : CHANGED_HE;
+        // read NOW: the whole menu is written back, so it must be the menu as it is — a link whose words or target changed
+        // meanwhile is not filled (fillMenu), and the others are saved as they are now
+        const now = await readMenu(storeId, m);
+        if (!now.ok) { failAll(jobs, now.error); continue; }
+        const links: MenuLink[] = now.data;
+        const values: Record<string, string> = {}, sources: Record<string, string> = {}, hrefs: Record<string, string> = {};
+        for (const j of jobs) { values[j.path] = got[j.key]; sources[j.path] = j.source; hrefs[j.path] = j.ref ?? ''; }
+        const r0 = fillMenu(links, lang, values, sources, hrefs);
+        const same = (j: Job) => { const l = links[Number(j.path)]; return Boolean(l) && cleanText(l.label) === j.source && l.href.trim() === (j.ref ?? ''); };
+        for (const j of jobs) if (!r0.filled.includes(j.path)) failed[j.key] = same(j) ? FILLED_HE : CHANGED_HE;
         if (!r0.filled.length) continue;
         const items = r0.links.map((r) => { const t = cleanLinkTr(r.t); return { label: r.label.trim(), href: r.href.trim(), ...(t ? { t } : {}) }; });
         const problem = linkTrProblem(items);
@@ -141,7 +151,7 @@ export async function saveSiteBatch(storeId: string, lang: Lang, batch: readonly
         for (const j of jobs) if (r0.filled.includes(j.path)) { if (r.ok) saved[j.key] = got[j.key]; else failed[j.key] = r.error; }
         continue;
       }
-      if (kind === 'theme') {
+      if (kind === 'theme' && bundle) {
         const { template, draft } = themeOf(bundle);
         const values: Record<string, string> = {}, sources: Record<string, string> = {};
         for (const j of jobs) { values[j.path] = got[j.key]; sources[j.path] = j.source; }
