@@ -3,10 +3,11 @@ import Anthropic from '@anthropic-ai/sdk';
 import {
   adCopyPrompt, assistantPrompt, brandAnalysisPrompt,
   contentPrompt, rewritePrompt, scenePrompt, storyboardPrompt, weeklyPlanPrompt,
-  socialPrompt, captionPolishPrompt, ideasPrompt, followupPrompt, collectionPrompt, productCopyPrompt, storePagePrompt, storeTextPrompt,
+  socialPrompt, captionPolishPrompt, ideasPrompt, followupPrompt, collectionPrompt, productCopyPrompt, storePagePrompt, storeTextPrompt, storeTranslatePrompt,
 } from '@/lib/services/prompts';
 import { cleanPageCopy, cleanShortCopy, type PageFacts, type ShortField } from '@/features/store/page-ai';
 import { pageFacts } from '@/lib/server/page-facts';
+import { checkAnswer, cleanAsk, type TranslateAsk } from '@/features/store/site-translate';
 import { cleanProductCopy } from '@/features/catalog/catalog';
 import { aiDraftIsSafe, reminderTemplate, type Tone } from '@/features/finance/receivables';
 import { accessDenied } from '@/lib/server/access';
@@ -26,9 +27,20 @@ export async function GET() {
   return NextResponse.json({ available: Boolean(KEY), model: KEY ? MODEL : null });
 }
 
+/**
+ * tests only (tests/store-translate-route.test.ts): the provider's HTTP replaced by a fake — read only outside production and
+ * outside Vercel, and only as the global's own property
+ */
+const testFetch = (): { fetch?: any } => {
+  if (process.env.NODE_ENV === 'production' || process.env.VERCEL) return {};
+  if (!Object.hasOwn(globalThis, '__DP_TEST_AI_FETCH__')) return {};
+  const f = (globalThis as any).__DP_TEST_AI_FETCH__;
+  return typeof f === 'function' ? { fetch: f } : {};
+};
+
 const shortField = (v: unknown): ShortField => (v === 'store' ? 'store' : 'collection');
 
-function buildPrompt(task: string, p: any, facts: PageFacts | null): { prompt: string; json: boolean } {
+function buildPrompt(task: string, p: any, facts: PageFacts | null, ask: TranslateAsk | null = null): { prompt: string; json: boolean } {
   switch (task) {
     case 'content':    return { prompt: contentPrompt(p.brand, p.brief), json: true };
     case 'weekly':     return { prompt: weeklyPlanPrompt(p.brand), json: true };
@@ -55,6 +67,8 @@ function buildPrompt(task: string, p: any, facts: PageFacts | null): { prompt: s
     case 'storeText':  if (!facts) throw new Error('no_store');
       return { prompt: storeTextPrompt(p.brand, facts.store, { field: shortField(p.field), title: String(p.title ?? '').slice(0, 80),
         tags: Array.isArray(p.tags) ? p.tags.slice(0, 20).map(String) : [], current: String(p.current ?? '').slice(0, 600) }), json: true };
+    // 2.140: the site's texts into one of its languages — only the texts sent (checked by cleanAsk) and the glossary
+    case 'storeTranslate': if (!ask) throw new Error('bad_request'); return { prompt: storeTranslatePrompt(ask), json: true };
     default: throw new Error('unknown_task');
   }
 }
@@ -81,16 +95,19 @@ export async function POST(req: Request) {
     const store = task === 'storePage' || task === 'storeText';
     const facts = store && userId0 ? await pageFacts(userId0, task === 'storePage' ? payload ?? {} : { kind: 'page' }) : null;
     if (store && !facts) return NextResponse.json({ code: 'no_store', message: 'no store for this business' }, { status: 404 });
-    const { prompt, json } = buildPrompt(task, payload, facts);
+    // 2.140: the texts to translate — keys of ours only, within the sizes; nothing about the store is read from the request
+    const ask = task === 'storeTranslate' ? cleanAsk(payload) : null;
+    if (ask && 'error' in ask) return NextResponse.json({ code: 'bad_request', message: ask.error }, { status: 400 });
+    const { prompt, json } = buildPrompt(task, payload, facts, ask);
     const r = await reserveUsage(userId0, 'text', 1, { task });
     if (r.denied) return r.denied;
     slot = r.reservation;
-    const client = new Anthropic({ apiKey: KEY });
+    const client = new Anthropic({ apiKey: KEY, ...testFetch() });
 
     const started = Date.now();
     const res = await client.messages.create({
       model: MODEL,
-      max_tokens: task === 'weekly' || task === 'storyboard' || task === 'storePage' ? 8000 : 3000,
+      max_tokens: task === 'weekly' || task === 'storyboard' || task === 'storePage' || task === 'storeTranslate' ? 8000 : 3000,
       messages: [{ role: 'user', content: prompt }],
     });
     // ledger: tokens are reported by Anthropic, so this is the actual cost, not an estimate
@@ -112,6 +129,10 @@ export async function POST(req: Request) {
       .trim();
 
     if (!json) return NextResponse.json({ text });
+    // a translation cut off by the output budget: its own code (the batch fails and the run goes on) — never "invalid JSON"
+    if (task === 'storeTranslate' && res.stop_reason === 'max_tokens') {
+      return NextResponse.json({ code: 'answer_too_long', message: 'the translation did not fit the answer' }, { status: 422 });
+    }
 
     // take the JSON object even if the model wrapped it in fences or a sentence
     const start = text.indexOf('{'), end = text.lastIndexOf('}');
@@ -132,6 +153,8 @@ export async function POST(req: Request) {
         const copy = cleanShortCopy(parsed, shortField(payload?.field));
         return copy ? NextResponse.json(copy) : NextResponse.json({ code: 'unsafe_draft', message: 'the draft was empty or made a claim' }, { status: 422 });
       }
+      // a translation: each asked key checked against its source (links, {tokens}, ::: blocks kept; longer than the field — refused)
+      if (task === 'storeTranslate') return NextResponse.json(checkAnswer((ask as TranslateAsk).fields, parsed));
       if (task === 'storePage') {
         const copy = cleanPageCopy(parsed, facts!.kind);
         return copy ? NextResponse.json(copy) : NextResponse.json({ code: 'unsafe_draft', message: 'the draft was empty or made a claim' }, { status: 422 });

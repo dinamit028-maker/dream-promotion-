@@ -1,11 +1,13 @@
 'use client';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { cx } from '@/lib/utils';
 import { Pill } from '@/components/ui/primitives';
 import { Switch } from '@/features/catalog/PublishSwitch';
 import {
   LANG_DIR, LANG_IN, LANG_LABEL, MISSING_TR_HE, tabKey, TR_SPECS, TR_STATUS, trFlag, trStatus, trValue, type Lang, type TrEntity, type TrLang, type TrStatus,
 } from './i18n';
+import { TrAiButton } from './TrAi';
+import { fillEmpty } from './site-translate';
 
 /**
  * 2.137: the translations of one thing (a product, a collection, a page, the store's details) into the site's other languages.
@@ -88,10 +90,17 @@ export function TrFields({ entity, lang, own, base, values, onChange, publishNot
   const tr = { [lang]: values ?? {} };
   const st = trStatus(entity, base, tr, lang);
   const set = (k: string, v: string | boolean) => onChange({ ...(values ?? {}), [k]: v });
+  // 2.140: "✨ תרגום" fills only what is still empty when its answer comes (the latest values, not the ones of the click)
+  const latest = useRef(values);
+  useEffect(() => { latest.current = values; });
+  const shown = TR_SPECS[entity].fields.filter((f) => !skip.includes(f.key));
   return (
     <div>
       <TrChip status={st.status} missing={st.fields} />
-      {TR_SPECS[entity].fields.filter((f) => !skip.includes(f.key)).map((f) => (
+      <TrAiButton lang={lang} own={own}
+        fields={shown.map((f) => ({ id: f.key, key: `${entity}.${f.key}`, source: base[f.key] ?? '', max: f.max, text: Boolean(f.text), value: trValue(tr, lang, f.key) }))}
+        onFill={(got) => onChange(fillEmpty(latest.current ?? {}, got))} />
+      {shown.map((f) => (
         <TrInput key={f.key} id={`${uid}-${f.key}`} field={f} lang={lang} own={own} base={base[f.key] ?? ''} value={trValue(tr, lang, f.key)}
           onChange={(v) => set(f.key, v)} tall={f.key === 'body'} />
       ))}

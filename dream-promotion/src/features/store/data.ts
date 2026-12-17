@@ -6,7 +6,8 @@ import {
 } from './checkout';
 import { afterPublish, afterSave, baseOf, draftConflict, DRAFT_CONFLICT_HE, type DraftBase, type VersionLike } from './draft-guard';
 import { kitPayload, planBlocked, type KitChoices, type KitPlan } from './kits';
-import { cleanLanguages, langOf, type Lang, type Tr } from './i18n';
+import { cleanGlossary, cleanLanguages, langOf, type Lang, type Tr } from './i18n';
+import { pageAll } from '@/features/finance/paging';
 import { externalInvoiceDue, liveError, missingRpc, toLiveState, LIVE_ACK_HE, type LiveState } from './live';
 import {
   missingFromError, toCollection, toDomain, toMenuLinks, toPage, toStore, toVersion,
@@ -67,16 +68,19 @@ export async function loadStore(): Promise<Result<StoreBundle>> {
   if (s.error) return fail(s.error, 'החנות לא נטענה — בדקו את החיבור ונסו שוב.');
   if (!s.data) return { ok: true, data: { store: null, domains: [], versions: [], pages: [], menus: { main: [], footer: [] }, collections: [] } };
   const id = (s.data as any).id as string;
+  // the hand-picked products of the collections: every row, page by page (PostgREST cuts an answer at its max rows — a
+  // collection saved from a cut list would lose products)
   const [d, v, p, m, c, ci] = await Promise.all([
     sb.from('store_domains').select('*').eq('store_id', id).order('is_primary', { ascending: false }).order('domain'),
     sb.from('store_theme_versions').select('*').eq('store_id', id).order('version', { ascending: false }),
     sb.from('store_pages').select('*').eq('store_id', id).order('kind').order('title'),
     sb.from('store_menus').select('*').eq('store_id', id),
     sb.from('catalog_collections').select('*').order('position').order('title'),
-    sb.from('catalog_collection_items').select('*'),
+    pageAll<any>((from, to) => sb.from('catalog_collection_items').select('*').order('collection_id').order('item_id').range(from, to), 200_000),
   ]);
   const bad = [d, v, p, m, c, ci].find((x) => x.error);
   if (bad) return fail(bad.error, 'החנות לא נטענה — בדקו את החיבור ונסו שוב.');
+  if (ci.truncated) return { ok: false, error: 'יש יותר מדי מוצרים בקולקציות כדי לטעון את החנות — פנו לתמיכה.' };
   const menus = { main: [] as MenuLink[], footer: [] as MenuLink[] };
   for (const r of (m.data ?? []) as any[]) if (r.kind === 'main' || r.kind === 'footer') menus[r.kind as 'main' | 'footer'] = toMenuLinks(r.items);
   return { ok: true, data: {
@@ -139,6 +143,14 @@ export function storeLangs(): Promise<{ lang: Lang; languages: Lang[] } | null> 
   const p = langsCache;
   void p.then((v) => { if (v === null && langsCache === p) langsCache = null; });   // a failure is asked again next time
   return p;
+}
+/** 2.140: the store's glossary in one language (option names and values), for the AI's translation — {} when none or unreadable */
+export async function storeGlossary(lang: Lang): Promise<Record<string, string>> {
+  try {
+    const { data, error } = await supabase().from('stores').select('translations').maybeSingle();
+    if (error || !data) return {};
+    return cleanGlossary(((data as any).translations ?? {})[lang]?.glossary);
+  } catch { return {}; }
 }
 /**
  * 2.74: after a change the shoppers see, the storefront drops what it keeps of this store (its shared cache, at most five
@@ -236,6 +248,29 @@ export async function deletePage(id: string): Promise<Result<true>> {
 export async function saveMenu(storeId: string, kind: 'main' | 'footer', items: MenuLink[]): Promise<Result<true>> {
   const { error } = await supabase().from('store_menus').upsert({ store_id: storeId, kind, items }, { onConflict: 'store_id,kind' });
   return error ? fail(error, 'התפריט לא נשמר — נסו שוב.') : refreshed({ ok: true, data: true });
+}
+
+/**
+ * 2.140 (✨ תרגום כל האתר): a page / collection read NOW (just before a translation is saved — the screen's list may be old), and
+ * a save of its `translations` column ONLY — never its default-language text, slug, publishing or (a collection) its products.
+ */
+export async function readPage(id: string): Promise<Result<PageRow | null>> {
+  const { data, error } = await supabase().from('store_pages').select('*').eq('id', id).maybeSingle();
+  return error ? fail(error, 'העמוד לא נטען — נסו שוב.') : { ok: true, data: data ? toPage(data) : null };
+}
+export async function readCollection(id: string): Promise<Result<CollectionRow | null>> {
+  const { data, error } = await supabase().from('catalog_collections').select('*').eq('id', id).maybeSingle();
+  return error ? fail(error, 'הקולקציה לא נטענה — נסו שוב.') : { ok: true, data: data ? toCollection(data) : null };
+}
+export async function readMenu(storeId: string, kind: 'main' | 'footer'): Promise<Result<MenuLink[]>> {
+  const { data, error } = await supabase().from('store_menus').select('*').eq('store_id', storeId).eq('kind', kind).maybeSingle();
+  return error ? fail(error, 'התפריט לא נטען — נסו שוב.') : { ok: true, data: toMenuLinks((data as any)?.items) };
+}
+export async function saveTranslations(table: 'store_pages' | 'catalog_collections', id: string, translations: Tr): Promise<Result<true>> {
+  const { data, error } = await supabase().from(table).update({ translations }).eq('id', id).select('id').maybeSingle();
+  if (error) return fail(error, 'התרגום לא נשמר — נסו שוב.');
+  if (!data) return { ok: false, error: 'כבר לא קיים — לא נשמר' };
+  return refreshed({ ok: true, data: true });
 }
 
 export type CollectionInput = { title: string; slug: string; description: string; image_url: string; kind: 'manual' | 'auto'; rules: { tags?: string[] };

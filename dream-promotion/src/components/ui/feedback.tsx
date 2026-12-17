@@ -20,7 +20,7 @@ export function CloseButton({ onClick }: { onClick: () => void }) {
 const modalStack: number[] = [];
 let modalSeq = 0;
 
-export function Modal({ open, onClose, children, wide }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean }) {
+export function Modal({ open, onClose, children, wide, labelledBy }: { open: boolean; onClose: () => void; children: ReactNode; wide?: boolean; /** the id of the dialog's heading (its accessible name) */ labelledBy?: string }) {
   const [host, setHost] = useState<HTMLElement | null>(null);
   useEffect(() => { setHost(document.body); }, []);
   // the latest onClose, read when Escape is pressed: a parent that re-renders (a new inline onClose) must not move its dialog to
@@ -40,7 +40,7 @@ export function Modal({ open, onClose, children, wide }: { open: boolean; onClos
   return createPortal(
     <div onClick={(e) => e.target === e.currentTarget && onClose()}
       className="fixed inset-0 z-100 flex items-center justify-center bg-[rgba(18,14,28,.46)] p-4 backdrop-blur-xs">
-      <div role="dialog" aria-modal="true"
+      <div role="dialog" aria-modal="true" aria-labelledby={labelledBy}
         className={cx('max-h-[90dvh] w-full overflow-y-auto overscroll-contain rounded-xl bg-surface p-5 shadow-lg animate-pop sm:p-8', wide ? 'max-w-4xl' : 'max-w-2xl')}>
         {children}
       </div>

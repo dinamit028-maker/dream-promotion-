@@ -3,6 +3,7 @@ import type { RewriteMode } from './prompts';
 import type { BrandAnalysis, BrandProfile, ContentBrief, GeneratedVariant, Storyboard } from '@/types';
 import type { CopyBrief, ProductCopy } from '@/features/catalog/catalog';
 import type { PageCopy, ShortAsk, ShortCopy } from '@/features/store/page-ai';
+import type { AskAnswer, TranslateAsk } from '@/features/store/site-translate';
 
 /**
  * AIService — the only place the app talks to a language model.
@@ -67,6 +68,15 @@ export const AIService = {
     call<PageCopy>('storePage', { brand, ...p }),
   /** a category's description or the store's one sentence */
   storeText: (brand: BrandProfile, a: ShortAsk) => call<ShortCopy>('storeText', { brand, ...a }),
+  /** 2.140: texts of the site into one of its languages — each key checked on the server (site-translate.ts checkAnswer) */
+  async storeTranslate(a: TranslateAsk): Promise<AskAnswer> {
+    try {
+      const r = await call<{ translations: Record<string, string>; rejected: Record<string, string> }>('storeTranslate', { ...a });
+      return { ok: true, translations: r.translations ?? {}, rejected: r.rejected ?? {} };
+    } catch (e) {
+      return { ok: false, code: e instanceof AIServiceError ? e.code : 'ai_error', message: e instanceof Error ? e.message : String(e) };
+    }
+  },
   assistant: (brand: BrandProfile, recentContent: string, question: string) =>
     call<{ text: string }>('assistant', { brand, recentContent, question }),
 };

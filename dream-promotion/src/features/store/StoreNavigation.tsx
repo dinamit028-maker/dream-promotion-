@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button, Input, PageHead, Select } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { saveMenu, savePage } from './data';
@@ -10,6 +10,8 @@ import { storeHref } from './routes';
 import { Block, NeedsStore, Notice } from './ui';
 import { cleanLinkTr, LANG_DIR, LANG_IN, linkStatus, linkTrProblem, MENU_TR_MAX, TR_STATUS, type Lang } from './i18n';
 import { useStoreData } from './useStoreData';
+import { TrAiButton } from './TrAi';
+import { fillMenu } from './site-translate';
 
 /**
  * "תפריטים" (2.55): the main menu (at the top of every page) and the footer menu. A link leads to an address of the store
@@ -29,9 +31,9 @@ export function StoreNavigation() {
       {data.store.languages.length > 0 && <Notice tone="info">לכל קישור אפשר לכתוב שם בכל שפה של האתר. קישור בלי שם בשפה מסוימת מוצג בה בשפת ברירת המחדל.</Notice>}
       <HiddenLinks storeId={data.store.id} links={hiddenLinks(data.menus, data.pages, data.collections)} pages={data.pages} reload={reload} />
       <Menu key={`main-${data.store.id}`} storeId={data.store.id} kind="main" title="תפריט ראשי" empty='ריק — האתר מציג: "כל המוצרים", עד 4 קולקציות ו"צרו קשר".'
-        initial={data.menus.main} targets={targets} languages={data.store.languages} onSaved={(items) => saved('main', items)} />
+        initial={data.menus.main} targets={targets} languages={data.store.languages} own={data.store.lang} onSaved={(items) => saved('main', items)} />
       <Menu key={`footer-${data.store.id}`} storeId={data.store.id} kind="footer" title="תפריט בתחתית" empty="ריק — האתר מציג עד 6 קולקציות. המדיניות ופרטי הקשר מוצגים בתחתית תמיד."
-        initial={data.menus.footer} targets={targets} languages={data.store.languages} onSaved={(items) => saved('footer', items)} />
+        initial={data.menus.footer} targets={targets} languages={data.store.languages} own={data.store.lang} onSaved={(items) => saved('footer', items)} />
     </>
   );
 }
@@ -86,15 +88,18 @@ function HiddenLinks({ storeId, links, pages, reload }: { storeId: string; links
 
 const OTHER = '__other__';
 
-function Menu({ storeId, kind, title, empty, initial, targets, languages, onSaved }: {
+function Menu({ storeId, kind, title, empty, initial, targets, languages, own, onSaved }: {
   storeId: string; kind: 'main' | 'footer'; title: string; empty: string; initial: MenuLink[];
-  targets: { href: string; label: string; note?: string }[]; languages: Lang[]; onSaved: (items: MenuLink[]) => void;
+  targets: { href: string; label: string; note?: string }[]; languages: Lang[]; own: Lang; onSaved: (items: MenuLink[]) => void;
 }) {
   const [rows, setRows] = useState<MenuLink[]>(initial);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const change = (next: MenuLink[]) => { setRows(next); setDirty(true); setMsg(null); };
+  // 2.140: "✨ תרגום" fills the links' empty words into the rows as they are when the answer comes
+  const latest = useRef(rows);
+  useEffect(() => { latest.current = rows; });
   const known = new Set(targets.map((t) => t.href));
   const move = (i: number, by: number) => {
     const j = i + by; if (j < 0 || j >= rows.length) return;
@@ -169,6 +174,17 @@ function Menu({ storeId, kind, title, empty, initial, targets, languages, onSave
           );
         })}
       </ol>
+      {languages.length > 0 && rows.length > 0 && languages.map((l) => (
+        <div key={l} className="mb-1">
+          <TrAiButton lang={l} own={own} label={`✨ תרגום שמות הקישורים ${LANG_IN[l]}`}
+            fields={rows.map((r, i) => ({ id: String(i), key: 'menu', source: r.label, max: MENU_TR_MAX, text: false, value: r.t?.[l] ?? '' }))}
+            onFill={(got) => {
+              const now = latest.current;
+              const r = fillMenu(now, l, got, Object.fromEntries(rows.map((x, i) => [String(i), x.label.trim()])));
+              if (r.filled.length) change(r.links);
+            }} />
+        </div>
+      ))}
       <div className="flex flex-wrap gap-2">
         {rows.length < STORE_LIMITS.menuItems && (
           <Button variant="soft" onClick={() => change([...rows, { label: targets[1]?.label ?? '', href: targets[1]?.href ?? '/' }])}>+ קישור</Button>

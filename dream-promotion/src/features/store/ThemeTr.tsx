@@ -1,5 +1,5 @@
 'use client';
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { LangTabs, TrChip, TrInput } from './LangTabs';
 import { type Lang } from './i18n';
 import { BLOCKS } from './builder-registry';
@@ -8,8 +8,30 @@ import {
   blockTrFields, blockTrValue, GLOBAL_TR, globalBase, globalTrValue, listTrFields, rowTrValue, sectionTrFields, sectionTrValue, setBlockTr,
   setGlobalTr, setRowTr, setSectionTr, statusOf, themeSectionCount, type GlobalTrKey,
 } from './theme-i18n';
+import { TrAiButton, type TabField } from './TrAi';
+import { fillTheme, themeTexts } from './site-translate';
 
 const has = (v: unknown) => typeof v === 'string' && v.trim() !== '';
+
+/**
+ * 2.140: "✨ תרגום" of a design tab — the texts of `pick` (by their path) that are still empty in the language. The answer goes
+ * into the LATEST draft (only where still empty, and only while the default language's words are the same — fillTheme).
+ */
+function ThemeAi({ d, lang, own, pick, onChange, step }: {
+  d: Draft; lang: Lang; own: Lang; pick: (path: unknown[]) => boolean; onChange: (next: Draft, key: string) => void; step: string;
+}) {
+  const latest = useRef(d);
+  useEffect(() => { latest.current = d; });
+  const texts = themeTexts(d, lang, { hidden: true }).filter((t) => pick(JSON.parse(t.path) as unknown[]));
+  const fields: TabField[] = texts.map((t) => ({ id: t.path, key: `theme.${t.text ? 't' : 'l'}.${t.max}`, source: t.source, max: t.max, text: t.text, value: t.done ? '✓' : '' }));
+  return (
+    <TrAiButton lang={lang} own={own} fields={fields} onFill={(got) => {
+      const sources = Object.fromEntries(texts.map((t) => [t.path, t.source]));
+      const r = fillTheme(latest.current, lang, got, sources);
+      if (r.filled.length) onChange(r.draft, step);
+    }} />
+  );
+}
 
 /**
  * 2.138: a section's words in the site's other languages — in the classic design editor (under the section's fields) and in
@@ -36,6 +58,7 @@ export function SectionTr({ d, section, languages, own, current, onChange }: {
           panel: (
             <div>
               <TrChip status={statusOf(count)} />
+              <ThemeAi d={d} lang={lang} own={own} pick={(p) => p[0] !== 'g' && p[1] === section.id} onChange={onChange} step={`${lang}:${section.id}:ai`} />
               {sectionTrFields(section.type).filter((f) => has(section.settings[f.key])).map((f) => (
                 <TrInput key={f.key} id={`${uid}-${lang}-${f.key}`} field={f} lang={lang} own={own} base={String(section.settings[f.key])}
                   value={sectionTrValue(d, lang, section.id, f.key)} onChange={(v) => onChange(setSectionTr(d, lang, section.id, f.key, v), `${lang}:${section.id}:${f.key}`)} />
@@ -93,6 +116,7 @@ export function GlobalTr({ d, keys, languages, own, current, title = 'טקסטי
           panel: (
             <div>
               <TrChip status={statusOf(count)} />
+              <ThemeAi d={d} lang={lang} own={own} pick={(p) => p[0] === 'g' && shown.includes(p[1] as GlobalTrKey)} onChange={onChange} step={`${lang}:@ai`} />
               {shown.map((k) => (
                 <TrInput key={k} id={`${uid}-${lang}-${k}`} field={GLOBAL_TR[k]} lang={lang} own={own} base={globalBase(d, k)}
                   value={globalTrValue(d, lang, k)} onChange={(v) => onChange(setGlobalTr(d, lang, k, v), `${lang}:@${k}`)} />

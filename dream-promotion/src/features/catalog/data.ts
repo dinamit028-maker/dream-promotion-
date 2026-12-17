@@ -1,5 +1,6 @@
 import { supabase } from '@/lib/supabase/client';
 import { authHeaders } from '@/lib/services/http';
+import { pageAll } from '@/features/finance/paging';
 import {
   MIGRATION_3300, catalogError, toCatalogItem, toFieldDef, toMedia, toOption, toVariant,
   type CatalogItem, type CatalogMedia, type CatalogOption, type CatalogVariant, type FieldDef,
@@ -40,6 +41,17 @@ export async function loadCatalog(what: { options?: boolean; media?: boolean; fi
   const bad = [va, op, me, fd].find((x) => x.error);
   if (bad) return fail(bad.error, 'המחירון לא נטען — בדקו את החיבור ונסו שוב.');
   return { ok: true, data: { items: ((it.data ?? []) as any[]).map(toCatalogItem), variants: va.rows, options: op.rows, media: me.rows, fields: fd.rows, ready: ![va, op, me, fd].some((x) => x.missing) } };
+}
+
+/**
+ * 2.140 (✨ תרגום כל האתר): the products shown on the site, every one — page by page (PostgREST cuts an answer at its max rows,
+ * so a long catalog would be translated only in part)
+ */
+export async function loadOnlineItems(): Promise<Result<CatalogItem[]>> {
+  const sb = supabase();
+  const r = await pageAll<any>((from, to) => sb.from('catalog_items').select('*').eq('publish_online', true).order('sort').order('created_at').order('id').range(from, to), 100_000);
+  if (r.error) return fail(r.error, 'המחירון לא נטען — בדקו את החיבור ונסו שוב.');
+  return { ok: true, data: r.data.map(toCatalogItem) };
 }
 
 /** one item with everything of it (the editor) */
