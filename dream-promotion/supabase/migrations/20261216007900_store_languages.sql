@@ -1,7 +1,7 @@
 -- ============================================================================================================================
 -- Migration 20261216007900 — the store in more than one language (he / en / ar), phase 1 (2.136.0): the translations of the
 -- store, its products, collections, pages and menu links, and the shopper's language of an order.
--- Prepared only: NOT applied to the live database (needs the owner's explicit approval; the SQL Editor, as ONE script). Runs after
+-- APPLIED to the live database on 2026-12-17 (owner's approval), via the MCP — all of it except the stores.lang check swap in section 2, which the owner runs in the SQL Editor. Runs after
 -- 20261212007400 (sf_store's latest text) and 20261214007700 (the orders as they are now): it stops at the top without them,
 -- changing nothing.
 -- Additions only and idempotent (add column if not exists, create or replace, constraints added only when missing). ONE
