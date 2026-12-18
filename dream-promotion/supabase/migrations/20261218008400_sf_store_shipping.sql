@@ -11,7 +11,10 @@
 --             with the owner's password lock, or closed) — never the terms of a store the public cannot open.
 --     else  {"delivery": null | {"price": <stores.delivery_price>, "free_over": <stores.free_delivery_over | null>},
 --            "country": stores.country, "currency": stores.currency}
---     delivery is null when stores.delivery_enabled is false. The numbers are the cart's own (sf_cart_view_at, 7700,
+--     delivery is null when stores.delivery_enabled is false, and also when the store cannot sell on the site now
+--     (public.sf_can_buy(s) of 3500 — the cart's own 'can_checkout' rule: selling switched on, pickup or delivery, a payment
+--     terminal connected): a catalog store never declares shipping nobody can order. A store in test mode still gets it
+--     (no store_live_open here — the owner's decision, later). The numbers are the cart's own (sf_cart_view_at, 7700,
 --     'shipping' → 'delivery'): price = the cart's 'base' (trim_scale(delivery_price)); free_over = trim_scale(free_delivery_over),
 --     null = never free (sf_delivery_price: free only when free_over is not null and the net reaches it; the stores check
 --     keeps it null or 1–100000, so 0 never happens). No pickup, no notes, nothing else.
@@ -20,7 +23,7 @@
 --
 -- Tested on a local Postgres 16: tests/sql/sf-store-shipping.check.sql (the file run twice).
 -- md5 of prosrc (new), select md5(replace(p.prosrc, E'\r', '')) from pg_proc p where p.oid = 'public.sf_store_shipping(uuid)'::regprocedure;
---   sf_store_shipping(uuid)   new   1806a33f9b08396b4be6e5515edcf143
+--   sf_store_shipping(uuid)   new   e662b024a1e46c035d27f2ecfa7e594a
 -- The rollback is at the end.
 -- ============================================================================================================================
 set local lock_timeout = '5s';
@@ -29,7 +32,8 @@ set local lock_timeout = '5s';
 do $$ begin
   if (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'stores'
          and column_name in ('delivery_enabled', 'delivery_price', 'free_delivery_over', 'country', 'currency', 'status')) <> 6
-     or to_regprocedure('public.store_access(public.stores)') is null then
+     or to_regprocedure('public.store_access(public.stores)') is null
+     or to_regprocedure('public.sf_can_buy(public.stores)') is null then
     raise exception '8400: run 20261006003500 and 20261006003700 first — nothing changed';
   end if;
 end $$;
@@ -42,7 +46,7 @@ begin
   select * into s from public.stores where id = p_store;
   if s.id is null or public.store_access(s) <> 'public' then return null; end if;
   return jsonb_build_object(
-    'delivery', case when s.delivery_enabled then jsonb_build_object(
+    'delivery', case when s.delivery_enabled and public.sf_can_buy(s) then jsonb_build_object(
                   'price', trim_scale(s.delivery_price), 'free_over', trim_scale(s.free_delivery_over)) end,
     'country', s.country,
     'currency', s.currency);

@@ -5,7 +5,8 @@ import { unstable_cache } from 'next/cache';
  * it arrives and the text under it does not jump (desktop CLS 0.13 on a page with a picture). Only the ratio matters: the
  * picture is still width 100% / height auto (globals.css .prose figure.rt-img img), so the look is the same.
  * Read from the first bytes of the file (WebP / JPEG / PNG header), once per picture: a picture's address never changes its
- * content (store/<uuid>/<size>.webp), so the answer is kept with no time limit. Anything unclear → null (no size, as before).
+ * content (store/<uuid>/<size>.webp); kept an hour. Anything unclear → null (no size, as before). Only addresses that passed
+ * mediaImage (our own storage) — never any other host.
  */
 export interface Size { w: number; h: number }
 
@@ -46,36 +47,51 @@ export function sizeOf(b: Uint8Array): Size | null {
 }
 
 const HEAD = 65536;
+/** the longest a page waits for a picture's size (2.141.3 review): without it the page is as before, so never long */
+export const PROBE_MS = 1000;
 
-async function probe(url: string): Promise<Size> {
-  const res = await fetch(url, { headers: { Range: `bytes=0-${HEAD - 1}` }, signal: AbortSignal.timeout(2500), cache: 'no-store' });
-  if (!res.ok || !res.body) throw new Error('no_picture');
-  // read only the head, even if the server ignored the Range
+/**
+ * the size of the picture at this address: its first HEAD bytes only (Range; a server that ignores it is cut off there).
+ * null — it is surely not there or not readable (404 / 410 / no size in the head): kept like an answer. A passing failure
+ * (time out, network, 5xx) throws — not kept, the next request tries again.
+ */
+export async function probe(url: string, ms = PROBE_MS): Promise<Size | null> {
+  const res = await fetch(url, { headers: { Range: `bytes=0-${HEAD - 1}` }, signal: AbortSignal.timeout(ms), cache: 'no-store' });
+  if (res.status === 404 || res.status === 410) { res.body?.cancel().catch(() => {}); return null; }
+  if (!res.ok || !res.body) throw new Error(`picture_${res.status}`);
   const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let got = 0;
-  while (got < HEAD) {
+  const all = new Uint8Array(HEAD);
+  let at = 0;
+  while (at < HEAD) {
     const { done, value } = await reader.read();
     if (done) break;
-    parts.push(value);
-    got += value.length;
+    const n = Math.min(value.length, HEAD - at);
+    all.set(value.subarray(0, n), at);
+    at += n;
   }
   reader.cancel().catch(() => {});
-  const all = new Uint8Array(Math.min(got, HEAD));
-  let at = 0;
-  for (const p of parts) { const n = Math.min(p.length, all.length - at); all.set(p.subarray(0, n), at); at += n; if (at >= all.length) break; }
-  const s = sizeOf(all);
-  if (!s) throw new Error('no_size'); // thrown → not kept; the next request tries again
-  return s;
+  return sizeOf(all.subarray(0, at));
 }
 
-const kept = (url: string) => unstable_cache(() => probe(url), ['picture-size', url], { revalidate: false })();
+/** kept an hour (a picture's address never changes its content; null — a picture removed or unreadable — is asked again after it) */
+const kept = (url: string) => unstable_cache(async () => ({ size: await probe(url) }), ['picture-size', url], { revalidate: 3600 })();
 
-/** the sizes of these pictures (only the ones found); never throws, never waits more than ~2.5s */
+/** the same address asked by many requests at once (a new page right after a post): one probe */
+const flying = new Map<string, Promise<Size | null>>();
+const once = (url: string) => {
+  let p = flying.get(url);
+  if (!p) {
+    p = kept(url).then((r) => r.size, () => null).finally(() => flying.delete(url));
+    flying.set(url, p);
+  }
+  return p;
+};
+
+/** the sizes of these pictures (only the ones found); never throws, never waits more than about PROBE_MS */
 export async function sizesOf(urls: string[]): Promise<Record<string, Size>> {
   const out: Record<string, Size> = {};
   await Promise.all([...new Set(urls)].slice(0, 20).map(async (u) => {
-    const s = await kept(u).catch(() => null);
+    const s = await once(u);
     if (s) out[u] = s;
   }));
   return out;

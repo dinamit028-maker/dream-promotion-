@@ -3,7 +3,7 @@ import { withPrefix } from '@/lib/i18n/paths';
 import { mediaBase } from '@/lib/content';
 import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import { linkOpen, publishedOf, type Published } from '@/lib/links';
-import { IMAGE_LINE, mediaImage, parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
+import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
 import { shared } from '@/lib/shared-cache';
 import type { Site } from '@/lib/site';
 import type { Store } from '@/lib/types';
@@ -21,17 +21,22 @@ import { sizesOf, type Size } from '@/lib/image-size';
 /** sizes (2.141.3): the width and height of the page's pictures, by address — so their place is kept before they arrive */
 export interface RichCtx { store: Store; published: Published | null; prefix?: string; sizes?: Record<string, Size> }
 
-/** the addresses of a content page's pictures (the lines the parser takes as a picture) */
+/** the addresses of a content page's pictures shown in its text (as the parser reads them: also inside a folded part; never a card's) */
 function pictureUrls(text: string): string[] {
   if (!text.includes('![')) return [];
-  const base = mediaBase();
-  return text.split('\n').map((l) => l.trim().match(IMAGE_LINE)?.[2]).filter((u): u is string => Boolean(u && mediaImage(u, base)));
+  const out: string[] = [];
+  const walk = (nodes: RichNode[]) => { for (const n of nodes) { if (n.t === 'img') out.push(n.image.src); else if (n.t === 'more') walk(n.nodes); } };
+  walk(parseRich(text, { mediaBase: mediaBase(), rich: true }));
+  return out;
 }
 
-/** what a page's links may open: in a preview every link; else only what is published (read only when the text has a link) */
-export async function richCtx(site: Site & { store: Store }, text: string): Promise<RichCtx> {
+/**
+ * what a page's links may open: in a preview every link; else only what is published (read only when the text has a link).
+ * pictures (2.141.3): a content page (RichText rich) — its pictures' sizes too; a product's description or a policy shows no picture.
+ */
+export async function richCtx(site: Site & { store: Store }, text: string, opts: { pictures?: boolean } = {}): Promise<RichCtx> {
   // 2.136: prefix — the page's language (/en, /ar); its links lead to the same language
-  const urls = pictureUrls(text);
+  const urls = opts.pictures ? pictureUrls(text) : [];
   // both at once: the pictures' sizes and (when the text has a link) what is published
   const [sizes, map] = await Promise.all([
     urls.length ? sizesOf(urls) : null,

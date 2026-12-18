@@ -6,7 +6,7 @@
  */
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sizeOf } from '../../src/lib/image-size';
+import { probe, sizeOf } from '../../src/lib/image-size';
 
 const HEADS: Record<string, string> = {
   vp8: 'UklGRlADAABXRUJQVlA4IEQDAADwXgCdASogAxUCPmE=',
@@ -41,4 +41,41 @@ test('anything else — null', () => {
   assert.equal(sizeOf(new Uint8Array([0xff, 0xd8, 0xff, 0xd9])), null);
   const riff = new Uint8Array(40); riff.set(new TextEncoder().encode('RIFF'), 0); riff.set(new TextEncoder().encode('WEBPVP8 '), 8);
   assert.equal(sizeOf(riff), null); // a VP8 chunk without its start code
+});
+
+// 2.141.3 (review): probe against a local server — a picture's head, a removed picture (kept as null), a server that ignores
+// Range and sends more than 64KB (read stops there), a 500 and a slow server (both thrown: not kept, asked again)
+test('probe: the head of a real file; 404 → null; 500 / slow → throws; a big answer without Range is cut at 64KB', async () => {
+  const { createServer } = await import('node:http');
+  let sentBig = 0;
+  const srv = createServer((req, res) => {
+    if (req.url === '/p.webp') { res.writeHead(206); res.end(Buffer.from(HEADS.vp8, 'base64')); return; }
+    if (req.url === '/gone.webp') { res.writeHead(404); res.end('no'); return; }
+    if (req.url === '/err.webp') { res.writeHead(500); res.end(); return; }
+    if (req.url === '/slow.webp') { setTimeout(() => { res.writeHead(200); res.end(); }, 600); return; }
+    if (req.url === '/big.jpg') {
+      res.writeHead(200);
+      const head = Buffer.from(HEADS.jpegExif, 'base64');
+      const chunk = Buffer.alloc(16384);
+      res.write(head);
+      const more = () => { while (sentBig < 4_000_000) { sentBig += chunk.length; if (!res.write(chunk)) { res.once('drain', more); return; } } res.end(); };
+      more();
+      return;
+    }
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const port = (srv.address() as { port: number }).port;
+  const u = (p: string) => `http://127.0.0.1:${port}${p}`;
+  try {
+    assert.deepEqual(await probe(u('/p.webp')), { w: 800, h: 533 });
+    assert.equal(await probe(u('/gone.webp')), null);
+    await assert.rejects(probe(u('/err.webp')));
+    await assert.rejects(probe(u('/slow.webp'), 200));
+    assert.deepEqual(await probe(u('/big.jpg')), { w: 300, h: 200 });
+    assert.ok(sentBig < 4_000_000, 'the read stopped long before the whole answer');
+  } finally {
+    srv.closeAllConnections?.();
+    await new Promise<void>((r) => srv.close(() => r()));
+  }
 });
