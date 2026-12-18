@@ -53,13 +53,21 @@ export function Stock({ inStock, stock, lang = 'he' }: { inStock: boolean; stock
 }
 
 /** 2.136: href — the card's address in the page's language (else the store's own); p.lang — its name has no translation yet */
+/** 2.141.1: the card's link already says the product's name (its text) — a picture whose words are the same name made screen
+ *  readers say it twice ("Pigment Pigment ₪120"); it is decoration then. A picture with words of its own keeps them. */
+export function cardAlt(alt: string | null | undefined, name: string): string {
+  const n = (s: string) => s.replace(/\s+/g, ' ').trim().toLowerCase();
+  const a = n(alt ?? '');
+  return !a || a === n(name) ? '' : (alt ?? '').trim();
+}
+
 export function ProductCard({ p, currency, eager = false, lang = 'he', prefix = '' }: { p: Card & { lang?: Lang }; currency: string; eager?: boolean; lang?: Lang; prefix?: string }) {
   const t = getT(lang).catalog;
   return (
     <li className="card">
       <a href={withPrefix(prefix, `/products/${encodeURIComponent(p.slug)}`)} className="card-link">
         <span className="card-media">
-          {p.image ? <Picture pic={p.image} alt={p.image.alt || p.name} sizes="(min-width: 960px) 25vw, 50vw" eager={eager} /> : <span className="card-noimage" aria-hidden="true"><Art /></span>}
+          {p.image ? <Picture pic={p.image} alt={cardAlt(p.image.alt, p.name)} sizes="(min-width: 960px) 25vw, 50vw" eager={eager} /> : <span className="card-noimage" aria-hidden="true"><Art /></span>}
           {!p.quote && !p.in_stock && <span className="badge">{t.soldOut}</span>}
           {!p.quote && p.in_stock && p.compare_at != null && p.compare_at > p.price && <span className="badge badge-sale">{t.sale}</span>}
         </span>

@@ -99,6 +99,7 @@ export const he = {
   catalog: {
     collections: 'קולקציות',
     allProducts: 'כל המוצרים',
+    allProductsDesc: (store: string) => `כל המוצרים של ${store} במקום אחד: מחירים, זמינות ופרטים על כל מוצר.`,
     home: 'דף הבית',
     breadcrumbs: 'פירורי לחם',
     sorts: { manual: 'מומלץ', newest: 'חדש באתר', price_asc: 'מחיר: מהנמוך', price_desc: 'מחיר: מהגבוה', name: 'לפי שם' },
@@ -116,6 +117,7 @@ export const he = {
     prev: 'הקודם',
     next: 'הבא',
     pageOf: (page: number, pages: number) => `עמוד ${page} מתוך ${pages}`,
+    pageN: (page: number) => `עמוד ${page}`,
     count: (n: number) => (n === 1 ? 'מוצר אחד' : `${n} מוצרים`),
     empty: 'לא נמצאו מוצרים. אפשר לנסות סינון אחר.',
     searchTitle: 'חיפוש',

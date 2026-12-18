@@ -88,6 +88,7 @@ export const en: Dict = {
   catalog: {
     collections: 'Collections',
     allProducts: 'All products',
+    allProductsDesc: (store) => `All of ${store}'s products in one place: prices, availability and details for each product.`,
     home: 'Home',
     breadcrumbs: 'Breadcrumbs',
     sorts: { manual: 'Recommended', newest: 'Newest', price_asc: 'Price: low to high', price_desc: 'Price: high to low', name: 'By name' },
@@ -105,6 +106,7 @@ export const en: Dict = {
     prev: 'Previous',
     next: 'Next',
     pageOf: (page, pages) => `Page ${page} of ${pages}`,
+    pageN: (page) => `Page ${page}`,
     count: (n) => plural('en', n, { one: 'One product', other: `${n} products` }),
     empty: 'No products found. Try a different filter.',
     searchTitle: 'Search',

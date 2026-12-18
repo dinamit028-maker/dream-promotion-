@@ -61,6 +61,14 @@ export function alternatesFor(site: LangSite, path: string, available?: readonly
   return { canonical: langPath(site, site.lang, path), ...(langs.length > 1 ? { languages } : {}) };
 }
 
+/** 2.141.1: a list's further page (?page=N, and no filter) is its own page for search engines — its canonical and every
+ *  language's address carry the same ?page=N (never page 1's: Google reads that as a duplicate and drops the products on it) */
+export function withPage<A extends { canonical: string; languages?: Record<string, string> }>(alt: A, page: number): A {
+  if (page <= 1) return alt;
+  const q = (u: string) => `${u}${u.includes('?') ? '&' : '?'}page=${page}`;
+  return { ...alt, canonical: q(alt.canonical), ...(alt.languages ? { languages: Object.fromEntries(Object.entries(alt.languages).map(([k, v]) => [k, q(v)])) } : {}) };
+}
+
 /** whether a page has its content in the page's language (the store's own language always has) */
 export const translatedIn = (site: LangSite, available?: readonly Lang[]): boolean =>
   site.lang === site.defaultLang || !available || available.includes(site.lang);

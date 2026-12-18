@@ -4093,7 +4093,7 @@ async function main() {
           await check('/', 'home', H1[lang].home);
           if (width === 1280 || lang !== 'he') await page.screenshot({ path: path.join(SHOTS, `langs-${lang}-home-${width}.png`), fullPage: true });
           // the switcher: in the computer's header short codes, by its own name in the phone's menu and the footer
-          const footer = page.locator('footer nav.lang-switch');
+          const footer = page.locator('footer .lang-switch');
           assert.equal(await footer.getAttribute('aria-label'), { he: 'שפת האתר', en: 'Site language', ar: 'لغة الموقع' }[lang]);
           for (const l of ['he', 'en', 'ar'] as const) {
             const a = footer.getByRole('link', { name: NAMES[l], exact: true });

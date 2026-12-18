@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fbqStub, isGa4Id, isPixelId, linkEvent, stopTracking, track } from '../../src/lib/track';
+import { fbqStub, isGa4Id, isPixelId, linkEvent, resetTrackForTests, stopTracking, track } from '../../src/lib/track';
 import { buildCsp } from '../../src/lib/csp';
 import { heClient } from '../../src/lib/i18n/dict/he.client';
 
@@ -22,21 +22,38 @@ test('2.141: ids — a Pixel is 10–20 digits, GA4 is G-…', () => {
   assert.ok(!isGa4Id('UA-1234-1'));
 });
 
-test('2.141: track sends nothing before consent; after it, the action and the page only (no personal details)', () => {
+test('2.141: track sends nothing before consent; after it, the action only — Meta never gets the page (2.141.1)', () => {
+  resetTrackForTests();
   const calls: unknown[][] = [];
   const g = globalThis as unknown as { window?: unknown; location?: unknown };
   g.location = { pathname: '/pages/a' };
   g.window = {};
-  track('generate_lead', { form: 'contact' });          // no tool loaded: nothing to call, no error
+  track('generate_lead', { form: 'contact' }, 1000);          // no tool loaded: nothing to call, no error
   g.window = { gtag: (...a: unknown[]) => calls.push(['ga', ...a]), fbq: (...a: unknown[]) => calls.push(['fb', ...a]) };
-  track('generate_lead', { form: 'contact' });
-  track('whatsapp_click');
+  track('generate_lead', { form: 'contact' }, 10_000);
+  track('whatsapp_click', {}, 10_000);
   assert.deepEqual(calls, [
     ['ga', 'event', 'generate_lead', { page_path: '/pages/a', form: 'contact' }],
-    ['fb', 'track', 'Lead', { content_name: '/pages/a', content_category: 'contact' }],
+    ['fb', 'track', 'Lead', { content_category: 'contact' }],
     ['ga', 'event', 'whatsapp_click', { page_path: '/pages/a' }],
-    ['fb', 'track', 'Contact', { content_name: '/pages/a' }],
+    ['fb', 'track', 'Contact', {}],
   ]);
+  delete g.window; delete g.location;
+});
+
+test('2.141.1: one action is one event — the same within 2 seconds counts once; later, or another kind, counts again', () => {
+  resetTrackForTests();
+  const calls: unknown[][] = [];
+  const g = globalThis as unknown as { window?: unknown; location?: unknown };
+  g.location = { pathname: '/' };
+  g.window = { gtag: (...a: unknown[]) => calls.push(['ga', a[1]]) };
+  assert.equal(track('whatsapp_click', {}, 0), true);
+  assert.equal(track('whatsapp_click', {}, 500), false, 'a double click');
+  assert.equal(track('phone_click', {}, 600), true, 'another action');
+  assert.equal(track('whatsapp_click', {}, 2500), true, 'a new click later');
+  assert.equal(track('generate_lead', { form: 'contact' }, 2600), true);
+  assert.equal(track('generate_lead', { form: 'quote' }, 2700), true, 'another form');
+  assert.deepEqual(calls.map((c) => c[1]), ['whatsapp_click', 'phone_click', 'whatsapp_click', 'generate_lead', 'generate_lead']);
   delete g.window; delete g.location;
 });
 
@@ -58,6 +75,7 @@ test('2.141: the Pixel stub queues until Meta\'s script arrives, then every call
 });
 
 test('2.141: "דחייה" after a "yes" — the tools are told, and nothing more is sent', () => {
+  resetTrackForTests();
   const calls: unknown[][] = [];
   const g = globalThis as unknown as { window?: unknown; location?: unknown };
   g.location = { pathname: '/' };
