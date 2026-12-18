@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261218008300 — anon writes no table (defense in depth).
--- NOT APPLIED YET. The owner runs it in the SQL Editor: it contains the word "delete" (the privilege's name), and the
+-- Applied on the live database 18.12.2026 by the owner in the SQL Editor (checked read-only afterwards). Run by hand: it contains the word "delete" (the privilege's name), and the
 -- Supabase MCP holds any such statement for a confirmation it never shows.
 --
 -- What: the role `anon` (a browser before login — the public API key) loses every write privilege on every relation in
