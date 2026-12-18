@@ -1,4 +1,4 @@
-import type { Cart, CartResult, CheckoutStart, CollectionCard, HostInfo, LeadRequestResult, OrderRequestResult, OrderView, Page, PaylinkAccount, PaylinkStatus, PaylinkView, PaymentAccount, Product, ProductList, ProductQuery, Sitemap, StoreAny } from './types';
+import type { Cart, CartResult, CheckoutStart, CollectionCard, HostInfo, LeadRequestResult, OrderRequestResult, OrderView, Page, PaylinkAccount, PaylinkStatus, PaylinkView, PaymentAccount, Product, ProductList, ProductQuery, Sitemap, StoreAny, StoreShipping } from './types';
 
 /**
  * The storefront's only door to the database: the sf_* functions (migrations 20261005003400 and 20261006003500), from the
@@ -19,7 +19,7 @@ type SfFunction = 'sf_resolve_host' | 'sf_domain_seen' | 'sf_store' | 'sf_produc
   | 'sf_paylink_account' | 'sf_paylink_verified'
   | 'sf_lead_request'
   | 'sf_order_account' | 'sf_live_account' | 'sf_live_verified'
-  | 'sf_item_names' | 'sf_order_lang';
+  | 'sf_item_names' | 'sf_order_lang' | 'sf_store_shipping';
 
 export class DataError extends Error {}
 
@@ -123,6 +123,14 @@ export const data = {
   /** 2.139: the language the order was bought in (once, while it is open and unpaid) — also its lines' names in that language */
   orderLang: (store: string, order: string, lang: string) =>
     call<{ ok: boolean; error?: string; lang?: string; changed?: boolean }>('sf_order_lang', { p_store: store, p_order: order, p_lang: lang }),
+  /**
+   * 2.141.3: the store's delivery terms for Google (migration 20261218008400) — read at every request like a price, never
+   * kept. Before the migration: null (the product's offer without shipping details, as before).
+   */
+  shipping: async (store: string): Promise<StoreShipping | null> => {
+    try { return await call<StoreShipping | null>('sf_store_shipping', { p_store: store }); }
+    catch (e) { if (missingFunction(e)) return null; throw e; }
+  },
   orderPage: (store: string, order: string, page: string) => call<null>('sf_order_page', { p_store: store, p_order: order, p_page: page }),
   paymentAccount: (store: string) => call<PaymentAccount>('sf_payment_account', { p_store: store }),
   /**

@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261218008200 — a faster storefront (2.141.2): seven small SQL helpers of the site rewritten in plpgsql.
--- Not yet run on the live database.
+-- Run on the live database 18.12.2026.
 --
 -- Why: a "language sql" function that is security definer is never inlined, and Postgres plans its query again on every call.
 -- The product list calls sf_card once per product (and sf_card calls sf_prices → sf_stock → stock_at / stock_ship_location,

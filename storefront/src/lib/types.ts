@@ -133,6 +133,9 @@ export interface Sitemap {
   pages: { kind: 'page' | 'policy'; slug: string; policy: PolicyKind | null; updated_at: string; langs?: string[] }[];
 }
 
+/** 2.141.3 (sf_store_shipping): delivery as the cart charges it — null when the store does not deliver */
+export interface StoreShipping { delivery: null | { price: number; free_over: number | null }; country: string; currency: string }
+
 // ---- stage 3: cart, checkout, orders --------------------------------------------------------------------------------------
 export type LineProblem = 'gone' | 'out' | 'short';
 export interface CartLine {

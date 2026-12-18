@@ -49,7 +49,11 @@ export default async function ProductPage({ params, searchParams }: Props) {
   const { host, slug } = await params;
   const site = await liveSite(host);
   const s = decodeSlug(slug);
-  const raw = await product(site.storeId, s, site.preview);
+  // 2.141.3: the store's delivery terms for the offer's shipping details — read at the same time, never in a preview; a failure → none
+  const [raw, shipping] = await Promise.all([
+    product(site.storeId, s, site.preview),
+    site.preview ? null : data.shipping(site.storeId).catch(() => null),
+  ]);
   if (!raw) return movedOr404(site, `/products/${s}`);
   const { product: p, translated, descLang } = localized(site, raw);
   const T = getT(site.lang).shell.lang;
@@ -70,7 +74,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
   ];
   return (
     <div className="wrap">
-      <JsonLd data={productJsonLd(site, p, translated ? site.lang : site.defaultLang)} nonce={nonce} />
+      <JsonLd data={productJsonLd(site, p, translated ? site.lang : site.defaultLang, shipping)} nonce={nonce} />
       <JsonLd data={breadcrumbsJsonLd(site.origin, crumbs)} nonce={nonce} />
       <nav className="crumbs" aria-label={t.breadcrumbs}>
         <ol>{crumbs.map((c, i) => <li key={c.path}>{i < crumbs.length - 1 ? <a href={c.path}>{c.name}</a> : <span aria-current="page">{c.name}</span>}</li>)}</ol>

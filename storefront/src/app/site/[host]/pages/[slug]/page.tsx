@@ -52,7 +52,7 @@ export default async function ContentPage({ params }: Props) {
       <header className="page-head"><h1 className="page-title">{g.title}</h1></header>
       {/* the business's details as tokens ({email}, {phone}…) — from the settings (lib/content.ts); 2.129: pictures, cards
           and the contact form (lib/rich-text.ts) */}
-      <RichText text={body} rich title={g.title} ctx={await richCtx(site, body)} />
+      <RichText text={body} rich title={g.title} ctx={await richCtx(site, body, { pictures: true })} />
     </>
   );
   return (
