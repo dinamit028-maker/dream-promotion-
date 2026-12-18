@@ -3,7 +3,7 @@ import { excerpt, telHref, validTiers, variantLabel } from './format';
 import type { Site } from './site';
 import { BCP47, langOf, OG_LOCALE, type Lang } from './i18n/langs';
 import { translatedIn, withPrefix } from './i18n/paths';
-import type { Product, Store, StoreAny } from './types';
+import type { Product, Store, StoreAny, StoreShipping } from './types';
 
 /** schema.org for search engines: who the business is, the site (with its search), a product, the breadcrumbs */
 type Live = Site & { store: Store };
@@ -103,7 +103,26 @@ export function quoteOffer(q: NonNullable<Product['quote']>, storeCurrency: stri
   };
 }
 
-export function productJsonLd(site: Live, p: Product, inLang?: Lang) {
+/**
+ * 2.141.3: an offer's delivery for Google (OfferShippingDetails) — only the store's real terms (sf_store_shipping, the same
+ * numbers the cart charges): the delivery price, 0 when one unit at this price already passes "free over"; to the store's
+ * country. No delivery, no country, another currency or a number that is not a price — nothing (never a guess). No delivery
+ * time and no return policy: the store has no such data (returns differ by product — written in its policy page).
+ */
+export function shippingDetails(sh: StoreShipping | null | undefined, price: number, currency: string) {
+  const d = sh?.delivery;
+  if (!d || !sh?.country || sh.currency !== currency || !Number.isFinite(price)) return undefined;
+  const rate = d.price == null ? NaN : Number(d.price), over = d.free_over == null ? NaN : Number(d.free_over);
+  if (!Number.isFinite(rate) || rate < 0) return undefined;
+  const free = Number.isFinite(over) && price >= over; // the cart's rule (sf_delivery_price): free from "free over" up, 0 included
+  return {
+    '@type': 'OfferShippingDetails',
+    shippingRate: { '@type': 'MonetaryAmount', value: free ? 0 : rate, currency },
+    shippingDestination: { '@type': 'DefinedRegion', addressCountry: sh.country },
+  };
+}
+
+export function productJsonLd(site: Live, p: Product, inLang?: Lang, shipping?: StoreShipping | null) {
   // 2.136: the same @id in every language (one product); its url and its language — the page's (a site in more than one)
   const id = `${site.origin}/products/${enc(p.slug)}#product`;
   const url = `${site.origin}${inLang && inLang !== site.defaultLang ? `/${inLang}` : ''}/products/${enc(p.slug)}`;
@@ -115,8 +134,10 @@ export function productJsonLd(site: Live, p: Product, inLang?: Lang) {
     ? p.variants.map((v) => ({
         '@type': 'Offer', url: `${url}?variant=${v.id}`, name: variantLabel(v) || undefined, sku: v.sku || undefined, gtin: gtin(v.barcode),
         price: v.price, priceCurrency: currency, availability: availability(v.in_stock), itemCondition: 'https://schema.org/NewCondition',
+        shippingDetails: shippingDetails(shipping, Number(v.price), currency),
       }))
-    : { '@type': 'Offer', url, price: p.price, priceCurrency: currency, availability: availability(p.in_stock), itemCondition: 'https://schema.org/NewCondition' };
+    : { '@type': 'Offer', url, price: p.price, priceCurrency: currency, availability: availability(p.in_stock), itemCondition: 'https://schema.org/NewCondition',
+        shippingDetails: shippingDetails(shipping, Number(p.price), currency) };
   return {
     '@context': 'https://schema.org', '@type': 'Product', '@id': id, name: p.name, url, ...(inLang && site.languages.length > 1 ? { inLanguage: BCP47[inLang] } : {}),
     description: excerpt(p.seo_description || p.description, 500) || undefined,
