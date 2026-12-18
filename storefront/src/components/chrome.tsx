@@ -176,7 +176,7 @@ export function Footer({ site, here = '/' }: { site: Site & { store: Store }; he
         </p>
         <p>© {year} {store.name}</p>
         {/* 2.136: the site's languages by their own names */}
-        <LangSwitch site={site} here={here} className="lang-switch--footer" />
+        <LangSwitch site={site} here={here} className="lang-switch--footer" landmark={false} />
       </div>
     </footer>
   );
