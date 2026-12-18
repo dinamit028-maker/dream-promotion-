@@ -2,6 +2,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { formTopic, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
 import { useLang, useT } from '@/lib/i18n/client';
+import { track } from '@/lib/track';
 import { netMessage, postJson } from './cart-client';
 
 /** one id per filled form (a retry is the same request); crypto.randomUUID needs https, getRandomValues does not */
@@ -60,7 +61,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
     });
     setBusy(false);
     // 2.134: the words are the store's language — the server's codes, never its (Hebrew) message
-    if (r.ok) { setDone(t.sent[kind]); return; }
+    if (r.ok) { track('generate_lead', { form: kind }); setDone(t.sent[kind]); return; }
     if (r.error === 'details' && Array.isArray(r.fields) && r.fields.length) {
       const fields = r.fields.filter((x): x is LeadField => x in FIELD_ERRORS);
       setBad(fields); setError(t.errors.details);

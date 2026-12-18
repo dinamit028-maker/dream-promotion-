@@ -96,7 +96,7 @@ export async function openStore(name: string): Promise<Result<StoreRow>> {
 }
 
 export type StorePatch = Partial<{ name: string; description: string; logo_url: string; phone: string; whatsapp: string; email: string; address: string;
-  ga4_id: string; gsc_code: string; show_stock_count: boolean; status: 'draft' | 'published' | 'paused' } & CheckoutPatch & { checkout_enabled: boolean }
+  ga4_id: string; meta_pixel_id: string; gsc_code: string; show_stock_count: boolean; status: 'draft' | 'published' | 'paused' } & CheckoutPatch & { checkout_enabled: boolean }
   & { slug: string; storefront_password: string; password_lock: boolean } & { location_id: string }
   & { legal_name: string; legal_number: string; legal_number_kind: string; legal_address: string; legal_country: string }
   & { a11y_widget: boolean } & { seo_title: string | null; favicon_url: string | null; og_image_url: string | null }

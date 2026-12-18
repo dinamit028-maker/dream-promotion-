@@ -10,7 +10,8 @@ export function buildCsp(nonce: string, { dev = false, https = true, frameAncest
     `style-src 'self' 'nonce-${nonce}'`,
     "img-src 'self' https: data:",
     "font-src 'self'",
-    "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com",
+    // 2.141: the Meta Pixel's requests (its script comes in by 'strict-dynamic', its pixel as a picture over https)
+    "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://www.facebook.com https://connect.facebook.net",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",

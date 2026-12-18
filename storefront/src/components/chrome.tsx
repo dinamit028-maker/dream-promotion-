@@ -6,6 +6,7 @@ import type { Link, PolicyKind, Store } from '@/lib/types';
 import { CartBadge } from './CartBadge';
 import { UnlockForm } from './UnlockForm';
 import { CookieConsent, CookieSettings } from './CookieConsent';
+import { isGa4Id, isPixelId } from '@/lib/track';
 import { EditBridge } from './EditBridge';
 import { A11yMenu } from './A11yMenu';
 import { StickyCta } from './StickyCta';
@@ -152,7 +153,7 @@ export function Footer({ site, here = '/' }: { site: Site & { store: Store }; he
             {store.policies.filter((p) => p.policy !== 'accessibility').map((p) => <li key={p.policy} {...editLink(e, `page:policy:${p.policy}`)}><a href={hrefOf(site, `/policies/${p.policy}`)} {...langAttrs(p.title ? p.lang : undefined)}>{p.title || t.policyTitles[p.policy]}</a></li>)}
             <li {...editLink(e, 'page:policy:accessibility')}><a href={hrefOf(site, '/policies/accessibility')}>{t.accessibility}</a></li>
             {store.can_buy && <li><a href={hrefOf(site, '/cancel')}>{t.cancelDeal}</a></li>}
-            {store.ga4_id && !site.preview && <li><CookieSettings /></li>}
+            {(isGa4Id(store.ga4_id) || isPixelId(store.meta_pixel_id)) && !site.preview && <li><CookieSettings /></li>}
           </ul>
         </nav>
         <section aria-labelledby="f-contact" id="contact-details" {...editLink(e, 'settings')}>
@@ -214,7 +215,11 @@ export function StoreChrome({ site, children, path = '/', here, bot = false }: {
   const cta = stickyCtaOf(site, path);
   const at = here ?? path;
   const offers = langOffers(site, at, bot);
-  const analytics = site.via === 'public' && !site.locked && !site.platform && site.store.status === 'published' ? site.store.ga4_id : '';
+  const measured = site.via === 'public' && !site.locked && !site.platform && site.store.status === 'published';
+  // only ids of the right shape — the banner names exactly the tools that would load
+  const analytics = measured && isGa4Id(site.store.ga4_id) ? site.store.ga4_id : '';
+  // 2.141: the Meta Pixel — like Google Analytics, only on the public site, and only after the shopper agreed
+  const pixel = measured && isPixelId(site.store.meta_pixel_id) ? site.store.meta_pixel_id ?? '' : '';
   return (
     <>
       <a href="#main" className="skip">{getT(site.store.lang).shell.skip}</a>
@@ -227,7 +232,7 @@ export function StoreChrome({ site, children, path = '/', here, bot = false }: {
       <main id="main" tabIndex={-1}>{children}</main>
       <Footer site={site} here={at} />
       {cta && <StickyCta to={cta.to} store={site.store.name} text={cta.text} path={cta.path} />}
-      {analytics && <CookieConsent ga4={analytics} />}
+      {(analytics || pixel) && <CookieConsent ga4={analytics} pixel={pixel} />}
       {site.edit && <EditBridge dashboard={site.edit.origin} />}
     </>
   );

@@ -15,6 +15,8 @@ export type PolicyKind = 'returns' | 'privacy' | 'accessibility' | 'terms' | 'sh
 export interface StoreRow {
   id: string; businessId: string; name: string; status: StoreStatus; template: string; lang: Lang; logoUrl: string;
   description: string; phone: string; whatsapp: string; email: string; address: string; ga4Id: string; gscCode: string;
+  /** 2.141 (migration 8100): the Meta Pixel's id — null: the column is not there yet (the field is hidden) */
+  metaPixelId: string | null;
   showStockCount: boolean; publishedAt: string | null; updatedAt: string;
   checkout: CheckoutSettings;                 // selling on the site (2.56)
   /** 2.57.1 (migration 3700): the store's own address <slug>.<STORE_ROOT_DOMAIN>, and its password */
@@ -98,7 +100,7 @@ export interface CollectionRow {
 export const toStore = (r: any): StoreRow => ({
   id: r.id, businessId: r.business_id, name: r.name ?? '', status: r.status ?? 'draft', template: r.template ?? 'bags', lang: langOf(r.lang),
   logoUrl: r.logo_url ?? '', description: r.description ?? '', phone: r.phone ?? '', whatsapp: r.whatsapp ?? '', email: r.email ?? '',
-  address: r.address ?? '', ga4Id: r.ga4_id ?? '', gscCode: r.gsc_code ?? '', showStockCount: Boolean(r.show_stock_count),
+  address: r.address ?? '', ga4Id: r.ga4_id ?? '', gscCode: r.gsc_code ?? '', metaPixelId: r.meta_pixel_id === undefined ? null : r.meta_pixel_id ?? '', showStockCount: Boolean(r.show_stock_count),
   publishedAt: r.published_at ?? null, updatedAt: r.updated_at ?? '', checkout: toCheckout(r),
   slug: r.slug ?? '', storefrontPassword: r.storefront_password ?? '', passwordLock: Boolean(r.password_lock), subdomainSeenAt: r.subdomain_seen_at ?? null,
   locationId: r.location_id ?? null,
@@ -209,6 +211,8 @@ export function normalizeWhatsapp(input: string): { ok: true; value: string } | 
 export const validPhone = (s: string) => s === '' || /^[0-9+() -]{7,20}$/.test(s);
 export const validEmail = (s: string) => s === '' || (s.length <= 120 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s));
 /** GA4's Measurement ID: G-XXXXXXX */
+/** 2.141: a Meta Pixel id — digits only (10–20; spaces dropped); '' none; null: not one */
+export const cleanPixel = (s: string): string | null => { const v = s.replace(/\s/g, ''); return v === '' || /^[0-9]{10,20}$/.test(v) ? v : null; };
 export const cleanGa4 = (s: string): string | null => { const v = s.trim().toUpperCase(); return v === '' || /^G-[A-Z0-9]{4,16}$/.test(v) ? v : null; };
 /** Search Console's HTML tag, or only its code → the code */
 export function cleanGscCode(input: string): string | null {
@@ -268,7 +272,7 @@ export function policyDraft(kind: PolicyKind, b: { name: string; phone?: string;
       '## למה',
       '[כדי לטפל בהזמנה ובפנייה, ולשלוח עדכונים רק למי שהסכים לקבל אותם.]',
       '## עוגיות ומדידה',
-      'האתר מודד שימוש (Google Analytics) רק אחרי שמאשרים זאת בחלונית העוגיות.',
+      'האתר מודד שימוש (Google Analytics), ואם מחובר — גם את התוצאות של הפרסום שלנו ב-Meta (פייסבוק ואינסטגרם, Meta Pixel), רק אחרי שמאשרים זאת בחלונית העוגיות. לא נשלחים פרטים אישיים מהטפסים.',
       '## יצירת קשר בענייני פרטיות',
       contact,
       '[לבדוק עם עורך דין: חובות היידוע לפי תיקון 13 לחוק הגנת הפרטיות.]',

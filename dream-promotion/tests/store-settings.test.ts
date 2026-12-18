@@ -6,7 +6,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  allTags, cleanGa4, cleanGscCode, collectionProblem, domainRows, hasPlaceholders, linkOk, linkTargets, matchesTags, menuProblem,
+  allTags, cleanGa4, cleanPixel, cleanGscCode, collectionProblem, domainRows, hasPlaceholders, linkOk, linkTargets, matchesTags, menuProblem,
   missingFromError, normalizeDomain, normalizeWhatsapp, operatorColumns, operatorLine, pageProblem, policyDraft, policySlug, REQUIRED_POLICIES,
   suggestSlug, toCollection, toDomain, toStore, validEmail, validPhone, CHECKLIST, type StoreOperator,
 } from '../src/features/store/store';
@@ -181,4 +181,11 @@ test('a store\'s row → its company (empty before the migration; an unknown kin
   assert.deepEqual(toStore({ id: 's', business_id: 'b', name: 'X', legal_name: 'G Inc.', legal_number: '12-3456789', legal_number_kind: 'ein', legal_address: 'NJ', legal_country: 'US' }).operator,
     { name: 'G Inc.', number: '12-3456789', kind: 'ein', address: 'NJ', country: 'US' });
   assert.equal(toStore({ id: 's', business_id: 'b', name: 'X', legal_number_kind: 'vat' }).operator.kind, '');
+});
+
+test('2.141: a Meta Pixel id — digits only (10–20), spaces dropped; empty is none', () => {
+  assert.equal(cleanPixel(' 1234 5678 9012 3456 '), '1234567890123456');
+  assert.equal(cleanPixel(''), '');
+  assert.equal(cleanPixel('12345'), null);
+  assert.equal(cleanPixel('fbq(\'init\', \'1234567890\')'), null);
 });
