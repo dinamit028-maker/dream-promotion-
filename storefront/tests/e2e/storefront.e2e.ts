@@ -1138,7 +1138,7 @@ async function main() {
             const cls = (await page.getAttribute('section.hero', 'class')) ?? '';
             for (const c of ['hero--reveal', 'hero-has-layer', `hero-layer-${side}`, `hero-from-${from}`]) assert.ok(cls.split(' ').includes(c), `${what}: ${c} (${cls})`);
             const img = page.locator('img.hero-layer');
-            assert.deepEqual([await img.getAttribute('alt'), await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], [ALT, 'eager', null], `${what}: its words; eager, not "high"`);
+            assert.deepEqual([await img.getAttribute('alt'), await img.getAttribute('loading'), await img.getAttribute('fetchpriority')], [ALT, 'eager', 'low'], `${what}: its words; eager, "low" — the kit picture behind it (the LCP) first (2.141.2)`);
             assert.equal(await page.locator('.hero-media img.hero-img').first().getAttribute('fetchpriority'), 'high', 'the picture behind it keeps the priority');
             assert.equal(await img.evaluate((el: Element) => getComputedStyle(el).animationName), `hero-layer-${from}`, `${what}: its way in`);
             assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.hero-media')!).animationName), 'none', 'the frame itself stands still (the layer enters on its own)');

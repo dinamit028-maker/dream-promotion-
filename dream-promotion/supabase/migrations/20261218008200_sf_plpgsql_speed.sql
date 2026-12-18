@@ -31,7 +31,7 @@
 --   stock_ship_location(uuid)                             of 4700  sql a4fec69d72d4f118b7b1108c5f10b2f7 → plpgsql 42ebda166853861e711131b5007b67df
 -- It stops at the top, changing nothing, when any of the seven is missing, or its text is neither the old one above nor this
 -- file's (someone changed it since — look first). Running 3400 / 3500 / 4700 / 5400 / 7900 again after it brings back the SQL
--- versions (the same answers, only slower) — then run this one again.
+-- versions (the same answers, only slower); after 3400 or 5400 run 7900 first (their sf_card is older), then this one again.
 -- Tested on a local Postgres 16: tests/sql/sf-plpgsql-speed.check.sql (two businesses, variants, stock at the shipping location,
 -- held / paid / expired reservations; the answers before and after the same; the file run twice). The rollback is at the end.
 -- ============================================================================================================================
