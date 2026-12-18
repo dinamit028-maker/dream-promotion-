@@ -96,7 +96,7 @@ export const srcsetOf = (img: { src: string; widths: number[] }) =>
 const oneLine = (v: string) => (v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
 const altOf = (v: string) => oneLine(v.replace(/[<>\[\]]/g, '')).slice(0, ALT_MAX);
 
-const IMAGE_LINE = /^!\[([^\[\]\n]*)\]\(([^()\s]+)\)$/;
+export const IMAGE_LINE = /^!\[([^\[\]\n]*)\]\(([^()\s]+)\)$/;
 const LINK_LINE = /^\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)$/;
 const LINK = /(?<!!)\[([^\[\]\n]{1,200})\]\(([^()\s]{1,300})\)/g;
 const FORM = /^:::form(?:\s+(.*))?$/;

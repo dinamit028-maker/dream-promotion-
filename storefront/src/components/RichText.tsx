@@ -3,13 +3,14 @@ import { withPrefix } from '@/lib/i18n/paths';
 import { mediaBase } from '@/lib/content';
 import { storeWhatsapp, whatsappHref } from '@/lib/format';
 import { linkOpen, publishedOf, type Published } from '@/lib/links';
-import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
+import { IMAGE_LINE, mediaImage, parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
 import { shared } from '@/lib/shared-cache';
 import type { Site } from '@/lib/site';
 import type { Store } from '@/lib/types';
 import { resolveHref } from './chrome';
 import { LeadForm } from './LeadForm';
 import { getT } from '@/lib/i18n/t';
+import { sizesOf, type Size } from '@/lib/image-size';
 
 /**
  * The text of a page, a policy or a product's description (lib/rich-text.ts — the parser checked every link and picture).
@@ -17,14 +18,28 @@ import { getT } from '@/lib/i18n/t';
  * width of the page — cards and the contact form. 2.133: a folded part (":::more") — a native <details>, closed, in the look of the home page's FAQ. A link to a page shoppers cannot open (not published) stays its words.
  * Never HTML: React escapes every value.
  */
-export interface RichCtx { store: Store; published: Published | null; prefix?: string }
+/** sizes (2.141.3): the width and height of the page's pictures, by address — so their place is kept before they arrive */
+export interface RichCtx { store: Store; published: Published | null; prefix?: string; sizes?: Record<string, Size> }
+
+/** the addresses of a content page's pictures (the lines the parser takes as a picture) */
+function pictureUrls(text: string): string[] {
+  if (!text.includes('![')) return [];
+  const base = mediaBase();
+  return text.split('\n').map((l) => l.trim().match(IMAGE_LINE)?.[2]).filter((u): u is string => Boolean(u && mediaImage(u, base)));
+}
 
 /** what a page's links may open: in a preview every link; else only what is published (read only when the text has a link) */
 export async function richCtx(site: Site & { store: Store }, text: string): Promise<RichCtx> {
   // 2.136: prefix — the page's language (/en, /ar); its links lead to the same language
-  const more = site.prefix ? { prefix: site.prefix } : {};
+  const urls = pictureUrls(text);
+  // both at once: the pictures' sizes and (when the text has a link) what is published
+  const [sizes, map] = await Promise.all([
+    urls.length ? sizesOf(urls) : null,
+    site.preview || !/\]\(/.test(text) ? null : shared.sitemap(site.storeId).catch(() => null),
+  ]);
+  const more = { ...(site.prefix ? { prefix: site.prefix } : {}), ...(sizes ? { sizes } : {}) };
   if (site.preview || !/\]\(/.test(text)) return { store: site.store, published: null, ...more };
-  return { store: site.store, published: publishedOf(site.store, await shared.sitemap(site.storeId).catch(() => null)), ...more };
+  return { store: site.store, published: publishedOf(site.store, map), ...more };
 }
 
 const ext = (href: string) => (/^https:\/\//.test(href) ? { target: '_blank', rel: 'noopener noreferrer' } : {});
@@ -41,10 +56,10 @@ function Line({ parts, ctx }: { parts: Inline[]; ctx: RichCtx | null }) {
   })}</>;
 }
 
-function Img({ image, sizes, alt, eager = false }: { image: RichImage; sizes: string; alt: string; eager?: boolean }) {
+function Img({ image, sizes, alt, eager = false, size }: { image: RichImage; sizes: string; alt: string; eager?: boolean; size?: Size }) {
   // eslint-disable-next-line @next/next/no-img-element
   return <img src={image.src} srcSet={srcsetOf(image)} sizes={sizes} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async"
-    {...(eager ? { fetchPriority: 'high' as const } : {})} />;
+    {...(size ? { width: size.w, height: size.h } : {})} {...(eager ? { fetchPriority: 'high' as const } : {})} />;
 }
 
 /**
@@ -127,7 +142,7 @@ function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx |
         // the first picture of a page is its main one (its largest paint): at once; every other one when it is near
         const eager = !firstImage.done;
         firstImage.done = true;
-        return <figure key={k} className="rt-img"><Img image={n.image} alt={n.image.alt} sizes="(min-width: 960px) 760px, 100vw" eager={eager} /></figure>;
+        return <figure key={k} className="rt-img"><Img image={n.image} alt={n.image.alt} sizes="(min-width: 960px) 760px, 100vw" eager={eager} size={ctx?.sizes?.[n.image.src]} /></figure>;
       }
       default: return null;
     }
