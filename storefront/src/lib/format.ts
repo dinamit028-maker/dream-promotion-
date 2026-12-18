@@ -63,6 +63,16 @@ export interface WhatsappTo { number: string; country: string }
 /** the store's WhatsApp, for whatsappHref */
 export const storeWhatsapp = (store: { contact: { whatsapp: string }; country: string }): WhatsappTo => ({ number: store.contact.whatsapp, country: store.country });
 
+/** 2.140.5: a phone link (tel:) that works from abroad too — an Israeli local number (05x…, 0x…) of a store of Israel (or with no
+ *  country set) gets the country code (+97250…); a number already international, or of another country, as written */
+export function telHref(phone: string, country: string | null | undefined): string {
+  const plus = phone.trim().startsWith('+');
+  const digits = phone.replace(/\D/g, '');
+  const il = ['', 'IL'].includes((country ?? '').trim().toUpperCase());
+  if (!plus && il && /^0[2-9]\d{7,8}$/.test(digits)) return `tel:+972${digits.slice(1)}`;
+  return `tel:${plus ? '+' : ''}${digits}`;
+}
+
 /** a WhatsApp link with a first message (digits only: 9725…) */
 export function whatsappHref({ number, country }: WhatsappTo, text: string): string | null {
   let digits = number.replace(/\D/g, '');

@@ -1,6 +1,6 @@
 import { data } from '@/lib/data';
 import { shared } from '@/lib/shared-cache';
-import { storeWhatsapp, whatsappHref } from '@/lib/format';
+import { storeWhatsapp, telHref, whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
 import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
@@ -277,7 +277,7 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
         {(wa || c.phone || c.email) && (
           <div className="actions center">
             {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">{T.home.whatsapp}</a>}
-            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`tel:${c.phone.replace(/[^\d+]/g, '')}`}><bdi dir={dirOf(c.phone)}>{c.phone}</bdi></a>}
+            {c.phone && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={telHref(c.phone, site.store.country)}><bdi dir={dirOf(c.phone)}>{c.phone}</bdi></a>}
             {c.email && <a className={`btn ${light ? 'btn-ghost' : 'btn-outline-light'}`} href={`mailto:${c.email}`}><bdi>{c.email}</bdi></a>}
           </div>
         )}

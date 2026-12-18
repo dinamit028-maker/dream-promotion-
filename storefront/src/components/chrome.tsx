@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { noStickyCta, safeHref, STICKY_CTA_TEXT } from '@/lib/theme';
-import { legalNumberLabel, storeWhatsapp, whatsappHref, type WhatsappTo } from '@/lib/format';
+import { legalNumberLabel, storeWhatsapp, telHref, whatsappHref, type WhatsappTo } from '@/lib/format';
 import type { Site } from '@/lib/site';
 import type { Link, PolicyKind, Store } from '@/lib/types';
 import { CartBadge } from './CartBadge';
@@ -158,7 +158,7 @@ export function Footer({ site, here = '/' }: { site: Site & { store: Store }; he
         <section aria-labelledby="f-contact" id="contact-details" {...editLink(e, 'settings')}>
           <h2 id="f-contact" className="footer-title">{t.contact}</h2>
           <ul role="list" className="contact-list">
-            {store.contact.phone && <li><a href={`tel:${store.contact.phone.replace(/[^\d+]/g, '')}`}><bdi dir={dirOf(store.contact.phone)}>{store.contact.phone}</bdi></a></li>}
+            {store.contact.phone && <li><a href={telHref(store.contact.phone, store.country)}><bdi dir={dirOf(store.contact.phone)}>{store.contact.phone}</bdi></a></li>}
             {wa && <li><a href={wa} target="_blank" rel="noopener noreferrer">{t.whatsapp}</a></li>}
             {store.contact.email && <li><a href={`mailto:${store.contact.email}`}><bdi>{store.contact.email}</bdi></a></li>}
             {store.contact.address && <li><bdi dir={dirOf(store.contact.address)}>{store.contact.address}</bdi></li>}
