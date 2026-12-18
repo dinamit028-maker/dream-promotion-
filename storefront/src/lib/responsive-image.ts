@@ -17,6 +17,8 @@ const ALWAYS = 400;
 export const SIZES = {
   grid: '(max-width: 699px) 50vw, 33vw',
   small: '160px',
+  // 2.141.2: the header's logo (CSS: max-height 44px, width auto) — about 220px for a wide logo; a square one is smaller still
+  logo: '220px',
 } as const;
 export type SizesKey = keyof typeof SIZES;
 
