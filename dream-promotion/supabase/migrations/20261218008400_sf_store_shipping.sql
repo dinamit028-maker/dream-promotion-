@@ -1,7 +1,7 @@
 -- ============================================================================================================================
 -- Migration 20261218008400 — sf_store_shipping: the store's real delivery terms, for the product page's JSON-LD
 -- (Offer.shippingDetails).
--- NOT APPLIED YET. Runs after 20261006003500 (stores.delivery_enabled / delivery_price / free_delivery_over) and
+-- Run on the live database 18.12.2026 (owner's approval, after PR #156; md5 checked). Runs after 20261006003500 (stores.delivery_enabled / delivery_price / free_delivery_over) and
 -- 20261006003700 (store_access): it stops at the top without them, changing nothing.
 -- Additions only and idempotent: one new function (create or replace — nothing of that name existed). No function replaced;
 -- no table, column, policy or row touched.
