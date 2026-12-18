@@ -49,13 +49,15 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const c = l.collection!;
   const langs = listLangs(raw, site.defaultLang);
   const translated = !l.lang;
-  const title = paged(c.seo_title || c.title);
-  const description = c.seo_description || excerpt(c.description) || undefined;
+  // the store's name taken off first, then "– page N" (else "X | Store – page 2" keeps the name and the layout adds it again)
+  const base = pageTitle(c.seo_title || c.title, site.store.name);
+  const title = typeof base === 'string' ? paged(base) : page > 1 ? paged(base.absolute) : base;
+  const description = pagedDesc(c.seo_description || excerpt(c.description) || undefined);
   return {
-    title: pageTitle(title, site.store.name),
-    description: pagedDesc(description),
+    title,
+    description,
     alternates: withPage(alternatesFor(site, path, langs), page),
-    openGraph: og(site, { url: pageHref(path, {}, page), title, description, image: c.image_url || null, langs }),
+    openGraph: og(site, { url: pageHref(path, {}, page), title: typeof title === 'string' ? title : title.absolute, description, image: c.image_url || null, langs }),
     ...(filtered || beyond || !translated ? { robots: { index: false, follow: true } } : {}),
   };
 }

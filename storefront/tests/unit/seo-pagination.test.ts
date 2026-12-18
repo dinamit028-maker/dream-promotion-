@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { withPage } from '../../src/lib/i18n/paths';
 import { cardAlt } from '../../src/components/ui';
+import { intlPhone } from '../../src/lib/seo';
 import { he } from '../../src/lib/i18n/dict/he';
 import { en } from '../../src/lib/i18n/dict/en';
 import { ar } from '../../src/lib/i18n/dict/ar';
@@ -37,4 +38,13 @@ test('cardAlt: the same words as the name are decoration; words of its own stay'
   assert.equal(cardAlt('', 'Natural Blush'), '');
   assert.equal(cardAlt(null, 'Natural Blush'), '');
   assert.equal(cardAlt('בקבוק פיגמנט ורוד על רקע לבן', 'Natural Blush'), 'בקבוק פיגמנט ורוד על רקע לבן');
+});
+
+test('intlPhone: +972 for a plain Israeli number; a star number, an extension or abroad as written', () => {
+  assert.equal(intlPhone('03-555-0000', 'IL'), '+97235550000');
+  assert.equal(intlPhone('052-681-2690', null), '+972526812690');
+  assert.equal(intlPhone('*6040', 'IL'), '*6040');
+  assert.equal(intlPhone('03-5550000 שלוחה 2', 'IL'), '03-5550000 שלוחה 2');
+  assert.equal(intlPhone('(212) 555-1234', 'US'), '(212) 555-1234');
+  assert.equal(intlPhone('+1 212 555 1234', 'US'), '+12125551234');
 });

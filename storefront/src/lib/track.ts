@@ -33,14 +33,14 @@ export function track(event: TrackEvent, params: { form?: string } = {}, now: nu
   last.set(key, now);
   const page = location.pathname;
   try { window.gtag?.('event', event, { page_path: page, ...params }); } catch { /* a tool's error never breaks the page */ }
-  // 2.141.1: to Meta (advertising) only the kind of action and of form — never the page it happened on (a treatment's page says
-  // what treatment the person is interested in), never anything the person wrote
+  // 2.141.1: to Meta (advertising) as parameters only the kind of action and of form — no page name, nothing the person wrote.
+  // Note: Meta's own script (fbevents.js) still attaches the page's address to every event and PageView; it can't be turned off
   try { window.fbq?.('track', META[event], params.form ? { content_category: params.form } : {}); } catch { /* idem */ }
   return true;
 }
 
 /** tests only: forget the last events */
-export function resetTrackForTests(): void { last.clear(); stopped = false; }
+export function resetTrackForTests(): void { last.clear(); }
 
 /** the kind of a clicked link: WhatsApp, phone, else nothing */
 export function linkEvent(href: string | null | undefined): TrackEvent | null {

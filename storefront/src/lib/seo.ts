@@ -37,7 +37,7 @@ export function localBusinessNode(site: Live, b: Business & { type: NonNullable<
     ...(store.logo_url ? { logo: store.logo_url } : {}),
     ...(image ? { image } : {}),
     // 2.141.1: the phone in international form (+972…) — Google's local result and a caller abroad read it as is
-    ...(store.contact.phone ? { telephone: telHref(store.contact.phone, store.country).slice(4) } : {}),
+    ...(store.contact.phone ? { telephone: intlPhone(store.contact.phone, store.country) } : {}),
     ...(store.contact.email ? { email: store.contact.email } : {}),
     ...(store.contact.address ? { address: {
       '@type': 'PostalAddress', streetAddress: store.contact.address, ...(store.country ? { addressCountry: store.country } : {}),
@@ -61,7 +61,7 @@ export function orgJsonLd(site: Live) {
       b?.type ? localBusinessNode(site, { ...b, type: b.type }) : {
         '@type': 'Organization', '@id': `${origin}/#org`, name: store.legal.name || store.name, url: `${origin}/`,
         ...(store.logo_url ? { logo: store.logo_url } : {}),
-        ...(store.contact.phone ? { telephone: telHref(store.contact.phone, store.country).slice(4) } : {}),
+        ...(store.contact.phone ? { telephone: intlPhone(store.contact.phone, store.country) } : {}),
         ...(store.contact.email ? { email: store.contact.email } : {}),
         ...(store.legal.address ? { address: { '@type': 'PostalAddress', streetAddress: store.legal.address, addressCountry: store.legal.country || store.country } } : {}),
       },
@@ -169,6 +169,14 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
  * Case and spaces do not matter; only after a separator (| - – — · : •), so a title that merely ends with the same word stays.
  * A title that is only the store's name is the store's name, once (absolute: the template is not applied to it).
  */
+/** 2.141.1: the phone for search engines in +972… form when it is a plain number; else (a *star number, an extension, abroad) as written */
+export function intlPhone(phone: string, country: string | null | undefined): string {
+  const t = phone.trim();
+  if (/[^\d\s()+\-.]/.test(t)) return t;
+  const tel = telHref(t, country).slice(4);
+  return tel.startsWith('+') ? tel : t;
+}
+
 export function pageTitle(title: string, storeName: string): string | { absolute: string } {
   const t = (title ?? '').replace(/\s+/g, ' ').trim();
   const name = (storeName ?? '').replace(/\s+/g, '').normalize('NFC');
