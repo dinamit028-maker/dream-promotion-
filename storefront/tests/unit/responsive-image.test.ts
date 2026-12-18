@@ -34,3 +34,10 @@ test('anything else is left as it is: other sizes, other files, other folders, a
     `${DIR}800.webp" onerror="x`, '', null, undefined,
   ]) assert.deepEqual(responsive(src as string, 'grid'), {}, String(src));
 });
+
+test('2.141.2: the logo — 400 and the saved size, for about 220px', () => {
+  const base = 'https://x.supabase.co/storage/v1/object/public/store-media/b/store/12345678-1234-1234-1234-123456789abc/';
+  assert.deepEqual(responsive(`${base}800.webp`, 'logo'), { srcSet: `${base}400.webp 400w, ${base}800.webp 800w`, sizes: '220px' });
+  assert.deepEqual(responsive(`${base}400.webp`, 'logo'), {});
+  assert.deepEqual(responsive('https://elsewhere.example/logo.png', 'logo'), {});
+});

@@ -86,7 +86,8 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
   // only the top hero — a hero lower down would play off screen
   const reveal = first && heroReveal(s) ? ' hero--reveal' : '';
   // 2.130: a second picture over the first (a cut-out, no background) — on its physical side, entering from layerFrom when the
-  // opening plays; eager (it is in sight at once) but not "high": the picture behind it is the page's largest
+  // opening plays; eager (it is in sight at once) but not "high": the picture behind it is the page's largest. 2.141.2: "low" —
+  // it waits for the picture behind it (the page's LCP), so the two don't share the phone's line
   const layer = heroLayer(s);   // no words of its own: alt="" (the title is read once, by the heading)
   const layered = layer ? ` hero-has-layer hero-layer-${layer.side} hero-from-${layer.from}` : '';
   // 2.130.1: a long title (a whole sentence) gets a smaller size where it would wrap to four giant lines — full-image only, in
@@ -112,7 +113,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
             : slides ? <div className="hero-slides" role="group" aria-label={tOf(site).home.pictures} tabIndex={slides.length > 1 ? 0 : undefined}>{slides.map((p, i) => <KitImg key={p.src} pic={p} className="hero-img" eager={i === 0} />)}</div>
             : kit ? <KitImg pic={kit} className="hero-img" eager mobile={mobile} /> : <Art />}
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" decoding="async" {...I(e, 'layer')} />}
+          {layer && <img src={layer.src} alt={layer.alt} className="hero-layer" width={1200} height={1600} loading="eager" fetchPriority="low" decoding="async" {...I(e, 'layer')} />}
         </div>
       </div>
     </section>

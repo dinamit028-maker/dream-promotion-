@@ -1,3 +1,4 @@
+import { responsive } from '@/lib/responsive-image';
 import type { ReactNode } from 'react';
 import { noStickyCta, safeHref, STICKY_CTA_TEXT } from '@/lib/theme';
 import { legalNumberLabel, storeWhatsapp, telHref, whatsappHref, type WhatsappTo } from '@/lib/format';
@@ -94,8 +95,8 @@ export function Header({ site, here = '/' }: { site: Site & { store: Store }; he
           <a href={hrefOf(site, '/')} className="brand" {...editLink(e, 'settings')} aria-label={t.homeOf(store.name)}>
             {store.logo_url
               // eslint-disable-next-line @next/next/no-img-element
-              // 2.133: the attributes give its shape only; CSS (.brand-logo: height auto, max-height 44px) keeps a small logo its own size
-              ? <img src={store.logo_url} alt={store.name} className="brand-logo" width={176} height={44} />
+              // 2.141.2: the 400 file where it is enough (it was the 800 one for a 44px-high logo). 2.133: the attributes give its shape only; CSS (.brand-logo: height auto, max-height 44px) keeps a small logo its own size
+              ? <img src={store.logo_url} {...responsive(store.logo_url, 'logo')} alt={store.name} className="brand-logo" width={176} height={44} decoding="async" />
               : <span className="brand-name">{store.name}</span>}
           </a>
           <nav aria-label={t.mainMenu} className="nav-wide">
