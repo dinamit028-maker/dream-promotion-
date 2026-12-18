@@ -8,11 +8,14 @@ import type { Site } from '@/lib/site';
  * header short codes (עב / EN / ع — each one's full name is what a screen reader says); in the phone's menu and the footer each
  * language by its own name. The page's own language is marked (aria-current). Nothing at all on a single-language site.
  */
-export function LangSwitch({ site, here, compact = false, className = '' }: { site: Pick<Site, 'lang' | 'defaultLang' | 'languages'>; here: string; compact?: boolean; className?: string }) {
+export function LangSwitch({ site, here, compact = false, className = '', landmark = true }: { site: Pick<Site, 'lang' | 'defaultLang' | 'languages'>; here: string; compact?: boolean; className?: string; landmark?: boolean }) {
   if (site.languages.length < 2) return null;
   const t = getT(site.lang).shell.lang;
+  // 2.140.4: one navigation landmark by this name on a page — the footer's copy (landmark false) is a labelled group, so a screen
+  // reader's list of landmarks has no two of the same name (the header's is in view beside it on a computer)
+  const Tag = landmark ? 'nav' : 'div';
   return (
-    <nav className={`lang-switch${compact ? ' lang-switch--compact' : ''}${className ? ` ${className}` : ''}`} aria-label={t.switcher}>
+    <Tag {...(landmark ? {} : { role: 'group' })} className={`lang-switch${compact ? ' lang-switch--compact' : ''}${className ? ` ${className}` : ''}`} aria-label={t.switcher}>
       <ul role="list">
         {site.languages.map((l: Lang) => (
           <li key={l}>
@@ -22,6 +25,6 @@ export function LangSwitch({ site, here, compact = false, className = '' }: { si
           </li>
         ))}
       </ul>
-    </nav>
+    </Tag>
   );
 }
