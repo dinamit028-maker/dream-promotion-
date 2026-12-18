@@ -6,7 +6,7 @@ import { Filters, Results } from '@/components/listing';
 import { JsonLd } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
-import { pageHref, parseQuery } from '@/lib/query';
+import { PAGE_SIZE, pageHref, parseQuery } from '@/lib/query';
 import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore, type ProductQuery, type Sort } from '@/lib/types';
@@ -29,17 +29,21 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   // 2.141.1: ?page=N alone is a page of its own (indexed, its own canonical and hreflang); a filter, a sort or a search is never indexed
   const filtered = Object.keys(sp).some((k) => k !== 'page');
   const path = `/collections/${encodeURIComponent(s)}`;
-  const narrowed = filtered ? { robots: { index: false, follow: true } } : {};
   const t = getT(site.store.lang).catalog;
   const paged = (title: string) => (page > 1 ? `${title} – ${t.pageN(page)}` : title);
+  const pagedDesc = (d: string | undefined) => (d && page > 1 ? `${t.pageN(page)} · ${d}` : d);
+  // the same call the page makes (cached), so the count is known here too
+  const raw = await list(site.storeId, JSON.stringify({ ...q, collection: s }), site.preview);
+  // 2.141.1: a page past the last one (?page=9 of 2) is empty — never indexed
+  const beyond = page > 1 && Boolean(raw) && page > Math.ceil(raw!.total / PAGE_SIZE);
+  const narrowed = filtered || beyond ? { robots: { index: false, follow: true } } : {};
   // 2.136: "all the products" is in every language of the site
   if (s === 'all') {
     const title = paged(t.allProducts);
     // 2.141.1: its own description (it had the home page's — two pages, the same words)
-    const description = t.allProductsDesc(site.store.name);
+    const description = pagedDesc(t.allProductsDesc(site.store.name));
     return { title, description, alternates: withPage(alternatesFor(site, path), page), openGraph: og(site, { url: pageHref(path, {}, page), title, description }), ...narrowed };
   }
-  const raw = await list(site.storeId, JSON.stringify({ ...q, collection: s }), site.preview);
   if (!raw?.collection) return {};
   const l = localizeList(raw, site.lang, site.defaultLang);
   const c = l.collection!;
@@ -49,10 +53,10 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   const description = c.seo_description || excerpt(c.description) || undefined;
   return {
     title: pageTitle(title, site.store.name),
-    description: description && page > 1 ? `${t.pageN(page)} · ${description}` : description,
+    description: pagedDesc(description),
     alternates: withPage(alternatesFor(site, path, langs), page),
     openGraph: og(site, { url: pageHref(path, {}, page), title, description, image: c.image_url || null, langs }),
-    ...(filtered || !translated ? { robots: { index: false, follow: true } } : {}),
+    ...(filtered || beyond || !translated ? { robots: { index: false, follow: true } } : {}),
   };
 }
 
