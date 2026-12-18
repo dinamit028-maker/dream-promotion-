@@ -231,7 +231,7 @@ input, select, textarea {
 .related { border-top: 1px solid var(--c-border); }
 .prose { max-width: 72ch; }
 .prose h2 { font-size: 1.35rem; margin-top: 1.4em; }
-.prose h3 { font-size: 1.1rem; margin-top: 1.2em; }
+.prose h3, .prose h2.rt-sub { font-size: 1.1rem; margin-top: 1.2em; }
 .prose ul { padding-inline-start: 1.3em; }
 /* 2.129 — a page's text (lib/rich-text.ts): links, pictures, cards (ul.rt-cards only) and the contact form (.rt-form) */
 .prose a { color: inherit; text-decoration: underline; text-underline-offset: 3px; font-weight: 600; }

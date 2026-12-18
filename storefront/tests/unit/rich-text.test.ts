@@ -172,9 +172,16 @@ test('a policy / a product\'s description: the same HTML as before (no link writ
     `![x](${PIC})\n:::cards\n### א\n:::\n:::form`,
     '', '\r\n\r\n## כותרת\r\nטקסט',
   ];
-  for (const t of samples) assert.equal(render({ text: t }), renderToStaticMarkup(h(OldRichText, { text: t })), JSON.stringify(t));
+  // 2.140.3: a ### with no ## before it is a heading one level under the page's (h2.rt-sub) — the old HTML otherwise
+  const subFirst = (html: string) => html.replace(/^(.*?)<h3>([^<]*)<\/h3>/s, (m, pre: string, t: string) => (pre.includes('<h2') ? m : `${pre}<h2 class="rt-sub">${t}</h2>`));
+  for (const t of samples) assert.equal(render({ text: t }), subFirst(renderToStaticMarkup(h(OldRichText, { text: t }))), JSON.stringify(t));
   assert.match(render({ text: 'ראו [המחירון](/pages/a)' }), /<a href="\/pages\/a">המחירון<\/a>/);
   assert.doesNotMatch(render({ text: '[x](javascript:alert(1))' }), /<a /);
+});
+
+test('2.140.3: headings never skip a level — a ### before any ## is an h2 (looks like a ###), after a ## an h3', () => {
+  assert.equal(render({ text: '### א\nטקסט\n## ב\n### ג' }), '<div class="prose"><h2 class="rt-sub">א</h2><p><span>טקסט</span></p><h2>ב</h2><h3>ג</h3></div>');
+  assert.equal(render({ text: '### א\n### ב' }), '<div class="prose"><h2 class="rt-sub">א</h2><h2 class="rt-sub">ב</h2></div>');
 });
 
 test('a content page renders pictures, cards and no HTML from the text; the first picture eager, the rest lazy', () => {
