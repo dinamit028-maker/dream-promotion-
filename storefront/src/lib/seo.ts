@@ -1,5 +1,5 @@
 import { DAY_NAMES, type Business } from './business';
-import { excerpt, validTiers, variantLabel } from './format';
+import { excerpt, telHref, validTiers, variantLabel } from './format';
 import type { Site } from './site';
 import { BCP47, langOf, OG_LOCALE, type Lang } from './i18n/langs';
 import { translatedIn, withPrefix } from './i18n/paths';
@@ -36,7 +36,8 @@ export function localBusinessNode(site: Live, b: Business & { type: NonNullable<
     ...(store.legal.name && store.legal.name !== store.name ? { legalName: store.legal.name } : {}),
     ...(store.logo_url ? { logo: store.logo_url } : {}),
     ...(image ? { image } : {}),
-    ...(store.contact.phone ? { telephone: store.contact.phone } : {}),
+    // 2.141.1: the phone in international form (+972…) — Google's local result and a caller abroad read it as is
+    ...(store.contact.phone ? { telephone: telHref(store.contact.phone, store.country).slice(4) } : {}),
     ...(store.contact.email ? { email: store.contact.email } : {}),
     ...(store.contact.address ? { address: {
       '@type': 'PostalAddress', streetAddress: store.contact.address, ...(store.country ? { addressCountry: store.country } : {}),
@@ -60,7 +61,7 @@ export function orgJsonLd(site: Live) {
       b?.type ? localBusinessNode(site, { ...b, type: b.type }) : {
         '@type': 'Organization', '@id': `${origin}/#org`, name: store.legal.name || store.name, url: `${origin}/`,
         ...(store.logo_url ? { logo: store.logo_url } : {}),
-        ...(store.contact.phone ? { telephone: store.contact.phone } : {}),
+        ...(store.contact.phone ? { telephone: telHref(store.contact.phone, store.country).slice(4) } : {}),
         ...(store.contact.email ? { email: store.contact.email } : {}),
         ...(store.legal.address ? { address: { '@type': 'PostalAddress', streetAddress: store.legal.address, addressCountry: store.legal.country || store.country } } : {}),
       },

@@ -21,12 +21,26 @@ export function stopTracking(): void {
   try { window.fbq?.('consent', 'revoke'); } catch { /* idem */ }
 }
 
-export function track(event: TrackEvent, params: { form?: string } = {}): void {
-  if (stopped || typeof window === 'undefined') return;
+/** 2.141.1: one action is one event — a double click, or the click and auxclick of the same press, within 2 seconds counts once */
+const last = new Map<string, number>();
+const DEDUPE_MS = 2000;
+
+export function track(event: TrackEvent, params: { form?: string } = {}, now: number = Date.now()): boolean {
+  if (stopped || typeof window === 'undefined') return false;
+  const key = `${event}|${params.form ?? ''}`;
+  const prev = last.get(key);
+  if (prev !== undefined && now - prev < DEDUPE_MS) return false;
+  last.set(key, now);
   const page = location.pathname;
   try { window.gtag?.('event', event, { page_path: page, ...params }); } catch { /* a tool's error never breaks the page */ }
-  try { window.fbq?.('track', META[event], { content_name: page, ...(params.form ? { content_category: params.form } : {}) }); } catch { /* idem */ }
+  // 2.141.1: to Meta (advertising) only the kind of action and of form — never the page it happened on (a treatment's page says
+  // what treatment the person is interested in), never anything the person wrote
+  try { window.fbq?.('track', META[event], params.form ? { content_category: params.form } : {}); } catch { /* idem */ }
+  return true;
 }
+
+/** tests only: forget the last events */
+export function resetTrackForTests(): void { last.clear(); stopped = false; }
 
 /** the kind of a clicked link: WhatsApp, phone, else nothing */
 export function linkEvent(href: string | null | undefined): TrackEvent | null {

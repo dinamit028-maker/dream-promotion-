@@ -94,6 +94,7 @@ export const ar: Dict = {
   catalog: {
     collections: 'المجموعات',
     allProducts: 'كل المنتجات',
+    allProductsDesc: (store) => `جميع منتجات ${store} في مكان واحد: الأسعار والتوفّر وتفاصيل كل منتج.`,
     home: 'الصفحة الرئيسية',
     breadcrumbs: 'مسار التنقل',
     sorts: { manual: 'موصى به', newest: 'الأحدث', price_asc: 'السعر: من الأقل', price_desc: 'السعر: من الأعلى', name: 'حسب الاسم' },
@@ -111,6 +112,7 @@ export const ar: Dict = {
     prev: 'السابق',
     next: 'التالي',
     pageOf: (page, pages) => `صفحة ${page} من ${pages}`,
+    pageN: (page) => `صفحة ${page}`,
     count: products,
     empty: 'لم يُعثر على منتجات. جرّب تصفية أخرى.',
     searchTitle: 'بحث',

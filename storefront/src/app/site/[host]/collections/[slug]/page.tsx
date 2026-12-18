@@ -6,13 +6,13 @@ import { Filters, Results } from '@/components/listing';
 import { JsonLd } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
-import { parseQuery } from '@/lib/query';
+import { pageHref, parseQuery } from '@/lib/query';
 import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore, type ProductQuery, type Sort } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
 import { langAttrs, langOf } from '@/lib/i18n/langs';
-import { alternatesFor, href } from '@/lib/i18n/paths';
+import { alternatesFor, href, withPage } from '@/lib/i18n/paths';
 import { glossOf, listLangs, localizeList } from '@/lib/i18n/content';
 
 type SP = Record<string, string | string[] | undefined>;
@@ -25,26 +25,34 @@ export async function generateMetadata({ params, searchParams }: Props): Promise
   if (!site?.live || !isFullStore(site.store)) return {};
   const s = decodeSlug(slug);
   const sp = await searchParams;
-  const filtered = Object.keys(sp).length > 0;
-  const path = `/collections/${encodeURIComponent(s)}`;
-  // a filtered list or a further page is never indexed; anything else keeps the layout's robots (a preview: noindex)
-  const narrowed = filtered ? { robots: { index: false, follow: true } } : {};
-  const all = getT(site.store.lang).catalog.allProducts;
-  // 2.136: "all the products" is in every language of the site
-  if (s === 'all') return { title: all, alternates: alternatesFor(site, path), openGraph: og(site, { url: path, title: all }), ...narrowed };
   const { page, ...q } = parseQuery(sp);
+  // 2.141.1: ?page=N alone is a page of its own (indexed, its own canonical and hreflang); a filter, a sort or a search is never indexed
+  const filtered = Object.keys(sp).some((k) => k !== 'page');
+  const path = `/collections/${encodeURIComponent(s)}`;
+  const narrowed = filtered ? { robots: { index: false, follow: true } } : {};
+  const t = getT(site.store.lang).catalog;
+  const paged = (title: string) => (page > 1 ? `${title} – ${t.pageN(page)}` : title);
+  // 2.136: "all the products" is in every language of the site
+  if (s === 'all') {
+    const title = paged(t.allProducts);
+    // 2.141.1: its own description (it had the home page's — two pages, the same words)
+    const description = t.allProductsDesc(site.store.name);
+    return { title, description, alternates: withPage(alternatesFor(site, path), page), openGraph: og(site, { url: pageHref(path, {}, page), title, description }), ...narrowed };
+  }
   const raw = await list(site.storeId, JSON.stringify({ ...q, collection: s }), site.preview);
   if (!raw?.collection) return {};
   const l = localizeList(raw, site.lang, site.defaultLang);
   const c = l.collection!;
   const langs = listLangs(raw, site.defaultLang);
   const translated = !l.lang;
+  const title = paged(c.seo_title || c.title);
+  const description = c.seo_description || excerpt(c.description) || undefined;
   return {
-    title: pageTitle(c.seo_title || c.title, site.store.name),
-    description: c.seo_description || excerpt(c.description) || undefined,
-    alternates: alternatesFor(site, path, langs),
-    openGraph: og(site, { url: path, title: c.seo_title || c.title, description: c.seo_description || excerpt(c.description), image: c.image_url || null, langs }),
-    ...(filtered || page > 1 || !translated ? { robots: { index: false, follow: true } } : {}),
+    title: pageTitle(title, site.store.name),
+    description: description && page > 1 ? `${t.pageN(page)} · ${description}` : description,
+    alternates: withPage(alternatesFor(site, path, langs), page),
+    openGraph: og(site, { url: pageHref(path, {}, page), title, description, image: c.image_url || null, langs }),
+    ...(filtered || !translated ? { robots: { index: false, follow: true } } : {}),
   };
 }
 

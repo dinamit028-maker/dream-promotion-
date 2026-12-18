@@ -50,7 +50,7 @@ test('the whole business: name, site, logo, phone, the shop\'s address (the area
   const o = first(site({ business: { type: 'HairSalon', hours: HOURS, area: '  רמת אביב,   תל אביב ', mapUrl: 'https://maps.example.test/?q=1', priceRange: '₪₪' } }));
   assert.deepEqual(o, {
     '@type': 'HairSalon', '@id': 'https://shop.example.test/#org', name: 'סטודיו לדוגמה', url: 'https://shop.example.test/',
-    logo: 'https://cdn.example.test/logo.png', image: 'https://cdn.example.test/logo.png', telephone: '03-5550000', email: 'hello@example.test',
+    logo: 'https://cdn.example.test/logo.png', image: 'https://cdn.example.test/logo.png', telephone: '+97235550000', email: 'hello@example.test',
     address: { '@type': 'PostalAddress', streetAddress: 'רחוב הדוגמה 1', addressCountry: 'IL' },
     openingHoursSpecification: [
       { '@type': 'OpeningHoursSpecification', dayOfWeek: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Sunday'], opens: '09:00', closes: '19:00' },
