@@ -240,3 +240,20 @@ test('a policy\'s own "updated" line, in its language (Hebrew exactly as before)
   assert.equal(hasUpdatedLine('**\u062a\u0645 \u0627\u0644\u062a\u062d\u062f\u064a\u062b** 2026', 'ar'), true);
   assert.equal(hasUpdatedLine('\u0633\u064a\u0627\u0633\u0629', 'ar'), false);
 });
+
+test('2.141: another language never shows the store\'s own image alts — the translated name names them; the legal address too', () => {
+  const pic = { url: 'u', sizes: {}, alt: 'תמונה-01-scaled' };
+  const c = { ...card('a', { en: 'A' }), image: pic };
+  assert.equal(localizeCard(c, 'en', 'he').image?.alt, '', 'a card in English: no Hebrew alt');
+  assert.equal(localizeCard({ ...c, tr: {} }, 'ar', 'he').image?.alt, 'תמונה-01-scaled', 'untranslated: the store\'s own, as is');
+  assert.equal(localizeCard(c, 'he', 'he').image?.alt, 'תמונה-01-scaled', 'its own language: as is');
+  const p = { ...product, images: [{ ...pic, id: '1' }] };
+  assert.equal(localizeProduct(p, 'en', 'he').product.images[0].alt, '');
+  assert.equal(localizeProduct({ ...p, tr: {} }, 'en', 'he').product.images[0].alt, 'תמונה-01-scaled', 'untranslated: as is');
+  assert.equal(localizeProduct(p, 'he', 'he').product.images[0].alt, 'תמונה-01-scaled');
+  const s = { ...store, contact: { ...store.contact, address: 'אמיר גלבוע 18' }, legal: { ...store.legal, address: 'אמיר  גלבוע 18' }, translations: { en: { address: '18 Amir Gilboa St.' } } } as Store;
+  assert.equal(localizeStore(s, 'en').legal.address, '18 Amir Gilboa St.', 'the same address: its translation');
+  assert.equal(localizeStore(s, 'ar').legal.address, 'אמיר  גלבוע 18', 'no translation: the store\'s own');
+  const other = { ...s, legal: { ...s.legal, address: 'רחוב אחר 5' } } as Store;
+  assert.equal(localizeStore(other, 'en').legal.address, 'רחוב אחר 5', 'another address: never replaced by the store\'s');
+});
