@@ -50,6 +50,9 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
+/** the storage's origin (https only), where the store's pictures are served from */
+const STORAGE_ORIGIN = (() => { try { const u = new URL(String(process.env.SUPABASE_URL ?? '')); return u.protocol === 'https:' ? u.origin : null; } catch { return null; } })();
+
 export default async function RootLayout({ children }: { children: ReactNode }) {
   const { h, site } = await current();
   const nonce = h.get('x-nonce') ?? undefined;
@@ -66,6 +69,9 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
     // the boot script below may put the shopper's accessibility classes on <html> before React arrives (2.104)
     <html lang={lang} dir={dirOf(lang)} suppressHydrationWarning>
       <head>
+        {/* 2.140.3: the pictures come from the storage's own address — its connection opened at once, not when the first picture
+            (the hero, the page's largest) is found */}
+        {site && STORAGE_ORIGIN && <link rel="preconnect" href={STORAGE_ORIGIN} />}
         {/* 2.136: a page in Arabic adds Rubik (its Arabic letters) after the theme's font — globals.css html:lang(ar) */}
         {site?.theme && <style nonce={nonce} dangerouslySetInnerHTML={{ __html: themeCss(site.theme) + (lang === 'ar' ? arabicFontCss(site.theme.font) : '') }} />}
         {full && a11yMenuOn(full) && <script nonce={nonce} dangerouslySetInnerHTML={{ __html: A11Y_BOOT }} />}

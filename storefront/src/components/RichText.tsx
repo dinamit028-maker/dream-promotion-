@@ -102,11 +102,13 @@ function Form({ subject, store }: { subject: string; store: Store }) {
 /** a list inside a folded part with this many lines or more: in columns on a wide screen (a list of towns) */
 const MORE_COLS = 6;
 
-function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx | null, firstImage: { done: boolean }): ReactNode[] {
+/** lv.h2: a ## heading came before — a ### before any ## is shown as a heading one level under the page's h1 (an h2 that looks
+ *  like a ### — .rt-sub), so the headings never skip a level (h1 › h3) for a screen reader or a search engine */
+function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx | null, firstImage: { done: boolean }, lv: { h2: boolean } = { h2: false }): ReactNode[] {
   return nodes.map((n, k) => {
     switch (n.t) {
-      case 'h2': return <h2 key={k}>{n.text}</h2>;
-      case 'h3': return <h3 key={k}>{n.text}</h3>;
+      case 'h2': lv.h2 = true; return <h2 key={k}>{n.text}</h2>;
+      case 'h3': return lv.h2 ? <h3 key={k}>{n.text}</h3> : <h2 key={k} className="rt-sub">{n.text}</h2>;
       case 'p': return <p key={k}>{n.lines.map((l, j) => <span key={j}>{j > 0 && <br />}<Line parts={l} ctx={ctx} /></span>)}</p>;
       case 'ul': return <ul key={k} className={'cols' in n && n.cols ? 'rt-more-cols' : undefined}>{n.items.map((l, j) => <li key={j}><Line parts={l} ctx={ctx} /></li>)}</ul>;
       // 2.132: quick facts — a definition list, each pair a tile (label over value)
@@ -117,7 +119,7 @@ function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx |
         <div key={k} className="rt-more">
           <details>
             <summary>{n.title}</summary>
-            <div className="rt-more-body">{prose(n.nodes.map((x) => (x.t === 'ul' && x.items.length >= MORE_COLS ? { ...x, cols: true } : x)), ctx, { done: true })}</div>
+            <div className="rt-more-body">{prose(n.nodes.map((x) => (x.t === 'ul' && x.items.length >= MORE_COLS ? { ...x, cols: true } : x)), ctx, { done: true }, lv)}</div>
           </details>
         </div>
       );
@@ -139,11 +141,12 @@ function prose(nodes: (RichNode | (RichNode & { cols: true }))[], ctx: RichCtx |
 export function RichText({ text, rich = false, title = '', ctx = null }: { text: string; rich?: boolean; title?: string; ctx?: RichCtx | null }) {
   const nodes = parseRich(text, { mediaBase: rich ? mediaBase() : null, rich, title });
   if (!rich) return <div className="prose">{prose(nodes, ctx, { done: false })}</div>;
+  const lv = { h2: false };
   // runs: text in the prose column; cards and the form at the page's full width
   const out: ReactNode[] = [];
   const first = { done: false };
   let run: RichNode[] = [];
-  const close = () => { if (run.length) out.push(<div key={out.length} className="prose">{prose(run, ctx, first)}</div>); run = []; };
+  const close = () => { if (run.length) out.push(<div key={out.length} className="prose">{prose(run, ctx, first, lv)}</div>); run = []; };
   let h2 = false;
   for (const n of nodes) {
     if (n.t === 'h2' || (n.t === 'more' && n.nodes.some((x) => x.t === 'h2'))) h2 = true;
