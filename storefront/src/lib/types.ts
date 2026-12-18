@@ -34,6 +34,8 @@ export interface Store extends StoreLite {
   template: string; currency: string; country: string; description: string;
   contact: { phone: string; whatsapp: string; email: string; address: string };
   ga4_id: string; gsc_code: string; show_stock_count: boolean;
+  /** 2.141 (migration 8100): the Meta Pixel's id (digits) — '' none; absent before the migration */
+  meta_pixel_id?: string;
   theme: { version: number | null; settings: unknown };
   /** who runs the site: the store's own company (2.103, migration 5500), else the business's details for its documents; country —
    *  the company's (two letters), absent before the migration */

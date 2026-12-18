@@ -10,7 +10,7 @@ import { a11yReady, seoReady, bookingUrl, checklist, checkDomains, connectDomain
 import { kitFor, type Kit } from './kits';
 import { applyFieldKit, KitReady } from './StoreKits';
 import {
-  CHECKLIST, checkPassword, checkSlug, cleanGa4, cleanGscCode, DOMAIN_STATUS, newPassword, normalizeDomain, normalizeWhatsapp, OPERATOR_COUNTRIES,
+  CHECKLIST, checkPassword, checkSlug, cleanGa4, cleanPixel, cleanGscCode, DOMAIN_STATUS, newPassword, normalizeDomain, normalizeWhatsapp, OPERATOR_COUNTRIES,
   OPERATOR_KINDS, operatorColumns, SEO_TITLE_MAX, seoColumns, operatorLine, shareText, SLUG_ERROR, storeAddress, storeVisibility, toDomain, validEmail, validPhone, VISIBILITY,
   type DomainRow, type Missing, type OperatorKind, type StoreRow,
 } from './store';
@@ -81,7 +81,7 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
 }) {
   const [f, setF] = useState({
     name: store.name, description: store.description, logoUrl: store.logoUrl, phone: store.phone, whatsapp: store.whatsapp,
-    email: store.email, address: store.address, ga4: store.ga4Id, gsc: store.gscCode, showStock: store.showStockCount,
+    email: store.email, address: store.address, ga4: store.ga4Id, pixel: store.metaPixelId ?? '', gsc: store.gscCode, showStock: store.showStockCount,
     shipFrom: store.locationId ?? store.businessId,
     opName: store.operator.name, opKind: store.operator.kind, opNumber: store.operator.number, opAddress: store.operator.address, opCountry: store.operator.country,
     a11y: store.a11yWidget,
@@ -109,7 +109,7 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
 
   const save = async () => {
     const wa = normalizeWhatsapp(f.whatsapp);
-    const ga = cleanGa4(f.ga4), gsc = cleanGscCode(f.gsc);
+    const ga = cleanGa4(f.ga4), gsc = cleanGscCode(f.gsc), px = store.metaPixelId === null ? '' : cleanPixel(f.pixel);
     const op = opReady ? operatorColumns(operator) : null;
     const seo = seoOk ? seoColumns({ seoTitle: f.seoTitle, faviconUrl: f.faviconUrl, ogImageUrl: f.ogImageUrl }) : null;
     const problem = !f.name.trim() ? 'לחנות צריך שם.'
@@ -117,11 +117,12 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
       : !validPhone(f.phone.trim()) ? 'מספר טלפון לא תקין.'
       : !validEmail(f.email.trim()) ? 'כתובת מייל לא תקינה.'
       : ga === null ? 'מזהה Google Analytics נראה כך: G-XXXXXXXXXX.'
+      : px === null ? 'מזהה Meta Pixel הוא מספר בלבד (10–20 ספרות).'
       : gsc === null ? 'קוד Search Console לא תקין. אפשר להדביק את כל תג ה-meta, או רק את הקוד שבתוכו.'
       : op && !op.ok ? op.error
       : seo && !seo.ok ? seo.error
       : null;
-    if (problem || !wa.ok || ga === null || gsc === null || (op && !op.ok) || (seo && !seo.ok)) { setMsg({ tone: 'error', text: problem ?? 'בדקו את השדות.' }); return; }
+    if (problem || !wa.ok || ga === null || px === null || gsc === null || (op && !op.ok) || (seo && !seo.ok)) { setMsg({ tone: 'error', text: problem ?? 'בדקו את השדות.' }); return; }
     setSaving(true); setMsg(null);
     const patch: StorePatch = {
       name: f.name.trim(), description: f.description.trim(), logo_url: f.logoUrl, phone: f.phone.trim(), whatsapp: wa.value,
@@ -129,12 +130,13 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
       ...(multi && f.shipFrom !== (store.locationId ?? store.businessId) ? { location_id: f.shipFrom } : {}),
       ...(op?.ok ? op.cols : {}),
       ...(a11yOk ? { a11y_widget: f.a11y } : {}),
+      ...(store.metaPixelId !== null && px !== null ? { meta_pixel_id: px } : {}),
       ...(seo?.ok ? seo.cols : {}),
     };
     const r = await updateStore(store.id, patch);
     setSaving(false);
     if (!r.ok) { setMsg({ tone: 'error', text: r.error }); return; }
-    setStore(r.data); setF((x) => ({ ...x, whatsapp: r.data.whatsapp, ga4: r.data.ga4Id, gsc: r.data.gscCode,
+    setStore(r.data); setF((x) => ({ ...x, whatsapp: r.data.whatsapp, ga4: r.data.ga4Id, pixel: r.data.metaPixelId ?? '', gsc: r.data.gscCode,
       opName: r.data.operator.name, opKind: r.data.operator.kind, opNumber: r.data.operator.number, opAddress: r.data.operator.address, opCountry: r.data.operator.country,
       a11y: r.data.a11yWidget, seoTitle: r.data.seoTitle, faviconUrl: r.data.faviconUrl, ogImageUrl: r.data.ogImageUrl }));
     setMsg({ tone: 'ok', text: 'נשמר.' });
@@ -235,12 +237,16 @@ function Settings({ root, storefrontUrl, store, domains, reload, setStore, setDo
         </Block>
       )}
 
-      <Block title="גוגל" id="google" sub="שני הקודים מוצגים באתר — אין כאן חיבור לחשבון גוגל.">
+      <Block title="גוגל ו-Meta" id="google" sub="הקודים מוצגים באתר — אין כאן חיבור לחשבון גוגל או Meta.">
         <TextRow label="Google Analytics — מזהה מדידה" value={f.ga4} onChange={(v) => set('ga4', v)} dir="ltr" placeholder="G-XXXXXXXXXX"
           hint="המדידה נטענת רק אחרי שהגולש מאשר עוגיות." />
         <TextRow label="Search Console — קוד אימות" value={f.gsc} onChange={(v) => set('gsc', v)} dir="ltr" placeholder='<meta name="google-site-verification" content="…">'
           hint='ב-Search Console בוחרים אימות בתג HTML, ומדביקים כאן את התג. אחרי הפרסום: מגישים שם את /sitemap.xml.' />
         {store.gscCode && <p className="text-sm text-muted">קוד האימות מוצג באתר (כשהחנות באוויר).</p>}
+        {store.metaPixelId !== null && (
+          <TextRow label="Meta Pixel — מזהה" value={f.pixel} onChange={(v) => set('pixel', v)} dir="ltr" placeholder="1234567890123456"
+            hint="המספר מ-Meta Events Manager (מקורות נתונים ← Pixel). נטען רק אחרי שהגולש מאשר עוגיות, ומודד צפיות בעמודים, לחיצות על וואטסאפ וטלפון ופניות מהטופס." />
+        )}
         <p className="text-sm text-muted">Google Merchant Center (קניות בגוגל): בוחרים שם "הוספת מוצרים ← קובץ ← כתובת", ומדביקים את כתובת האתר עם <bdi dir="ltr">/feeds/google.xml</bdi> בסוף. הפיד מתעדכן לבד, ומופיע רק כשהחנות באוויר.</p>
       </Block>
 

@@ -28,7 +28,8 @@ export const enClient: ClientDict = {
   },
   cookies: {
     title: 'Cookies and analytics',
-    text: 'With your permission, we would like to use Google Analytics to see how the site is used, so we can improve it. This happens only if you agree. You can change your choice at any time from the bottom of the page.',
+    text: (tools: string) => `With your permission, we would like to use ${tools} to see how the site is used and which ads bring inquiries, so we can improve it. This happens only if you agree. You can change your choice at any time from the bottom of the page.`,
+    and: ' and ',
     accept: 'Accept',
     decline: 'Decline',
     settings: 'Cookie settings',
