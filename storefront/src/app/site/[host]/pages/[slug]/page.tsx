@@ -4,11 +4,13 @@ import type { Metadata } from 'next';
 import { RichText, richCtx } from '@/components/RichText';
 import { shared } from '@/lib/shared-cache';
 import { excerpt } from '@/lib/format';
-import { og, pageTitle } from '@/lib/seo';
+import { headers } from 'next/headers';
+import { JsonLd } from '@/components/ui';
+import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { fillTokens } from '@/lib/content';
 import { decodeSlug, getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
-import { alternatesFor } from '@/lib/i18n/paths';
+import { alternatesFor, href } from '@/lib/i18n/paths';
 import { localizePage, pageLangs } from '@/lib/i18n/content';
 import { langAttrs } from '@/lib/i18n/langs';
 import { getT } from '@/lib/i18n/t';
@@ -42,6 +44,9 @@ export default async function ContentPage({ params }: Props) {
   const own = translated ? undefined : site.defaultLang;
   const T = getT(site.lang).shell.lang;
   const body = fillTokens(g.body, site.store);
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+  // 2.141: the page's place in the site for search engines (Home › the page) — only where it is indexed (in its language)
+  const crumbs = translated && <JsonLd data={breadcrumbsJsonLd(site.origin, [{ name: getT(site.lang).catalog.home, path: href(site, '/') }, { name: g.title, path: href(site, `/pages/${encodeURIComponent(g.slug ?? s)}`) }])} nonce={nonce} />;
   const content = (
     <>
       <header className="page-head"><h1 className="page-title">{g.title}</h1></header>
@@ -53,6 +58,7 @@ export default async function ContentPage({ params }: Props) {
   return (
     <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:page:${g.slug ?? s}`)}>
       {/* 2.136: no translation in the page's language — a short note, and the store's own text with its lang / dir */}
+      {crumbs}
       {own ? <><p className="note lang-note">{T.notTranslated(T.names[site.defaultLang])}</p><div className="lang-fallback" {...langAttrs(own)}>{content}</div></> : content}
     </div>
   );

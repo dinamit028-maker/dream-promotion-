@@ -4,7 +4,9 @@ import type { Metadata } from 'next';
 import { RichText, richCtx } from '@/components/RichText';
 import { shared } from '@/lib/shared-cache';
 import { excerpt } from '@/lib/format';
-import { og, pageTitle } from '@/lib/seo';
+import { headers } from 'next/headers';
+import { JsonLd } from '@/components/ui';
+import { breadcrumbsJsonLd, og, pageTitle } from '@/lib/seo';
 import { fillTokens, hasUpdatedLine } from '@/lib/content';
 import { getSite, hostOf, liveSite, movedOr404 } from '@/lib/site';
 import { POLICY_KINDS, isFullStore, type Page, type PolicyKind, type StoreAny } from '@/lib/types';
@@ -12,7 +14,7 @@ import { policyTitle } from '@/components/chrome';
 import { getT } from '@/lib/i18n/t';
 import { formatDate } from '@/lib/i18n/format';
 import { langAttrs, langOf, SUPPORTED, type Lang } from '@/lib/i18n/langs';
-import { alternatesFor } from '@/lib/i18n/paths';
+import { alternatesFor, href } from '@/lib/i18n/paths';
 import { localizePage, pageLangs } from '@/lib/i18n/content';
 import type { Site } from '@/lib/site';
 import { A11Y_STATEMENT_DATES, a11yStatement } from '@/lib/a11y-statement';
@@ -70,8 +72,12 @@ export default async function PolicyPage({ params }: Props) {
   const body = fillTokens(g.body, site.store);
   const title = <h1 className="page-title" {...langAttrs(own)}>{g.title}</h1>;
   const text = <RichText text={body} ctx={await richCtx(site, body)} />;
+  const nonce = (await headers()).get('x-nonce') ?? undefined;
+  // 2.141: Home › the policy, for search engines — only where it is indexed (in its language)
+  const crumbs = translated && <JsonLd data={breadcrumbsJsonLd(site.origin, [{ name: getT(site.lang).catalog.home, path: href(site, '/') }, { name: g.title, path: href(site, `/policies/${kind}`) }])} nonce={nonce} />;
   return (
     <div className="wrap content-page" {...editLink(Boolean(site.edit), `page:policy:${kind}`)}>
+      {crumbs}
       {own && <p className="note lang-note">{T.notTranslated(T.names[site.defaultLang])}</p>}
       <header className="page-head">
         {title}
