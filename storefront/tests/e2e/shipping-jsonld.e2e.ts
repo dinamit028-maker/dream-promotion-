@@ -14,6 +14,7 @@ const PORT = Number(process.env.SF_SHIP_PORT ?? 3243);
 const DB = process.env.SF_E2E_DB ?? 'sf_e2e';
 const FOLLOWME = 'aaaaaaaa-0000-4000-8000-0000000000a1';
 const BIZ = 'aaaaaaaa-0000-4000-8000-00000000000a';
+const SHOES = 'bbbbbbbb-0000-4000-8000-0000000000b1';
 const ITEM = 'aaaaaaaa-0000-4000-8000-0000000001b8';
 
 function psql(sql: string): string {
@@ -39,6 +40,9 @@ async function main() {
         delete from public.catalog_items where id = '${ITEM}';
         insert into public.catalog_items (id, user_id, business_id, name, price, kind, slug, publish_online, active, sku, description, quote_mode, quote_from, quote_currency, quote_min_qty)
         values ('${ITEM}', 'aaaaaaaa-0000-4000-8000-0000000000f1', '${BIZ}', 'שקית נייר – דגם 078', 0, 'product', 'bag-078', true, true, 'bag-078', 'נייר ממוחזר.', true, 3.5, 'ILS', 500)`);
+  const shoesWas = psql(`select delivery_enabled || '|' || delivery_price from public.stores where id = '${SHOES}'`).split('|');
+  // Shoes: delivery ON but it cannot sell (no checkout, no payment account) — sf_can_buy is false → no shippingDetails
+  psql(`update public.stores set delivery_enabled = true, delivery_price = 10 where id = '${SHOES}'`);
   const server = spawn('npx', ['next', 'start', '-p', String(PORT)], { cwd: ROOT, detached: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, NEXT_TELEMETRY_DISABLED: '1',
     SF_DATA: 'pg', SF_DATABASE_URL: `postgres://sf_e2e:sf_e2e@127.0.0.1:5432/${DB}`, STOREFRONT_PREVIEW_SECRET: 'e2e-preview-secret-0123456789abcdef', STORE_ROOT_DOMAIN: 'stores.test' } });
   let out = '';
@@ -72,16 +76,16 @@ async function main() {
     assert.equal(offers(pq)[0]['@type'], 'AggregateOffer');
     assert.ok(!JSON.stringify(pq).includes('shippingDetails'), 'a quote has no shippingDetails');
 
-    // a store that does not deliver (Shoes): none, and the page renders
+    // a store with delivery on that cannot sell (Shoes): none, and the page renders
     const shoes = await get('shoes.test', '/products/tote-bag');
     assert.equal(shoes.status, 200);
     const [ps] = products(shoes.body);
     assert.ok(ps && offers(ps).length >= 1);
-    assert.ok(!JSON.stringify(ps).includes('shippingDetails'), 'delivery off: none');
+    assert.ok(!JSON.stringify(ps).includes('shippingDetails'), 'delivery on but the store cannot sell (sf_can_buy false): none');
     console.log('ok - shippingDetails: price / 0 over free_over / country; none for a quote and for a store without delivery');
   } finally {
     try { process.kill(-server.pid!, 'SIGTERM'); } catch { /* gone */ }
-    psql(`delete from public.catalog_items where id = '${ITEM}'; update public.catalog_items set online_price = ${old} where business_id = '${BIZ}' and slug = 'paper-bag'`);
+    psql(`update public.stores set delivery_enabled = ${shoesWas[0] === 't'}, delivery_price = ${shoesWas[1]} where id = '${SHOES}'; delete from public.catalog_items where id = '${ITEM}'; update public.catalog_items set online_price = ${old} where business_id = '${BIZ}' and slug = 'paper-bag'`);
   }
 }
 main().then(() => process.exit(0), (e) => { console.error(`not ok - ${e.message}`); process.exit(1); });

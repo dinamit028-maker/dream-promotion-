@@ -22,7 +22,7 @@ import { sizesOf, type Size } from '@/lib/image-size';
 export interface RichCtx { store: Store; published: Published | null; prefix?: string; sizes?: Record<string, Size> }
 
 /** the addresses of a content page's pictures shown in its text (as the parser reads them: also inside a folded part; never a card's) */
-function pictureUrls(text: string): string[] {
+export function pictureUrls(text: string): string[] {
   if (!text.includes('![')) return [];
   const out: string[] = [];
   const walk = (nodes: RichNode[]) => { for (const n of nodes) { if (n.t === 'img') out.push(n.image.src); else if (n.t === 'more') walk(n.nodes); } };

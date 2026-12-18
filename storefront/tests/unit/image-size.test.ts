@@ -51,6 +51,8 @@ test('probe: the head of a real file; 404 → null; 500 / slow → throws; a big
   const srv = createServer((req, res) => {
     if (req.url === '/p.webp') { res.writeHead(206); res.end(Buffer.from(HEADS.vp8, 'base64')); return; }
     if (req.url === '/gone.webp') { res.writeHead(404); res.end('no'); return; }
+    if (req.url === '/missing.webp') { res.writeHead(400); res.end('{"statusCode":"404"}'); return; }
+    if (req.url === '/busy.webp') { res.writeHead(429); res.end(); return; }
     if (req.url === '/err.webp') { res.writeHead(500); res.end(); return; }
     if (req.url === '/slow.webp') { setTimeout(() => { res.writeHead(200); res.end(); }, 600); return; }
     if (req.url === '/big.jpg') {
@@ -70,6 +72,8 @@ test('probe: the head of a real file; 404 → null; 500 / slow → throws; a big
   try {
     assert.deepEqual(await probe(u('/p.webp')), { w: 800, h: 533 });
     assert.equal(await probe(u('/gone.webp')), null);
+    assert.equal(await probe(u('/missing.webp')), null); // Supabase Storage: 400 for a missing object
+    await assert.rejects(probe(u('/busy.webp')));
     await assert.rejects(probe(u('/err.webp')));
     await assert.rejects(probe(u('/slow.webp'), 200));
     assert.deepEqual(await probe(u('/big.jpg')), { w: 300, h: 200 });

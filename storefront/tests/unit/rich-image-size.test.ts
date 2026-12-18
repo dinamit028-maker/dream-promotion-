@@ -45,3 +45,15 @@ test('sizesOf never throws and returns nothing for an address that cannot be rea
   assert.deepEqual(await sizesOf(['http://127.0.0.1:1/x.webp']), {});
   assert.deepEqual(await sizesOf([]), {});
 });
+
+// 2.141.3 (review): which pictures are measured — the text's, also inside a folded part (:::more); never a card's
+test('pictureUrls: the text pictures, inside :::more too, never a card; a text without pictures — none', async () => {
+  const { pictureUrls } = await import('../../src/components/RichText');
+  process.env.STORE_MEDIA_BASE = BASE;
+  try {
+    const more = `${text}\n\n:::more שאלות\n![שלוש](${BASE}b/store/s4/400.webp)\n:::`;
+    assert.deepEqual(pictureUrls(more), [A, B, `${BASE}b/store/s4/400.webp`]);
+    assert.deepEqual(pictureUrls('רק טקסט'), []);
+    assert.deepEqual(pictureUrls(`![זרה](https://evil.example/x/800.webp)`), []);
+  } finally { delete process.env.STORE_MEDIA_BASE; }
+});

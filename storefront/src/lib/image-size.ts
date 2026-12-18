@@ -52,12 +52,14 @@ export const PROBE_MS = 1000;
 
 /**
  * the size of the picture at this address: its first HEAD bytes only (Range; a server that ignores it is cut off there).
- * null — it is surely not there or not readable (404 / 410 / no size in the head): kept like an answer. A passing failure
- * (time out, network, 5xx) throws — not kept, the next request tries again.
+ * null — it is surely not there or not readable (4xx but 408 / 429, or no size in the head): kept like an answer. A passing
+ * failure (time out, network, 408 / 429 / 5xx) throws — not kept, the next request tries again.
  */
 export async function probe(url: string, ms = PROBE_MS): Promise<Size | null> {
   const res = await fetch(url, { headers: { Range: `bytes=0-${HEAD - 1}` }, signal: AbortSignal.timeout(ms), cache: 'no-store' });
-  if (res.status === 404 || res.status === 410) { res.body?.cancel().catch(() => {}); return null; }
+  // a picture that is not there: 404 / 410, and Supabase Storage answers 400 for a missing object (checked 18.12.2026); every
+  // 4xx but 408 / 429 is the answer for this address — kept as null. 408 / 429 / 5xx pass — thrown
+  if (res.status >= 400 && res.status < 500 && res.status !== 408 && res.status !== 429) { res.body?.cancel().catch(() => {}); return null; }
   if (!res.ok || !res.body) throw new Error(`picture_${res.status}`);
   const reader = res.body.getReader();
   const all = new Uint8Array(HEAD);
