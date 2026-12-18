@@ -68,7 +68,10 @@ export function localizeStore<S extends StoreAny>(store: S, lang: Lang): S {
   // the home page's title: its own SEO title, else its translated name — never the store's own language's SEO title beside a
   // translated name
   if (seo || name || store.seo_title !== undefined) out.seo_title = seo || (name ? '' : store.seo_title ?? '');
-  out.contact = { ...store.contact, address: line(o.address, 200) || store.contact.address };
+  const addr = line(o.address, 200);
+  out.contact = { ...store.contact, address: addr || store.contact.address };
+  // the legal line's address: when it is the store's address (the same words), its translation; another one stays as it is
+  if (addr && store.legal.address && norm(store.legal.address) === norm(store.contact.address ?? '')) out.legal = { ...store.legal, address: addr };
   out.menus = { main: store.menus.main.map((l) => localizeLink(l, lang, own)), footer: store.menus.footer.map((l) => localizeLink(l, lang, own)) };
   out.policies = store.policies.map((p) => {
     const t = trText(p.tr, lang, 'title', true, 120);
@@ -110,7 +113,8 @@ export function glossary(g: Record<string, unknown>, lang: Lang): (word: string)
 export function localizeCard<C extends Card>(c: C, lang: Lang, own: Lang): C & { lang?: Lang } {
   if (lang === own) return c;
   const t = trText(c.tr, lang, 'name', true, 200);
-  return t ? { ...c, name: t } : { ...c, lang: own };
+  // a translated card: its image's alt (in the store's own language) gives way to the translated name; untranslated, as is
+  return t ? { ...c, name: t, image: c.image ? { ...c.image, alt: '' } : c.image } : { ...c, lang: own };
 }
 
 /** a collection's own fields */
@@ -163,6 +167,8 @@ export function localizeProduct(p: Product, lang: Lang, own: Lang, gloss: (w: st
     seo_description: name ? trText(p.tr, lang, 'seo_description', false, 320) : p.seo_description,
     collection: p.collection ? { ...p.collection, title: trText(p.collection.tr, lang, 'title', true, 80) || p.collection.title } : null,
     related: p.related.map((c) => localizeCard(c, lang, own)),
+    // translated: the images' alts (in the store's own language) give way to the product's name in the page's language
+    images: name ? p.images.map((i) => ({ ...i, alt: '' })) : p.images,
     options: p.options.map((o) => ({ ...o, name: gloss(o.name), values: o.values.map(gloss) })),
     variants: p.variants.map((v) => ({ ...v, options: v.options.map((x) => (x ? gloss(x) : x)) as [string, string, string] })),
     fields: p.fields.map((f) => ({ ...f, label: gloss(f.label) })),
@@ -273,3 +279,5 @@ export function localizeTheme(theme: Theme, settings: unknown, lang: Lang, own: 
     fallback,
   };
 }
+
+const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
