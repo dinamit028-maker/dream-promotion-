@@ -213,6 +213,10 @@ input, select, textarea {
 .lead-dark input, .lead-dark select, .lead-dark textarea { background: #ffffff; color: #1f1b16; border-color: #ffffff; }
 .lead-dark .field-error { color: #ffd6d6; }
 .lead-dark .btn-primary { background: #ffffff; border-color: #ffffff; color: #1f1b16; }
+/* 2.142: the line under the button that leads to the privacy policy */
+.lead-form .lead-privacy { margin: 0; font-size: .875rem; color: var(--c-muted); }
+.lead-form .lead-privacy a { color: inherit; text-decoration: underline; }
+.lead-dark .lead-privacy { color: var(--c-bg); }
 .option { border: 0; margin: 0; padding: 0; }
 .option legend { font-weight: 700; margin-bottom: 8px; }
 .option-value { font-weight: 400; color: var(--c-muted); }
@@ -959,6 +963,13 @@ ul.gallery { list-style: none; margin: 16px 0 0; padding: 0; display: grid; gap:
 .sc-cats { position: relative; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding: 2px 16px 4px; }
 .sc-cats::-webkit-scrollbar { display: none; }
 .sc-cats .chip { flex: none; white-space: nowrap; }
+/* 2.142: the categories above a list of products — one row that scrolls on a phone (like .sc-cats), wrapping from 900px */
+.cat-nav { margin-bottom: 12px; }
+.cat-nav-list { position: relative; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; margin: 0 -16px; padding: 2px 16px 4px; list-style: none; }
+.cat-nav-list::-webkit-scrollbar { display: none; }
+.cat-nav-list .chip { display: inline-flex; align-items: center; flex: none; white-space: nowrap; text-decoration: none; color: var(--c-text); }
+.cat-nav-list .chip-on { color: var(--c-bg); }
+@media (min-width: 900px) { .cat-nav-list { flex-wrap: wrap; overflow: visible; margin: 0; padding: 0; } }
 .sc-selects { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .sc-select { display: grid; gap: 4px; min-width: 0; font-size: .9rem; font-weight: 700; }
 .sc-select select { width: 100%; min-width: 0; font-weight: 400; }

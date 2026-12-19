@@ -3,6 +3,8 @@ import { editLink } from '@/lib/edit';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { QuoteBuy } from '@/components/QuoteBuy';
+import { TrackView } from '@/components/TrackView';
+import { hasPrivacy } from '@/lib/links';
 import { VariantPicker } from '@/components/VariantPicker';
 import { JsonLd, Picture, ProductGrid } from '@/components/ui';
 import { RichText, richCtx } from '@/components/RichText';
@@ -76,6 +78,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
     <div className="wrap">
       <JsonLd data={productJsonLd(site, p, translated ? site.lang : site.defaultLang, shipping)} nonce={nonce} />
       <JsonLd data={breadcrumbsJsonLd(site.origin, crumbs)} nonce={nonce} />
+      {!site.preview && <TrackView item={p.slug} />}
       <nav className="crumbs" aria-label={t.breadcrumbs}>
         <ol>{crumbs.map((c, i) => <li key={c.path}>{i < crumbs.length - 1 ? <a href={c.path}>{c.name}</a> : <span aria-current="page">{c.name}</span>}</li>)}</ol>
       </nav>
@@ -92,7 +95,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
           {own && <p className="note lang-note">{T.notTranslated(T.names[site.defaultLang])}</p>}
           <h1 className="product-title" {...langAttrs(own)}>{p.name}</h1>
           {p.quote
-            ? <QuoteBuy product={p} quote={p.quote} currency={site.store.currency} whatsapp={whatsapp} pageUrl={pageUrl} />
+            ? <QuoteBuy product={p} quote={p.quote} currency={site.store.currency} whatsapp={whatsapp} pageUrl={pageUrl} privacy={hasPrivacy(site.store)} />
             : <VariantPicker product={p} currency={site.store.currency} whatsapp={whatsapp} pageUrl={pageUrl}
                 initialVariant={typeof sp.variant === 'string' ? sp.variant : undefined} />}
           {details.length > 0 && (

@@ -98,6 +98,8 @@ export const he = {
   /** the catalog: lists, filters, a product's page */
   catalog: {
     collections: 'קולקציות',
+    /** 2.142: the row of the store's categories above a list of products */
+    categories: 'קטגוריות',
     allProducts: 'כל המוצרים',
     allProductsDesc: (store: string) => `כל המוצרים של ${store} במקום אחד: מחירים, זמינות ופרטים על כל מוצר.`,
     home: 'דף הבית',

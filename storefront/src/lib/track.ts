@@ -3,14 +3,15 @@
  * window.gtag / window.fbq do not exist and nothing is sent). No personal details ever: the kind of action and the page only.
  *   whatsapp_click / phone_click — a WhatsApp or phone link clicked (Meta: Contact)
  *   generate_lead — the site's form sent and accepted by the server (Meta: Lead)
+ *   view_item — 2.142: a product's page seen (Meta: ViewContent); only the product's address name (its slug), never who saw it
  */
-export type TrackEvent = 'whatsapp_click' | 'phone_click' | 'generate_lead';
+export type TrackEvent = 'whatsapp_click' | 'phone_click' | 'generate_lead' | 'view_item';
 
 declare global {
   interface Window { dataLayer?: unknown[]; gtag?: (...a: unknown[]) => void; fbq?: (...a: unknown[]) => void }
 }
 
-const META: Record<TrackEvent, string> = { whatsapp_click: 'Contact', phone_click: 'Contact', generate_lead: 'Lead' };
+const META: Record<TrackEvent, string> = { whatsapp_click: 'Contact', phone_click: 'Contact', generate_lead: 'Lead', view_item: 'ViewContent' };
 
 let stopped = false;
 /** "דחייה" after a "yes": nothing more is sent from this page (the tools are told so too) */
@@ -25,17 +26,20 @@ export function stopTracking(): void {
 const last = new Map<string, number>();
 const DEDUPE_MS = 2000;
 
-export function track(event: TrackEvent, params: { form?: string } = {}, now: number = Date.now()): boolean {
+export function track(event: TrackEvent, params: { form?: string; item?: string } = {}, now: number = Date.now()): boolean {
   if (stopped || typeof window === 'undefined') return false;
-  const key = `${event}|${params.form ?? ''}`;
+  const key = `${event}|${params.form ?? ''}|${params.item ?? ''}`;
   const prev = last.get(key);
   if (prev !== undefined && now - prev < DEDUPE_MS) return false;
   last.set(key, now);
   const page = location.pathname;
-  try { window.gtag?.('event', event, { page_path: page, ...params }); } catch { /* a tool's error never breaks the page */ }
+  // 2.142: a product — Google's own shape (items: item_id)
+  const ga = params.item ? { page_path: page, items: [{ item_id: params.item }] } : { page_path: page, ...params };
+  try { window.gtag?.('event', event, ga); } catch { /* a tool's error never breaks the page */ }
   // 2.141.1: to Meta (advertising) as parameters only the kind of action and of form — no page name, nothing the person wrote.
   // Note: Meta's own script (fbevents.js) still attaches the page's address to every event and PageView; it can't be turned off
-  try { window.fbq?.('track', META[event], params.form ? { content_category: params.form } : {}); } catch { /* idem */ }
+  const meta = params.item ? { content_ids: [params.item], content_type: 'product' } : params.form ? { content_category: params.form } : {};
+  try { window.fbq?.('track', META[event], meta); } catch { /* idem */ }
   return true;
 }
 

@@ -33,3 +33,6 @@ export function linkOpen(href: string, published: Published | null): boolean {
   if (m) return published.collections.has(slugOf(m[1]));
   return true;
 }
+
+/** 2.142: the store's privacy policy is published (a form shows a line that leads to it) */
+export const hasPrivacy = (store: Pick<Store, 'policies'>): boolean => (store.policies ?? []).some((p) => p.policy === 'privacy');

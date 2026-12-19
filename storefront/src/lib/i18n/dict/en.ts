@@ -87,6 +87,7 @@ export const en: Dict = {
   },
   catalog: {
     collections: 'Collections',
+    categories: 'Categories',
     allProducts: 'All products',
     allProductsDesc: (store) => `All of ${store}'s products in one place: prices, availability and details for each product.`,
     home: 'Home',

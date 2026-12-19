@@ -93,6 +93,7 @@ export const ar: Dict = {
   },
   catalog: {
     collections: 'المجموعات',
+    categories: 'الفئات',
     allProducts: 'كل المنتجات',
     allProductsDesc: (store) => `جميع منتجات ${store} في مكان واحد: الأسعار والتوفّر وتفاصيل كل منتج.`,
     home: 'الصفحة الرئيسية',

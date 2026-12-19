@@ -271,6 +271,10 @@ export const arClient: ClientDict = {
     sending: 'جارٍ الإرسال…',
     sendQuote: 'إرسال الطلب',
     send: 'إرسال',
+    /** 2.142: under the button — the store's privacy policy (shown only when it is published) */
+    privacyBefore: 'تُعالَج التفاصيل التي ترسلينها وفقًا لـ',
+    privacyLink: 'سياسة الخصوصية',
+    privacyAfter: '.',
   },
   /** a request that got no answer (no connection) or an answer that is not the server's (2.134) */
   net: {
