@@ -1,7 +1,5 @@
-import '@fontsource-variable/heebo';
-import '@fontsource-variable/rubik';
-import '@fontsource-variable/assistant';
-import '@fontsource-variable/frank-ruhl-libre';
+// 2.143.0: the four font packages, through fonts.css (scripts/fonts-css.mjs): the shekel sign comes from the Hebrew file
+import './fonts.css';
 import './globals.css';
 import type { ReactNode } from 'react';
 import type { Metadata, Viewport } from 'next';
