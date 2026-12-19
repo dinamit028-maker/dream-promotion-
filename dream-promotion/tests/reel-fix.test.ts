@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reelFixPrompt } from '../src/lib/services/prompts';
 import {
-  applyFix, cleanFixOps, describeFix, fixKey, fixSignature, plannedLength, reelSummary, sceneAt, sceneTimes, type FixReel,
+  applyFix, cleanFixOps, describeFix, fixKey, fixSignature, fixView, plannedLength, reelSummary, sceneAt, sceneTimes, type FixReel,
 } from '../src/features/reels/studio/fix';
 import type { CaptionCue, ReelScene } from '../src/types';
 
@@ -250,4 +250,32 @@ test('"no motion" on a text card is not offered (the card always moves)', () => 
   const card: FixReel = { ...reel(), scenes: reel().scenes.map((x, i) => (i === 1 ? { ...x, source: 'graphic' as const } : x)) };
   assert.deepEqual(cleanFixOps({ changes: [{ op: 'motion', scene: 2, motion: 'none' }] }, card), []);
   assert.deepEqual(cleanFixOps({ changes: [{ op: 'motion', scene: 2, motion: 'pan_left' }] }, card), [{ op: 'motion', scene: 1, motion: 'pan_left' }]);
+});
+
+test('the fix screen\'s view: lines as burned, real clip lengths, what needs a picture, what needs reading', () => {
+  const scenes = [sc('a', { seconds: 5 }), sc('b', { seconds: 6 }), sc('c', { seconds: 4 }), sc('d', { voiceover: '' })];
+  const v = fixView({
+    scenes,
+    clips: { 0: { status: 'done', url: 'https://x/a.mp4', kind: 'video' }, 1: { status: 'done', url: 'https://x/b.mp4', kind: 'video' }, 2: { status: 'running' } } as any,
+    narr: { 0: { url: 'https://x/n0.mp3', persisted: true, durationSec: 4 }, 1: { url: 'blob:n1' }, 2: { busy: true } } as any,
+    payload: [{ narrationUrl: 'https://x/n0.mp3', text: 'שלום לכולם', durationSec: 4 }, {}, {}, {}],
+    sources: ['ai_video', 'user', 'ai_video', 'graphic'],
+    sceneCaps: { 1: [cue('ערוך')] },
+    clipDur: { 'https://x/b.mp4': 2.5 },
+    outdated: [true, false, false, false],
+    withNarration: true, durationSec: undefined, music, captions,
+  });
+  // narration lines from the narration; edited lines win; none otherwise
+  assert.ok(v.lines[0].length > 0);
+  assert.deepEqual(v.lines[1], [cue('ערוך')]);
+  assert.deepEqual(v.lines[2], []);
+  assert.deepEqual(v.reel.scenes.map((x) => x.kind), ['video', 'video', null, null]);
+  assert.equal(v.reel.scenes[1].source, 'user');
+  // scene 1: narration 4s → 4.4; scene 2: no narration, real clip length 2.5 (not its 6 seconds)
+  assert.deepEqual(v.reel.times.slice(0, 2), [{ start: 0, end: 4.4 }, { start: 4.4, end: 6.9 }]);
+  // scene 3 is being made; scene 4 has nothing
+  assert.deepEqual(v.missing, [3]);
+  // scene 1 outdated; scene 2's narration was never saved (the renderer would leave it silent); scene 3 busy; scene 4 has no text
+  assert.deepEqual(v.needVoice, [0, 1]);
+  assert.deepEqual(fixView({ ...({} as any), scenes, clips: {}, narr: {}, payload: [], sources: [], sceneCaps: {}, clipDur: {}, outdated: [], withNarration: false, music: null, captions }).needVoice, []);
 });

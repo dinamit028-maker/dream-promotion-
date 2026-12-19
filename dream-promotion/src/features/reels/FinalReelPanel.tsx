@@ -62,7 +62,7 @@ async function parkInStorage(token: string, json: string): Promise<string> {
  */
 export function FinalReelPanel({
   projectId, title, brief, payload, ready, missingNarration, music, setMusic, captions, setCaptions,
-  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false, fixing = false, onBusy,
+  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false, fixing = false, onBusy, rendering = false,
 }: {
   projectId: string | null; title: string; brief: string;
   payload: RenderScenePayload[]; ready: boolean; missingNarration: number;
@@ -74,8 +74,11 @@ export function FinalReelPanel({
   final: ReelProject['final'];
   /** `sent`: exactly what this render was made of (so a change made while it ran is not mistaken for part of it) */
   onRendered: (f: NonNullable<ReelProject['final']>, sent: RenderedFrom) => void;
-  /** the video is being made — the page holds still meanwhile */
+  /** the video is being made — the page holds still meanwhile. Called by the render itself, so a render keeps
+   * reporting even after this panel left the screen (another step opened mid-render). */
   onBusy?: (busy: boolean) => void;
+  /** a render (maybe started from another copy of this panel) is still running — never a second one in parallel */
+  rendering?: boolean;
   /** wizard step: "render" = music, captions, make the file · "publish" = post text, publish, schedule */
   section?: 'render' | 'publish' | 'all';
   /** 2.144 "תיקון ריל": the same file is made again with the fixes */
@@ -88,7 +91,6 @@ export function FinalReelPanel({
   const [picking, setPicking] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { onBusy?.(busy); }, [busy, onBusy]);
   const [stage, setStage] = useState<{ stage: keyof typeof STAGE_HE; pct?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -280,7 +282,8 @@ export function FinalReelPanel({
 
   // ---------------------------------------------------------------- render --
   async function render() {
-    setBusy(true); setError(null); setCaptionNote(null); setStage({ stage: 'captions' });
+    if (busy || rendering) return;
+    setBusy(true); onBusy?.(true); setError(null); setCaptionNote(null); setStage({ stage: 'captions' });
     try {
       if (!isCloudConfigured) throw new Error('יצירת הריל הסופי דורשת חשבון מחובר.');
       const { data } = await supabase().auth.getSession();
@@ -375,7 +378,7 @@ export function FinalReelPanel({
       onRendered({ mediaId: result.mediaId, url: result.url, durationSec: result.durationSec, renderedAt: Date.now() }, sent);
     } catch (e: any) {
       setError(e?.message ?? 'הרינדור נכשל.');
-    } finally { setBusy(false); setStage(null); }
+    } finally { setBusy(false); onBusy?.(false); setStage(null); }
   }
 
   function duplicate() {
@@ -467,8 +470,8 @@ export function FinalReelPanel({
       )}
 
       <div className="mt-4 border-t border-line pt-4">
-        <Button variant="primary" size="lg" onClick={render} disabled={!ready || busy}>
-          {busy ? <><Spinner />מרנדר…</> : final ? (fixing ? 'יצירת הריל המתוקן' : 'יצירת הריל הסופי מחדש') : 'יצירת הריל הסופי'}
+        <Button variant="primary" size="lg" onClick={render} disabled={!ready || busy || rendering}>
+          {busy || rendering ? <><Spinner />מרנדר…</> : final ? (fixing ? 'יצירת הריל המתוקן' : 'יצירת הריל הסופי מחדש') : 'יצירת הריל הסופי'}
         </Button>
         {stage && (
           <div className="mt-3">

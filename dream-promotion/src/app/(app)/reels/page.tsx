@@ -31,7 +31,7 @@ import { SceneEditor } from '@/features/reels/studio/SceneEditor';
 import { NewScriptDialog } from '@/features/reels/studio/NewScriptDialog';
 import { SceneMediaPicker } from '@/features/reels/studio/SceneMediaPicker';
 import { FixPanel } from '@/features/reels/studio/FixPanel';
-import { applyFix, fixSignature, plannedLength, sceneTimes, type FixOp, type FixReel, type RenderedFrom } from '@/features/reels/studio/fix';
+import { applyFix, fixSignature, fixView, type FixOp, type RenderedFrom } from '@/features/reels/studio/fix';
 import { sceneCues } from '@/features/reels/captionImages';
 import {
   estimateVideoCost, motionOf as motionAt, narrationOutdated, planBoard, projectOf, remapScenes, removeScene as removeAt, renderPayload,
@@ -595,23 +595,11 @@ export default function ReelsPage() {
   const rendered = (f: NonNullable<ReelProject['final']>, sent: RenderedFrom) => setFinalReel({ ...f, sig: fixSignature(sent) });
   const madeOf = finalReel ? finalReel.sig ?? legacySig : null;
   const fixDirty = Boolean(finalReel && madeOf && madeOf !== sig);
-  /** each scene's caption lines as the reel burns them: edited, else from the narration */
-  const fixLines = payload.map((p, i) => sceneCaps[i] ?? (p.narrationUrl ? sceneCues(p.cues, p.text, p.durationSec) : []));
-  const fixReel: FixReel = {
-    scenes: scenes.map((sc, i) => ({
-      scene: sc, lines: fixLines[i], hasNarration: Boolean(payload[i]?.narrationUrl),
-      kind: clips[i]?.url ? clips[i]?.kind ?? 'video' : null, source: sourceOf(i),
-    })),
-    times: sceneTimes(scenes.map((sc, i) => plannedLength(sc, payload[i]?.narrationUrl ? narr[i]?.durationSec : undefined,
-      clips[i]?.url && clips[i]?.kind !== 'image' ? clipDur[clips[i]!.url!] : undefined)), finalReel?.durationSec),
-    music, captions, withNarration,
-  };
-  const fixMissing = scenes.map((_, i) => i).filter((i) => !clips[i]?.url && clips[i]?.status !== 'running' && clips[i]?.status !== 'queued');
+  const { reel: fixReel, lines: fixLines, missing: fixMissing, needVoice: fixVoice } = fixView({
+    scenes, clips, narr, payload, sources: scenes.map((_, i) => sourceOf(i)), sceneCaps, clipDur,
+    outdated: scenes.map((_, i) => narrOutdated(i)), withNarration, durationSec: finalReel?.durationSec, music, captions,
+  });
   const fixSel = Math.min(fixScene, Math.max(0, scenes.length - 1));
-  // narration that has to be read (again): missing, or no longer matching its text
-  const fixVoice = withNarration
-    ? scenes.map((_, i) => i).filter((i) => narrOutdated(i) || Boolean(scenes[i].voiceover?.trim() && !narr[i]?.url && !narr[i]?.busy))
-    : [];
   async function narrateFix() {
     setRenarrating(true);
     try { for (const i of fixVoice) await narrateScene(i); } finally { setRenarrating(false); }
@@ -676,7 +664,7 @@ export default function ReelsPage() {
               originalAudio={originalAudio} setOriginalAudio={setOriginalAudio}
               social={{ caption: board.caption || '', hashtags: board.hashtags || [] }}
               setSocial={(v) => setBoard((b) => (b ? { ...b, caption: v.caption, hashtags: v.hashtags } : b))}
-              final={finalReel} onRendered={rendered} onBusy={setRendering} />
+              final={finalReel} onRendered={rendered} onBusy={setRendering} rendering={rendering} />
           </>
         )
         : <ReelStepper steps={STEPS} step={step} done={stepDone} canOpen={canOpen} onSelect={setStep} />}
@@ -821,7 +809,7 @@ export default function ReelsPage() {
                 originalAudio={originalAudio} setOriginalAudio={setOriginalAudio}
                 social={{ caption: board.caption || '', hashtags: board.hashtags || [] }}
                 setSocial={(v) => setBoard((b) => (b ? { ...b, caption: v.caption, hashtags: v.hashtags } : b))}
-                final={finalReel} onRendered={rendered} onBusy={setRendering} />}
+                final={finalReel} onRendered={rendered} onBusy={setRendering} rendering={rendering} />}
 
               {/* ---------- back / next ---------- */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
