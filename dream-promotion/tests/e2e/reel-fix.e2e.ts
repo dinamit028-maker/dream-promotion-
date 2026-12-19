@@ -268,6 +268,80 @@ async function main() {
       } finally { row.reel = saved; }
     });
 
+    // 2.144.1: while a render runs, the fix screen holds still — and a second render never starts, even from a new copy of the panel.
+    const NEW_FINAL = { done: true, mediaId: 'e0000000-0000-4000-8000-0000000001f1', url: 'https://cdn.test/final-2.mp4', durationSec: 15, captionLines: 2 };
+    /** hold /api/reel/render until release() — counts the requests */
+    const holdRender = async (page: any) => {
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const hits = { n: 0 };
+      await page.route(`${BASE}/api/reel/render`, async (route: any) => {
+        hits.n++;
+        await gate;
+        await route.fulfill({ status: 200, contentType: 'application/x-ndjson', body: `${JSON.stringify({ stage: 'render', pct: 50 })}\n${JSON.stringify(NEW_FINAL)}\n` });
+      });
+      return { release, hits };
+    };
+    for (const [device, viewport] of [['computer', DESK], ['phone', PHONE]] as const) {
+      await step(`${device}: while the video is being made — "מרנדר…" and disabled, "לכל השלבים" disabled, the scene card inert; released, all of it comes back`, async () => {
+        const { ctx, page } = await open2(viewport);
+        const { release, hits } = await holdRender(page);
+        const renderBtn = page.getByRole('button', { name: /^(יצירת הריל המתוקן|מרנדר…)$/ });
+        assert.equal(await renderBtn.isDisabled(), false, 'enabled before the render');
+        await page.getByRole('list', { name: 'סצנות הריל' }).getByRole('button').nth(1).click();   // a scene card is open
+        const card = page.locator('[inert]');
+        assert.equal(await card.count(), 0, 'nothing inert before');
+        await renderBtn.click();
+        await page.getByRole('button', { name: 'מרנדר…' }).waitFor();
+        for (let i = 0; i < 50 && hits.n < 1; i++) await page.waitForTimeout(100);
+        assert.equal(hits.n, 1, 'the render request is on its way');
+        assert.equal(await page.getByRole('button', { name: 'מרנדר…' }).isDisabled(), true, 'render button disabled');
+        assert.equal(await page.getByRole('button', { name: 'לכל השלבים' }).isDisabled(), true, '"לכל השלבים" disabled');
+        assert.equal(await card.count(), 1, 'the scene card is inert');
+        assert.equal(await card.getByText('טיפול לחות עמוק').count() > 0, true, 'the inert part is the scene card');
+        await shot(page, `fix-${device}-rendering`);
+        await noHScroll(page);
+        await axe(page, `fix-rendering-${device}`);
+        assert.equal(hits.n, 1, 'still one render');
+        release();
+        await page.getByRole('button', { name: 'יצירת הריל המתוקן' }).waitFor();
+        assert.equal(await page.getByRole('button', { name: 'לכל השלבים' }).isDisabled(), false, '"לכל השלבים" back');
+        assert.equal(await page.locator('[inert]').count(), 0, 'the scene card is back');
+        assert.equal(hits.n, 1, 'exactly one render in the end');
+        await ctx.close();
+      });
+    }
+
+    await step('leaving step 4 mid-render and coming back (4→3→4): still "מרנדר…", disabled, and no second render', async () => {
+      const { ctx, page } = await open2(DESK);
+      const { release, hits } = await holdRender(page);
+      await page.getByRole('button', { name: 'לכל השלבים' }).click();
+      await stepper(page).waitFor();
+      const steps = stepper(page).getByRole('button');
+      await steps.nth(3).click();   // step 4: the final reel
+      assert.equal(await steps.nth(3).getAttribute('aria-current'), 'step');
+      await page.getByRole('button', { name: 'יצירת הריל הסופי מחדש' }).click();
+      await page.getByRole('button', { name: 'מרנדר…' }).waitFor();
+      for (let i = 0; i < 50 && hits.n < 1; i++) await page.waitForTimeout(100);
+      assert.equal(hits.n, 1);
+      await steps.nth(2).click();   // step 3: the panel unmounts
+      assert.equal(await steps.nth(2).getAttribute('aria-current'), 'step');
+      assert.equal(await page.getByRole('button', { name: /יצירת הריל הסופי|מרנדר…/ }).count(), 0, 'the panel is not on step 3');
+      await steps.nth(3).click();   // back: a new copy of the panel
+      const again = page.getByRole('button', { name: 'מרנדר…' });
+      await again.waitFor();
+      assert.equal(await again.isDisabled(), true, 'a new copy of the panel is disabled while the render runs');
+      await shot(page, 'fix-computer-rendering-wizard-back');
+      // no axe here: the wizard's own stepper (ReelStepper, untouched by 2.144.1) has a known contrast finding on the current step (3.85:1) — not this change's
+      await again.click({ force: true, timeout: 2000 }).catch(() => {});   // a disabled button: nothing is sent
+      await page.waitForTimeout(500);
+      assert.equal(hits.n, 1, 'no second render in parallel');
+      release();
+      await page.getByRole('button', { name: 'יצירת הריל הסופי מחדש' }).waitFor();
+      assert.equal(hits.n, 1, 'exactly one render in the end');
+      await ctx.close();
+    });
+
     await step('nothing broke in the browser', async () => { assert.deepEqual(errors, []); });
   } finally {
     await browser.close().catch(() => {});

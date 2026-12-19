@@ -1,6 +1,7 @@
 import type { CaptionCue, ReelProject, ReelScene, SceneMotion, SceneSource } from '@/types';
-import { roleLabel } from './parts';
-import { remapScenes, removeScene, type SceneMaps } from './scenes';
+import { roleLabel, type Clip } from './parts';
+import { remapScenes, removeScene, type Narr, type SceneMaps } from './scenes';
+import { sceneCues } from '../captionImages';
 
 /**
  * "תיקון ריל" (2.144) — fixing a finished reel instead of making a new one, as pure functions (no React, no network):
@@ -303,4 +304,56 @@ export function applyFix(
   const newOf = (old: number) => (order ? order.indexOf(old) : old);
   const moved = (set: Set<number>) => [...set].map(newOf).filter((k) => k >= 0).sort((a, b) => a - b);
   return { scenes, maps: out, music, captions, renarrate: moved(renarrate), redraw: moved(redraw) };
+}
+
+/** what the page passes in to show the fix screen */
+export interface FixInput {
+  scenes: ReelScene[];
+  clips: Record<number, Clip>;
+  narr: Record<number, Narr>;
+  /** what each scene sends to the renderer (renderPayload) */
+  payload: { narrationUrl?: string; cues?: { start: number; end: number; text: string }[]; text?: string; durationSec?: number }[];
+  sources: SceneSource[];
+  sceneCaps: Record<number, CaptionCue[]>;
+  /** real lengths of video clips, by url */
+  clipDur: Record<string, number>;
+  /** per scene: narration made before the voice or text changed */
+  outdated: boolean[];
+  withNarration: boolean;
+  /** the finished file's length */
+  durationSec?: number;
+  music: ReelProject['music'];
+  captions: ReelProject['captions'];
+}
+
+/**
+ * The fix screen's view of the reel: each scene's caption lines as the reel burns them (edited, else from the narration),
+ * the scenes and where they sit in the file, the scenes that still need a picture, and the scenes whose narration has
+ * to be read (again) — missing, or no longer matching its text.
+ */
+export function fixView(p: FixInput): { reel: FixReel; lines: CaptionCue[][]; missing: number[]; needVoice: number[] } {
+  const idx = p.scenes.map((_, i) => i);
+  const lines = idx.map((i) => {
+    const x = p.payload[i];
+    return p.sceneCaps[i] ?? (x?.narrationUrl ? sceneCues(x.cues, x.text, x.durationSec) : []);
+  });
+  const clipLen = (i: number) => {
+    const c = p.clips[i];
+    return c?.url && c.kind !== 'image' ? p.clipDur[c.url] : undefined;
+  };
+  const reel: FixReel = {
+    scenes: p.scenes.map((sc, i) => ({
+      scene: sc, lines: lines[i], hasNarration: Boolean(p.payload[i]?.narrationUrl),
+      kind: p.clips[i]?.url ? p.clips[i]?.kind ?? 'video' : null, source: p.sources[i],
+    })),
+    times: sceneTimes(p.scenes.map((sc, i) => plannedLength(sc, p.payload[i]?.narrationUrl ? p.payload[i]?.durationSec : undefined, clipLen(i))), p.durationSec),
+    music: p.music, captions: p.captions, withNarration: p.withNarration,
+  };
+  const missing = idx.filter((i) => !p.clips[i]?.url && p.clips[i]?.status !== 'running' && p.clips[i]?.status !== 'queued');
+  const needVoice = p.withNarration
+    // a narration that was read but not saved is not read again (that would be paid again for a storage problem —
+    // the scene card says to sign in and try again); one being read now is not counted twice
+    ? idx.filter((i) => !p.narr[i]?.busy && (p.outdated[i] || Boolean(p.scenes[i].voiceover?.trim() && !p.narr[i]?.url)))
+    : [];
+  return { reel, lines, missing, needVoice };
 }
