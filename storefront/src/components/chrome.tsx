@@ -204,7 +204,8 @@ export function stickyCtaOf(site: Site & { store: Store }, path: string): { to: 
  * None on a single-language site, in the owner's preview or editor, or for a robot.
  */
 export function langOffers(site: Site, here: string, bot: boolean): LangOffer[] {
-  if (site.languages.length < 2 || site.via === 'token' || site.edit || bot) return [];
+  // 2.144.4: not with a password either — the bar would sit over "the site is not open to everyone yet"
+  if (site.languages.length < 2 || site.via === 'token' || site.via === 'password' || site.edit || bot) return [];
   return site.languages.filter((l) => l !== site.lang).map((l) => {
     const t = getT(l).shell.lang;
     const name = NATIVE_NAMES[l];

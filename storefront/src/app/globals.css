@@ -1293,8 +1293,26 @@ ul.tm-list > .tm-item { display: flex; scroll-snap-align: start; }
 .menu-panel .lang-switch--menu a { display: inline-flex; border-bottom: 0; padding: 0 12px; }
 .legal .lang-switch--footer { flex-basis: 100%; }
 .legal .lang-switch--footer a { color: var(--c-text); padding-inline: 8px; }
-/* the suggestion bar (LangSuggest.tsx): at the very top, in the suggested language */
+/* the suggestion bar (LangSuggest.tsx), in the suggested language: at the very top on a phone; a card at the bottom right from 768px */
+/* 2.144.4: it appears after the page loads (the shopper's language is known only in the browser) — in the flow above the header it
+   pushed the whole page down on a computer: CLS 0.15–0.18 on every Hebrew / Arabic page for an English browser. From 768px it is
+   a card at the bottom right, out of the flow and over no menu, search, cart or header (sticky or not, with an announcement or
+   without); the accessibility button is at the bottom left. While the cookie card (same corner area, centred) is open it waits,
+   then appears — fixed, so nothing moves. On a phone it stays in the flow as before: no shift there (QA), and a card would sit
+   on the cookie card and the WhatsApp bar */
 .lang-suggest { background: var(--c-accent-soft); color: var(--c-text); border-bottom: 1px solid var(--c-border); }
+@media (min-width: 768px) {
+  .lang-suggest {
+    position: fixed; right: 16px; bottom: 16px; z-index: 58; width: min(400px, calc(100vw - 32px));
+    border: 1px solid var(--c-border); border-radius: var(--radius); box-shadow: 0 10px 30px rgba(0, 0, 0, .15);
+  }
+  .lang-suggest .lang-suggest-row { padding-inline: 14px; padding-block: 8px; }
+  body:has(.consent) .lang-suggest { display: none; }
+  /* what the keyboard reaches is scrolled clear of the card too (WCAG 2.4.11) */
+  html:has(.lang-suggest) { scroll-padding-block-end: 128px; }
+}
+@media print { .lang-suggest { display: none; } }
+
 .lang-suggest-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding-block: 6px; }
 .lang-suggest-text { margin: 0; flex: 1 1 200px; font-weight: 600; }
 .lang-suggest-go { min-height: 44px; padding-inline: 16px; }

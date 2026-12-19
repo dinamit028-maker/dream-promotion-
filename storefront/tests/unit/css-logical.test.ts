@@ -18,6 +18,7 @@ const PHYSICAL_VALUE: Record<string, RegExp> = { 'text-align': /^(left|right)\b/
 const ALLOWED: { selector: RegExp; props: string[]; why: string }[] = [
   { selector: /^\.a11y-fab$/, props: ['left'], why: 'the accessibility button stays bottom-left in every language (CLAUDE.md)' },
   { selector: /^\.a11y-panel$/, props: ['left'], why: 'its panel opens above it, on the same side' },
+  { selector: /^\.lang-suggest$/, props: ['right'], why: '2.144.4: from 768px the language card sits bottom-right in every language — the accessibility button owns bottom-left' },
   { selector: /\.edit-add$/, props: ['left'], why: 'centred: left 50% with translateX(-50%)' },
   { selector: /\.hero-layer-(left|right) \.hero-layer$/, props: ['left', 'right'], why: 'the owner chose a side of the picture (layerSide: left / right)' },
   { selector: /\.hero--full-image\.hero-has-layer \.hero-layer$/, props: ['left', 'right'], why: 'resets the side above (auto)' },
