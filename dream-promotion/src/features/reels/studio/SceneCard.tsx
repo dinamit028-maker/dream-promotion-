@@ -133,9 +133,9 @@ export function SceneCard({
                 <>
                   <audio src={n.url} controls className="h-9 max-w-[220px]" />
                   <a href={n.url} download={`clip-${i + 1}.mp3`}
-                    className="text-xs font-semibold text-primary hover:underline">MP3</a>
+                    className="text-xs font-semibold text-primary-text hover:underline">MP3</a>
                   <button type="button" onClick={onSrt}
-                    className="text-xs font-semibold text-primary hover:underline">כתוביות SRT</button>
+                    className="text-xs font-semibold text-primary-text hover:underline">כתוביות SRT</button>
                 </>
               )}
             </div>
