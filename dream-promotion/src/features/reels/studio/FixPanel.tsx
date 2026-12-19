@@ -7,7 +7,7 @@ import { AdapterNote, Spinner } from '@/components/ui/feedback';
 import { MicButton } from '@/components/ui/MicButton';
 import { cx } from '@/lib/utils';
 import type { BrandProfile } from '@/types';
-import { cleanFixOps, describeFix, reelSummary, sceneAt, type FixOp, type FixReel } from './fix';
+import { cleanFixOps, describeFix, fixKey, reelSummary, sceneAt, type FixOp, type FixReel } from './fix';
 import { roleLabel } from './parts';
 
 /**
@@ -50,10 +50,10 @@ export function FixPanel({
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // `of`: the reel as the AI saw it — its scene numbers mean those scenes only
-  const [answer, setAnswer] = useState<{ summary: string; unsupported: string; ops: FixOp[]; of: string } | null>(null);
+  const [answer, setAnswer] = useState<{ summary: string; unsupported: string; ops: FixOp[]; raw: unknown[]; of: string } | null>(null);
   const [chosen, setChosen] = useState<boolean[]>([]);
   const [stale, setStale] = useState(false);
-  const now = reelSummary(reel);
+  const now = fixKey(reel);
 
   // a different reel (another project) clears an old suggestion
   useEffect(() => { setAnswer(null); setChosen([]); setStale(false); }, [finalUrl]);
@@ -77,9 +77,10 @@ export function FixPanel({
     setAsking(true); setError(null); setAnswer(null); setStale(false);
     const of = now;
     try {
-      const r = await AIService.reelFix(brand, { summary: of, request: text, withNarration: reel.withNarration });
+      const r = await AIService.reelFix(brand, { summary: reelSummary(reel), request: text, withNarration: reel.withNarration });
       const ops = cleanFixOps(r, reel);
-      setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops, of });
+      const raw = Array.isArray(r?.changes) ? r.changes : [];
+      setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops, raw, of });
       setChosen(ops.map(() => true));
     } catch (e: any) { setError(aiErrorMessage(e.code)); }
     finally { setAsking(false); }
@@ -87,7 +88,9 @@ export function FixPanel({
 
   function apply() {
     if (!answer || busy || answer.of !== now) return;
-    const ops = answer.ops.filter((_, k) => chosen[k]);
+    // checked again against the reel as it is now (a clip that finished can change what a scene accepts)
+    const valid = new Set(cleanFixOps({ changes: answer.raw }, reel).map((o) => JSON.stringify(o)));
+    const ops = answer.ops.filter((o, k) => chosen[k] && valid.has(JSON.stringify(o)));
     if (!ops.length) return;
     onApply(ops);
     setAnswer(null); setChosen([]); setRequest('');
@@ -143,7 +146,7 @@ export function FixPanel({
               onChange={(e) => setRequest(e.target.value)} />
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <MicButton label="לספר בקול" onText={(t) => setRequest((r) => (r ? `${r} ${t}` : t))} />
-              <Button size="sm" variant="primary" onClick={ask} disabled={asking || !request.trim() || aiReady === false}>
+              <Button size="sm" variant="primary" onClick={ask} disabled={asking || busy || !request.trim() || aiReady === false}>
                 {asking ? <><Spinner />בודק…</> : 'הצעת תיקונים'}
               </Button>
             </div>

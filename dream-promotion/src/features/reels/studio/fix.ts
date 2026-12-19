@@ -136,7 +136,8 @@ export function cleanFixOps(raw: unknown, r: Pick<FixReel, 'scenes' | 'music'> &
         break;
       }
       case 'seconds': { const v = Math.round(Number(c.seconds)); if (s !== null && lengthAdjustable(r.scenes[s]) && v >= 2 && v <= 30) push({ op: 'seconds', scene: s, seconds: v }); break; }
-      case 'motion': if (s !== null && r.scenes[s].kind === 'image' && MOTIONS.includes(c.motion)) push({ op: 'motion', scene: s, motion: c.motion }); break;
+      // a text card always moves (the renderer zooms it), so "no motion" there would change nothing
+      case 'motion': if (s !== null && r.scenes[s].kind === 'image' && MOTIONS.includes(c.motion) && !(c.motion === 'none' && r.scenes[s].source === 'graphic')) push({ op: 'motion', scene: s, motion: c.motion }); break;
       case 'move': { const to = sceneOf(c.to); if (s !== null && to !== null && to !== s) push({ op: 'move', scene: s, to }); break; }
       case 'remove': if (s !== null && n > 1) push({ op: 'remove', scene: s }); break;
       case 'newVisual': {
@@ -203,6 +204,19 @@ export function describeFix(o: FixOp, r?: Pick<FixReel, 'scenes'>): { text: stri
 export interface RenderedFrom {
   payload: { url: string; kind: string; seconds?: number; motion?: string; narrationUrl?: string; onScreen?: string; keepAudio?: boolean }[];
   sceneCaps: (CaptionCue[] | null)[]; music: ReelProject['music']; captions: ReelProject['captions']; originalAudio: boolean; withNarration: boolean;
+}
+
+/**
+ * What an AI suggestion was made against: only what the user (or the AI) changes — the scenes' words, order, source,
+ * caption lines, music and captions. Not the times, clip kinds or narration state, which settle by themselves as
+ * clips, narration and the video finish.
+ */
+export function fixKey(r: FixReel): string {
+  return JSON.stringify({
+    s: r.scenes.map((x) => [x.scene.role, x.scene.onScreen, x.scene.voiceover, x.scene.visual, x.scene.videoPrompt, x.scene.seconds ?? null,
+      x.scene.motion ?? null, x.source ?? null, x.lines.slice(0, FIX_LINES).map((c) => c.text)]),
+    m: r.music ? [r.music.url, r.music.volume] : null, c: r.captions, n: r.withNarration,
+  });
 }
 
 export function fixSignature(p: RenderedFrom): string {

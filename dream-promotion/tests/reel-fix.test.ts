@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reelFixPrompt } from '../src/lib/services/prompts';
 import {
-  applyFix, cleanFixOps, describeFix, fixSignature, plannedLength, reelSummary, sceneAt, sceneTimes, type FixReel,
+  applyFix, cleanFixOps, describeFix, fixKey, fixSignature, plannedLength, reelSummary, sceneAt, sceneTimes, type FixReel,
 } from '../src/features/reels/studio/fix';
 import type { CaptionCue, ReelScene } from '../src/types';
 
@@ -234,4 +234,20 @@ test('planned length uses the real clip length the renderer uses', () => {
   assert.equal(plannedLength(sc('a', { seconds: 8 }), undefined, 6.2), 6.2);
   assert.equal(plannedLength(sc('a', { seconds: 8 }), 5, 2), 5.4);
   assert.equal(plannedLength(sc('a', { seconds: 8 }), 1, 2), 2);
+});
+
+test('a suggestion stays valid while times, clip kinds and narration settle; any word change invalidates it', () => {
+  const r = reel();
+  const k = fixKey(r);
+  assert.equal(fixKey({ ...r, times: sceneTimes([5.04, 4, 6], 31) }), k);
+  assert.equal(fixKey({ ...r, scenes: r.scenes.map((x, i) => (i === 1 ? { ...x, kind: null, hasNarration: true } : x)) }), k);
+  assert.notEqual(fixKey({ ...r, scenes: r.scenes.map((x, i) => (i === 1 ? { ...x, scene: { ...x.scene, onScreen: 'אחר' } } : x)) }), k);
+  assert.notEqual(fixKey({ ...r, scenes: [r.scenes[1], r.scenes[0], r.scenes[2]] }), k);
+  assert.notEqual(fixKey({ ...r, music: null }), k);
+});
+
+test('"no motion" on a text card is not offered (the card always moves)', () => {
+  const card: FixReel = { ...reel(), scenes: reel().scenes.map((x, i) => (i === 1 ? { ...x, source: 'graphic' as const } : x)) };
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'motion', scene: 2, motion: 'none' }] }, card), []);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'motion', scene: 2, motion: 'pan_left' }] }, card), [{ op: 'motion', scene: 1, motion: 'pan_left' }]);
 });

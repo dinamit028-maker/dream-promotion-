@@ -659,7 +659,7 @@ export default function ReelsPage() {
               onApply={applyFixes} onRedraw={() => renderAll()} onRenarrate={narrateFix}
               onExit={() => { setFixMode(false); setStep(firstOpen); }} onDuration={noteDuration} />
             {scenes[fixSel] && (
-              <div className="mb-4" inert={rendering || undefined}>
+              <div className="mb-4" inert={fixBusy || undefined}>
                 <SceneCard sc={scenes[fixSel]} i={fixSel} c={clips[fixSel]} pUrl={photoUrl(fixSel)} n={narr[fixSel]} step={2} count={scenes.length}
                   source={sourceOf(fixSel)} motion={motionOf(fixSel)} outdated={narrOutdated(fixSel)} hasPhoto={Boolean(photos[fixSel])}
                   running={running} rethinking={rethinking} aiReady={aiReady} videoReady={videoReady} seamless={seamless} draftMode={draftMode}
