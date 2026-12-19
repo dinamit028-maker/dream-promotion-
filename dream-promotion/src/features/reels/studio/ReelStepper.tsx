@@ -16,8 +16,8 @@ export function ReelStepper({ steps, step, done, canOpen, onSelect }: {
             <li key={st.n} className="min-w-[60px] flex-1">
               <button type="button" disabled={!open} onClick={() => onSelect(st.n)} aria-current={on ? 'step' : undefined}
                 className={cx('flex w-full flex-col items-center gap-1 rounded-2xl border px-2 py-2 text-xs font-semibold transition-colors',
-                  on ? 'border-primary bg-primary text-white' : isDone ? 'border-primary/40 bg-primary-soft text-ink' : open ? 'border-line bg-surface text-ink-2' : 'border-line bg-surface text-muted opacity-50')}>
-                <span className={cx('flex h-6 w-6 items-center justify-center rounded-full text-[12px]', on ? 'bg-white/25' : isDone ? 'bg-primary text-white' : 'bg-surface-2')}>
+                  on ? 'border-primary-strong bg-primary-strong text-white' : isDone ? 'border-primary/40 bg-primary-soft text-ink' : open ? 'border-line bg-surface text-ink-2' : 'border-line bg-surface text-muted opacity-50')}>
+                <span className={cx('flex h-6 w-6 items-center justify-center rounded-full text-[12px]', on ? 'bg-white/25' : isDone ? 'bg-primary-strong text-white' : 'bg-surface-2')}>
                   {isDone && !on ? '✓' : st.n}
                 </span>
                 {st.label}
