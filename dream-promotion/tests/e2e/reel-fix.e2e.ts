@@ -332,7 +332,7 @@ async function main() {
       await again.waitFor();
       assert.equal(await again.isDisabled(), true, 'a new copy of the panel is disabled while the render runs');
       await shot(page, 'fix-computer-rendering-wizard-back');
-      // no axe here: the wizard's own stepper (ReelStepper, untouched by 2.144.1) has a known contrast finding on the current step (3.85:1) — not this change's
+      await axe(page, 'fix-rendering-wizard-back');
       await again.click({ force: true, timeout: 2000 }).catch(() => {});   // a disabled button: nothing is sent
       await page.waitForTimeout(500);
       assert.equal(hits.n, 1, 'no second render in parallel');
@@ -341,6 +341,30 @@ async function main() {
       assert.equal(hits.n, 1, 'exactly one render in the end');
       await ctx.close();
     });
+
+    // 2.144.2: the wizard's step bar and every step pass axe (WCAG 2.2 A/AA), phone and computer
+    for (const [device, viewport] of [['computer', DESK], ['phone', PHONE]] as const) {
+      await step(`${device}: axe on the wizard, steps 1-5 (the step bar included): 0 violations`, async () => {
+        const { ctx, page } = await open2(viewport);
+        await page.getByRole('button', { name: 'לכל השלבים' }).click();
+        await stepper(page).waitFor();
+        const steps = stepper(page).getByRole('button');
+        assert.equal(await steps.count(), 5);
+        const found: string[] = [];   // every step is checked, and every finding is reported together
+        for (let n = 0; n < 5; n++) {
+          await steps.nth(n).click();
+          assert.equal(await steps.nth(n).getAttribute('aria-current'), 'step', `on step ${n + 1}`);
+          await page.waitForTimeout(500);
+          if (!(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth))) found.push(`step ${n + 1}: horizontal scroll`);
+          await page.evaluate(axeSrc);
+          const v: string[] = await page.evaluate(`axe.run(document, { runOnly: ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] }).then(r => r.violations.map(v => v.id + ' (' + v.impact + '): ' + v.nodes.slice(0, 3).map(n => n.target.join(' ')).join(' | ')))`);
+          console.log(`axe wizard-step-${n + 1}-${device}: ${v.length} violation(s)`);
+          found.push(...v.map((x) => `step ${n + 1}: ${x}`));
+        }
+        assert.deepEqual(found, [], `wizard ${device}`);
+        await ctx.close();
+      });
+    }
 
     await step('nothing broke in the browser', async () => { assert.deepEqual(errors, []); });
   } finally {

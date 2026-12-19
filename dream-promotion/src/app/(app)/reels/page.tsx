@@ -780,7 +780,7 @@ export default function ReelsPage() {
                 <Button size="sm" variant="ghost" onClick={() => setAnchorPicking(true)}>{anchorId ? 'החלפה' : 'בחירה מהספרייה'}</Button>
                 {anchorId && <Button size="sm" variant="ghost" onClick={() => setAnchorId(null)}>הסרה</Button>}
               </div>)}
-              {(step <= 2 || (step === 3 && withNarration)) && (<div id="reel-scenes" className="mt-4 grid gap-3">
+              {(step <= 2 || (step === 3 && withNarration)) && (<div id="reel-scenes" className="mt-4 grid grid-cols-[minmax(0,1fr)] gap-3">
                 {scenes.map((sc, i) => (
                   <SceneCard key={i} sc={sc} i={i} c={clips[i]} pUrl={photoUrl(i)} n={narr[i]} step={step} count={scenes.length}
                     source={sourceOf(i)} motion={motionOf(i)} outdated={narrOutdated(i)} hasPhoto={Boolean(photos[i])}
