@@ -99,7 +99,8 @@ export interface ReelProject {
   sceneCaptions?: (CaptionCue[] | null)[];
   /** keep the clips' own sound (default on); under narration it plays quietly */
   originalAudio?: boolean;
-  final: { mediaId: string; url: string; durationSec: number; renderedAt: number } | null;
+  /** sig (2.144): what the file was made of (studio/fix.ts fixSignature) — "יש תיקונים שעוד לא נכנסו לסרטון" */
+  final: { mediaId: string; url: string; durationSec: number; renderedAt: number; sig?: string } | null;
   updatedAt: number;
 }
 

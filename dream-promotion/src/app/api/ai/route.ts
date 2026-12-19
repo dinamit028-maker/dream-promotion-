@@ -3,7 +3,7 @@ import Anthropic from '@anthropic-ai/sdk';
 import {
   adCopyPrompt, assistantPrompt, brandAnalysisPrompt,
   contentPrompt, rewritePrompt, scenePrompt, storyboardPrompt, weeklyPlanPrompt,
-  socialPrompt, captionPolishPrompt, ideasPrompt, followupPrompt, collectionPrompt, productCopyPrompt, storePagePrompt, storeTextPrompt, storeTranslatePrompt,
+  socialPrompt, captionPolishPrompt, ideasPrompt, followupPrompt, collectionPrompt, productCopyPrompt, storePagePrompt, storeTextPrompt, storeTranslatePrompt, reelFixPrompt,
 } from '@/lib/services/prompts';
 import { cleanPageCopy, cleanShortCopy, type PageFacts, type ShortField } from '@/features/store/page-ai';
 import { pageFacts } from '@/lib/server/page-facts';
@@ -60,6 +60,8 @@ function buildPrompt(task: string, p: any, facts: PageFacts | null, ask: Transla
       return { prompt: collectionPrompt({ tone, template: reminderTemplate(tone), business: String(p.business ?? '') }), json: true }; }
     case 'social':     return { prompt: socialPrompt(p.brand, p), json: true };
     case 'captions':   return { prompt: captionPolishPrompt(p.brand, p), json: true };
+    // 2.144 "תיקון ריל": the reel's recipe (studio/fix.ts reelSummary) + what is wrong — changes, checked again in the studio (cleanFixOps)
+    case 'reelFix':    return { prompt: reelFixPrompt(p.brand, { summary: String(p.summary ?? '').slice(0, 12000), request: String(p.request ?? '').slice(0, 1500), withNarration: p.withNarration !== false }), json: true };
     // Dream Commerce: a product page's text — the product's own words in, a suggestion out (cleaned below)
     case 'product':    return { prompt: productCopyPrompt(p.brand, p), json: true };
     // a page or a policy of the site: the store's details come from the server (pageFacts), never from the request

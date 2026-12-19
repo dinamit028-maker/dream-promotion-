@@ -61,6 +61,9 @@ export const AIService = {
   /** Caption lines: fixed transcription, key words (hl = word indexes), optional emoji. Same number of lines. */
   polishCaptions: (brand: BrandProfile, p: { lines: string[]; brief?: string; emoji?: boolean; fix?: boolean }) =>
     call<{ lines: { text: string; hl?: number[]; emoji?: string }[] }>('captions', { brand, ...p }),
+  /** 2.144 "תיקון ריל": what is wrong with a finished reel → changes (raw — studio/fix.ts cleanFixOps keeps only valid ones) */
+  reelFix: (brand: BrandProfile, p: { summary: string; request: string; withNarration: boolean }) =>
+    call<{ summary?: string; changes?: unknown[]; unsupported?: string }>('reelFix', { brand, ...p }),
   /** Dream Commerce: a product page's description + its text for Google — a suggestion, approved before saving */
   productCopy: (brand: BrandProfile, brief: CopyBrief) => call<ProductCopy>('product', { brand, ...brief }),
   /** Dream Commerce: a page or a policy of the site (the store's details are read on the server) — a suggestion, approved before saving */

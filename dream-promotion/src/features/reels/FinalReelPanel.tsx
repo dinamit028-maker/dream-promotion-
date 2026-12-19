@@ -17,6 +17,7 @@ import { CaptionEditor, type EditorScene } from './CaptionEditor';
 import { TikTokSend } from '@/features/social/TikTokSend';
 import { MetaSend } from '@/features/social/MetaSend';
 import { MusicLibrary } from './MusicLibrary';
+import type { RenderedFrom } from './studio/fix';
 import { friendlyRenderError } from '@/lib/friendly-errors';
 import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
 import { SocialService, type BestTimes, type PostFormat, type ScheduleView, type SocialAccount } from '@/lib/services/social.service';
@@ -61,7 +62,7 @@ async function parkInStorage(token: string, json: string): Promise<string> {
  */
 export function FinalReelPanel({
   projectId, title, brief, payload, ready, missingNarration, music, setMusic, captions, setCaptions,
-  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false,
+  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false, fixing = false, onBusy,
 }: {
   projectId: string | null; title: string; brief: string;
   payload: RenderScenePayload[]; ready: boolean; missingNarration: number;
@@ -70,9 +71,15 @@ export function FinalReelPanel({
   sceneCaptions: (CaptionCue[] | null)[]; setSceneCaption: (i: number, lines: CaptionCue[] | null) => void;
   originalAudio: boolean; setOriginalAudio: (v: boolean) => void;
   social: { caption: string; hashtags: string[] }; setSocial: (s: { caption: string; hashtags: string[] }) => void;
-  final: ReelProject['final']; onRendered: (f: NonNullable<ReelProject['final']>) => void;
+  final: ReelProject['final'];
+  /** `sent`: exactly what this render was made of (so a change made while it ran is not mistaken for part of it) */
+  onRendered: (f: NonNullable<ReelProject['final']>, sent: RenderedFrom) => void;
+  /** the video is being made — the page holds still meanwhile */
+  onBusy?: (busy: boolean) => void;
   /** wizard step: "render" = music, captions, make the file · "publish" = post text, publish, schedule */
   section?: 'render' | 'publish' | 'all';
+  /** 2.144 "תיקון ריל": the same file is made again with the fixes */
+  fixing?: boolean;
   /** no narration: captions come from each scene's on-screen text, music plays louder */
   textOnly?: boolean;
 }) {
@@ -81,6 +88,7 @@ export function FinalReelPanel({
   const [picking, setPicking] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  useEffect(() => { onBusy?.(busy); }, [busy, onBusy]);
   const [stage, setStage] = useState<{ stage: keyof typeof STAGE_HE; pct?: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -281,6 +289,8 @@ export function FinalReelPanel({
 
       let transcribed = 0;
       const scenes: any[] = [];
+      const sentCaps: (CaptionCue[] | null)[] = payload.map((_, i) => sceneCaptions[i] ?? null);
+      const sent: RenderedFrom = { payload, sceneCaps: sentCaps, music, captions, originalAudio, withNarration: !textOnly };
       if (captions.enabled) {
         await loadCaptionFont(style.font);
         await document.fonts.ready;
@@ -305,6 +315,7 @@ export function FinalReelPanel({
               if (r.words.length) {
                 lines = linesFromWords(r.words, style.maxWords);
                 setSceneCaption(i, lines); // kept with the project — editable later, never transcribed twice
+                sentCaps[i] = lines;
                 transcribed++;
               }
             } catch { /* no captions for this scene; the reel still renders */ }
@@ -361,7 +372,7 @@ export function FinalReelPanel({
         useApp.setState((st) => ({ media: st.media.filter((m) => m.id !== final.mediaId) }));
       }
       addMedia({ id: result.mediaId, url: result.url, name: `${title} · ריל סופי`, kind: 'video', persistent: true });
-      onRendered({ mediaId: result.mediaId, url: result.url, durationSec: result.durationSec, renderedAt: Date.now() });
+      onRendered({ mediaId: result.mediaId, url: result.url, durationSec: result.durationSec, renderedAt: Date.now() }, sent);
     } catch (e: any) {
       setError(e?.message ?? 'הרינדור נכשל.');
     } finally { setBusy(false); setStage(null); }
@@ -407,8 +418,8 @@ export function FinalReelPanel({
               <p className="mt-1 text-xs text-muted">{textOnly ? 'בלי קריינות — המוזיקה היא הקול של הסרטון.' : 'המוזיקה יורדת אוטומטית כשמדברים.'}</p>
               {musicCredit && <p className="mt-1 text-xs text-warn">השיר דורש קרדיט — נוסף אוטומטית לטקסט הפוסט.</p>}
               <div className="mt-2 flex gap-3 text-sm">
-                <button type="button" className="font-semibold text-primary" onClick={() => setLibraryOpen(true)}>שיר אחר מהספרייה</button>
-                <button type="button" className="font-semibold text-primary" onClick={() => setPicking(true)}>קובץ שלכם</button>
+                <button type="button" className="font-semibold text-primary-text" onClick={() => setLibraryOpen(true)}>שיר אחר מהספרייה</button>
+                <button type="button" className="font-semibold text-primary-text" onClick={() => setPicking(true)}>קובץ שלכם</button>
                 <button type="button" className="text-muted" onClick={() => setMusic(null)}>בלי מוזיקה</button>
               </div>
             </div>
@@ -457,7 +468,7 @@ export function FinalReelPanel({
 
       <div className="mt-4 border-t border-line pt-4">
         <Button variant="primary" size="lg" onClick={render} disabled={!ready || busy}>
-          {busy ? <><Spinner />מרנדר…</> : final ? 'יצירת הריל הסופי מחדש' : 'יצירת הריל הסופי'}
+          {busy ? <><Spinner />מרנדר…</> : final ? (fixing ? 'יצירת הריל המתוקן' : 'יצירת הריל הסופי מחדש') : 'יצירת הריל הסופי'}
         </Button>
         {stage && (
           <div className="mt-3">
@@ -603,7 +614,7 @@ export function FinalReelPanel({
                     className="flex items-start gap-3 rounded-2xl border border-line px-3 py-2 text-start text-sm hover:border-primary hover:bg-primary-soft">
                     <span className="shrink-0 font-bold tabular-nums">{s.label}</span>
                     <span className="min-w-0 flex-1 text-xs text-muted">
-                      <span className={cx('me-1 rounded-full px-1.5 py-0.5 font-semibold', s.mine ? 'bg-primary text-white' : 'bg-surface-2 text-ink-2')}>
+                      <span className={cx('me-1 rounded-full px-1.5 py-0.5 font-semibold', s.mine ? 'bg-primary-strong text-white' : 'bg-surface-2 text-ink-2')}>
                         {s.mine ? '★ מהנתונים שלך' : 'מחקר'}
                       </span>
                       {FORMAT_HE[s.format]} · {s.why}

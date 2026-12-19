@@ -158,6 +158,11 @@ async function main() {
   const stored = () => fake.tables.content.find((c) => c.id === REEL)!.reel;
   /** a step of the wizard, by its place in the step bar (its name is its number and its label) */
   const toStep = async (page: any, n: number) => { await page.getByRole('navigation', { name: 'שלבי יצירת הריל' }).getByRole('button').nth(n - 1).click(); await page.waitForTimeout(300); };
+  // 2.144: a reel that is already made opens on "תיקון הריל" (tests/e2e/reel-fix.e2e.ts) — the wizard is one tap away
+  const toWizard = async (page: any) => {
+    await page.getByRole('button', { name: 'לכל השלבים' }).click({ timeout: 120_000 });
+    await page.getByRole('heading', { name: 'טיפול פנים לחורף' }).waitFor({ timeout: 120_000 });
+  };
   const sceneTexts = (page: any) => page.locator('#reel-scenes strong').allInnerTexts();
   const waitSaved = async (want: (r: any) => boolean) => { for (let i = 0; i < 60 && !want(stored()); i++) await new Promise((r) => setTimeout(r, 100)); assert.ok(want(stored()), 'saved'); };
 
@@ -173,7 +178,7 @@ async function main() {
       });
       await step(`a saved reel on a ${device}: opened where it was left; every step of the wizard`, async () => {
         const { ctx, page } = await open(viewport, `/reels?id=${REEL}`);
-        await page.getByRole('heading', { name: 'טיפול פנים לחורף' }).waitFor({ timeout: 120_000 });
+        await toWizard(page);
         // every step is done, the final reel too: it opens on the last one, "פרסום"
         assert.equal(await page.getByRole('navigation', { name: 'שלבי יצירת הריל' }).getByRole('button').nth(4).getAttribute('aria-current'), 'step');
         for (const n of [1, 2, 3, 4, 5]) {
@@ -187,7 +192,7 @@ async function main() {
 
     await step('moving a scene: its clip and its narration move with it, and the new order is saved', async () => {
       const { ctx, page } = await open(DESK, `/reels?id=${REEL}`);
-      await page.getByRole('heading', { name: 'טיפול פנים לחורף' }).waitFor({ timeout: 120_000 });
+      await toWizard(page);
       await toStep(page, 2);
       await page.getByRole('button', { name: 'הזזה קדימה' }).first().click();
       assert.deepEqual(await sceneTexts(page), ['טיפול לחות עמוק', 'העור יבש בחורף?', 'קבעו תור']);
@@ -205,7 +210,7 @@ async function main() {
 
     await step('editing a scene\'s text; adding a scene and removing it', async () => {
       const { ctx, page } = await open(DESK, `/reels?id=${REEL}`);
-      await page.getByRole('heading', { name: 'טיפול פנים לחורף' }).waitFor({ timeout: 120_000 });
+      await toWizard(page);
       await toStep(page, 1);
       await page.getByRole('button', { name: 'עריכה', exact: true }).nth(1).click();
       const dlg = page.getByRole('dialog');
@@ -226,7 +231,7 @@ async function main() {
 
     await step('a picture from the library for a scene; and "without a picture" again', async () => {
       const { ctx, page } = await open(DESK, `/reels?id=${REEL}`);
-      await page.getByRole('heading', { name: 'טיפול פנים לחורף' }).waitFor({ timeout: 120_000 });
+      await toWizard(page);
       await toStep(page, 2);
       await page.getByRole('button', { name: /תמונת פתיחה/ }).first().click();
       const dlg = page.getByRole('dialog');

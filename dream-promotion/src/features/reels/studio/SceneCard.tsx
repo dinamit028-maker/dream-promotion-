@@ -61,7 +61,7 @@ export function SceneCard({
                 <button key={src} type="button" role="radio" aria-checked={source === src} disabled={running}
                   onClick={() => source !== src && onSource(src)}
                   className={cx('px-3 py-1.5 text-xs font-semibold transition-colors',
-                    source === src ? 'bg-primary text-white' : 'hover:bg-surface-2')}>
+                    source === src ? 'bg-primary-strong text-white' : 'hover:bg-surface-2')}>
                   {label}
                 </button>
               ))}
