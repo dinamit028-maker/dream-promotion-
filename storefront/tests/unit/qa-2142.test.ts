@@ -29,16 +29,17 @@ test('track view_item: exact gtag and fbq calls, nothing else leaks, dedupe by i
   assert.equal(track('view_item', { item: 'laser-x' }, 2500), true, 'later again');
   assert.deepEqual(calls, [
     ['ga', 'event', 'view_item', { page_path: '/products/laser-x', items: [{ item_id: 'laser-x' }] }],
-    ['fb', 'track', 'ViewContent', { content_ids: ['laser-x'], content_type: 'product' }],
+    ['fb', 'track', 'ViewContent', {}],
     ['ga', 'event', 'view_item', { page_path: '/products/laser-x', items: [{ item_id: 'other' }] }],
-    ['fb', 'track', 'ViewContent', { content_ids: ['other'], content_type: 'product' }],
+    ['fb', 'track', 'ViewContent', {}],
     ['ga', 'event', 'view_item', { page_path: '/products/laser-x', items: [{ item_id: 'laser-x' }] }],
-    ['fb', 'track', 'ViewContent', { content_ids: ['laser-x'], content_type: 'product' }],
+    ['fb', 'track', 'ViewContent', {}],
   ]);
   for (const c of calls) {
     const p = c[3] as Record<string, unknown>;
-    assert.ok(Object.keys(p).every((k) => ['page_path', 'items', 'content_ids', 'content_type'].includes(k)), 'no other param');
+    assert.ok(Object.keys(p).every((k) => ['page_path', 'items'].includes(k)), 'no other param');
     assert.ok(!('form' in p) && !('content_category' in p) && !('item' in p));
+    if (c[0] === 'fb') assert.deepEqual(p, {}, 'Meta never gets the product (2.142 review: its name may tell of a treatment)');
   }
   delete g.window; delete g.location;
 });

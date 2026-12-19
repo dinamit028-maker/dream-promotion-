@@ -3,7 +3,8 @@
  * window.gtag / window.fbq do not exist and nothing is sent). No personal details ever: the kind of action and the page only.
  *   whatsapp_click / phone_click — a WhatsApp or phone link clicked (Meta: Contact)
  *   generate_lead — the site's form sent and accepted by the server (Meta: Lead)
- *   view_item — 2.142: a product's page seen (Meta: ViewContent); only the product's address name (its slug), never who saw it
+ *   view_item — 2.142: a product's page seen (Meta: ViewContent, with no parameter); to Google the product's id (a UUID, as in the
+ *     Merchant feed), never its name and never who saw it
  */
 export type TrackEvent = 'whatsapp_click' | 'phone_click' | 'generate_lead' | 'view_item';
 
@@ -38,7 +39,8 @@ export function track(event: TrackEvent, params: { form?: string; item?: string 
   try { window.gtag?.('event', event, ga); } catch { /* a tool's error never breaks the page */ }
   // 2.141.1: to Meta (advertising) as parameters only the kind of action and of form — no page name, nothing the person wrote.
   // Note: Meta's own script (fbevents.js) still attaches the page's address to every event and PageView; it can't be turned off
-  const meta = params.item ? { content_ids: [params.item], content_type: 'product' } : params.form ? { content_category: params.form } : {};
+  // 2.142: to Meta a product's view carries nothing about the product (its name may tell of a treatment or a condition) — Google only
+  const meta = params.form ? { content_category: params.form } : {};
   try { window.fbq?.('track', META[event], meta); } catch { /* idem */ }
   return true;
 }

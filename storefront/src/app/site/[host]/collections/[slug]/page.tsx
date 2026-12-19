@@ -75,7 +75,7 @@ export default async function CollectionPage({ params, searchParams }: Props) {
     shared.collections(site.storeId, site.preview).catch(() => null),
   ]);
   if (!raw) return movedOr404(site, `/collections/${s}`);
-  const cats = (cards ?? []).filter((c) => c.count > 0).map((c) => localizeCollectionCard(c, site.lang, site.defaultLang));
+  const cats = (cards ?? []).filter((c) => c.count > 0 && c.slug !== 'all').map((c) => localizeCollectionCard(c, site.lang, site.defaultLang));
   // 2.136: its name, description and cards in the page's language (l.lang — the collection has no translation here)
   const l = localizeList(raw, site.lang, site.defaultLang);
   const nonce = (await headers()).get('x-nonce') ?? undefined;

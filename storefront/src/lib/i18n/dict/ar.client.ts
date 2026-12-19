@@ -272,7 +272,7 @@ export const arClient: ClientDict = {
     sendQuote: 'إرسال الطلب',
     send: 'إرسال',
     /** 2.142: under the button — the store's privacy policy (shown only when it is published) */
-    privacyBefore: 'تُعالَج التفاصيل التي ترسلينها وفقًا لـ',
+    privacyBefore: 'تُعالَج التفاصيل المُرسَلة وفقًا لـ',
     privacyLink: 'سياسة الخصوصية',
     privacyAfter: '.',
   },
