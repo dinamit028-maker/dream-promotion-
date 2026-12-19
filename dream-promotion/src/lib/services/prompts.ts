@@ -208,6 +208,38 @@ ${p.emoji ? '- emoji: אימוג\'י אחד שמתאים לשורה, או מחר
 החזר/י JSON בלבד:
 {"lines":[{"text":"","hl":[0],"emoji":""}]}`;
 
+/**
+ * "תיקון ריל" (2.144): what the person says is wrong with a finished reel → a list of changes to that same reel.
+ * Only the change kinds below; the answer is checked again in studio/fix.ts (cleanFixOps) — anything else is dropped.
+ */
+export const reelFixPrompt = (b: BrandProfile, p: { summary: string; request: string }) => `${brandContext(b)}
+
+זה ריל שכבר נוצר. אלה הסצנות שלו, לפי הסדר, עם הזמנים בסרטון:
+${p.summary}
+
+מה בעל/ת העסק אומר/ת שצריך לתקן:
+"${p.request}"
+
+החזר/י רשימת שינויים לאותו ריל — רק מה שהתבקש, הכי מעט שינויים שמתקנים את זה. אל תשנה/י דבר שלא ביקשו.
+מספרי הסצנות והכתוביות — כמו ברשימה למעלה (מ-1). סוגי השינויים היחידים:
+- {"op":"onScreen","scene":1,"text":"..."} — הכיתוב על המסך (עד 160 תווים)
+- {"op":"voiceover","scene":1,"text":"..."} — טקסט הקריינות של הסצנה (עד 600 תווים; יוקרא מחדש)
+- {"op":"caption","scene":1,"line":1,"text":"..."} — כתובית אחת (עד 120 תווים) — לטעות כתיב או מילה בכתובית
+- {"op":"seconds","scene":1,"seconds":5} — אורך הסצנה, 2 עד 30 שניות (לא משפיע כשיש קריינות — אז הקריינות קובעת)
+- {"op":"motion","scene":1,"motion":"zoom_in|zoom_out|pan_left|pan_right|none"} — תנועת מצלמה, רק לסצנה של תמונה
+- {"op":"move","scene":3,"to":1} — העברת סצנה למקום אחר (לכל היותר אחת)
+- {"op":"remove","scene":2} — מחיקת סצנה (לכל היותר אחת)
+- {"op":"newVisual","scene":1,"videoPrompt":"English prompt for a vertical 9:16 shot","visual":"תיאור קצר בעברית"} — תמונה או קליפ חדש לסצנה, רק כשמה שרואים לא מתאים
+- {"op":"musicVolume","volume":20} — עוצמת המוזיקה 0 עד 100
+- {"op":"musicOff"} — בלי מוזיקה
+- {"op":"captions","enabled":true,"position":"bottom|middle","size":"md|lg"} — הכתוביות
+
+כללים: לא ממציאים מחיר, מבצע, טלפון, כתובת או טענה על תוצאה של טיפול. טקסט — בעברית, בקול של העסק.
+מה שאי אפשר לעשות בשינויים האלה (למשל להחליף את הקול) — כתוב/י ב-unsupported, במשפט אחד.
+
+החזר/י JSON בלבד:
+{"summary":"משפט אחד: מה ישתנה","changes":[],"unsupported":""}`;
+
 /** CRM: a short, personal follow-up message to one contact, in the business's voice. */
 export const followupPrompt = (b: BrandProfile, p: {
   name: string; stage: string; source?: string; notes?: string; history: string[]; goal?: string;

@@ -61,7 +61,7 @@ async function parkInStorage(token: string, json: string): Promise<string> {
  */
 export function FinalReelPanel({
   projectId, title, brief, payload, ready, missingNarration, music, setMusic, captions, setCaptions,
-  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false,
+  sceneCaptions, setSceneCaption, originalAudio, setOriginalAudio, social, setSocial, final, onRendered, section = 'all', textOnly = false, fixing = false,
 }: {
   projectId: string | null; title: string; brief: string;
   payload: RenderScenePayload[]; ready: boolean; missingNarration: number;
@@ -73,6 +73,8 @@ export function FinalReelPanel({
   final: ReelProject['final']; onRendered: (f: NonNullable<ReelProject['final']>) => void;
   /** wizard step: "render" = music, captions, make the file · "publish" = post text, publish, schedule */
   section?: 'render' | 'publish' | 'all';
+  /** 2.144 "תיקון ריל": the same file is made again with the fixes */
+  fixing?: boolean;
   /** no narration: captions come from each scene's on-screen text, music plays louder */
   textOnly?: boolean;
 }) {
@@ -457,7 +459,7 @@ export function FinalReelPanel({
 
       <div className="mt-4 border-t border-line pt-4">
         <Button variant="primary" size="lg" onClick={render} disabled={!ready || busy}>
-          {busy ? <><Spinner />מרנדר…</> : final ? 'יצירת הריל הסופי מחדש' : 'יצירת הריל הסופי'}
+          {busy ? <><Spinner />מרנדר…</> : final ? (fixing ? 'יצירת הריל המתוקן' : 'יצירת הריל הסופי מחדש') : 'יצירת הריל הסופי'}
         </Button>
         {stage && (
           <div className="mt-3">

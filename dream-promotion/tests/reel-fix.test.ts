@@ -1,0 +1,174 @@
+/**
+ * "תיקון ריל" (2.144, studio/fix.ts): where each scene sits in the finished video, the reel as the AI reads it, the AI's
+ * changes made safe (only real scenes / lines, numbers in range, one move or removal), the changes applied to the reel
+ * without losing what each scene already has, and whether the file still matches what is set now.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { reelFixPrompt } from '../src/lib/services/prompts';
+import {
+  applyFix, cleanFixOps, describeFix, fixSignature, plannedLength, reelSummary, sceneAt, sceneTimes, type FixReel,
+} from '../src/features/reels/studio/fix';
+import type { CaptionCue, ReelScene } from '../src/types';
+
+const sc = (onScreen: string, extra: Partial<ReelScene> = {}): ReelScene => ({ role: 'hook', seconds: 5, onScreen, voiceover: `v-${onScreen}`, visual: `vis-${onScreen}`, videoPrompt: '', ...extra } as ReelScene);
+const cue = (text: string, start = 0, end = 1): CaptionCue => ({ text, start, end });
+const music = { mediaId: 'm', url: 'https://x/m.mp3', name: 'שיר', volume: 0.3 };
+const captions = { enabled: true, position: 'bottom' as const, size: 'lg' as const };
+
+const reel = (): FixReel => ({
+  scenes: [
+    { scene: sc('אחת'), lines: [cue('שלום'), cue('מבצה גדול', 1, 2)], hasNarration: true, kind: 'video' },
+    { scene: sc('שתיים', { motion: 'zoom_in' }), lines: [], hasNarration: false, kind: 'image' },
+    { scene: sc('שלוש'), lines: [cue('סוף')], hasNarration: true, kind: 'video' },
+  ],
+  times: sceneTimes([5, 4, 6], 30),
+  music, captions, withNarration: true,
+});
+
+test('scene times are stretched to the real length of the file, and the playing scene is found', () => {
+  const t = sceneTimes([5, 5], 20);
+  assert.deepEqual(t, [{ start: 0, end: 10 }, { start: 10, end: 20 }]);
+  assert.deepEqual(sceneTimes([2, 0, NaN]), [{ start: 0, end: 2 }, { start: 2, end: 6 }, { start: 6, end: 10 }]);
+  assert.equal(sceneAt(t, 0), 0);
+  assert.equal(sceneAt(t, 9.9), 0);
+  assert.equal(sceneAt(t, 10), 1);
+  assert.equal(sceneAt(t, 99), 1);
+});
+
+test('planned length follows the renderer: narration sets the pace, else the scene\'s own seconds', () => {
+  assert.equal(plannedLength(sc('a', { seconds: 8 })), 8);
+  assert.equal(plannedLength(sc('a', { seconds: 8 }), 5), 5.4);
+  assert.equal(plannedLength(sc('a', { seconds: 8 }), 1), 3);
+  assert.equal(plannedLength(sc('a', { seconds: 0 })), 4);
+});
+
+test('the summary numbers scenes and lines from 1, with what the reel shows', () => {
+  const s = reelSummary(reel());
+  assert.match(s, /סצנה 1 .*שניות 0–10/);
+  assert.match(s, /כתובית 2: "מבצה גדול"/);
+  assert.match(s, /סצנה 2 .*תמונה .*zoom_in/);
+  assert.match(s, /מוזיקה: "שיר", עוצמה 30%/);
+  assert.match(s, /כתוביות: פועלות, למטה, גודל גדול/);
+  const p = reelFixPrompt({ name: 'העסק' } as any, { summary: s, request: 'תקנו את המבצע' });
+  assert.match(p, /תקנו את המבצע/);
+  assert.match(p, /"changes"/);
+});
+
+test('the AI\'s changes: only real scenes and lines, numbers in range, 1-based turned 0-based', () => {
+  const r = reel();
+  const ops = cleanFixOps({ changes: [
+    { op: 'caption', scene: 1, line: 2, text: 'מבצע גדול' },
+    { op: 'caption', scene: 2, line: 1, text: 'אין שורה כזו' },
+    { op: 'onScreen', scene: 9, text: 'אין סצנה כזו' },
+    { op: 'onScreen', scene: 3, text: 'x'.repeat(161) },
+    { op: 'seconds', scene: 2, seconds: 1 },
+    { op: 'seconds', scene: 2, seconds: 6.4 },
+    { op: 'motion', scene: 2, motion: 'spin' },
+    { op: 'musicVolume', volume: 15 },
+    { op: 'captions', position: 'middle', size: 'huge' },
+    { op: 'captions' },
+    { op: 'delete_everything' },
+    { op: 'caption', scene: 1, line: 2, text: 'מבצע גדול' },
+  ] }, r);
+  assert.deepEqual(ops, [
+    { op: 'caption', scene: 0, line: 1, text: 'מבצע גדול' },
+    { op: 'seconds', scene: 1, seconds: 6 },
+    { op: 'musicVolume', volume: 15 },
+    { op: 'captions', position: 'middle' },
+  ]);
+  assert.deepEqual(cleanFixOps(null, r), []);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'musicOff' }] }, { ...r, music: null }), []);
+});
+
+test('one move or removal at most, and a removed scene takes its other changes with it', () => {
+  const ops = cleanFixOps({ changes: [
+    { op: 'onScreen', scene: 2, text: 'לא יישאר' },
+    { op: 'remove', scene: 2 },
+    { op: 'move', scene: 1, to: 3 },
+    { op: 'onScreen', scene: 1, text: 'נשאר' },
+  ] }, reel());
+  assert.deepEqual(ops, [{ op: 'remove', scene: 1 }, { op: 'onScreen', scene: 0, text: 'נשאר' }]);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'remove', scene: 1 }] }, { scenes: [reel().scenes[0]], music: null }), []);
+});
+
+test('paid changes are marked', () => {
+  assert.equal(describeFix({ op: 'voiceover', scene: 0, text: 'x' }).paid, true);
+  assert.equal(describeFix({ op: 'newVisual', scene: 0, videoPrompt: 'p', visual: 'v' }).paid, true);
+  assert.equal(describeFix({ op: 'onScreen', scene: 0, text: 'x' }).paid, false);
+  assert.match(describeFix({ op: 'caption', scene: 1, line: 0, text: 'x' }).text, /סצנה 2, כתובית 1/);
+});
+
+const state = () => ({
+  scenes: [sc('a'), sc('b'), sc('c')],
+  maps: {
+    clips: { 0: { status: 'done', url: 'https://x/a.mp4', kind: 'video' }, 1: { status: 'done', url: 'https://x/b.png', kind: 'image' }, 2: { status: 'done', url: 'https://x/c.mp4', kind: 'video' } } as any,
+    photos: { 1: 'p1' } as Record<number, string | null>,
+    imageMode: { 1: true },
+    narr: { 0: { url: 'https://x/n0.mp3' }, 2: { url: 'https://x/n2.mp3' } } as any,
+    sceneCaps: { 2: [cue('ערוך')] } as Record<number, CaptionCue[]>,
+  },
+  lines: [[cue('שלום'), cue('מבצה')], [], [cue('ערוך')]],
+  music, captions,
+});
+
+test('changes inside scenes: texts, a caption line (the others kept), music and captions', () => {
+  const r = applyFix(state(), [
+    { op: 'onScreen', scene: 0, text: 'חדש' },
+    { op: 'voiceover', scene: 2, text: 'קריינות חדשה' },
+    { op: 'caption', scene: 0, line: 1, text: 'מבצע' },
+    { op: 'musicVolume', volume: 10 },
+    { op: 'captions', size: 'md' },
+  ]);
+  assert.equal(r.scenes[0].onScreen, 'חדש');
+  assert.equal(r.scenes[2].voiceover, 'קריינות חדשה');
+  assert.deepEqual(r.maps.sceneCaps[0], [cue('שלום'), cue('מבצה'.replace('ה', 'ע'))]);
+  assert.deepEqual(r.maps.sceneCaps[2], [cue('ערוך')]);
+  assert.equal(r.music?.volume, 0.1);
+  assert.deepEqual(r.captions, { ...captions, size: 'md' });
+  assert.deepEqual(r.renarrate, [2]);
+  assert.deepEqual(r.redraw, []);
+  // what was there is not changed in place
+  assert.equal(state().scenes[0].onScreen, 'a');
+});
+
+test('a new picture drops the scene\'s clip, own photo and its captions — nothing else', () => {
+  const r = applyFix(state(), [{ op: 'newVisual', scene: 1, videoPrompt: 'a woman smiling', visual: 'אישה מחייכת' }]);
+  assert.equal(r.maps.clips[1], undefined);
+  assert.equal(r.maps.photos[1], undefined);
+  assert.ok(r.maps.clips[0] && r.maps.clips[2]);
+  assert.equal(r.scenes[1].videoPrompt, 'a woman smiling');
+  assert.deepEqual(r.redraw, [1]);
+});
+
+test('a move or a removal carries each scene\'s clip, narration and captions with it, counted on the reel as it was', () => {
+  const m = applyFix(state(), [{ op: 'move', scene: 2, to: 0 }, { op: 'onScreen', scene: 2, text: 'הועבר' }]);
+  assert.deepEqual(m.scenes.map((x) => x.onScreen), ['הועבר', 'a', 'b']);
+  assert.equal(m.maps.clips[0].url, 'https://x/c.mp4');
+  assert.equal(m.maps.narr[0].url, 'https://x/n2.mp3');
+  assert.deepEqual(m.maps.sceneCaps[0], [cue('ערוך')]);
+  assert.equal(m.maps.photos[2], 'p1');
+
+  const v = applyFix(state(), [{ op: 'voiceover', scene: 2, text: 'x' }, { op: 'remove', scene: 0 }]);
+  assert.deepEqual(v.scenes.map((x) => x.onScreen), ['b', 'c']);
+  assert.equal(v.maps.clips[1].url, 'https://x/c.mp4');
+  assert.deepEqual(v.renarrate, [1]);
+  assert.equal(applyFix({ ...state(), scenes: [sc('a')] }, [{ op: 'remove', scene: 0 }]).scenes.length, 1);
+  assert.equal(applyFix(state(), [{ op: 'musicOff' }]).music, null);
+});
+
+test('the signature changes with what reaches the file, and only with that', () => {
+  const base = {
+    payload: [{ url: 'https://x/a.mp4', kind: 'video', seconds: 5, narrationUrl: 'https://x/n.mp3', onScreen: 'a' }],
+    sceneCaps: [null], music, captions, originalAudio: true, withNarration: true,
+  };
+  const s0 = fixSignature(base);
+  assert.equal(fixSignature({ ...base }), s0);
+  // with narration, the on-screen line is not burned — changing it does not make the file outdated
+  assert.equal(fixSignature({ ...base, payload: [{ ...base.payload[0], onScreen: 'b' }] }), s0);
+  assert.notEqual(fixSignature({ ...base, withNarration: false, payload: [{ ...base.payload[0], onScreen: 'b' }] }), fixSignature({ ...base, withNarration: false }));
+  assert.notEqual(fixSignature({ ...base, sceneCaps: [[cue('x')]] }), s0);
+  assert.notEqual(fixSignature({ ...base, music: { ...music, volume: 0.5 } }), s0);
+  assert.notEqual(fixSignature({ ...base, captions: { ...captions, enabled: false } }), s0);
+  assert.notEqual(fixSignature({ ...base, payload: [{ ...base.payload[0], url: 'https://x/b.mp4' }] }), s0);
+});
