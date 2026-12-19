@@ -77,7 +77,8 @@ export function reelSummary(r: FixReel): string {
     const t = r.times[i];
     out.push(`סצנה ${i + 1} (${roleLabel(s.scene.role, i)}) · שניות ${t?.start ?? 0}–${t?.end ?? 0} · ${s.kind === 'image' ? 'תמונה' : s.kind === 'video' ? 'וידאו' : 'בלי קליפ'}`
       + `${s.kind === 'image' ? ` · תנועת מצלמה: ${s.scene.motion ?? 'zoom_in'}` : ''} · אורך מתוכנן ${s.scene.seconds || 4} שנ׳`);
-    out.push(`  כיתוב על המסך: "${clip(s.scene.onScreen, 160)}"`);
+    // with narration the captions come from the narration: the on-screen line is not in the video
+    if (!r.withNarration) out.push(`  כיתוב על המסך: "${clip(s.scene.onScreen, 160)}"`);
     if (r.withNarration) out.push(`  קריינות: "${clip(s.scene.voiceover, 400)}"${s.hasNarration ? '' : ' (עוד לא הוקראה)'}`);
     out.push(`  מה רואים: ${clip(s.scene.visual, 200) || '—'}`);
     s.lines.slice(0, 20).forEach((c, k) => out.push(`  כתובית ${k + 1}: "${clip(c.text, 120)}"`));
@@ -91,7 +92,7 @@ export function reelSummary(r: FixReel): string {
  * The AI's answer made safe: only the changes above, only scenes and lines that exist, texts trimmed, numbers in range.
  * The model counts scenes and lines from 1 (as in the summary) — turned to 0-based here. Anything else is dropped.
  */
-export function cleanFixOps(raw: unknown, r: Pick<FixReel, 'scenes' | 'music'>): FixOp[] {
+export function cleanFixOps(raw: unknown, r: Pick<FixReel, 'scenes' | 'music'> & { withNarration?: boolean }): FixOp[] {
   const list = Array.isArray((raw as any)?.changes) ? (raw as any).changes : [];
   const n = r.scenes.length;
   const sceneOf = (v: unknown) => { const k = Math.round(Number(v)) - 1; return Number.isInteger(k) && k >= 0 && k < n ? k : null; };
@@ -103,8 +104,9 @@ export function cleanFixOps(raw: unknown, r: Pick<FixReel, 'scenes' | 'music'>):
     if (!c || typeof c !== 'object') continue;
     const s = sceneOf(c.scene);
     switch (c.op) {
-      case 'onScreen': { const t = text(c.text, 160); if (s !== null && t) push({ op: 'onScreen', scene: s, text: t }); break; }
-      case 'voiceover': { const t = text(c.text, 600); if (s !== null && t) push({ op: 'voiceover', scene: s, text: t }); break; }
+      // with narration the on-screen line never reaches the video — a change to it would fix nothing
+      case 'onScreen': { const t = text(c.text, 160); if (s !== null && t && !r.withNarration) push({ op: 'onScreen', scene: s, text: t }); break; }
+      case 'voiceover': { const t = text(c.text, 600); if (s !== null && t && r.withNarration !== false) push({ op: 'voiceover', scene: s, text: t }); break; }
       case 'caption': {
         const line = Math.round(Number(c.line)) - 1;
         const t = text(c.text, 120);

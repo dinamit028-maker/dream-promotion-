@@ -58,8 +58,8 @@ export function FixPanel({
     if (!text) return;
     setAsking(true); setError(null); setAnswer(null);
     try {
-      const r = await AIService.reelFix(brand, { summary: reelSummary(reel), request: text });
-      const ops = cleanFixOps(r, { scenes: reel.scenes, music: reel.music });
+      const r = await AIService.reelFix(brand, { summary: reelSummary(reel), request: text, withNarration: reel.withNarration });
+      const ops = cleanFixOps(r, { scenes: reel.scenes, music: reel.music, withNarration: reel.withNarration });
       setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops });
       setChosen(ops.map(() => true));
     } catch (e: any) { setError(aiErrorMessage(e.code)); }
@@ -109,7 +109,7 @@ export function FixPanel({
                         : <video src={`${t.url}#t=0.1`} preload="metadata" muted playsInline aria-hidden className="aspect-9/16 w-full rounded-lg bg-black object-cover" />
                       : <span className="flex aspect-9/16 w-full items-center justify-center rounded-lg border border-dashed border-line text-xs text-muted">חסר</span>}
                     <span className="mt-1 block truncate text-xs">{i + 1}. {roleLabel(s.scene.role, i)}</span>
-                    <span className="block text-xs text-muted">{reel.times[i]?.start.toFixed(1)}–{reel.times[i]?.end.toFixed(1)}</span>
+                    <span className="block text-xs text-muted"><bdi dir="ltr">{reel.times[i]?.start.toFixed(1)}–{reel.times[i]?.end.toFixed(1)}</bdi> שנ׳</span>
                   </button>
                 </li>
               );

@@ -639,7 +639,7 @@ export default function ReelsPage() {
               selected={fixSel} onSelect={setFixScene} dirty={fixDirty} missing={fixMissing}
               outdated={withNarration ? scenes.map((_, i) => i).filter((i) => narrOutdated(i)) : []}
               busy={running || renarrating} onApply={applyFixes} onRedraw={() => renderAll()} onRenarrate={renarrateAll}
-              onExit={() => { setFixMode(false); setStep(4); }} />
+              onExit={() => { setFixMode(false); setStep(firstOpen); }} />
             {scenes[fixSel] && (
               <div className="mb-4">
                 <SceneCard sc={scenes[fixSel]} i={fixSel} c={clips[fixSel]} pUrl={photoUrl(fixSel)} n={narr[fixSel]} step={2} count={scenes.length}

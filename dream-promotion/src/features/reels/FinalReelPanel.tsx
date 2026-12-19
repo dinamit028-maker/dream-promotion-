@@ -409,8 +409,8 @@ export function FinalReelPanel({
               <p className="mt-1 text-xs text-muted">{textOnly ? 'בלי קריינות — המוזיקה היא הקול של הסרטון.' : 'המוזיקה יורדת אוטומטית כשמדברים.'}</p>
               {musicCredit && <p className="mt-1 text-xs text-warn">השיר דורש קרדיט — נוסף אוטומטית לטקסט הפוסט.</p>}
               <div className="mt-2 flex gap-3 text-sm">
-                <button type="button" className="font-semibold text-primary" onClick={() => setLibraryOpen(true)}>שיר אחר מהספרייה</button>
-                <button type="button" className="font-semibold text-primary" onClick={() => setPicking(true)}>קובץ שלכם</button>
+                <button type="button" className="font-semibold text-primary-text" onClick={() => setLibraryOpen(true)}>שיר אחר מהספרייה</button>
+                <button type="button" className="font-semibold text-primary-text" onClick={() => setPicking(true)}>קובץ שלכם</button>
                 <button type="button" className="text-muted" onClick={() => setMusic(null)}>בלי מוזיקה</button>
               </div>
             </div>
@@ -605,7 +605,7 @@ export function FinalReelPanel({
                     className="flex items-start gap-3 rounded-2xl border border-line px-3 py-2 text-start text-sm hover:border-primary hover:bg-primary-soft">
                     <span className="shrink-0 font-bold tabular-nums">{s.label}</span>
                     <span className="min-w-0 flex-1 text-xs text-muted">
-                      <span className={cx('me-1 rounded-full px-1.5 py-0.5 font-semibold', s.mine ? 'bg-primary text-white' : 'bg-surface-2 text-ink-2')}>
+                      <span className={cx('me-1 rounded-full px-1.5 py-0.5 font-semibold', s.mine ? 'bg-primary-strong text-white' : 'bg-surface-2 text-ink-2')}>
                         {s.mine ? '★ מהנתונים שלך' : 'מחקר'}
                       </span>
                       {FORMAT_HE[s.format]} · {s.why}

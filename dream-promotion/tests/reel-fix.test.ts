@@ -87,9 +87,22 @@ test('one move or removal at most, and a removed scene takes its other changes w
     { op: 'remove', scene: 2 },
     { op: 'move', scene: 1, to: 3 },
     { op: 'onScreen', scene: 1, text: 'נשאר' },
-  ] }, reel());
+  ] }, { ...reel(), withNarration: false });
   assert.deepEqual(ops, [{ op: 'remove', scene: 1 }, { op: 'onScreen', scene: 0, text: 'נשאר' }]);
   assert.deepEqual(cleanFixOps({ changes: [{ op: 'remove', scene: 1 }] }, { scenes: [reel().scenes[0]], music: null }), []);
+});
+
+test('with narration the on-screen line is not in the video: not shown to the AI, not offered, not accepted', () => {
+  const withN = reel();
+  assert.doesNotMatch(reelSummary(withN), /כיתוב על המסך/);
+  assert.match(reelSummary({ ...withN, withNarration: false }), /כיתוב על המסך: "אחת"/);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'onScreen', scene: 1, text: 'x' }] }, withN), []);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'voiceover', scene: 1, text: 'x' }] }, { ...withN, withNarration: false }), []);
+  const b = { name: 'העסק' } as any;
+  assert.doesNotMatch(reelFixPrompt(b, { summary: '', request: 'x', withNarration: true }), /"op":"onScreen"/);
+  assert.match(reelFixPrompt(b, { summary: '', request: 'x', withNarration: true }), /"op":"voiceover"/);
+  assert.match(reelFixPrompt(b, { summary: '', request: 'x', withNarration: false }), /"op":"onScreen"/);
+  assert.doesNotMatch(reelFixPrompt(b, { summary: '', request: 'x', withNarration: false }), /"op":"voiceover"/);
 });
 
 test('paid changes are marked', () => {
