@@ -99,7 +99,8 @@ test('with narration the on-screen line is not in the video: not shown to the AI
   assert.deepEqual(cleanFixOps({ changes: [{ op: 'onScreen', scene: 1, text: 'x' }] }, withN), []);
   assert.deepEqual(cleanFixOps({ changes: [{ op: 'voiceover', scene: 1, text: 'x' }] }, { ...withN, withNarration: false }), []);
   const b = { name: 'העסק' } as any;
-  assert.doesNotMatch(reelFixPrompt(b, { summary: '', request: 'x', withNarration: true }), /"op":"onScreen"/);
+  // the op stays listed (a text card is drawn from it), but only for scenes the summary shows it for
+  assert.match(reelFixPrompt(b, { summary: '', request: 'x', withNarration: true }), /"op":"onScreen".*רק לסצנה שברשימה מופיע לה/);
   assert.match(reelFixPrompt(b, { summary: '', request: 'x', withNarration: true }), /"op":"voiceover"/);
   assert.match(reelFixPrompt(b, { summary: '', request: 'x', withNarration: false }), /"op":"onScreen"/);
   assert.doesNotMatch(reelFixPrompt(b, { summary: '', request: 'x', withNarration: false }), /"op":"voiceover"/);
@@ -136,7 +137,8 @@ test('changes inside scenes: texts, a caption line (the others kept), music and 
   assert.equal(r.scenes[0].onScreen, 'חדש');
   assert.equal(r.scenes[2].voiceover, 'קריינות חדשה');
   assert.deepEqual(r.maps.sceneCaps[0], [cue('שלום'), cue('מבצה'.replace('ה', 'ע'))]);
-  assert.deepEqual(r.maps.sceneCaps[2], [cue('ערוך')]);
+  // read again: the edited lines were of the old words, so they go (the new narration makes its own)
+  assert.equal(r.maps.sceneCaps[2], undefined);
   assert.equal(r.music?.volume, 0.1);
   assert.deepEqual(r.captions, { ...captions, size: 'md' });
   assert.deepEqual(r.renarrate, [2]);
@@ -184,4 +186,52 @@ test('the signature changes with what reaches the file, and only with that', () 
   assert.notEqual(fixSignature({ ...base, music: { ...music, volume: 0.5 } }), s0);
   assert.notEqual(fixSignature({ ...base, captions: { ...captions, enabled: false } }), s0);
   assert.notEqual(fixSignature({ ...base, payload: [{ ...base.payload[0], url: 'https://x/b.mp4' }] }), s0);
+});
+
+test('ops that would land nowhere or do nothing are dropped before they reach the reel', () => {
+  const r = reel();
+  // with narration the length follows the voice, and a video has no camera move
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'seconds', scene: 1, seconds: 6 }] }, r), []);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'seconds', scene: 2, seconds: 6 }] }, r), [{ op: 'seconds', scene: 1, seconds: 6 }]);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'motion', scene: 1, motion: 'spin' }] }, r), []);
+  // a caption line of a scene whose narration is rewritten — that narration makes new lines
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'voiceover', scene: 1, text: 'x' }, { op: 'caption', scene: 1, line: 1, text: 'y' }] }, r),
+    [{ op: 'voiceover', scene: 0, text: 'x' }]);
+  // no new picture for the business's own video or a text card
+  const own: FixReel = { ...r, scenes: r.scenes.map((x, i) => ({ ...x, source: i === 0 ? 'user' : i === 1 ? 'graphic' : 'ai_video' })) };
+  const ops = cleanFixOps({ changes: [1, 2, 3].map((scene) => ({ op: 'newVisual', scene, videoPrompt: 'p', visual: 'v' })) }, own);
+  assert.deepEqual(ops.map((o: any) => o.scene), [2]);
+  assert.match(describeFix(ops[0], own).text, /קליפ וידאו חדש/);
+  // a second structural change is dropped; ops on the removed scene go with it
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'remove', scene: 1 }, { op: 'move', scene: 2, to: 1 }, { op: 'onScreen', scene: 1, text: 'x' }] }, { ...r, withNarration: false }),
+    [{ op: 'remove', scene: 0 }]);
+});
+
+test('a text card: its text is in the video even with narration, and changing it redraws the card', () => {
+  const card: FixReel = { ...reel(), scenes: reel().scenes.map((x, i) => (i === 1 ? { ...x, source: 'graphic' as const } : x)) };
+  assert.match(reelSummary(card), /הטקסט על הכרטיס: "שתיים"/);
+  assert.deepEqual(cleanFixOps({ changes: [{ op: 'onScreen', scene: 2, text: 'מבצע' }] }, card), [{ op: 'onScreen', scene: 1, text: 'מבצע' }]);
+  assert.match(describeFix({ op: 'onScreen', scene: 1, text: 'מבצע' }, card).text, /יצויר מחדש/);
+  const st = state();
+  st.scenes[1] = sc('b', { source: 'graphic' } as any);
+  const r = applyFix(st, [{ op: 'onScreen', scene: 1, text: 'מבצע' }]);
+  assert.equal(r.scenes[1].onScreen, 'מבצע');
+  assert.equal(r.maps.clips[1], undefined);
+  assert.deepEqual(r.redraw, [1]);
+});
+
+test('applying: ops on scenes that are gone are skipped; a new picture keeps narration lines', () => {
+  const r = applyFix(state(), [{ op: 'onScreen', scene: 7, text: 'x' }, { op: 'move', scene: 0, to: 9 }, { op: 'caption', scene: 5, line: 0, text: 'x' }]);
+  assert.deepEqual(r.scenes.map((x) => x.onScreen), ['a', 'b', 'c']);
+  assert.deepEqual(r.renarrate, []);
+  // scene 2 has narration and edited lines: a new picture does not touch the words
+  const n = applyFix(state(), [{ op: 'newVisual', scene: 2, videoPrompt: 'p', visual: 'v' }]);
+  assert.deepEqual(n.maps.sceneCaps[2], [cue('ערוך')]);
+  assert.deepEqual(n.redraw, [2]);
+});
+
+test('planned length uses the real clip length the renderer uses', () => {
+  assert.equal(plannedLength(sc('a', { seconds: 8 }), undefined, 6.2), 6.2);
+  assert.equal(plannedLength(sc('a', { seconds: 8 }), 5, 2), 5.4);
+  assert.equal(plannedLength(sc('a', { seconds: 8 }), 1, 2), 2);
 });

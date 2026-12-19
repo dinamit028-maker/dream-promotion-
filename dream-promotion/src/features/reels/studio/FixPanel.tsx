@@ -16,7 +16,8 @@ import { roleLabel } from './parts';
  * this same reel, each one ticked or not before anything changes. The video itself changes only on "יצירת הריל המתוקן".
  */
 export function FixPanel({
-  brand, aiReady, finalUrl, reel, thumbs, selected, onSelect, dirty, missing, outdated, busy, onApply, onRedraw, onRenarrate, onExit,
+  brand, aiReady, finalUrl, reel, thumbs, selected, onSelect, dirty, missing, missingCost, needVoice, busy, rendering, onApply, onRedraw, onRenarrate,
+  onExit, onDuration,
 }: {
   brand: BrandProfile; aiReady: boolean | null;
   finalUrl: string;
@@ -28,46 +29,64 @@ export function FixPanel({
   dirty: boolean;
   /** scenes without a picture (a new one was asked for) */
   missing: number[];
-  /** scenes whose narration no longer matches its text */
-  outdated: number[];
+  /** what making them is estimated to cost (dollars), 0 = free */
+  missingCost: number;
+  /** scenes whose narration is missing or no longer matches its text */
+  needVoice: number[];
+  /** something is being made (a clip, a narration, the video): the reel must not move under it */
   busy: boolean;
+  /** the video itself is being made */
+  rendering: boolean;
   onApply: (ops: FixOp[]) => void;
   onRedraw: () => void;
   onRenarrate: () => void;
   onExit: () => void;
+  /** a scene's video clip reported its real length (the renderer uses it) */
+  onDuration: (url: string, sec: number) => void;
 }) {
   const video = useRef<HTMLVideoElement>(null);
   const [at, setAt] = useState(0);
   const [request, setRequest] = useState('');
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [answer, setAnswer] = useState<{ summary: string; unsupported: string; ops: FixOp[] } | null>(null);
+  // `of`: the reel as the AI saw it — its scene numbers mean those scenes only
+  const [answer, setAnswer] = useState<{ summary: string; unsupported: string; ops: FixOp[]; of: string } | null>(null);
   const [chosen, setChosen] = useState<boolean[]>([]);
+  const [stale, setStale] = useState(false);
+  const now = reelSummary(reel);
 
   // a different reel (another project) clears an old suggestion
-  useEffect(() => { setAnswer(null); setChosen([]); }, [finalUrl]);
+  useEffect(() => { setAnswer(null); setChosen([]); setStale(false); }, [finalUrl]);
+  // the reel changed since the suggestion (a scene edited, moved, removed): its numbers no longer point at the same scenes
+  useEffect(() => {
+    if (answer && answer.of !== now) { setAnswer(null); setChosen([]); setStale(true); }
+  }, [answer, now]);
 
   const jump = (i: number) => {
     onSelect(i);
     const v = video.current;
-    if (v && reel.times[i]) { v.currentTime = reel.times[i].start + 0.05; v.pause(); }
+    if (v && reel.times[i]) {
+      v.currentTime = reel.times[i].start + 0.05; v.pause();
+      v.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }
   };
 
   async function ask() {
     const text = request.trim();
     if (!text) return;
-    setAsking(true); setError(null); setAnswer(null);
+    setAsking(true); setError(null); setAnswer(null); setStale(false);
+    const of = now;
     try {
-      const r = await AIService.reelFix(brand, { summary: reelSummary(reel), request: text, withNarration: reel.withNarration });
-      const ops = cleanFixOps(r, { scenes: reel.scenes, music: reel.music, withNarration: reel.withNarration });
-      setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops });
+      const r = await AIService.reelFix(brand, { summary: of, request: text, withNarration: reel.withNarration });
+      const ops = cleanFixOps(r, reel);
+      setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops, of });
       setChosen(ops.map(() => true));
     } catch (e: any) { setError(aiErrorMessage(e.code)); }
     finally { setAsking(false); }
   }
 
   function apply() {
-    if (!answer) return;
+    if (!answer || busy || answer.of !== now) return;
     const ops = answer.ops.filter((_, k) => chosen[k]);
     if (!ops.length) return;
     onApply(ops);
@@ -84,7 +103,7 @@ export function FixPanel({
           <strong className="block font-display text-lg">תיקון הריל</strong>
           <span className="text-sm text-muted">מתקנים את מה שלא טוב בסרטון הזה — בלי ליצור אותו מההתחלה.</span>
         </div>
-        <Button size="sm" variant="ghost" onClick={onExit}>לכל השלבים</Button>
+        <Button size="sm" variant="ghost" onClick={onExit} disabled={rendering}>לכל השלבים</Button>
       </div>
 
       <div className="mt-4 grid items-start gap-4 sm:grid-cols-[220px_minmax(0,1fr)]">
@@ -100,13 +119,14 @@ export function FixPanel({
               return (
                 <li key={i} className="shrink-0">
                   <button type="button" onClick={() => jump(i)} aria-pressed={selected === i}
-                    aria-label={`סצנה ${i + 1}: ${roleLabel(s.scene.role, i)}`}
+                    aria-label={`סצנה ${i + 1}: ${roleLabel(s.scene.role, i)}${playing === i ? ' (מתנגנת עכשיו)' : ''}`}
                     className={cx('block w-20 rounded-xl border-2 p-1 text-start', selected === i ? 'border-primary' : 'border-line',
                       playing === i && selected !== i && 'border-dashed')}>
                     {t?.url
                       ? t.kind === 'image'
                         ? <img src={t.url} alt="" className="aspect-9/16 w-full rounded-lg object-cover" />
-                        : <video src={`${t.url}#t=0.1`} preload="metadata" muted playsInline aria-hidden className="aspect-9/16 w-full rounded-lg bg-black object-cover" />
+                        : <video src={`${t.url}#t=0.1`} preload="metadata" muted playsInline aria-hidden className="aspect-9/16 w-full rounded-lg bg-black object-cover"
+                          onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (t.url && Number.isFinite(d) && d > 0) onDuration(t.url, d); }} />
                       : <span className="flex aspect-9/16 w-full items-center justify-center rounded-lg border border-dashed border-line text-xs text-muted">חסר</span>}
                     <span className="mt-1 block truncate text-xs">{i + 1}. {roleLabel(s.scene.role, i)}</span>
                     <span className="block text-xs text-muted"><bdi dir="ltr">{reel.times[i]?.start.toFixed(1)}–{reel.times[i]?.end.toFixed(1)}</bdi> שנ׳</span>
@@ -129,6 +149,7 @@ export function FixPanel({
             </div>
             {aiReady === false && <p className="mt-2 text-xs text-muted">ה-AI לא מחובר — אפשר לתקן ידנית בכלים של כל סצנה.</p>}
             {error && <div className="mt-3"><AdapterNote title="לא הצלחנו להציע תיקונים.">{error}</AdapterNote></div>}
+            {stale && <p className="mt-2 text-sm" role="status">הריל השתנה מאז ההצעה, ולכן היא בוטלה — בקשו שוב.</p>}
 
             {answer && (
               <div className="mt-3">
@@ -140,7 +161,7 @@ export function FixPanel({
                       <legend className="text-sm font-semibold">התיקונים המוצעים — מסמנים מה לעשות</legend>
                       <ul className="mt-1 grid gap-1">
                         {answer.ops.map((o, k) => {
-                          const d = describeFix(o);
+                          const d = describeFix(o, reel);
                           return (
                             <li key={k}>
                               <label className="flex items-start gap-2 text-sm">
@@ -155,9 +176,10 @@ export function FixPanel({
                     </fieldset>
                   )}
                 {answer.unsupported && <p className="mt-2 text-xs text-muted" dir="auto">לא נעשה: {answer.unsupported}</p>}
+                {answer.ops.length > 0 && busy && <p className="mt-2 text-xs text-muted">אפשר להחיל כשמה שנוצר עכשיו יסתיים.</p>}
                 {answer.ops.length > 0 && (
                   <div className="mt-3 flex flex-wrap gap-2">
-                    <Button size="sm" variant="primary" onClick={apply} disabled={!picked.length}>החלת התיקונים שסומנו</Button>
+                    <Button size="sm" variant="primary" onClick={apply} disabled={!picked.length || busy}>החלת התיקונים שסומנו</Button>
                     <Button size="sm" variant="ghost" onClick={() => { setAnswer(null); setChosen([]); }}>ביטול</Button>
                   </div>
                 )}
@@ -167,21 +189,24 @@ export function FixPanel({
         </div>
       </div>
 
-      {(missing.length > 0 || outdated.length > 0 || dirty) && (
-        <div className="mt-4 grid gap-2" role="status">
+      {(missing.length > 0 || needVoice.length > 0 || dirty) && (
+        <div className="mt-4 grid gap-2">
           {missing.length > 0 && (
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-(--warn-soft,#fff4e0) p-3 text-sm">
-              <span className="flex-1">{missing.length === 1 ? `סצנה ${missing[0] + 1} צריכה תמונה חדשה.` : `${missing.length} סצנות צריכות תמונה חדשה.`}</span>
+              <span className="flex-1" role="status">
+                {missing.length === 1 ? `סצנה ${missing[0] + 1} צריכה תמונה או קליפ חדשים.` : `${missing.length} סצנות צריכות תמונה או קליפ חדשים.`}
+                {' '}{missingCost > 0 ? <>עלות משוערת: <bdi dir="ltr">${missingCost.toFixed(2)}</bdi>.</> : 'בלי עלות.'}
+              </span>
               <Button size="sm" variant="primary" onClick={onRedraw} disabled={busy}>{busy ? <><Spinner />יוצר…</> : 'יצירת מה שחסר'}</Button>
             </div>
           )}
-          {outdated.length > 0 && (
+          {needVoice.length > 0 && (
             <div className="flex flex-wrap items-center gap-3 rounded-2xl bg-(--warn-soft,#fff4e0) p-3 text-sm">
-              <span className="flex-1">{outdated.length === 1 ? `הקריינות של סצנה ${outdated[0] + 1} לא תואמת לטקסט.` : `${outdated.length} סצנות עם קריינות שלא תואמת לטקסט.`}</span>
+              <span className="flex-1" role="status">{needVoice.length === 1 ? `סצנה ${needVoice[0] + 1} צריכה הקראה חדשה.` : `${needVoice.length} סצנות צריכות הקראה חדשה.`}</span>
               <Button size="sm" variant="primary" onClick={onRenarrate} disabled={busy}>{busy ? <><Spinner />מקריא…</> : 'קריינות מחדש'}</Button>
             </div>
           )}
-          {dirty && !missing.length && <p className="text-sm font-semibold">יש תיקונים שעוד לא נכנסו לסרטון — למטה: "יצירת הריל המתוקן".</p>}
+          {dirty && !missing.length && <p className="text-sm font-semibold" role="status">יש תיקונים שעוד לא נכנסו לסרטון — למטה: "יצירת הריל המתוקן".</p>}
         </div>
       )}
     </Card>

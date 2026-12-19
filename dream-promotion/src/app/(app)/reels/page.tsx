@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '@/lib/store';
 import { AIService } from '@/lib/services';
 import { MediaService } from '@/lib/services/media.service';
@@ -31,7 +31,7 @@ import { SceneEditor } from '@/features/reels/studio/SceneEditor';
 import { NewScriptDialog } from '@/features/reels/studio/NewScriptDialog';
 import { SceneMediaPicker } from '@/features/reels/studio/SceneMediaPicker';
 import { FixPanel } from '@/features/reels/studio/FixPanel';
-import { applyFix, fixSignature, plannedLength, sceneTimes, type FixOp, type FixReel } from '@/features/reels/studio/fix';
+import { applyFix, fixSignature, plannedLength, sceneTimes, type FixOp, type FixReel, type RenderedFrom } from '@/features/reels/studio/fix';
 import { sceneCues } from '@/features/reels/captionImages';
 import {
   estimateVideoCost, motionOf as motionAt, narrationOutdated, planBoard, projectOf, remapScenes, removeScene as removeAt, renderPayload,
@@ -96,6 +96,10 @@ export default function ReelsPage() {
   // a reel made before 2.144 has no signature: what it is now counts as what the file was made of
   const [legacySig, setLegacySig] = useState<string | null>(null);
   const takeLegacySig = useRef(false);
+  const [rendering, setRendering] = useState(false);
+  // real lengths of the video clips (the renderer uses them), by clip url
+  const [clipDur, setClipDur] = useState<Record<string, number>>({});
+  const noteDuration = useCallback((url: string, sec: number) => setClipDur((d) => (d[url] === sec ? d : { ...d, [url]: sec })), []);
   // every AI call made here is counted toward this reel's cost
   useEffect(() => { setGenerationContext(projectId); return () => setGenerationContext(null); }, [projectId]);
   const [sceneCaps, setSceneCaps] = useState<Record<number, CaptionCue[]>>({});
@@ -580,25 +584,39 @@ export default function ReelsPage() {
 
   // ---- "תיקון ריל": what the file is made of, and whether it still matches what is set now
   const sig = fixSignature({ payload, sceneCaps: scenes.map((_, i) => sceneCaps[i] ?? null), music, captions, originalAudio, withNarration });
-  const sigRef = useRef(sig);
-  sigRef.current = sig;
   useEffect(() => {
     if (!takeLegacySig.current || !board) return;
     takeLegacySig.current = false;
     setLegacySig(sig);
+    // kept with the project, so the next opening compares against the same thing
+    setFinalReel((f) => (f && !f.sig ? { ...f, sig } : f));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [board, sig]);
+  const rendered = (f: NonNullable<ReelProject['final']>, sent: RenderedFrom) => setFinalReel({ ...f, sig: fixSignature(sent) });
   const madeOf = finalReel ? finalReel.sig ?? legacySig : null;
   const fixDirty = Boolean(finalReel && madeOf && madeOf !== sig);
   /** each scene's caption lines as the reel burns them: edited, else from the narration */
   const fixLines = payload.map((p, i) => sceneCaps[i] ?? (p.narrationUrl ? sceneCues(p.cues, p.text, p.durationSec) : []));
   const fixReel: FixReel = {
-    scenes: scenes.map((sc, i) => ({ scene: sc, lines: fixLines[i], hasNarration: Boolean(payload[i]?.narrationUrl), kind: clips[i]?.url ? clips[i]?.kind ?? 'video' : null })),
-    times: sceneTimes(scenes.map((sc, i) => plannedLength(sc, payload[i]?.narrationUrl ? narr[i]?.durationSec : undefined)), finalReel?.durationSec),
+    scenes: scenes.map((sc, i) => ({
+      scene: sc, lines: fixLines[i], hasNarration: Boolean(payload[i]?.narrationUrl),
+      kind: clips[i]?.url ? clips[i]?.kind ?? 'video' : null, source: sourceOf(i),
+    })),
+    times: sceneTimes(scenes.map((sc, i) => plannedLength(sc, payload[i]?.narrationUrl ? narr[i]?.durationSec : undefined,
+      clips[i]?.url && clips[i]?.kind !== 'image' ? clipDur[clips[i]!.url!] : undefined)), finalReel?.durationSec),
     music, captions, withNarration,
   };
   const fixMissing = scenes.map((_, i) => i).filter((i) => !clips[i]?.url && clips[i]?.status !== 'running' && clips[i]?.status !== 'queued');
   const fixSel = Math.min(fixScene, Math.max(0, scenes.length - 1));
+  // narration that has to be read (again): missing, or no longer matching its text
+  const fixVoice = withNarration
+    ? scenes.map((_, i) => i).filter((i) => narrOutdated(i) || Boolean(scenes[i].voiceover?.trim() && !narr[i]?.url && !narr[i]?.busy))
+    : [];
+  async function narrateFix() {
+    setRenarrating(true);
+    try { for (const i of fixVoice) await narrateScene(i); } finally { setRenarrating(false); }
+  }
+  const fixBusy = running || renarrating || rendering || Object.values(narr).some((n) => n?.busy);
   function applyFixes(ops: FixOp[]) {
     const r = applyFix({ scenes, maps: { clips, photos, imageMode, narr, sceneCaps }, lines: fixLines, music, captions }, ops);
     setScenes(r.scenes);
@@ -636,12 +654,12 @@ export default function ReelsPage() {
           <>
             <FixPanel brand={brand} aiReady={aiReady} finalUrl={finalReel.url} reel={fixReel}
               thumbs={scenes.map((_, i) => ({ url: clips[i]?.url, kind: clips[i]?.kind }))}
-              selected={fixSel} onSelect={setFixScene} dirty={fixDirty} missing={fixMissing}
-              outdated={withNarration ? scenes.map((_, i) => i).filter((i) => narrOutdated(i)) : []}
-              busy={running || renarrating} onApply={applyFixes} onRedraw={() => renderAll()} onRenarrate={renarrateAll}
-              onExit={() => { setFixMode(false); setStep(firstOpen); }} />
+              selected={fixSel} onSelect={setFixScene} dirty={fixDirty} missing={fixMissing} missingCost={costs.now}
+              needVoice={fixVoice} busy={fixBusy} rendering={rendering}
+              onApply={applyFixes} onRedraw={() => renderAll()} onRenarrate={narrateFix}
+              onExit={() => { setFixMode(false); setStep(firstOpen); }} onDuration={noteDuration} />
             {scenes[fixSel] && (
-              <div className="mb-4">
+              <div className="mb-4" inert={rendering || undefined}>
                 <SceneCard sc={scenes[fixSel]} i={fixSel} c={clips[fixSel]} pUrl={photoUrl(fixSel)} n={narr[fixSel]} step={2} count={scenes.length}
                   source={sourceOf(fixSel)} motion={motionOf(fixSel)} outdated={narrOutdated(fixSel)} hasPhoto={Boolean(photos[fixSel])}
                   running={running} rethinking={rethinking} aiReady={aiReady} videoReady={videoReady} seamless={seamless} draftMode={draftMode}
@@ -658,7 +676,7 @@ export default function ReelsPage() {
               originalAudio={originalAudio} setOriginalAudio={setOriginalAudio}
               social={{ caption: board.caption || '', hashtags: board.hashtags || [] }}
               setSocial={(v) => setBoard((b) => (b ? { ...b, caption: v.caption, hashtags: v.hashtags } : b))}
-              final={finalReel} onRendered={(f) => setFinalReel({ ...f, sig: sigRef.current })} />
+              final={finalReel} onRendered={rendered} onBusy={setRendering} />
           </>
         )
         : <ReelStepper steps={STEPS} step={step} done={stepDone} canOpen={canOpen} onSelect={setStep} />}
@@ -706,7 +724,7 @@ export default function ReelsPage() {
                 <h3 className="font-display text-xl font-bold">{board.title}</h3>
                 <div className="flex flex-wrap gap-2">
                   {finalReel && (step === 4 || step === 5) && (
-                    <Button size="sm" variant="primary" onClick={() => setFixMode(true)}>תיקון הריל</Button>
+                    <Button size="sm" variant="primary" onClick={() => setFixMode(true)} disabled={rendering}>תיקון הריל</Button>
                   )}
                   <Button size="sm" variant="ghost" disabled={running}
                     onClick={() => (Object.keys(clips).length || Object.keys(narr).length || finalReel ? setNewScriptAsk(true) : plan())}>
@@ -803,7 +821,7 @@ export default function ReelsPage() {
                 originalAudio={originalAudio} setOriginalAudio={setOriginalAudio}
                 social={{ caption: board.caption || '', hashtags: board.hashtags || [] }}
                 setSocial={(v) => setBoard((b) => (b ? { ...b, caption: v.caption, hashtags: v.hashtags } : b))}
-                final={finalReel} onRendered={(f) => setFinalReel({ ...f, sig: sigRef.current })} />}
+                final={finalReel} onRendered={rendered} onBusy={setRendering} />}
 
               {/* ---------- back / next ---------- */}
               <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
