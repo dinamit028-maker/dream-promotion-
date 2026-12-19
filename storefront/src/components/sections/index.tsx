@@ -13,7 +13,7 @@ import { showcaseItems } from '@/lib/showcase-items';
 import { Showcase } from '../Showcase';
 import { LeadForm } from '../LeadForm';
 import { BeforeAfterSlider } from '../BeforeAfter';
-import { linkOpen, type Published } from '@/lib/links';
+import { hasPrivacy, linkOpen, type Published } from '@/lib/links';
 import { dirOf } from '@/lib/content';
 import { responsive } from '@/lib/responsive-image';
 import { getT } from '@/lib/i18n/t';
@@ -275,7 +275,7 @@ function Contact({ s, site, id, variant }: { s: S; site: Live; id: string; varia
       <div className="wrap narrow center">
         <h2 id={`${id}-t`} className="band-title" {...F(Boolean(site.edit), 'title')}>{str(s, 'title') || T.home.contact}</h2>
         {str(s, 'text') && <p {...F(Boolean(site.edit), 'text')}>{str(s, 'text')}</p>}
-        {form && <div className="contact-form"><LeadForm kind="contact" topics={str(s, 'topics')} tone={light ? 'light' : 'dark'} /></div>}
+        {form && <div className="contact-form"><LeadForm kind="contact" topics={str(s, 'topics')} tone={light ? 'light' : 'dark'} privacy={hasPrivacy(site.store)} /></div>}
         {(wa || c.phone || c.email) && (
           <div className="actions center">
             {wa && <a className={`btn ${light ? (form ? 'btn-ghost' : 'btn-primary') : (form ? 'btn-outline-light' : 'btn-light')}`} href={wa} target="_blank" rel="noopener noreferrer">{T.home.whatsapp}</a>}

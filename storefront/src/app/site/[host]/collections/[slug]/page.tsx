@@ -2,7 +2,8 @@ import { cache } from 'react';
 import { editLink } from '@/lib/edit';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
-import { Filters, Results } from '@/components/listing';
+import { CollectionNav, Filters, Results } from '@/components/listing';
+import { shared } from '@/lib/shared-cache';
 import { JsonLd } from '@/components/ui';
 import { data } from '@/lib/data';
 import { excerpt } from '@/lib/format';
@@ -13,7 +14,7 @@ import { isFullStore, type ProductQuery, type Sort } from '@/lib/types';
 import { getT } from '@/lib/i18n/t';
 import { langAttrs, langOf } from '@/lib/i18n/langs';
 import { alternatesFor, href, withPage } from '@/lib/i18n/paths';
-import { glossOf, listLangs, localizeList } from '@/lib/i18n/content';
+import { glossOf, listLangs, localizeCollectionCard, localizeList } from '@/lib/i18n/content';
 
 type SP = Record<string, string | string[] | undefined>;
 type Props = { params: Promise<{ host: string; slug: string }>; searchParams: Promise<SP> };
@@ -68,8 +69,13 @@ export default async function CollectionPage({ params, searchParams }: Props) {
   const s = decodeSlug(slug);
   const sp = await searchParams;
   const { page, ...q } = parseQuery(sp);
-  const raw = await list(site.storeId, JSON.stringify({ ...q, collection: s }), site.preview);
+  // 2.142: the store's categories with the products (at once) — a failure only hides the row
+  const [raw, cards] = await Promise.all([
+    list(site.storeId, JSON.stringify({ ...q, collection: s }), site.preview),
+    shared.collections(site.storeId, site.preview).catch(() => null),
+  ]);
   if (!raw) return movedOr404(site, `/collections/${s}`);
+  const cats = (cards ?? []).filter((c) => c.count > 0 && c.slug !== 'all').map((c) => localizeCollectionCard(c, site.lang, site.defaultLang));
   // 2.136: its name, description and cards in the page's language (l.lang — the collection has no translation here)
   const l = localizeList(raw, site.lang, site.defaultLang);
   const nonce = (await headers()).get('x-nonce') ?? undefined;
@@ -87,6 +93,7 @@ export default async function CollectionPage({ params, searchParams }: Props) {
         <h1 className="page-title" {...langAttrs(l.lang)}>{title}</h1>
         {l.collection?.description && <p className="muted" {...langAttrs(l.lang)}>{l.collection.description}</p>}
       </header>
+      <CollectionNav items={cats} current={s} hrefOf={(p) => href(site, p)} lang={lang} />
       <Filters list={l} query={q} sp={sp} path={href(site, path)} sorts={sorts} lang={lang} gloss={glossOf(site.store, site.lang, site.defaultLang)} />
       <Results list={l} currency={site.store.currency} page={page} path={href(site, path)} sp={sp} lang={lang} prefix={site.prefix} />
     </div>

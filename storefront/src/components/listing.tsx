@@ -1,6 +1,6 @@
 import { pageHref, PAGE_SIZE } from '@/lib/query';
 import { getT } from '@/lib/i18n/t';
-import type { Lang } from '@/lib/i18n/langs';
+import { langAttrs, type Lang } from '@/lib/i18n/langs';
 import type { ProductList, ProductQuery, Sort } from '@/lib/types';
 import { ProductGrid } from './ui';
 
@@ -88,5 +88,32 @@ export function Results({ list, currency, page, path, sp, lang = 'he', prefix = 
       {list.items.length ? <ProductGrid items={list.items} currency={currency} eagerFirst={2} lang={lang} prefix={prefix} /> : <p className="empty">{t.empty}</p>}
       <Pagination total={list.total} page={page} path={path} sp={sp} lang={lang} />
     </>
+  );
+}
+
+/**
+ * 2.142: the store's categories as a row of links above the filters — every published collection with products, and "all the
+ * products" first; the page's own is marked. Shown only when there are at least two. Plain links (no JavaScript), each in the
+ * page's language; a collection's name not translated keeps its own language (lang attribute).
+ */
+export function CollectionNav({ items, current, hrefOf, lang = 'he' }: {
+  items: { slug: string; title: string; lang?: Lang }[]; current: string; hrefOf: (path: string) => string; lang?: Lang;
+}) {
+  if (items.length < 2) return null;
+  const t = getT(lang).catalog;
+  const all = [{ slug: 'all', title: t.allProducts, lang: undefined as Lang | undefined }, ...items];
+  return (
+    <nav className="cat-nav" aria-label={t.categories}>
+      <ul className="cat-nav-list">
+        {all.map((c) => {
+          const on = c.slug === current;
+          return (
+            <li key={c.slug}>
+              <a className={`chip${on ? ' chip-on' : ''}`} href={hrefOf(`/collections/${encodeURIComponent(c.slug)}`)} aria-current={on ? 'page' : undefined} {...langAttrs(c.lang)}>{c.title}</a>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }

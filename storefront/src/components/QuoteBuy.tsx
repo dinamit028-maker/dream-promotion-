@@ -11,8 +11,8 @@ import { useLang, useT } from '@/lib/i18n/client';
  * and "בקשת הצעת מחיר" — a short form under it (the model's code filled in), never a cart or a payment. WhatsApp, when the
  * store has it and the template shows it, stays a question beside it.
  */
-export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl }: {
-  product: Pick<Product, 'id' | 'name' | 'sku' | 'slug'>; quote: Quote; currency: string; whatsapp: WhatsappTo; pageUrl: string;
+export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl, privacy = false }: {
+  product: Pick<Product, 'id' | 'name' | 'sku' | 'slug'>; quote: Quote; currency: string; whatsapp: WhatsappTo; pageUrl: string; privacy?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
@@ -42,7 +42,7 @@ export function QuoteBuy({ product, quote, currency, whatsapp, pageUrl }: {
         {t.quote.request}
       </button>
       <div id={panel} className="quote-panel" hidden={!open}>
-        {open && <LeadForm kind="quote" item={product.id} model={code} min={quote.min} autoFocus />}
+        {open && <LeadForm kind="quote" item={product.id} model={code} min={quote.min} autoFocus privacy={privacy} />}
       </div>
       {wa && <a className="btn btn-ghost btn-wide" href={wa} target="_blank" rel="noopener noreferrer">{t.variant.askWhatsapp}</a>}
     </div>

@@ -264,6 +264,10 @@ export const enClient: ClientDict = {
     sending: 'Sending…',
     sendQuote: 'Send request',
     send: 'Send',
+    /** 2.142: under the button — the store's privacy policy (shown only when it is published) */
+    privacyBefore: 'The details you send are handled according to our ',
+    privacyLink: 'Privacy Policy',
+    privacyAfter: '.',
   },
   /** a request that got no answer (no connection) or an answer that is not the server's (2.134) */
   net: {

@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { withPrefix } from '@/lib/i18n/paths';
 import { mediaBase } from '@/lib/content';
 import { storeWhatsapp, whatsappHref } from '@/lib/format';
-import { linkOpen, publishedOf, type Published } from '@/lib/links';
+import { hasPrivacy, linkOpen, publishedOf, type Published } from '@/lib/links';
 import { parseRich, srcsetOf, type Inline, type RichCard, type RichImage, type RichNode } from '@/lib/rich-text';
 import { shared } from '@/lib/shared-cache';
 import type { Site } from '@/lib/site';
@@ -107,7 +107,7 @@ function Form({ subject, store }: { subject: string; store: Store }) {
       <h2 id="rt-form-t" className="rt-form-title">{t.formTitle}</h2>
       {subject && <p className="muted rt-form-sub">{t.formAbout} {subject}</p>}
       <div className="rt-form-row">
-        <div className="rt-form-main"><LeadForm kind="contact" subject={subject} country={false} /></div>
+        <div className="rt-form-main"><LeadForm kind="contact" subject={subject} country={false} privacy={hasPrivacy(store)} /></div>
         {wa && (
           <div className="rt-form-aside">
             <p className="muted">{t.preferWriting}</p>

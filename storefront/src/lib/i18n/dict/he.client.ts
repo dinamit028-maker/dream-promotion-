@@ -282,6 +282,10 @@ export const heClient = {
     sending: 'שולחים…',
     sendQuote: 'שליחת הבקשה',
     send: 'שליחה',
+    /** 2.142: under the button — the store's privacy policy (shown only when it is published) */
+    privacyBefore: 'הפרטים שנשלחים מטופלים לפי ',
+    privacyLink: 'מדיניות הפרטיות',
+    privacyAfter: '.',
   },
   /** a request that got no answer (no connection) or an answer that is not the server's (2.134) */
   net: {

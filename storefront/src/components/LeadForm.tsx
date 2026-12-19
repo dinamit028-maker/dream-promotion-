@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formTopic, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
-import { useLang, useT } from '@/lib/i18n/client';
+import { useHref, useLang, useT } from '@/lib/i18n/client';
 import { track } from '@/lib/track';
 import { netMessage, postJson } from './cart-client';
 
@@ -19,16 +19,18 @@ function requestId(): string {
  * It goes to the store's own server (/api/lead), which records it in the business's leads; "נשלח" only after it was recorded.
  * 2.129: the form of a page's text (":::form לייזר") — subject: its topic, fixed (no choice of topics, at most 60 characters);
  * country false: no "מדינה" field.
+ * 2.142: privacy — the store's privacy policy is published: a line under the button leads to it (in the page's language).
  */
-export function LeadForm({ kind, item = null, model = '', min = null, topics = '', submitLabel, autoFocus = false, tone = 'light', subject, country = true }: {
+export function LeadForm({ kind, item = null, model = '', min = null, topics = '', submitLabel, autoFocus = false, tone = 'light', subject, country = true, privacy = false }: {
   kind: LeadKind; item?: string | null; model?: string; min?: number | null; topics?: string; submitLabel?: string;
-  autoFocus?: boolean; tone?: 'light' | 'dark'; subject?: string; country?: boolean;
+  autoFocus?: boolean; tone?: 'light' | 'dark'; subject?: string; country?: boolean; privacy?: boolean;
 }) {
   const uid = useId();
   const all = useT();
   const t = all.lead;
   const net = all.net;
   const lang = useLang();
+  const href = useHref();
   const FIELD_ERRORS = t.fields;
   const request = useRef('');
   const form = useRef<HTMLFormElement>(null);
@@ -116,6 +118,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
       <div className="trap" aria-hidden="true"><label htmlFor={id('website')}>{t.trap}</label><input id={id('website')} name="website" tabIndex={-1} autoComplete="off" /></div>
       {error && <p className="field-error" role="alert">{error}</p>}
       <button type="submit" className="btn btn-primary btn-wide" disabled={busy}>{busy ? t.sending : submitLabel || (kind === 'quote' ? t.sendQuote : t.send)}</button>
+      {privacy && <p className="lead-privacy">{t.privacyBefore}<a href={href('/policies/privacy')}>{t.privacyLink}</a>{t.privacyAfter}</p>}
     </form>
   );
 }
