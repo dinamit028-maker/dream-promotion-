@@ -226,6 +226,48 @@ async function main() {
       await ctx.close();
     });
 
+    for (const [device, viewport] of [['computer', DESK], ['phone', PHONE]] as const) {
+      await step(`${device}: editing the chosen scene's on-screen text cancels an AI suggestion and says "בקשו שוב"`, async () => {
+        const { ctx, page } = await open2(viewport);
+        const scenes = page.getByRole('list', { name: 'סצנות הריל' }).getByRole('button');
+        await scenes.nth(2).click()   // scene 3 is a card: its text is what the video shows (and what the AI is told), unlike scene 2 whose on-screen text is replaced by captions when there is narration;
+        await page.getByLabel('מה לא טוב בסרטון?').fill('הכיתוב חלש');
+        await page.getByRole('button', { name: 'הצעת תיקונים' }).click();
+        const boxes = page.getByRole('group', { name: /התיקונים המוצעים/ }).getByRole('checkbox');
+        await boxes.first().waitFor();
+        assert.equal(await page.getByText('הריל השתנה מאז ההצעה').count(), 0, 'no note while the suggestion is valid');
+        await page.getByRole('button', { name: /^עריכ(ה|ת הטקסט)$/ }).first().click();
+        await page.getByLabel('כיתוב על המסך').fill(`קבעו תור עכשיו (${device})`);   // a different text per device: the first run's edit is autosaved into the shared fake DB
+        await page.getByRole('button', { name: 'סיום' }).click();
+        await page.getByText('הריל השתנה מאז ההצעה, ולכן היא בוטלה — בקשו שוב').waitFor();
+        assert.equal(await boxes.count(), 0, 'the suggestion is gone');
+        assert.equal(await page.getByRole('button', { name: 'החלת התיקונים שסומנו' }).count(), 0, 'nothing left to apply');
+        await shot(page, `fix-${device}-stale`);
+        await noHScroll(page);
+        await axe(page, `fix-stale-${device}`);
+        await ctx.close();
+      });
+    }
+
+    await step('a scene whose narration is missing: the banner says which scene and offers "קריינות מחדש"', async () => {
+      const row = fake.tables.content.find((c) => c.id === REEL)!;
+      const saved = row.reel;
+      row.reel = { ...saved, narration: [narration(1), null, null] };   // scene 2 has a voiceover text but no recording
+      try {
+        for (const [device, viewport] of [['computer', DESK], ['phone', PHONE]] as const) {
+          const { ctx, page } = await open2(viewport);
+          await page.getByText('סצנה 2 צריכה הקראה חדשה.').waitFor();
+          const btn = page.getByRole('button', { name: 'קריינות מחדש' }).first();
+          assert.equal(await btn.isVisible(), true);
+          assert.equal(await btn.isDisabled(), false);
+          await shot(page, `fix-${device}-need-voice`);
+          await noHScroll(page);
+          await axe(page, `fix-need-voice-${device}`);
+          await ctx.close();
+        }
+      } finally { row.reel = saved; }
+    });
+
     await step('nothing broke in the browser', async () => { assert.deepEqual(errors, []); });
   } finally {
     await browser.close().catch(() => {});
