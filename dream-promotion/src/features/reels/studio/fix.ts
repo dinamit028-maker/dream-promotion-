@@ -329,7 +329,7 @@ export interface FixInput {
 /**
  * The fix screen's view of the reel: each scene's caption lines as the reel burns them (edited, else from the narration),
  * the scenes and where they sit in the file, the scenes that still need a picture, and the scenes whose narration has
- * to be read (again) — missing, not saved (the renderer only takes saved narration), or no longer matching its text.
+ * to be read (again) — missing, or no longer matching its text.
  */
 export function fixView(p: FixInput): { reel: FixReel; lines: CaptionCue[][]; missing: number[]; needVoice: number[] } {
   const idx = p.scenes.map((_, i) => i);
@@ -351,7 +351,9 @@ export function fixView(p: FixInput): { reel: FixReel; lines: CaptionCue[][]; mi
   };
   const missing = idx.filter((i) => !p.clips[i]?.url && p.clips[i]?.status !== 'running' && p.clips[i]?.status !== 'queued');
   const needVoice = p.withNarration
-    ? idx.filter((i) => !p.narr[i]?.busy && (p.outdated[i] || Boolean(p.scenes[i].voiceover?.trim() && !p.payload[i]?.narrationUrl)))
+    // a narration that was read but not saved is not read again (that would be paid again for a storage problem —
+    // the scene card says to sign in and try again); one being read now is not counted twice
+    ? idx.filter((i) => !p.narr[i]?.busy && (p.outdated[i] || Boolean(p.scenes[i].voiceover?.trim() && !p.narr[i]?.url)))
     : [];
   return { reel, lines, missing, needVoice };
 }

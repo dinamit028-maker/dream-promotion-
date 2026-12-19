@@ -254,6 +254,11 @@ test('"no motion" on a text card is not offered (the card always moves)', () => 
 
 test('the fix screen\'s view: lines as burned, real clip lengths, what needs a picture, what needs reading', () => {
   const scenes = [sc('a', { seconds: 5 }), sc('b', { seconds: 6 }), sc('c', { seconds: 4 }), sc('d', { voiceover: '' })];
+  const base = () => ({
+    scenes,
+    clips: {} as any, narr: {} as any, payload: [{}, {}, {}, {}], sources: ['ai_video', 'user', 'ai_video', 'graphic'] as any,
+    sceneCaps: {}, clipDur: {}, outdated: [false, false, false, false], withNarration: true, music, captions,
+  });
   const v = fixView({
     scenes,
     clips: { 0: { status: 'done', url: 'https://x/a.mp4', kind: 'video' }, 1: { status: 'done', url: 'https://x/b.mp4', kind: 'video' }, 2: { status: 'running' } } as any,
@@ -275,7 +280,10 @@ test('the fix screen\'s view: lines as burned, real clip lengths, what needs a p
   assert.deepEqual(v.reel.times.slice(0, 2), [{ start: 0, end: 4.4 }, { start: 4.4, end: 6.9 }]);
   // scene 3 is being made; scene 4 has nothing
   assert.deepEqual(v.missing, [3]);
-  // scene 1 outdated; scene 2's narration was never saved (the renderer would leave it silent); scene 3 busy; scene 4 has no text
-  assert.deepEqual(v.needVoice, [0, 1]);
+  // scene 1 outdated; scene 2 read but not saved — not read (and paid) again; scene 3 busy; scene 4 has no text
+  assert.deepEqual(v.needVoice, [0]);
+  // an outdated narration being read right now is not counted twice; a failed one (no file) and one never read are
+  const again = fixView({ ...base(), narr: { 0: { url: 'https://x/n0.mp3', persisted: true, busy: true }, 1: { error: 'x' } } as any, outdated: [true, false, false, false] });
+  assert.deepEqual(again.needVoice, [1, 2]);
   assert.deepEqual(fixView({ ...({} as any), scenes, clips: {}, narr: {}, payload: [], sources: [], sceneCaps: {}, clipDur: {}, outdated: [], withNarration: false, music: null, captions }).needVoice, []);
 });
