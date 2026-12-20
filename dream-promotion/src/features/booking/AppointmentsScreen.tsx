@@ -10,7 +10,7 @@ import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
 import { CalendarPlus } from '@/components/ui/Icon';
 import { telLink, waLink } from '@/features/crm/crm';
 import { ContactSheet } from '@/features/crm/ContactSheet';
-import { freeSlots, reminderFor, type Hours } from './slots';
+import { apptPhone, freeSlots, reminderFor, type Hours } from './slots';
 import { authHeaders } from '@/lib/services/http';
 import { BookingAPI, DEFAULT_SETTINGS, bookingError, type Appointment, type ApptStatus, type BookingServiceRow, type BookingSettings } from './booking.service';
 import { PaylinkList, SendPaylinkDialog, usePaylinks } from '@/features/finance/Paylinks';
@@ -275,9 +275,13 @@ export function AppointmentsScreen() {
       }
     } catch (e) { setError(bookingError(e)); }
   }
+  /** 2.144.5: the appointment's phone, else its client's — a phone added to the client card after the booking (the appointment
+   *  keeps the phone it was booked with) still gives the reminder, the call and the charge */
+  const leadPhones = useMemo(() => new Map(leads.map((l) => [l.id, l.phone ?? ''])), [leads]);
+  const phoneOf = (a: Appointment) => apptPhone(a, leadPhones);
   function remind(a: Appointment) {
     const text = reminderFor(a, savedSettings, { name: brand.name, city: brand.city });
-    const url = waLink(a.phone, text);
+    const url = waLink(phoneOf(a), text);
     if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', 'נשלחה תזכורת לתור'); }
   }
 
@@ -308,13 +312,15 @@ export function AppointmentsScreen() {
       })()}
       {depOpen === a.id && <PaylinkList links={linksOf(a.id)} title="לינקים למקדמה" showLabel={false} onChanged={() => { void depLinks.reload(); void load(); }} />}
       <div className="mt-2 flex flex-wrap gap-1.5">
-        {waLink(a.phone) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
-        {a.phone && <a href={telLink(a.phone)} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
+        {waLink(phoneOf(a)) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
+        {/* no phone anywhere: say so, and open the client card to add one (then the reminder appears) */}
+        {!waLink(phoneOf(a)) && (a.status === 'booked' || a.status === 'confirmed') && a.leadId && <button type="button" onClick={() => setContactId(a.leadId!)} className="rounded-full border border-dashed border-line px-3 py-1 text-sm text-muted">💬 אין טלפון לתזכורת — הוספה</button>}
+        {phoneOf(a) && <a href={telLink(phoneOf(a))} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
         {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && depReady(a) && (() => {
           const price = services.find((x) => x.id === a.serviceId)?.price;
           // a deposit that was really paid comes off the final payment (its own document is issued already)
           const line = afterDeposit(a.serviceName || 'טיפול', price ?? 0, depPaid(a.id), depDocs(a.id));
-          const q = new URLSearchParams({ name: a.name, phone: a.phone, appt: a.id, item: line.name, price: String(line.price), ...(a.leadId ? { lead: a.leadId } : {}) });
+          const q = new URLSearchParams({ name: a.name, phone: phoneOf(a), appt: a.id, item: line.name, price: String(line.price), ...(a.leadId ? { lead: a.leadId } : {}) });
           return <a href={`/register?${q}`} className="rounded-full border border-line px-3 py-1 text-sm">💳 חיוב{depPaid(a.id) ? ` (אחרי מקדמה ${ils(depPaid(a.id))})` : ''}</a>;
         })()}
         {a.status === 'booked' && <Button size="sm" variant="ghost" onClick={() => setStatus(a, 'confirmed')}>אישור</Button>}
@@ -523,11 +529,14 @@ export function AppointmentsScreen() {
             {remindList.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-line p-3">
                 <span className="min-w-0"><strong className="block">{formatIL(a.start, { hour: '2-digit', minute: '2-digit' })} · {a.name}</strong>
-                  <span className="text-xs text-muted">{a.serviceName}{a.phone ? ` · ${a.phone}` : ' · אין טלפון'}</span></span>
-                {waLink(a.phone)
+                  <span className="text-xs text-muted">{a.serviceName}{phoneOf(a) && <> · <bdi>{phoneOf(a)}</bdi></>}</span></span>
+                {waLink(phoneOf(a))
                   ? <Button size="sm" variant={reminded.has(a.id) ? 'ghost' : 'primary'} onClick={() => { remind(a); setReminded((x) => new Set(x).add(a.id)); }}>
                       {reminded.has(a.id) ? '✓ נשלח — שוב' : '💬 תזכורת'}</Button>
-                  : <span className="text-xs text-warn">אין טלפון</span>}
+                  : a.leadId
+                    ? <button type="button" onClick={() => { const id = a.leadId!; setRemindDay(null); setContactId(id); }}
+                        className="rounded-full border border-dashed border-line px-3 py-1 text-sm text-muted">💬 אין טלפון — הוספה</button>
+                    : <span className="text-xs text-warn">אין טלפון</span>}
               </li>
             ))}
           </ul>
@@ -540,7 +549,7 @@ export function AppointmentsScreen() {
       {depositFor && (
         <SendPaylinkDialog kind="deposit" target={depositFor.id} left={depositOf(depositFor)} maxDays={depositDays(depositFor.start)}
           what={`מקדמה לתור: ${depositFor.serviceName} · ${formatIL(depositFor.start)} · ${depositFor.name}`}
-          customer={{ name: depositFor.name, phone: depositFor.phone, email: depositFor.email }}
+          customer={{ name: depositFor.name, phone: phoneOf(depositFor), email: depositFor.email }}
           onClose={() => setDepositFor(null)} onSent={() => void depLinks.reload()} />
       )}
     </>
