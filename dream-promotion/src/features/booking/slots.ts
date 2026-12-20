@@ -1,4 +1,5 @@
 import { israelParts, israelToIso } from '@/lib/il-time';
+import { phoneDigits } from '@/features/crm/crm';
 
 /**
  * Free appointment times for one day — pure logic, shared by the public booking page, the owner's
@@ -95,6 +96,20 @@ export const reminderFor = (a: { name: string; serviceName: string; start: strin
   brand: { name: string; city?: string }) =>
   reminderText({ name: a.name, service: a.serviceName, start: a.start, business: saved?.title?.trim() || brand.name,
     address: saved?.address?.trim() || brand.city?.trim() || '' });
+
+/**
+ * 2.144.5: the phone to remind / call / charge an appointment with — its own (as booked), else its client's. An appointment keeps
+ * the phone it was booked with, so a phone added to the client card afterwards (the owner, 20.12.2026: "there was no phone, she
+ * added it later") gave no reminder button. Empty — none anywhere.
+ */
+export function apptPhone(a: { phone?: string | null; leadId?: string | null },
+  leads: ReadonlyMap<string, string> | readonly { id: string; phone?: string | null }[]): string {
+  const own = (a.phone ?? '').trim();
+  // a usable number (the same 9 digits as waLink) — a short / mistyped one on the appointment gives way to the card's
+  if (phoneDigits(own).length >= 9) return own;
+  const card = !a.leadId ? '' : ('get' in leads ? leads.get(a.leadId) ?? '' : leads.find((l) => l.id === a.leadId)?.phone ?? '').trim();
+  return phoneDigits(card).length >= 9 ? card : own || card;
+}
 
 /** A calendar file (.ics) for the customer's own calendar. */
 export function icsFile(p: { uid: string; start: string; end: string; title: string; location?: string }) {

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { reminderFor, reminderText } from '../src/features/booking/slots';
+import { apptPhone, reminderFor, reminderText } from '../src/features/booking/slots';
 import { apptMatches, apptOr, apptSearch, leadOr, likeRegex, nameWords, phoneCore, searchSince, searchWhen } from '../src/features/booking/appt-search';
 
 // ---------- 2.125.0: the appointment reminder — the owner's wording, line for line ----------
@@ -200,4 +200,20 @@ test('search by name: a word typed half-way finds the final letter too ("כהנ"
   assert.equal(S('אברהמ כהנ').names.length, 4, 'only the last word gets the 2 forms: 2 forms × 2 orders');
   assert.ok(!S('אברהמ כהנ').names.some((p) => p.includes('אברהם')), 'not the first word');
   assert.equal(S('א ב כהנ').names.length, 12, '3 words: 6 orders × 2 forms of the last');
+});
+
+// ---------- 2.144.5: a phone added to the client card after the booking still gives the reminder ----------
+test('apptPhone: the appointment\'s own phone first, else its client\'s, else empty', () => {
+  const leads = [{ id: 'l1', phone: ' 050-1234567 ' }, { id: 'l2', phone: '' }, { id: 'l3', phone: null }];
+  assert.equal(apptPhone({ phone: '052-0000000', leadId: 'l1' }, leads), '052-0000000', 'as booked');
+  assert.equal(apptPhone({ phone: '', leadId: 'l1' }, leads), '050-1234567', 'added to the card later');
+  assert.equal(apptPhone({ phone: '   ', leadId: 'l1' }, leads), '050-1234567', 'blank counts as none');
+  assert.equal(apptPhone({ phone: null, leadId: 'l1' }, leads), '050-1234567');
+  assert.equal(apptPhone({ phone: '', leadId: 'l2' }, leads), '');
+  assert.equal(apptPhone({ phone: '', leadId: 'l3' }, leads), '');
+  assert.equal(apptPhone({ phone: '', leadId: 'missing' }, leads), '');
+  assert.equal(apptPhone({ phone: '', leadId: null }, leads), '', 'no client');
+  assert.equal(apptPhone({ phone: '050-12', leadId: 'l1' }, leads), '050-1234567', 'a short number on the appointment gives way to the card');
+  assert.equal(apptPhone({ phone: '050-12', leadId: 'l2' }, leads), '050-12', 'nothing better: kept as typed (call still shows it)');
+  assert.equal(apptPhone({ phone: '', leadId: 'l1' }, new Map([['l1', '050-7654321']])), '050-7654321', 'a Map of the cards too');
 });
