@@ -1,4 +1,5 @@
 import { cache } from 'react';
+import { WishButton } from '@/components/WishButton';
 import { editLink } from '@/lib/edit';
 import type { Metadata } from 'next';
 import { headers } from 'next/headers';
@@ -98,6 +99,7 @@ export default async function ProductPage({ params, searchParams }: Props) {
             ? <QuoteBuy product={p} quote={p.quote} currency={site.store.currency} whatsapp={whatsapp} pageUrl={pageUrl} privacy={hasPrivacy(site.store)} />
             : <VariantPicker product={p} currency={site.store.currency} whatsapp={whatsapp} pageUrl={pageUrl}
                 initialVariant={typeof sp.variant === 'string' ? sp.variant : undefined} />}
+          {!p.quote && <WishButton store={site.storeId} item={{ slug: p.slug, name: p.name, image: p.images[0] ? (p.images[0].sizes?.['400'] || p.images[0].url) : '' }} />}
           {details.length > 0 && (
             <dl className="facts">{details.map((d) => <div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl>
           )}

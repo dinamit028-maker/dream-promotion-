@@ -111,6 +111,33 @@
       "contact": "centered"
     }
   },
+  "fashion-premium": {
+    "design": {
+      "spacing": "airy",
+      "headingScale": "display",
+      "buttonStyle": "underline",
+      "container": "wide",
+      "cardStyle": "flat"
+    },
+    "chrome": {
+      "header": "transparent-overlay",
+      "footer": "minimal"
+    },
+    "commerce": {
+      "productCard": "editorial",
+      "collectionCard": "editorial",
+      "productPage": "gallery-left"
+    },
+    "sections": {
+      "hero": "full-image",
+      "new": "grid",
+      "categories": "editorial",
+      "story": "full-bleed",
+      "instagram": "masonry",
+      "newsletter": "minimal",
+      "contact": "dark"
+    }
+  },
   "fashion": {
     "design": {
       "spacing": "airy",

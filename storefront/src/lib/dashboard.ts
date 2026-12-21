@@ -72,3 +72,23 @@ export async function documentPdf(docToken: string): Promise<Response | 'awaitin
     return null;
   }
 }
+
+/**
+ * 2.145: a shopper asked for a code to "החשבון שלי" — the dashboard's server emails it now (Resend, the store's sender). It
+ * checks the code against the hash the database keeps for this request, so this call cannot send any other text. Waited on (the
+ * shopper is waiting for the email), but never fatal: false = not sent, and the page says to try again.
+ */
+export async function sendAccountCode(requestId: string, code: string): Promise<boolean> {
+  const base = (process.env.DASHBOARD_URL ?? '').replace(/\/+$/, '');
+  const secret = process.env.COMMERCE_SECRET ?? '';
+  if (!/^https?:\/\//.test(base) || secret.length < 16) return false;
+  try {
+    const r = await fetch(`${base}/api/store/account-code`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-commerce-secret': secret },
+      body: JSON.stringify({ requestId, code }), cache: 'no-store', signal: AbortSignal.timeout(20_000),
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}

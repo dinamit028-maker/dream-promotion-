@@ -1,4 +1,4 @@
-import { FileText, GearSix, List, MagicWand, Plus, Receipt, ShoppingBag, ShoppingCart, SquaresFour, Storefront, Tag } from '@/components/ui/Icon';
+import { FileText, GearSix, List, MagicWand, Plus, Receipt, ShoppingBag, ShoppingCart, Sparkle, SquaresFour, Storefront, Tag } from '@/components/ui/Icon';
 import type { ModuleConfig } from '@/components/shell/module-nav';
 import { storeHref } from './routes';
 
@@ -17,6 +17,7 @@ export const STORE_MODULE: ModuleConfig = {
     { id: 'catalog', label: 'מוצרים', Icon: ShoppingBag, links: [
       { href: storeHref('products'), label: 'מוצרים', Icon: ShoppingBag },
       { href: storeHref('collections'), label: 'קולקציות', Icon: SquaresFour },
+      { href: storeHref('looks'), label: 'לוקים', Icon: Sparkle },
     ] },
     { id: 'site', label: 'האתר', Icon: MagicWand, links: [
       { href: storeHref('design'), label: 'עיצוב', Icon: MagicWand },

@@ -1328,3 +1328,85 @@ html.a11y-font:lang(ar) body, html.a11y-font:lang(ar) body *:not(svg, svg *) { f
 @media (max-width: 639px) {
   html[dir="ltr"] body.multi-lang:has(.a11y-fab) .site-footer { padding-bottom: 76px; }
 }
+
+/* ---- 2.145: Shop the Look (LookCarousel) — the selected look large in the middle, its neighbours smaller on both sides.
+   Every card sits in the same grid cell (centred), and moves by its slot only: a class per slot, no style= (the CSP). The
+   next look is on the side the page reads towards (--look-dir: -1 right to left). ---- */
+.looks-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-block: 8px 20px; }
+.looks-tab { min-height: 44px; display: inline-flex; align-items: center; padding: 0 18px; border: 1.5px solid var(--c-border); border-radius: 999px; color: var(--c-text); text-decoration: none; font-weight: 600; }
+.looks-tab-on { background: var(--c-text); border-color: var(--c-text); color: var(--c-bg); }
+.looks { --look-dir: 1; --look-step: 34%; display: grid; gap: 24px; }
+[dir="rtl"] .looks { --look-dir: -1; }
+.looks-stage { position: relative; outline: none; touch-action: pan-y; user-select: none; }
+.looks-track { display: grid; place-items: center; overflow: hidden; padding-block: 8px; min-height: min(118vw, 640px); }
+.look-card { grid-area: 1 / 1; margin: 0; width: min(64vw, 380px); transition: transform .6s cubic-bezier(.2, .7, .2, 1), opacity .6s ease, filter .6s ease; will-change: transform; cursor: pointer; }
+.look-card img { display: block; width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: var(--radius); background: var(--c-accent-soft); }
+.look-on { cursor: default; z-index: 3; }
+.look-slot-0 { transform: none; opacity: 1; }
+.look-slot-1 { transform: translateX(calc(var(--look-dir) * var(--look-step) * 3)) scale(.72); opacity: .7; z-index: 2; }
+.look-slot-m1 { transform: translateX(calc(var(--look-dir) * var(--look-step) * -3)) scale(.72); opacity: .7; z-index: 2; }
+.look-slot-2 { transform: translateX(calc(var(--look-dir) * var(--look-step) * 5)) scale(.52); opacity: .35; z-index: 1; }
+.look-slot-m2 { transform: translateX(calc(var(--look-dir) * var(--look-step) * -5)) scale(.52); opacity: .35; z-index: 1; }
+.look-slot-far { transform: scale(.4); opacity: 0; pointer-events: none; z-index: 0; }
+.look-cap { display: grid; gap: 2px; padding-block-start: 10px; text-align: center; }
+.look-title { font-weight: 700; font-size: 1.125rem; }
+.look-caption { color: var(--c-muted); font-size: .9375rem; }
+.looks-controls { display: flex; align-items: center; justify-content: center; gap: 12px; margin-block-start: 8px; }
+.looks-arrow, .looks-play { min-width: 44px; min-height: 44px; border-radius: 999px; border: 1.5px solid var(--c-border); background: var(--c-surface); color: var(--c-text); font-size: 1.375rem; line-height: 1; cursor: pointer; }
+.looks-play { font-size: .875rem; }
+.looks-dots { display: flex; gap: 4px; }
+.looks-dot { width: 24px; height: 44px; border: 0; background: none; cursor: pointer; position: relative; }
+.looks-dot::after { content: ''; position: absolute; inset: 19px 6px; border-radius: 999px; background: var(--c-border); transition: background .3s; }
+.looks-dot-on::after { background: var(--c-text); }
+.look-panel { display: grid; gap: 16px; }
+.look-panel-h { font-size: 1.25rem; margin: 0; }
+.look-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+.look-item { display: grid; grid-template-columns: 96px 1fr; gap: 14px; padding: 14px; border: 1px solid var(--c-border); border-radius: var(--radius); background: var(--c-surface); }
+.look-item-pic img, .look-item-none { display: block; width: 96px; aspect-ratio: 3 / 4; object-fit: cover; border-radius: calc(var(--radius) / 2); background: var(--c-accent-soft); }
+.look-item-body { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.look-item-name { font-weight: 700; color: var(--c-text); text-decoration: none; }
+.look-item-name:hover { text-decoration: underline; }
+.look-item-price { margin: 0; display: flex; gap: 8px; align-items: baseline; }
+.option-sm legend { font-size: .875rem; }
+.option-sm .chip { min-height: 40px; min-width: 44px; padding: 0 12px; }
+.look-all { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding-block-start: 4px; border-block-start: 1px solid var(--c-border); }
+.look-total { margin: 0; font-size: 1.25rem; font-weight: 700; }
+.look-all .btn { flex: 1 1 240px; }
+@media (min-width: 900px) {
+  .looks { grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr); align-items: start; --look-step: 22%; }
+  .looks-track { min-height: 620px; }
+  .look-card { width: min(30vw, 400px); }
+  .look-panel { position: sticky; inset-block-start: 96px; }
+}
+@media (prefers-reduced-motion: reduce) { .look-card, .looks-dot::after { transition: none; } }
+.page-sub { color: var(--c-muted); margin-block: 4px 0; }
+
+/* 2.145: the wishlist — ♡ on a product page, and the page of the products this browser kept */
+.wish { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; margin-block: .75rem; }
+.wish-btn { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding-inline: 1rem; border: 1px solid var(--border); border-radius: var(--radius, 6px); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
+.wish-btn:focus-visible, .wish-remove:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.wish-on { border-color: var(--text); }
+.wish-msg:empty { display: none; }
+.wish-grid { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem 1rem; }
+@media (min-width: 700px) { .wish-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.wish-card { display: grid; gap: .5rem; align-content: start; }
+.wish-card-link { display: grid; gap: .5rem; color: inherit; text-decoration: none; }
+.wish-card img, .wish-noimg { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; background: var(--accentSoft, #eee); border-radius: var(--radius, 6px); display: block; }
+.wish-name { font-weight: 600; }
+.wish-remove { justify-self: start; min-height: 44px; padding: 0; border: 0; background: none; color: var(--muted); text-decoration: underline; font: inherit; font-size: .875rem; cursor: pointer; text-align: start; }
+
+/* 2.145: "החשבון שלי" — the code sign-in and the shopper's orders */
+.account-page { max-width: 40rem; }
+.account-form { display: grid; gap: 1rem; margin-block-start: 1rem; }
+.account-form .field { display: grid; gap: .35rem; }
+.account-form input { font: inherit; padding: .7rem .8rem; border: 1px solid var(--border, #ddd); border-radius: .5rem; background: var(--surface, #fff); color: inherit; }
+.account-links { display: flex; flex-wrap: wrap; gap: 1rem; }
+.link-btn { background: none; border: 0; padding: .25rem 0; font: inherit; color: inherit; text-decoration: underline; cursor: pointer; min-block-size: 2.75rem; }
+.link-btn:disabled { opacity: .6; cursor: default; }
+.account-msg { margin-block-start: .75rem; color: #9b1c1c; }
+.account-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+.account-list { list-style: none; padding: 0; margin: 1rem 0 0; display: grid; gap: .75rem; }
+.account-order { display: grid; gap: .35rem; padding: 1rem; border: 1px solid var(--border, #e5e5e5); border-radius: .75rem; }
+.account-order-main, .account-order-meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
+.account-test { font-size: .8rem; padding: .1rem .5rem; border-radius: 1rem; background: #fdf1d6; color: #6b4a00; }
+.account-view { justify-self: start; text-decoration: underline; min-block-size: 2.75rem; display: inline-flex; align-items: center; }
