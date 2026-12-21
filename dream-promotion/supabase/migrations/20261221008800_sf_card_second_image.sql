@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261221008800 — the second picture of a product card (2.146): on the site's lists, the card shows the product's
--- second picture when the mouse is over it. Not yet run on the live database.
+-- second picture when the mouse is over it. Applied to the live database on 21.12.2026.
 --
 -- What it does: sf_card(i catalog_items, p_show_stock boolean) also returns the key "image2" — the item's SECOND row of
 -- catalog_media in the order of sf_image (position, created_at, id; offset 1), in the same shape (url, sizes, alt, width,
