@@ -2,7 +2,7 @@ import { data } from '@/lib/data';
 import { shared } from '@/lib/shared-cache';
 import { storeWhatsapp, telHref, whatsappHref } from '@/lib/format';
 import type { Site } from '@/lib/site';
-import { beforeAfterItems, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
+import { beforeAfterItems, heroFocus, heroLayer, heroReveal, safeImage, testimonialItems, trustItems, type Section } from '@/lib/theme';
 import { columnClasses, type Block, type Column } from '@/lib/builder-registry';
 import type { Store } from '@/lib/types';
 import { OpeningHours, resolveHref } from '../chrome';
@@ -96,7 +96,7 @@ function Hero({ s, site, first, variant }: { s: S; site: Live; first: boolean; v
   const title = str(s, 'title') || site.store.name;
   const long = [...title].length > LONG_TITLE ? ' hero--long-title' : '';
   return (
-    <section className={`hero hero--${v} hero-safe-${side}${reveal}${layered}${long}`} aria-labelledby="hero-title">
+    <section className={`hero hero--${v} hero-safe-${side}${reveal}${layered}${long}${img ? heroFocus(s) : ''}`} aria-labelledby="hero-title">
       <div className="wrap hero-grid">
         <div className="hero-text">
           {str(s, 'eyebrow') && <p className="eyebrow" {...F(e, 'eyebrow')}>{str(s, 'eyebrow')}</p>}

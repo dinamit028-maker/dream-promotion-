@@ -91,3 +91,25 @@ test('the sum of the look, in cents', () => {
   assert.equal(lookSrcSet({ 800: 'https://x/8', 400: 'https://x/4' }), 'https://x/4 400w, https://x/8 800w');
   assert.equal(lookSrcSet({ 400: 'https://x/4' }), undefined);
 });
+
+test('2.146 lookTab: a tab only for an audience with a look; the open tab always; every tab when the list may be cut or was not read', async () => {
+  const { lookTab, LOOKS_LIMIT, AUDIENCES } = await import('../../src/lib/looks');
+  const look = (audience: string, ok = true) => ({ id: `l-${audience}`, audience, image: ok ? 'https://img.example.test/l.webp' : 'http://x', items: [{ item_id: 'i1', slug: 's1', position: 0 }] });
+  const tabs = (current: (typeof AUDIENCES)[number] | null, all: unknown) => AUDIENCES.filter(lookTab(current, all));
+  assert.deepEqual(tabs(null, [look('men'), look('men')]), ['men']);
+  assert.deepEqual(tabs(null, [look('men'), look('mixed'), look('kids'), null, 'x']), ['men', 'mixed']);
+  assert.deepEqual(tabs(null, [look('men'), look('women', false)]), ['men'], 'a look cleanLooks drops gives no tab');
+  assert.deepEqual(tabs(null, [look('men'), { ...look('women'), items: [] }]), ['men']);
+  assert.deepEqual(tabs('women', [look('men')]), ['women', 'men']);
+  assert.deepEqual(tabs(null, []), []);
+  assert.deepEqual(tabs(null, null), []);
+  assert.deepEqual(tabs('men', undefined), [...AUDIENCES], 'the list could not be read: nothing hidden');
+  assert.deepEqual(tabs(null, Array.from({ length: LOOKS_LIMIT }, () => look('men'))), [...AUDIENCES]);
+});
+
+test('2.146 the hero focus rules come after the layer side rules (same weight: the order lets the owner win)', () => {
+  const css = readFileSync(path.join(__dirname, '../../src/app/globals.css'), 'utf8');
+  const layer = css.indexOf('.hero--full-image.hero-layer-left .hero-img');
+  const focus = css.indexOf('.hero-focus-left .hero-media > .hero-img');
+  assert.ok(layer > 0 && focus > layer);
+});

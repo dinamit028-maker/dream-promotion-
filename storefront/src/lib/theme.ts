@@ -72,6 +72,8 @@ type Field =
 
 /** 2.130: the hero's top picture (a layer) — the physical side it sits on, and where it enters from when the opening plays */
 export const LAYER_SIDES = ['left', 'right'] as const;
+/** 2.146: which part of the business's hero picture stays in sight when it is cropped (a phone, full-image) — physical sides */
+export const HERO_FOCUS = ['left', 'center', 'right'] as const;
 export const LAYER_FROM = ['left', 'right', 'bottom', 'top', 'fade'] as const;
 export type LayerSide = typeof LAYER_SIDES[number];
 export type LayerFrom = typeof LAYER_FROM[number];
@@ -85,7 +87,8 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
   // layer (2.130): a second picture over the first — a cut-out with no background (the owner's photo), on a physical side
   // (layerSide), entering from layerFrom when reveal is on; layerAlt its words (heroLayer below)
   hero: { eyebrow: T(60), title: T(90), subtitle: L(300), primaryLabel: T(30), primaryHref: { kind: 'href' }, secondaryLabel: T(30), secondaryHref: { kind: 'href' }, image: { kind: 'image' }, alt: T(120), kitImage: { kind: 'int', min: 1, max: 2 }, reveal: { kind: 'choice', values: ['on'] },
-    layer: { kind: 'image' }, layerAlt: T(120), layerSide: { kind: 'choice', values: LAYER_SIDES }, layerFrom: { kind: 'choice', values: LAYER_FROM } },
+    layer: { kind: 'image' }, layerAlt: T(120), layerSide: { kind: 'choice', values: LAYER_SIDES }, layerFrom: { kind: 'choice', values: LAYER_FROM },
+    focus: { kind: 'choice', values: HERO_FOCUS } },
   collections: { title: T(80), subtitle: L(200) },
   products: { title: T(80), collection: { kind: 'slug' }, limit: { kind: 'int', min: 2, max: 12 }, buttonLabel: T(30) },
   imageText: { title: T(90), text: L(800), image: { kind: 'image' }, alt: T(120), buttonLabel: T(30), buttonHref: { kind: 'href' }, imageSide: { kind: 'choice', values: ['start', 'end'] } },
@@ -126,6 +129,9 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
 
 export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
 
+/** 2.146: the focus class — only a value of HERO_FOCUS other than the default (center) */
+export const heroFocus = (settings: Record<string, unknown>): string =>
+  settings.focus === 'left' || settings.focus === 'right' ? ` hero-focus-${settings.focus}` : '';
 /** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
 export const heroReveal = (settings: Record<string, unknown>): boolean => settings.reveal === 'on';
 /** 2.130: the hero's top picture — only a picture that passes safeImage (https), with its words (else alt="" — decorative: the

@@ -64,6 +64,8 @@ const KITFILE_HINT = 'למשל bag-007.webp — מוצגת רק כשאין תמ�
 // 2.130: the same values as the storefront (lib/theme.ts LAYER_SIDES / LAYER_FROM) — physical sides, the same in RTL
 const LAYER_HINT = 'הטקסט של הפתיח עובר לצד השני.';
 export const LAYER_SIDE_OPTIONS = [{ value: 'left', label: 'שמאל' }, { value: 'right', label: 'ימין' }];
+// 2.146: the storefront's HERO_FOCUS (lib/theme.ts) — which side of the picture stays in sight when it is cropped
+export const HERO_FOCUS_OPTIONS = [{ value: 'left', label: 'שמאל' }, { value: 'center', label: 'מרכז' }, { value: 'right', label: 'ימין' }];
 export const LAYER_FROM_OPTIONS = [
   { value: 'left', label: 'משמאל' }, { value: 'right', label: 'מימין' }, { value: 'bottom', label: 'מלמטה' },
   { value: 'top', label: 'מלמעלה' }, { value: 'fade', label: 'הופעה הדרגתית' },
@@ -80,6 +82,8 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'image', label: 'תמונה (בלי תמונה מוצגת התמונה של הערכה, או ציור)', kind: 'image' },
     { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'kitImage', label: 'איזו תמונה של הערכה', kind: 'kitpick' },
+    // 2.146: the part of the picture that stays in sight when a phone crops it (storefront: heroFocus, .hero-focus-*)
+    { key: 'focus', label: 'נקודת מיקוד — איזה צד של התמונה נשאר כשהיא נחתכת', kind: 'choice', options: HERO_FOCUS_OPTIONS, hint: 'כשהתמונה רחבה והמסך צר (בעיקר בטלפון), רואים רק חלק ממנה. בחרו את הצד שבו האנשים או המוצר. חל רק על תמונה שהעליתם.' },
     // 2.130: the opening animation (storefront: .hero--reveal) — off unless turned on
     { key: 'reveal', label: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען', kind: 'toggle' },
     // 2.130: a second picture over the first (a cut-out — the owner's photo), its side and its way in (storefront: heroLayer)

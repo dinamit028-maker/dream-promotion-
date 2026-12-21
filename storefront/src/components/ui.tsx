@@ -68,6 +68,8 @@ export function ProductCard({ p, currency, eager = false, lang = 'he', prefix = 
       <a href={withPrefix(prefix, `/products/${encodeURIComponent(p.slug)}`)} className="card-link">
         <span className="card-media">
           {p.image ? <Picture pic={p.image} alt={cardAlt(p.image.alt, p.name)} sizes="(min-width: 960px) 25vw, 50vw" eager={eager} /> : <span className="card-noimage" aria-hidden="true"><Art /></span>}
+          {/* 2.146: the second picture — decoration (the first already says it), lazy, seen only under a pointer (CSS) */}
+          {p.image && p.image2?.url && <Picture pic={p.image2} alt="" sizes="(min-width: 960px) 25vw, 50vw" className="card-img2" />}
           {!p.quote && !p.in_stock && <span className="badge">{t.soldOut}</span>}
           {!p.quote && p.in_stock && p.compare_at != null && p.compare_at > p.price && <span className="badge badge-sale">{t.sale}</span>}
         </span>

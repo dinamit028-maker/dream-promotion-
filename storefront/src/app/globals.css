@@ -1410,3 +1410,18 @@ html.a11y-font:lang(ar) body, html.a11y-font:lang(ar) body *:not(svg, svg *) { f
 .account-order-main, .account-order-meta { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: baseline; }
 .account-test { font-size: .8rem; padding: .1rem .5rem; border-radius: 1rem; background: var(--c-accent-soft); color: var(--c-text); }
 .account-view { justify-self: start; text-decoration: underline; min-block-size: 2.75rem; display: inline-flex; align-items: center; }
+
+/* 2.146: the hero picture's focus — which side stays in sight when it is cropped (a phone, full-image); physical sides, as the
+   picture is not mirrored in RTL. Center is the default (no class). These rules stay AFTER .hero-layer-left/right (2.130.1):
+   the same weight, so the order in this file is what lets the owner's choice win over the layer's side. */
+.hero-focus-left .hero-media > .hero-img { object-position: 20% center; }
+.hero-focus-right .hero-media > .hero-img { object-position: 80% center; }
+
+/* 2.146: a product card's second picture — over the first, shown only where there is a real pointer (never on a phone tap)
+   and when the card is hovered or focused from the keyboard; a fade, no fade for those who asked for less motion. */
+.card-media > .card-img2 { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s; }
+@media (hover: hover) and (pointer: fine) {
+  .card-link:hover .card-media > .card-img2, .card-link:focus-visible .card-media > .card-img2 { opacity: 1; visibility: visible; transition: opacity .3s ease; }
+}
+@media (prefers-reduced-motion: reduce) { .card-media > .card-img2 { transition: none; } }
+@media (hover: none), (pointer: coarse) { .card-media > .card-img2 { display: none; } }
