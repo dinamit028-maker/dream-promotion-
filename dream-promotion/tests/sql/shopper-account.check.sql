@@ -5,7 +5,8 @@
 -- 0. The file run twice over rows of both businesses — no row changes. 1. sf_account_code (bad input, store, no orders, rate).
 -- 2. account_code_mail (once; a wrong code → null). 3. sf_account_verify (wrong, locked, expired, right). 4. sf_account_orders
 -- (only the account orders of this store and email; another store's session; expired). 5. logout. 6. Who may call. 7. The
--- cleanup of supabase/cron-commerce.sql. Everything is rolled back at the end. Every check raises "CHECK FAILED: …".
+-- cleanup of supabase/cron-commerce.sql. Since 8700 the file runs 8600 twice and then 8700 (sf_account_code / sf_account_verify are
+-- 8700's; all of the checks below hold for them unchanged). Everything is rolled back at the end. Every check raises "CHECK FAILED: …".
 \set ON_ERROR_STOP 1
 set client_min_messages = warning;
 
@@ -82,6 +83,8 @@ create temp table src86 as
      and p.proname in ('sf_account_code', 'sf_account_verify', 'sf_account_orders', 'sf_account_logout', 'account_code_mail', 'shopper_account_email');
 \i supabase/migrations/20261221008600_shopper_account.sql
 \i supabase/migrations/20261221008600_shopper_account.sql
+-- 8700 replaces two of the six (the daily limit): run after 8600, as on the live database — everything below runs on 8700's versions
+\i supabase/migrations/20261221008700_shopper_account_daily_limit.sql
 select pg_temp.check((select r.a = (select md5(string_agg(to_jsonb(o)::text, '|' order by o.id)) from public.orders o where o.business_id::text like '00000000-0000-0000-0000-00000086b00%')
                          and r.b = (select md5(string_agg(to_jsonb(l)::text, '|' order by l.id)) from public.order_lines l where l.business_id::text like '00000000-0000-0000-0000-00000086b00%')
                          and r.c = (select md5(string_agg(to_jsonb(s)::text, '|' order by s.id)) from public.stores s where s.business_id::text like '00000000-0000-0000-0000-00000086b00%')
