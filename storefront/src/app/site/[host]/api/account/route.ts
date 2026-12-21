@@ -42,7 +42,9 @@ export async function POST(req: Request, { params }: Ctx) {
     let r;
     try { r = await data.accountCode(store, email, codeHash(store, email, code)); } catch { return answer({ ok: false, error: 'error' }, 503); }
     if (!r) return answer({ ok: false, error: 'unavailable' }, 503);
-    if (!r.ok) return answer({ ok: false, error: r.error === 'rate' ? 'rate' : 'error' }, r.error === 'rate' ? 429 : 200);
+    // the database's own limit (per email) is answered as "sent": it only exists for an email that bought here
+    if (!r.ok && r.error === 'rate') return answer({ ok: true });
+    if (!r.ok) return answer({ ok: false, error: 'error' });
     // a request only when this email has orders here and was not sent one just now — the shopper is told "sent" either way
     // a failed send is not told either: it would tell that this email bought here (the shopper can send again)
     if (r.request && !(await sendAccountCode(r.request, code))) console.error('[account] code not sent');
