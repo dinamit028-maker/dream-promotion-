@@ -86,6 +86,8 @@ test('the whole look: only full, in-stock, buyable choices', () => {
 
 test('the sum of the look, in cents', () => {
   assert.equal(lookTotal([{ product: shirt, picked: ['כחול', 'M'] }, { product: plain, picked: [] }, { product: { ...plain, price: 0.1 }, picked: [] }, { product: { ...plain, price: 0.2 }, picked: [] }]), 170.2);
+  // the total counts only what goes into the cart: not an item that cannot be bought, nor a size that is out of stock
+  assert.equal(lookTotal([{ product: shirt, picked: ['כחול', 'M'] }, { product: { ...plain, can_buy: false }, picked: [] }, { product: { ...plain, in_stock: false }, picked: [] }]), 120);
   assert.equal(lookSrcSet({ 800: 'https://x/8', 400: 'https://x/4' }), 'https://x/4 400w, https://x/8 800w');
   assert.equal(lookSrcSet({ 400: 'https://x/4' }), undefined);
 });

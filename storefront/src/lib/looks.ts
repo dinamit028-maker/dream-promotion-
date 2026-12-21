@@ -123,10 +123,13 @@ export function lookLines(items: { product: Pick<Product, 'id' | 'options' | 'va
 }
 
 /** the sum of a look's chosen variants (agorot-safe: the prices are numbers with 2 decimals, summed in cents) */
-export function lookTotal(items: { product: Pick<Product, 'price' | 'options' | 'variants'>; picked: string[] }[]): number {
+export function lookTotal(items: { product: Pick<Product, 'price' | 'options' | 'variants' | 'can_buy' | 'in_stock'>; picked: string[] }[]): number {
+  // the same items lookLines puts in the cart: not one that cannot be bought or is out of stock (review 2.145)
   let cents = 0;
   for (const { product: p, picked } of items) {
+    if (!p.can_buy) continue;
     const v = variantFor(p, picked);
+    if (!p.options.length ? !p.in_stock : v && !v.in_stock) continue;
     cents += Math.round((v ? v.price : p.price) * 100);
   }
   return cents / 100;

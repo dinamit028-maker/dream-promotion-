@@ -38,10 +38,19 @@ export default async function LooksPage({ params, searchParams }: Props) {
   const audience = audienceOf(await searchParams);
   const lang = langOf(site.store.lang);
   const t = getT(lang).catalog;
-  const looks = cleanLooks(await data.looks(site.storeId, audience, site.preview)).map((l) => localizeLook(l, site.lang, site.defaultLang));
+  const all = cleanLooks(await data.looks(site.storeId, audience, site.preview)).map((l) => localizeLook(l, site.lang, site.defaultLang));
 
-  // the products of these looks, each read once — its own price, variants and stock (never a look's copy of them)
-  const slugs = [...new Set(looks.flatMap((l) => l.items.map((i) => i.slug)))].slice(0, MAX_PRODUCTS);
+  // the products of these looks, each read once — its own price, variants and stock (never a look's copy of them).
+  // whole looks only, in their order, up to MAX_PRODUCTS products: never a look cut short (review 2.145)
+  const picked = new Set<string>();
+  const looks: typeof all = [];
+  for (const l of all) {
+    const add = l.items.map((i) => i.slug).filter((s) => !picked.has(s));
+    if (picked.size + add.length > MAX_PRODUCTS) break;
+    add.forEach((s) => picked.add(s));
+    looks.push(l);
+  }
+  const slugs = [...picked];
   const gloss = glossOf(site.store, site.lang, site.defaultLang);
   const read = await Promise.all(slugs.map((s) => data.product(site.storeId, s, site.preview).catch(() => null)));
   const products: Record<string, LookProduct> = {};

@@ -151,7 +151,7 @@ function Editor({ draft, storeId, catalog, onClose, onSaved }: {
     setBusy(true); setError('');
     const r = await saveLook(storeId, d);
     setBusy(false);
-    if (!r.ok) { setError(r.error); return; }
+    if (!r.ok) { if (r.id && !d.id) set({ id: r.id }); setError(r.error); return; }
     await onSaved(d.published ? 'הלוק נשמר ומוצג באתר.' : 'הלוק נשמר. הוא לא מוצג באתר עד שתדליקו "באתר".');
   };
   const remove = async () => {

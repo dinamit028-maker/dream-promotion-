@@ -1,7 +1,7 @@
 -- ============================================================================================================================
 -- Migration 20261221008600 — "החשבון שלי" on a store's site: a shopper sees the orders of their email on this store, after a
 -- 6-digit code sent to that email. No password, no profile.
--- Prepared — not applied yet (awaiting the owner's approval; the SQL Editor, as ONE script; lock_timeout 5s). The word "delete"
+-- Applied on the live database 21.12.2026, with the owner's approval (md5 of every function checked). Was: the SQL Editor, as ONE script; lock_timeout 5s). The word "delete"
 -- is in it (the foreign keys' "on delete" and the revokes), so the MCP stops on it. No `drop` / `delete` statement anywhere
 -- (only in the rollback notes at the end). Old rows are removed only by supabase/cron-commerce.sql (dp-commerce-cleanup).
 -- Runs after 20261006003500 (stores, orders, order_lines) and 20261105006400 (calendar_member()): it stops at the top without

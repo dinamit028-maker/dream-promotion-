@@ -298,7 +298,7 @@ export const enClient: ClientDict = {
     view: 'Order details',
     badEmail: 'This email does not look right.',
     rate: 'Too many tries. Try again in 15 minutes.',
-    wrong: 'The code is not right.',
+    wrong: 'The code is not right or has expired. You can ask for a new one.',
     expired: 'The code has expired. Send a new one.',
     locked: 'Too many tries with this code. Send a new one.',
     sendFailed: 'We could not send the email. Try again in a few minutes.',

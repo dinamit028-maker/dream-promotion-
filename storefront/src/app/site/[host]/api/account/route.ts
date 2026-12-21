@@ -1,5 +1,5 @@
 import { cookies } from 'next/headers';
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { ACCOUNT_COOKIE, ACCOUNT_DAYS, CODE_RE, codeHash, isSession, newCode, newSession, normEmail, sessionHash } from '@/lib/account';
 import { data } from '@/lib/data';
 import { sendAccountCode } from '@/lib/dashboard';
@@ -47,7 +47,12 @@ export async function POST(req: Request, { params }: Ctx) {
     if (!r.ok) return answer({ ok: false, error: 'error' });
     // a request only when this email has orders here and was not sent one just now — the shopper is told "sent" either way
     // a failed send is not told either: it would tell that this email bought here (the shopper can send again)
-    if (r.request && !(await sendAccountCode(r.request, code))) console.error('[account] code not sent');
+    // sent after the answer, so an email with orders is not answered later than one without (review 2.145)
+    if (r.request) {
+      const req2 = r.request;
+      const job = () => sendAccountCode(req2, code).then((ok) => { if (!ok) console.error('[account] code not sent'); });
+      try { after(job); } catch { void job().catch(() => undefined); }
+    }
     return answer({ ok: true });
   }
 
@@ -59,7 +64,8 @@ export async function POST(req: Request, { params }: Ctx) {
     let r;
     try { r = await data.accountVerify(store, email, codeHash(store, email, code), sessionHash(token)); } catch { return answer({ ok: false, error: 'error' }, 503); }
     if (!r) return answer({ ok: false, error: 'unavailable' }, 503);
-    if (!r.ok) return answer({ ok: false, error: ['expired', 'locked'].includes(String(r.error)) ? r.error : 'wrong' });
+    // one answer for every failure: "locked" / "expired" exist only for an email that bought here (review 2.145)
+    if (!r.ok) return answer({ ok: false, error: 'wrong' });
     const res = answer({ ok: true });
     res.cookies.set(ACCOUNT_COOKIE, token, { httpOnly: true, secure: secure(req), sameSite: 'lax', path: '/', maxAge: ACCOUNT_DAYS * 86400 });
     return res;
