@@ -129,10 +129,10 @@ export const SCHEMA: Record<SectionType, Record<string, Field>> = {
 
 export const TEMPLATES: Record<string, Template> = { bags: BAGS, kit: KIT };
 
-/** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
 /** 2.146: the focus class — only a value of HERO_FOCUS other than the default (center) */
 export const heroFocus = (settings: Record<string, unknown>): string =>
   settings.focus === 'left' || settings.focus === 'right' ? ` hero-focus-${settings.focus}` : '';
+/** 2.130: the hero's opening animation — only when the business turned it on ('on'); anything else (absent, '', junk) is off */
 export const heroReveal = (settings: Record<string, unknown>): boolean => settings.reveal === 'on';
 /** 2.130: the hero's top picture — only a picture that passes safeImage (https), with its words (else alt="" — decorative: the
  *  title is already read, a screen reader must not say it twice), the side it sits on (default left) and where it enters from

@@ -149,7 +149,7 @@ async function main() {
         const field = p.getByLabel(/נקודת מיקוד/);
         await field.first().waitFor();
         const body: string = await p.locator('main').innerText();
-        assert.match(body, /נקודת מיקוד — איזה צד של התמונה נשאר בטלפון/);
+        assert.match(body, /נקודת מיקוד — איזה צד של התמונה נשאר כשהיא נחתכת/);
         const opts: string[] = await field.first().evaluate((el: HTMLElement) => el.tagName === 'SELECT'
           ? Array.from((el as HTMLSelectElement).options).map((o) => o.text.trim()) : []);
         if (opts.length) for (const t of ['שמאל', 'מרכז', 'ימין']) assert.ok(opts.includes(t), `${t} in ${opts.join('|')}`);

@@ -83,7 +83,7 @@ export const SECTION_DEFS: Record<SectionType, SectionDef> = {
     { key: 'alt', label: 'תיאור התמונה (לקוראי מסך)', kind: 'text', max: 120, hint: ALT_HINT },
     { key: 'kitImage', label: 'איזו תמונה של הערכה', kind: 'kitpick' },
     // 2.146: the part of the picture that stays in sight when a phone crops it (storefront: heroFocus, .hero-focus-*)
-    { key: 'focus', label: 'נקודת מיקוד — איזה צד של התמונה נשאר בטלפון', kind: 'choice', options: HERO_FOCUS_OPTIONS, hint: 'כשהתמונה רחבה והטלפון צר, רואים רק חלק ממנה. בחרו את הצד שבו האנשים או המוצר.' },
+    { key: 'focus', label: 'נקודת מיקוד — איזה צד של התמונה נשאר כשהיא נחתכת', kind: 'choice', options: HERO_FOCUS_OPTIONS, hint: 'כשהתמונה רחבה והמסך צר (בעיקר בטלפון), רואים רק חלק ממנה. בחרו את הצד שבו האנשים או המוצר. חל רק על תמונה שהעליתם.' },
     // 2.130: the opening animation (storefront: .hero--reveal) — off unless turned on
     { key: 'reveal', label: 'אנימציית פתיחה — התמונה והכותרת נכנסות בהדרגה כשהעמוד נטען', kind: 'toggle' },
     // 2.130: a second picture over the first (a cut-out — the owner's photo), its side and its way in (storefront: heroLayer)

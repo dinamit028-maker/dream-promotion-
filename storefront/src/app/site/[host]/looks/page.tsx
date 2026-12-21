@@ -38,7 +38,7 @@ export default async function LooksPage({ params, searchParams }: Props) {
   const audience = audienceOf(await searchParams);
   const lang = langOf(site.store.lang);
   const t = getT(lang).catalog;
-  const [mine, every] = await Promise.all([data.looks(site.storeId, audience, site.preview), audience ? data.looks(site.storeId, null, site.preview) : null]);
+  const [mine, every] = await Promise.all([data.looks(site.storeId, audience, site.preview), audience ? data.looks(site.storeId, null, site.preview).catch(() => undefined) : null]);
   const all = cleanLooks(mine).map((l) => localizeLook(l, site.lang, site.defaultLang));
 
   // the products of these looks, each read once — its own price, variants and stock (never a look's copy of them).
@@ -66,7 +66,7 @@ export default async function LooksPage({ params, searchParams }: Props) {
   }
   // a look whose products are all gone from the site is not shown
   const shown = looks.filter((l) => l.items.some((i) => products[i.item_id]));
-  const tabs = [null, ...AUDIENCES.filter(lookTab(audience, every ?? mine))];
+  const tabs = [null, ...AUDIENCES.filter(lookTab(audience, every === null ? mine : every))];
 
   return (
     <div className="wrap looks-page">
