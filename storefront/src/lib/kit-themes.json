@@ -1642,6 +1642,115 @@
       ]
     }
   },
+  "fashion-premium": {
+    "name": "אופנה פרימיום",
+    "theme": {
+      "colors": {
+        "background": "#f7f3ec",
+        "surface": "#fffdf9",
+        "text": "#2b2a28",
+        "muted": "#5e5a53",
+        "primary": "#2b2a28",
+        "accent": "#56603f",
+        "accentSoft": "#ece9dd",
+        "border": "#e3dccf"
+      },
+      "font": "assistant",
+      "art": "plain",
+      "radius": "small",
+      "announcement": {
+        "enabled": true,
+        "text": "משלוח לכל הארץ · החלפה קלה במידה",
+        "href": "/policies/returns"
+      },
+      "product": {
+        "related": true,
+        "whatsapp": true
+      },
+      "sections": [
+        {
+          "id": "hero",
+          "type": "hero",
+          "hidden": false,
+          "settings": {
+            "eyebrow": "הקולקציה החדשה",
+            "title": "לוקים שלמים, מוכנים ללבישה",
+            "subtitle": "פריטים שנבחרו להתאים זה לזה — לנשים ולגברים. בחרו לוק, בחרו מידה, והוא בדרך אליכם.",
+            "primaryLabel": "Shop the Look",
+            "primaryHref": "/looks",
+            "secondaryLabel": "חדש באתר",
+            "secondaryHref": "/collections/new",
+            "image": "",
+            "alt": ""
+          }
+        },
+        {
+          "id": "new",
+          "type": "products",
+          "hidden": false,
+          "settings": {
+            "title": "חדש באתר",
+            "collection": "new",
+            "limit": 8,
+            "buttonLabel": "לכל החדשים"
+          }
+        },
+        {
+          "id": "categories",
+          "type": "collections",
+          "hidden": false,
+          "settings": {
+            "title": "קנו לפי קטגוריה",
+            "subtitle": ""
+          }
+        },
+        {
+          "id": "story",
+          "type": "imageText",
+          "hidden": false,
+          "settings": {
+            "title": "הסטייל שלנו",
+            "text": "כאן מספרים על הסגנון של החנות: מה אתם אוהבים, איך אתם בוחרים את הפריטים ולמי הם מתאימים.",
+            "image": "",
+            "alt": "",
+            "buttonLabel": "עוד עלינו",
+            "buttonHref": "/pages/about",
+            "imageSide": "end"
+          }
+        },
+        {
+          "id": "instagram",
+          "type": "gallery",
+          "hidden": false,
+          "settings": {
+            "title": "עקבו אחרינו באינסטגרם",
+            "text": "השראה, לוקים ופריטים חדשים — קודם באינסטגרם.",
+            "items": [],
+            "buttonLabel": "לאינסטגרם שלנו",
+            "buttonHref": ""
+          }
+        },
+        {
+          "id": "newsletter",
+          "type": "newsletter",
+          "hidden": true,
+          "settings": {
+            "title": "הראשונים לדעת",
+            "text": "קולקציות חדשות ומבצעים — ישר למייל."
+          }
+        },
+        {
+          "id": "contact",
+          "type": "contact",
+          "hidden": false,
+          "settings": {
+            "title": "צריכים עזרה במידה?",
+            "text": "כתבו לנו לפני שאתם מזמינים — נשמח לעזור לבחור."
+          }
+        }
+      ]
+    }
+  },
   "fashion": {
     "name": "אופנה",
     "theme": {

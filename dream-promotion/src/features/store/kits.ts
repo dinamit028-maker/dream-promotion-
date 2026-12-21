@@ -65,7 +65,9 @@ export const fill = (text: string, name: string) => text.split('{{name}}').join(
 export function kitLinkOk(href: string, kit: Pick<Kit, 'collections' | 'pages' | 'theme'>, where: 'menu' | 'theme'): boolean {
   if (href === BOOKING) return true;
   if (where === 'theme' && (href === '' || href === 'whatsapp' || href === '#contact')) return true;
-  if (['/', '/collections', '/collections/all', '/search'].includes(href)) return true;
+  if (['/', '/collections', '/collections/all', '/search', '/looks', '/wishlist', '/account'].includes(href)) return true;
+  // 2.145: one collection of the looks (Shop the Look)
+  if (/^\/looks\?a=(women|men|mixed)$/.test(href)) return true;
   let m = href.match(/^\/collections\/([^/?#]+)$/);
   if (m) return kit.collections.some((c) => c.slug === m![1]);
   m = href.match(/^\/pages\/([^/?#]+)$/);

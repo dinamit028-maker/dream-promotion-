@@ -9,6 +9,8 @@
 --   2. every 5 minutes the storefront asks the payment provider about orders nobody confirmed for 10 minutes
 --   4. every 2 minutes the dashboard finishes paid orders (the sale, the document), the owners' alerts and the emails
 --   3. every night     rate-limit counters older than a day, and carts untouched for 30 days (with their lines), are removed
+--                      2.145 (after migration 20261221008600 — skipped before it): the account codes ("החשבון שלי") older than a
+--                      day, and the account sessions that expired or were signed out more than 7 days ago
 create extension if not exists pg_cron;
 create extension if not exists pg_net;
 
@@ -49,6 +51,12 @@ select cron.schedule(
   delete from public.rate_limits where window_start < now() - interval '1 day';
   delete from public.store_carts c where c.updated_at < now() - interval '30 days'
      and not exists (select 1 from public.orders o where o.cart_id = c.id and o.payment_status = 'pending');
+  do $c$ begin
+    if to_regclass('public.shopper_account_codes') is not null then
+      delete from public.shopper_account_codes where created_at < now() - interval '1 day';
+      delete from public.shopper_account_sessions where expires_at < now() - interval '7 days' or revoked_at < now() - interval '7 days';
+    end if;
+  end $c$;
   $$
 );
 

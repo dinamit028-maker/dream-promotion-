@@ -618,6 +618,30 @@ export class FakeSupabase {
       r.published_at = r.published ? now() : null;
     }
     if (table === 'store_menus') fill({ items: [], updated_at: now() });
+    // 8500 ("Shop the Look"): a look of the store's business, up to 8 products, never a package (the database's defaults and rules)
+    if (table === 'store_looks') {
+      const s = this.t('stores').find((x) => x.id === r.store_id);
+      if (!s) return 'store not found';
+      if (r.business_id != null && r.business_id !== s.business_id) return 'the store is not of this business';
+      r.business_id = s.business_id;
+      fill({ title: '', caption: '', sizes: {}, alt: '', position: 0, published: false, translations: {}, user_id: this.opts.userId, updated_at: now() });
+      if (!['women', 'men', 'mixed'].includes(r.audience)) return 'new row for relation "store_looks" violates check constraint "store_looks_audience_check"';
+      const own = (u: unknown) => typeof u === 'string' && u.startsWith('https://') && !u.includes('..') && u.includes(`/storage/v1/object/public/store-media/${s.business_id}/`);
+      if (!own(r.image)) return 'look_image: the picture is not of this business\'s store pictures';
+      if (!Object.entries(r.sizes ?? {}).every(([k, v]) => /^\d{2,4}$/.test(k) && own(v))) return 'look_sizes: every size is a picture of this business\'s store pictures';
+    }
+    if (table === 'store_look_items') {
+      const l = this.t('store_looks').find((x) => x.id === r.look_id);
+      if (!l) return 'look not found';
+      const it = this.t('catalog_items').find((i) => i.id === r.item_id && i.business_id === l.business_id);
+      if (!it) return 'the product is not of this business';
+      if (it.kind === 'package') return 'look_package: a package is not worn in a look';
+      if (r.variant_id && !this.t('catalog_variants').some((v) => v.id === r.variant_id && v.item_id === r.item_id)) return 'the variant is not of this product';
+      if (this.t(table).some((x) => x.look_id === r.look_id && x.item_id === r.item_id)) return 'duplicate key value violates unique constraint "store_look_items_look_id_item_id_key"';
+      if (this.t(table).filter((x) => x.look_id === r.look_id).length >= 8) return 'look_items_limit: up to 8 products a look';
+      r.business_id = l.business_id;
+      fill({ variant_id: null, position: 0 });
+    }
     if (table === 'catalog_collections') {
       fill({ description: '', image_url: '', kind: 'manual', rules: {}, sort: 'manual', publish_online: false, seo_title: '', seo_description: '', position: 0, updated_at: now() });
       if (r.slug === 'all' || this.t(table).some((c) => c.business_id === r.business_id && c.slug === r.slug)) return 'duplicate key value violates unique constraint "catalog_collections_slug_uq"';

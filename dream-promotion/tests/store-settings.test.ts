@@ -125,7 +125,7 @@ test('menus: the database\'s link rule, and the store\'s own addresses to choose
   const targets = linkTargets(
     [{ title: 'שקיות נייר', slug: 'שקיות-נייר', publishOnline: true }, { title: 'טיוטה', slug: 'טיוטה', publishOnline: false }],
     [{ kind: 'page', policy: null, slug: 'אודות', title: 'אודות', published: true }, { kind: 'policy', policy: 'returns', slug: 'policy-returns', title: 'ביטולים', published: false }]);
-  assert.deepEqual(targets.map((t) => t.href), ['/', '/collections/all', '/collections', '/search', '/collections/שקיות-נייר', '/collections/טיוטה', '/pages/אודות', '/policies/returns']);
+  assert.deepEqual(targets.map((t) => t.href), ['/', '/collections/all', '/collections', '/search', '/looks', '/looks?a=women', '/looks?a=men', '/wishlist', '/account', '/collections/שקיות-נייר', '/collections/טיוטה', '/pages/אודות', '/policies/returns']);
   assert.equal(targets.find((t) => t.href === '/collections/טיוטה')!.note, 'לא באתר');
   for (const t of targets) assert.ok(linkOk({ label: t.label, href: t.href }), t.href);
 });

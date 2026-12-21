@@ -19,7 +19,9 @@ type SfFunction = 'sf_resolve_host' | 'sf_domain_seen' | 'sf_store' | 'sf_produc
   | 'sf_paylink_account' | 'sf_paylink_verified'
   | 'sf_lead_request'
   | 'sf_order_account' | 'sf_live_account' | 'sf_live_verified'
-  | 'sf_item_names' | 'sf_order_lang' | 'sf_store_shipping';
+  | 'sf_item_names' | 'sf_order_lang' | 'sf_store_shipping'
+  | 'sf_account_code' | 'sf_account_verify' | 'sf_account_orders' | 'sf_account_logout'
+  | 'sf_looks';
 
 export class DataError extends Error {}
 
@@ -130,6 +132,32 @@ export const data = {
   shipping: async (store: string): Promise<StoreShipping | null> => {
     try { return await call<StoreShipping | null>('sf_store_shipping', { p_store: store }); }
     catch (e) { if (missingFunction(e)) return null; throw e; }
+  },
+  /**
+   * 2.145 (migration 20261221008500): the store's looks (Shop the Look) — published ones (a preview: all), by position; null
+   * audience = every one. Read at every request like a product (the items' stock and prices come from sf_product). Before the
+   * migration: [] (no looks — the page says so).
+   */
+  looks: async (store: string, audience: string | null, preview: boolean): Promise<unknown> => {
+    try { return await call<unknown>('sf_looks', { p_store: store, p_audience: audience, p_preview: preview }); }
+    catch (e) { if (missingFunction(e)) return []; throw e; }
+  },
+  // 2.145: "החשבון שלי" — before the migration every one of these is "not available" (null), never an error page
+  accountCode: async (store: string, email: string, hash: string): Promise<{ ok: boolean; request?: string | null; error?: string } | null> => {
+    try { return await call('sf_account_code', { p_store: store, p_email: email, p_code_hash: hash }); }
+    catch (e) { if (missingFunction(e)) return null; throw e; }
+  },
+  accountVerify: async (store: string, email: string, hash: string, session: string): Promise<{ ok: boolean; error?: string } | null> => {
+    try { return await call('sf_account_verify', { p_store: store, p_email: email, p_code_hash: hash, p_session_hash: session }); }
+    catch (e) { if (missingFunction(e)) return null; throw e; }
+  },
+  accountOrders: async (store: string, session: string): Promise<unknown> => {
+    try { return await call('sf_account_orders', { p_store: store, p_session_hash: session }); }
+    catch (e) { if (missingFunction(e)) return null; throw e; }
+  },
+  accountLogout: async (store: string, session: string): Promise<void> => {
+    try { await call('sf_account_logout', { p_store: store, p_session_hash: session }); }
+    catch (e) { if (!missingFunction(e)) throw e; }
   },
   orderPage: (store: string, order: string, page: string) => call<null>('sf_order_page', { p_store: store, p_order: order, p_page: page }),
   paymentAccount: (store: string) => call<PaymentAccount>('sf_payment_account', { p_store: store }),

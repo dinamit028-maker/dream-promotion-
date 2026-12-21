@@ -11,7 +11,7 @@ import { isFinancePath } from '../src/features/finance/routes';
 import { groupOfPath } from '../src/components/shell/module-nav';
 
 test('the store\'s addresses: the products, one product, a new one; the site\'s screens (2.55); selling (2.56)', () => {
-  assert.deepEqual(STORE_SECTIONS.map((s) => s.path), ['/store/products', '/store/collections', '/store/design', '/store/pages', '/store/navigation', '/store/settings',
+  assert.deepEqual(STORE_SECTIONS.map((s) => s.path), ['/store/products', '/store/collections', '/store/looks', '/store/design', '/store/pages', '/store/navigation', '/store/settings',
     '/store/orders', '/store/selling', '/store/coupons']);
   assert.equal(orderHref('o-1'), '/store/orders/o-1');
   assert.equal(storeHref('products'), '/store/products');

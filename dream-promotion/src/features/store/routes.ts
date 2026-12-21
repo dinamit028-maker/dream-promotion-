@@ -3,10 +3,11 @@
  * app of its own (ModuleShell). 2.54: products; 2.55: collections, design, pages, menus, settings (with the domain).
  * 2.56: orders, selling on the site (the terminal, pickup / delivery) and coupons (DREAM_COMMERCE_ARCHITECTURE §5.1).
  */
-export type StoreSection = 'products' | 'collections' | 'design' | 'pages' | 'navigation' | 'settings' | 'orders' | 'selling' | 'coupons';
+export type StoreSection = 'products' | 'collections' | 'looks' | 'design' | 'pages' | 'navigation' | 'settings' | 'orders' | 'selling' | 'coupons';
 export const STORE_SECTIONS: readonly { id: StoreSection; path: string; label: string }[] = [
   { id: 'products', path: '/store/products', label: 'מוצרים' },
   { id: 'collections', path: '/store/collections', label: 'קולקציות' },
+  { id: 'looks', path: '/store/looks', label: 'לוקים' },
   { id: 'design', path: '/store/design', label: 'עיצוב' },
   { id: 'pages', path: '/store/pages', label: 'עמודים' },
   { id: 'navigation', path: '/store/navigation', label: 'תפריטים' },

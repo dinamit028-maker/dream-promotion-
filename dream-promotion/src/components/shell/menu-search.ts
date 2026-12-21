@@ -58,6 +58,7 @@ export const KEYWORDS: Record<string, string[]> = {
   '/finance/settings': ['פרטי בנק', 'מספר הקצאה', 'רשות המסים', 'מקדמות', 'תנאי תשלום'],
   // חנות
   '/store/collections': ['קטגוריות'],
+  '/store/looks': ['לוקים', 'shop the look', 'לוק', 'אאוטפיט', 'קרוסלה'],
   '/store/design': ['ערכה', 'תבנית', 'צבעים'],
   '/store/pages': ['מדיניות', 'אודות', 'תקנון'],
   '/store/navigation': ['תפריט האתר'],

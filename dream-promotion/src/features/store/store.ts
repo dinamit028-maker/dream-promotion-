@@ -378,6 +378,13 @@ export function linkTargets(collections: Pick<CollectionRow, 'title' | 'slug' | 
     { href: '/collections/all', label: 'כל המוצרים' },
     { href: '/collections', label: 'כל הקולקציות' },
     { href: '/search', label: 'חיפוש' },
+    // 2.145: the looks (Shop the Look) — every one, or one collection of them
+    { href: '/looks', label: 'Shop the Look' },
+    { href: '/looks?a=women', label: 'לוקים · נשים' },
+    { href: '/looks?a=men', label: 'לוקים · גברים' },
+    // 2.145: the shopper's wishlist (in the browser) and orders (a code to the email)
+    { href: '/wishlist', label: 'המועדפים שלי' },
+    { href: '/account', label: 'החשבון שלי' },
     ...collections.map((c) => ({ href: `/collections/${c.slug}`, label: c.title, note: off(c.publishOnline) })),
     ...pages.filter((g) => g.kind === 'page').map((g) => ({ href: `/pages/${g.slug}`, label: g.title, note: off(g.published) })),
     ...pages.filter((g) => g.kind === 'policy' && g.policy).map((g) => ({ href: `/policies/${g.policy}`, label: g.title, note: off(g.published) })),
