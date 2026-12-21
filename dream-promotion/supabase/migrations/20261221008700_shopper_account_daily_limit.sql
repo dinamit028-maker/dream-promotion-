@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261221008700 — "החשבון שלי" (2.145): a daily limit per (store, email), over the limits of 8600.
--- Prepared — not applied yet (the SQL Editor or the MCP, as ONE script; lock_timeout 5s). Neither of the two words the MCP
+-- Applied on the live database 21.12.2026 through the MCP, with the owner's approval (md5 of both functions checked). ONE script, lock_timeout 5s. Neither of the two words the MCP
 -- stops on appears anywhere in the file, not even in the rollback notes (the rollback is "run 8600's two functions again").
 --
 -- Why (code review): sf_account_code allowed 5 codes per 15 minutes per (store, email), and sf_account_verify 5 attempts per

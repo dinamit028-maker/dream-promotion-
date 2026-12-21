@@ -45,7 +45,7 @@ function Looks() {
   if (!data?.store || !storeId) return <><PageHead title="לוקים" /><NeedsStore /></>;
 
   if (edit) {
-    return <Editor draft={edit} storeId={storeId} catalog={catalog} onClose={() => setEdit(null)}
+    return <Editor draft={edit} storeId={storeId} catalog={catalog} onClose={() => { setEdit(null); void reload(); }}
       onSaved={async (text) => { await reload(); setEdit(null); setMsg({ tone: 'ok', text }); }} />;
   }
 

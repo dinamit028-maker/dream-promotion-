@@ -1,7 +1,7 @@
 -- ============================================================================================================================
 -- Migration 20261221008500 — "Shop the Look": a store's looks (a picture of a model and the products worn in it), for every
 -- store of Dream.
--- Applied on the live database 21.12.2026, with the owner's approval (md5 of every function checked). Was: the SQL Editor, as ONE script; lock_timeout 5s). The word
+-- Applied on the live database 21.12.2026, with the owner's approval (md5 of every function checked). Run in the SQL Editor as ONE script, lock_timeout 5s. The word
 -- "delete" is in it (the foreign keys' "on delete", the delete grant and the _viewer_delete / _business_delete policies — as
 -- every store table of 3400), so the MCP stops on it: the owner runs it in the SQL Editor. No `drop` / `delete` statement
 -- anywhere (only in the rollback notes at the end).

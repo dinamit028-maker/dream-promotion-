@@ -46,7 +46,7 @@ export default async function LooksPage({ params, searchParams }: Props) {
   const looks: typeof all = [];
   for (const l of all) {
     const add = l.items.map((i) => i.slug).filter((s) => !picked.has(s));
-    if (picked.size + add.length > MAX_PRODUCTS) break;
+    if (picked.size + add.length > MAX_PRODUCTS) continue; // a look that does not fit is skipped, a smaller one after it may still fit
     add.forEach((s) => picked.add(s));
     looks.push(l);
   }
