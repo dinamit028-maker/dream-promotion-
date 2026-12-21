@@ -91,3 +91,14 @@ test('the sum of the look, in cents', () => {
   assert.equal(lookSrcSet({ 800: 'https://x/8', 400: 'https://x/4' }), 'https://x/4 400w, https://x/8 800w');
   assert.equal(lookSrcSet({ 400: 'https://x/4' }), undefined);
 });
+
+test('2.146 lookTab: a tab only for an audience with a look; the open tab always; every tab when the list may be cut', async () => {
+  const { lookTab, LOOKS_LIMIT, AUDIENCES } = await import('../../src/lib/looks');
+  const tabs = (current: (typeof AUDIENCES)[number] | null, all: unknown) => AUDIENCES.filter(lookTab(current, all));
+  assert.deepEqual(tabs(null, [{ audience: 'men' }, { audience: 'men' }]), ['men']);
+  assert.deepEqual(tabs(null, [{ audience: 'men' }, { audience: 'mixed' }, { audience: 'kids' }, null, 'x']), ['men', 'mixed']);
+  assert.deepEqual(tabs('women', [{ audience: 'men' }]), ['women', 'men']);
+  assert.deepEqual(tabs(null, []), []);
+  assert.deepEqual(tabs(null, null), []);
+  assert.deepEqual(tabs(null, Array.from({ length: LOOKS_LIMIT }, () => ({ audience: 'men' }))), [...AUDIENCES]);
+});

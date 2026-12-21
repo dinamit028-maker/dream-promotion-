@@ -75,6 +75,8 @@ export interface QuoteTier { min: number; price: number }
 export interface Card {
   slug: string; name: string; price: number; price_max: number; compare_at: number | null; in_stock: boolean;
   stock: number | null; image: Picture | null;
+  /** 2.146 (migration 8800): its second picture, shown when the pointer is over the card; absent = none (or before 8800) */
+  image2?: Picture | null;
   /** absent before migration 20261017005400; null = sold as before */
   quote?: Quote | null;
   /** 2.136 (migration 7900): its name in the store's other languages ({"en":"…"}) */

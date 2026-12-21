@@ -134,3 +134,13 @@ export function lookTotal(items: { product: Pick<Product, 'price' | 'options' | 
   }
   return cents / 100;
 }
+
+/** the most looks sf_looks returns (its "limit 60") — a list this long may not be all of them */
+export const LOOKS_LIMIT = 60;
+/** 2.146: a tab of an audience is shown only when the store has a look for it — never a tab that opens on "no looks". The tab
+ *  open now is always shown, and so is every tab when the list may be cut (LOOKS_LIMIT): an unknown is never hidden. */
+export function lookTab(current: Audience | null, all: unknown): (a: Audience) => boolean {
+  const list = Array.isArray(all) ? all : [];
+  const has = new Set(list.map((l) => (l && typeof l === 'object' ? (l as { audience?: unknown }).audience : null)).filter(isAudience));
+  return (a) => a === current || list.length >= LOOKS_LIMIT || has.has(a);
+}

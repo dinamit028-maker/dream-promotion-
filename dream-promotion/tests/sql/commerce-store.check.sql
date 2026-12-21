@@ -284,8 +284,15 @@ select pg_temp.check(position('סוד-מסחרי' in (public.sf_product('0000000
 select pg_temp.check((select array_agg(k order by k collate "C") from jsonb_object_keys(public.sf_product('00000000-0000-0000-0000-000000345001', 'tote-bag')) k)
   = '{barcode,can_buy,collection,compare_at,country_of_origin,description,fields,id,images,in_stock,kind,manufacturer,name,options,price,price_max,quote,related,seo_description,seo_title,sku,slug,stock,tags,updated_at,variants}',
   'sf_product returns its allow-list only');
-select pg_temp.check((select array_agg(k order by k collate "C") from jsonb_object_keys((public.sf_products('00000000-0000-0000-0000-000000345001'))->'items'->0) k)
+-- (8800: a card also carries image2 when the item has a second picture — the tote bag has two, the paper bag none)
+select pg_temp.check((select array_agg(k order by k collate "C") from jsonb_array_elements((public.sf_products('00000000-0000-0000-0000-000000345001'))->'items') c,
+                             jsonb_object_keys(c) k where c->>'slug' = 'tote-bag')
+  = '{compare_at,image,image2,in_stock,name,price,price_max,quote,slug,stock}'
+  and (select array_agg(k order by k collate "C") from jsonb_array_elements((public.sf_products('00000000-0000-0000-0000-000000345001'))->'items') c,
+              jsonb_object_keys(c) k where c->>'slug' = 'paper-bag')
   = '{compare_at,image,in_stock,name,price,price_max,quote,slug,stock}', 'a card returns its allow-list only');
+select pg_temp.check((select c->'image2' from jsonb_array_elements((public.sf_products('00000000-0000-0000-0000-000000345001'))->'items') c where c->>'slug' = 'tote-bag')
+  = '{"url": "https://cdn.test/t2-800.webp", "sizes": {}, "alt": "מהצד", "width": null, "height": null}'::jsonb, 'the card''s second picture: the tote bag''s second');
 select pg_temp.check((public.sf_product('00000000-0000-0000-0000-000000345001', 'tote-bag'))#>>'{images,0,url}' = 'https://cdn.test/t1-800.webp'
   and jsonb_array_length((public.sf_product('00000000-0000-0000-0000-000000345001', 'tote-bag'))->'images') = 2, 'the pictures, the first one first');
 select pg_temp.check((public.sf_product('00000000-0000-0000-0000-000000345001', 'tote-bag'))#>>'{collection,slug}' = 'eco', 'its collection (breadcrumbs)');
