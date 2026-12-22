@@ -112,7 +112,13 @@ export default function DeclarationPage(props: { params: Promise<{ token: string
   if (done && here) return shell(
     <div className="mt-10 rounded-2xl bg-white p-6 text-center shadow-sm">
       <p className="text-2xl font-bold">תודה, ההצהרה נחתמה ונשמרה ✓</p>
-      <p className="mt-2 text-zinc-600">אפשר לבקש מהצוות העתק בוואטסאפ, ולהחזיר את הטאבלט.</p>
+      <p className="mt-2 text-zinc-600">אפשר להחזיר את הטאבלט לצוות.</p>
+      <button type="button" className={`${btn} mt-6 w-full border-[#6b3bf5] bg-[#6b3bf5] text-white`} onClick={() => {
+        // 2.148: this tab was opened by the client card — closing it returns to the card (which offers the copy); a
+        // browser that does not close it goes to the calendar
+        window.close();
+        window.setTimeout(() => { if (!window.closed) window.location.replace('/appointments'); }, 400);
+      }}>סיום — חזרה לתוכנה</button>
     </div>,
   );
   if (done) return shell(
