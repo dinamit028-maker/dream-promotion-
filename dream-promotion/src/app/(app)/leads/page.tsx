@@ -102,6 +102,8 @@ export default function LeadsPage() {
     <>
       <PageHead title="לקוחות" sub={`${leads.length} אנשי קשר · ${customers.length} לקוחות${revenue && !calendarOnly ? ` · ₪${revenue.toLocaleString('he-IL')}` : ''}`}
         action={<div className="flex flex-wrap gap-2">
+          {/* 2.150.1: the way to the leads screen from here (on the phone it is otherwise only under "עוד") */}
+          <Link href="/leads/inbox" className="inline-flex min-h-10 items-center rounded-full border border-primary bg-primary/10 px-4 text-sm font-bold text-ink hover:bg-primary/15">🎯 מסך הלידים</Link>
           {!calendarOnly && routing && (routing.owner || routing.departments.length > 0) && (
             <Link href="/leads/departments" className="inline-flex min-h-10 items-center rounded-full border border-line px-4 text-sm font-semibold hover:border-primary">🏷️ מחלקות</Link>
           )}
