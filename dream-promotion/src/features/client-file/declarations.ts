@@ -260,6 +260,17 @@ export function declarationMessage(business: string, firstName: string, link: st
 export const firstName = (name: string) => (name || '').trim().split(/\s+/)[0] ?? '';
 
 /**
+ * 2.147: a copy of a signed declaration, sent to the customer from the clinic's WhatsApp (the tablet / phone of whoever
+ * taps — never the number of Dream). The link (/hc/<token>) shows only that copy, and lasts COPY_LINK_DAYS days
+ * (the database allows up to 8: declaration_copy_links_expiry_check).
+ */
+export const COPY_LINK_DAYS = 7;
+export function copyMessage(business: string, firstName: string, link: string): string {
+  const hi = firstName ? `היי ${firstName}, ` : 'היי, ';
+  return `${hi}מצורף העתק של הצהרת הבריאות שחתמת ב${business || 'קליניקה'}:\n${link}\nהקישור תקף ל-${COPY_LINK_DAYS} ימים.`;
+}
+
+/**
  * The booking warning (§5.4): does this customer have a valid declaration for this appointment? The appointment's service
  * is matched to one of the clinic's treatment types by name ("לייזר רגליים" → "לייזר"); then a declaration of that type,
  * or a general one, counts. A service no type matches: any valid declaration counts. Days are Israeli calendar dates.

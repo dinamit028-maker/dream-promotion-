@@ -2,7 +2,7 @@ import { adminDb } from '@/lib/server/admin';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { businessName, clientFileCaller, isClientFileOwner, notInstalled, NOT_READY, calendarLeads, leadOpenTo } from '@/lib/server/client-file';
 import { newToken } from '@/lib/server/declarations';
-import { canApprove, cleanAcks, cleanFields, declarationGap, firstName, flagged, LIMITS, type Field } from '@/features/client-file/declarations';
+import { canApprove, cleanAcks, cleanFields, COPY_LINK_DAYS, declarationGap, firstName, flagged, LIMITS, type Field } from '@/features/client-file/declarations';
 import { CLIENT_BUCKET, PHOTO_LINK_SECONDS, isUuid } from '@/features/client-file/photos';
 
 export const runtime = 'nodejs';
@@ -19,6 +19,9 @@ export const runtime = 'nodejs';
  *   send             a new link for approved templates: the token is returned ONCE (for the WhatsApp message), only its
  *                    hash is kept; resend = the old link cancelled + a new one; cancel
  *   open             a signed declaration's PDF: the view is written in the log first, then a link for 5 minutes
+ *   copy             (2.147) a personal link (/hc/<token>) to the copy of one signed declaration, for the customer's
+ *                    WhatsApp: the token is returned ONCE, only its hash is kept; with the phone of the card;
+ *                    copy-cancel: the link expires now (a copy sent to a wrong number)
  */
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
@@ -55,14 +58,14 @@ export async function POST(req: Request) {
     return data as any;
   };
   /** a link for these templates (all approved, of this business): the token once, its hash kept */
-  const createRequest = async (lead: string, ids: string[]) => {
+  const createRequest = async (lead: string, ids: string[], ttlMs = 7 * 86_400_000) => {
     const { data: ts } = await db.from('declaration_templates').select('id, version, status').eq('business_id', business).in('id', ids);
     const rows = (ts ?? []) as { id: string; version: number; status: string }[];
     if (rows.length !== ids.length || rows.some((t) => t.status !== 'approved')) return null;
     const { token, hash } = newToken();
     const { data, error } = await db.from('declaration_requests').insert({
       id: crypto.randomUUID(), business_id: business, lead_id: lead, template_ids: ids, template_versions: ids.map((id) => rows.find((t) => t.id === id)!.version),
-      token_hash: hash, status: 'sent', sent_by: userId, expires_at: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+      token_hash: hash, status: 'sent', sent_by: userId, expires_at: new Date(Date.now() + ttlMs).toISOString(),
     }).select(REQUEST_COLUMNS).single();
     if (error || !data) return null;
     const { token_hash: _hash, ...request } = data as Record<string, unknown>;   // never back to the browser, even as a hash
@@ -186,7 +189,12 @@ export async function POST(req: Request) {
       const declarations = ((d.data ?? []) as Record<string, any>[]).map(({ pdf_path: _p, signature_path: _s, answers, ip: _i, user_agent: _u, ...x }) =>
         ({ ...x, flags: flagged(fieldsOf.get(x.template_id) ?? [], answers ?? {}) }));
       const templates = ((t.data ?? []) as Record<string, unknown>[]).map(({ fields: _f, ...x }) => x);
-      return json(200, { requests, declarations, templates, types: y.data ?? [], openTypes, business: await businessName(business), owner: await isClientFileOwner(userId, business) });
+      // 2.147: the copy links sent to the customer (never the token or its hash) — before migration 8900, none
+      const cl = await db.from('declaration_copy_links').select('id, declaration_id, created_at, expires_at, opened_at, open_count')
+        .eq('business_id', business).eq('lead_id', lead.id).order('created_at', { ascending: false }).limit(20);
+      const copies = cl.error ? [] : ((cl.data ?? []) as Record<string, unknown>[]).map((x) => ({
+        id: x.id, declaration_id: x.declaration_id, created_at: x.created_at, expires_at: x.expires_at, opened_at: x.opened_at, open_count: x.open_count ?? 0 }));
+      return json(200, { requests, declarations, templates, copies, types: y.data ?? [], openTypes, business: await businessName(business), owner: await isClientFileOwner(userId, business) });
     }
 
     if (action === 'send') {
@@ -194,7 +202,8 @@ export async function POST(req: Request) {
       if (!lead) return bad('הלקוח לא נמצא בעסק הזה.', 'not_found', 404);
       const ids: string[] = Array.isArray(body.templateIds) ? [...new Set(body.templateIds.filter(isUuid) as string[])] : [];
       if (!ids.length || ids.length > 20) return bad('בחרו הצהרה אחת לפחות.');
-      const made = await createRequest(lead.id, ids);
+      // 2.147: filled here, on the clinic's tablet — the link lasts 2 hours (it stays in the tablet's history)
+      const made = await createRequest(lead.id, ids, body.here === true ? 2 * 3_600_000 : undefined);
       if (!made) return bad('אפשר לשלוח רק הצהרות מאושרות של העסק.', 'not_approved', 409);
       return json(200, { ...made, firstName: firstName(lead.name), phone: lead.phone, business: await businessName(business) });
     }
@@ -321,6 +330,40 @@ export async function POST(req: Request) {
         if (!g.ok) gaps[a.id] = { type: g.type };
       }
       return json(200, { gaps });
+    }
+
+    // 2.147: a personal link to the copy of ONE signed declaration, for the customer's WhatsApp — the token once (only its
+    // hash is kept, migration 8900), COPY_LINK_DAYS days; the customer's phone comes from the card, never from the browser
+    if (action === 'copy') {
+      if (!isUuid(body.declarationId)) return bad('הצהרה לא מוכרת.');
+      const { data: d } = await db.from('declarations').select('id, lead_id, template_id, pdf_path').eq('id', body.declarationId).eq('business_id', business).maybeSingle();
+      const row = d as { id: string; lead_id: string; template_id: string; pdf_path: string } | null;
+      if (!row || !row.pdf_path.startsWith(`${business}/${row.lead_id}/`)) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
+      const lead = await ownLead(row.lead_id);
+      if (!lead) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
+      const { token, hash } = newToken();
+      const now = Date.now();
+      const { error } = await db.from('declaration_copy_links').insert({
+        id: crypto.randomUUID(), business_id: business, lead_id: lead.id, declaration_id: row.id, token_hash: hash,
+        created_by: userId, open_count: 0, created_at: new Date(now).toISOString(), expires_at: new Date(now + COPY_LINK_DAYS * 86_400_000).toISOString(),
+      });
+      if (notInstalled(error)) return bad('צריך להריץ את מיגרציה 20261222008900 כדי לשלוח העתק.', 'copy_not_ready', 409);
+      if (error) return bad('לא הצלחנו להכין את הקישור להעתק — נסו שוב.', 'copy_failed', 500);
+      const { data: t } = await db.from('declaration_templates').select('title').eq('id', row.template_id).eq('business_id', business).maybeSingle();
+      return json(200, { token, phone: lead.phone, firstName: firstName(lead.name), business: await businessName(business), title: (t as { title: string } | null)?.title ?? 'הצהרת בריאות' });
+    }
+
+    // 2.147: a copy link sent by mistake (an old number in the card) stops working at once: it expires now
+    if (action === 'copy-cancel') {
+      if (!isUuid(body.copyId)) return bad('קישור לא מוכר.');
+      const { data: c } = await db.from('declaration_copy_links').select('id, lead_id, created_at, expires_at').eq('id', body.copyId).eq('business_id', business).maybeSingle();
+      const row = c as { id: string; lead_id: string; created_at: string; expires_at: string } | null;
+      if (!row || !(await ownLead(row.lead_id))) return bad('הקישור לא נמצא.', 'not_found', 404);
+      if (Date.parse(row.expires_at) > Date.now()) {
+        const { error } = await db.from('declaration_copy_links').update({ expires_at: new Date(Math.max(Date.now(), Date.parse(row.created_at) + 1)).toISOString() })   // after created_at, as the check asks, whatever the server's clock.eq('id', row.id).eq('business_id', business);
+        if (error) return bad('לא הצלחנו לבטל את הקישור — נסו שוב.', 'cancel_failed', 500);
+      }
+      return json(200, { ok: true });
     }
 
     if (action === 'open') {

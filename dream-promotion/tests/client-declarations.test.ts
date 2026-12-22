@@ -61,6 +61,7 @@ const storage = {
     remove: async (paths: string[]) => { const gone = paths.filter((p) => files.delete(p)); return { data: gone.map((name) => ({ name })), error: null }; },
     list: async (folder: string) => ({ data: [...files.keys()].filter((p) => p.startsWith(`${folder}/`) && !p.slice(folder.length + 1).includes('/'))
       .map((p) => ({ name: p.slice(folder.length + 1), id: 'f' })), error: null }),
+    download: async (path: string) => { const f = files.get(path); return f ? { data: new Blob([new Uint8Array(f.bytes)], { type: f.contentType }), error: null } : { data: null, error: { message: 'not found' } }; },
     createSignedUrl: async (path: string, s: number) => { events.push(`sign:${path}`); return { data: { signedUrl: `https://sb.test/${path}?ttl=${s}` }, error: null }; },
   }),
 };
@@ -490,4 +491,70 @@ test('the send picker opens with the open treatments’ declarations, or the onl
   assert.deepEqual(initialPick([general], []), ['g'], 'a single approved declaration is picked');
   assert.deepEqual(initialPick([carbon], ['laser']), ['c'], 'the only one, even for another treatment');
   assert.deepEqual(initialPick([], ['laser']), []);
+});
+
+// 2.147 — filled on the clinic's tablet, then a copy to the customer's WhatsApp (/hc/<token>, migration 8900)
+const copyPub = async (token: string, post = false) => {
+  const m = await import('../src/app/api/hc/[token]/route');
+  const r = await (post ? m.POST : m.GET)(new Request(`http://x/api/hc/${token}`, post ? { method: 'POST' } : {}), { params: Promise.resolve({ token }) });
+  return { status: r.status, headers: r.headers, body: post && r.ok ? new Uint8Array(await r.arrayBuffer()) : await r.json() };
+};
+test('the copy (2.147): a personal link to one signed declaration — its hash only, 7 days, the same file', async () => {
+  const { copyMessage, COPY_LINK_DAYS } = await import('../src/features/client-file/declarations');
+  const { sent } = await sentLink();
+  await pub(sent.body.token, { declarations: [{ answers: full, acks: [true], signerName: 'נועה כהן', signature: await signature(), confirm: true }] });
+  const d = tables.declarations[0];
+  tables.declaration_copy_links = [];
+
+  const c = await staff(PRAC, { action: 'copy', declarationId: d.id });
+  assert.equal(c.status, 200, JSON.stringify(c.body));
+  assert.match(c.body.token, /^[0-9a-f]{64}$/);
+  assert.deepEqual([c.body.phone, c.body.firstName, c.body.business, c.body.title], ['050-1234567', 'נועה', 'קליניקת נועם', 'הצהרת לייזר'], 'the phone of the card');
+  const row = tables.declaration_copy_links[0];
+  assert.equal(row.token_hash, hashToken(c.body.token));
+  assert.ok(!JSON.stringify(tables).includes(c.body.token), 'the token itself is nowhere in the database');
+  assert.deepEqual([row.business_id, row.lead_id, row.declaration_id, row.created_by], [B1, NOA, d.id, PRAC]);
+  assert.equal(Date.parse(row.expires_at) - Date.parse(row.created_at), COPY_LINK_DAYS * 86_400_000);
+  assert.equal((await staff(OTHER, { action: 'copy', declarationId: d.id })).status, 404, 'another business');
+  assert.equal((await staff(CASH, { action: 'copy', declarationId: d.id })).body.code, 'no_access');
+
+  // the customer: the title before the file, never the answers or a name; then the file as it was signed
+  const g = await copyPub(c.body.token);
+  assert.equal(g.status, 200);
+  assert.deepEqual(Object.keys(g.body).sort(), ['business', 'expiresAt', 'title']);
+  assert.equal(g.headers.get('x-robots-tag'), 'noindex, nofollow');
+  assert.equal(row.open_count ?? 0, 0, 'a link preview does not count as opened');
+  const f = await copyPub(c.body.token, true);
+  assert.equal(f.status, 200);
+  assert.equal(f.headers.get('content-type'), 'application/pdf');
+  assert.ok(Buffer.from(f.body as Uint8Array).equals(Buffer.from(files.get(d.pdf_path)!.bytes)), 'the stored file, not drawn again');
+  assert.equal(tables.declaration_copy_links[0].open_count, 1);
+  assert.ok(tables.declaration_copy_links[0].opened_at);
+
+  assert.equal((await copyPub('f'.repeat(64))).status, 404);
+  assert.equal((await copyPub('bad')).status, 404);
+  tables.declaration_copy_links[0].expires_at = new Date(Date.now() - 1000).toISOString();
+  const late = await copyPub(c.body.token, true);
+  assert.deepEqual([late.status, (late.body as any).code], [410, 'expired']);
+
+  const text = copyMessage('קליניקת נועם', 'נועה', 'https://x/hc/abc');
+  assert.ok(text.startsWith('היי נועה, ') && text.includes('https://x/hc/abc') && text.includes('7 ימים'));
+});
+
+test('2.147 after review: a copy link is cancelled from the card; a tablet link lasts 2 hours', async () => {
+  const { t, sent } = await sentLink();
+  await pub(sent.body.token, { declarations: [{ answers: full, acks: [true], signerName: 'נועה כהן', signature: await signature(), confirm: true }] });
+  const d = tables.declarations[0];
+  tables.declaration_copy_links = [];
+  const c = await staff(PRAC, { action: 'copy', declarationId: d.id });
+  const card = await staff(PRAC, { action: 'lead', leadId: NOA });
+  assert.equal(card.body.copies.length, 1);
+  assert.ok(!JSON.stringify(card.body.copies).includes('token'), 'never the token or its hash');
+  assert.equal((await staff(OTHER, { action: 'copy-cancel', copyId: card.body.copies[0].id })).status, 404, 'another business');
+  assert.equal((await staff(PRAC, { action: 'copy-cancel', copyId: card.body.copies[0].id })).status, 200);
+  assert.equal((await copyPub(c.body.token, true)).status, 410, 'the link stops at once');
+
+  const here = await staff(PRAC, { action: 'send', leadId: NOA, templateIds: [t.id], here: true });
+  const ttl = Date.parse(here.body.request.expires_at) - Date.now();
+  assert.ok(ttl > 1.9 * 3_600_000 && ttl <= 2 * 3_600_000, `2 hours, was ${ttl}`);
 });
