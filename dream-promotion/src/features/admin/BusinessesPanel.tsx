@@ -18,7 +18,7 @@ import { MILESTONES, milestoneCount, type Milestones } from './milestones';
 type Biz = {
   id: string; name: string; slug: string; status: string; paidUntil: string | null; graceDays: number; lockReason: string;
   state: BizState; lastDay: string | null; daysLeft: number | null; endingSoon: boolean;
-  members: { role: string; access?: Access; attendanceRole?: string | null; email: string; name: string; locations?: string[] | null }[];
+  members: { role: string; access?: Access; attendanceRole?: string | null; email: string; name: string; locations?: string[] | null; sharedDesk?: boolean }[];
   /** 2.107 (migration 5800): what the business bought; null = before the migration (everything) */
   modules?: string[] | null;
   /** migration 4600: the business's locations, the main one first (one or none: nothing to choose) */
@@ -158,6 +158,17 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
                     <button key={m.email} type="button" className="me-1 underline decoration-dotted" title="הסרה" onClick={() => removeMember(b, m.email)}>{m.email || m.name}</button>
                   ))}</p>
                 ))}
+                {b.members.some((m) => inCalendar(m) && m.email && m.sharedDesk !== undefined) && (
+                  <div className="mt-1 grid gap-0.5 text-xs">
+                    {b.members.filter((m) => inCalendar(m) && m.email && m.sharedDesk !== undefined).map((m) => (
+                      <label key={m.email} className="flex items-center gap-1.5 text-muted">
+                        <input type="checkbox" checked={Boolean(m.sharedDesk)} disabled={!!busy}
+                          onChange={(e) => void act(b, 'member_shared_desk', { email: m.email, on: e.target.checked }, e.target.checked ? 'מכשיר משותף: בכל תור חדש — "מי קבע/ה"' : 'כבר לא מכשיר משותף')} />
+                        🖥️ מכשיר משותף (במשרד) — {m.email}: בכל תור חדש חובה לרשום מי קבע/ה
+                      </label>
+                    ))}
+                  </div>
+                )}
                 {b.members.some((m) => m.access === 'register') && (
                   <p className="mt-0.5 text-xs text-muted">🧾 קופה בלבד: {b.members.filter((m) => m.access === 'register').map((m) => (
                     <button key={m.email} type="button" className="me-1 underline decoration-dotted" title="הסרה" onClick={() => removeMember(b, m.email)}>{m.email || m.name}</button>

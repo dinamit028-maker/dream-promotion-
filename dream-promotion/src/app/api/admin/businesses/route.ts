@@ -33,6 +33,8 @@ export const dynamic = 'force-dynamic';
  *        Also for a member who forgot the password. Never for a super admin's account.
  *  PATCH { id, action: 'set_password', email, password } — 2.109.2: a new password for a member of the business (one the
  *        super admin gave, mistyped or forgotten). Never for a super admin's account. The same rules, never sent back.
+ *  PATCH { id, action: 'member_shared_desk', email, on } — 2.148: a calendar member on a shared device (the office's tablet):
+ *        every new appointment names who booked it (migration 9000).
  *  PATCH { id, action: 'member_locations', email, locations: string[] | null } — a member works only in these locations of the
  *        business (T12א, migration 4600; null = all of them). The database checks them and logs the change (member.locations).
  */
@@ -126,7 +128,9 @@ export async function GET(req: Request) {
         members: (members.data ?? []).filter((m) => m.business_id === b.id)
           .map((m: any) => ({ role: m.role, access: accessOf(m.access), attendanceRole: m.attendance_role ?? null,
             email: person.get(m.user_id)?.email ?? '', name: person.get(m.user_id)?.full_name ?? '',
-            locations: Array.isArray(m.locations) ? m.locations.map(String) : null })),
+            locations: Array.isArray(m.locations) ? m.locations.map(String) : null,
+            // 2.148 (migration 9000): a shared device — before the migration, undefined
+            sharedDesk: typeof m.shared_desk === 'boolean' ? m.shared_desk : undefined })),
         // the main location first (its id is the business's)
         locations: (places.error ? [] : places.data ?? []).filter((l: any) => l.business_id === b.id)
           .sort((x: any, y: any) => Number(y.id === b.id) - Number(x.id === b.id))
@@ -323,6 +327,20 @@ export async function PATCH(req: Request) {
       const { data: m, error } = await db.from('business_members').update({ locations: list }).eq('business_id', id).eq('user_id', uid).select('user_id').maybeSingle();
       if (error) return bad(/locations/.test(error.message) ? NO_LOCATIONS : error.message);
       if (!m) return bad(`${email} לא חבר/ה בעסק הזה.`);
+      return NextResponse.json({ ok: true });
+    }
+    // 2.148: a shared device (the office's tablet) — every new appointment from it names who booked it. Only a calendar
+    // member ("יומן בלבד" / "יומן ולידים"), never an owner: a person's own account always says who they are
+    case 'member_shared_desk': {
+      const email = cleanEmail(body.email);
+      if (typeof body.on !== 'boolean') return bad('ערך לא תקין');
+      const uid = await signedUpUser(db, email);
+      if (!uid) return bad('המשתמש לא נמצא');
+      const { data: cur } = await db.from('business_members').select('access').eq('business_id', id).eq('user_id', uid).maybeSingle();
+      if (!cur) return bad(`${email} לא חבר/ה בעסק הזה.`);
+      if (body.on && !['calendar', 'agenda'].includes(String((cur as { access?: string }).access))) return bad('מכשיר משותף — רק למשתמש "יומן בלבד" או "יומן ולידים".');
+      const { error } = await db.from('business_members').update({ shared_desk: body.on }).eq('business_id', id).eq('user_id', uid);
+      if (error) return bad(/shared_desk/.test(error.message) ? 'צריך להריץ את מיגרציה 20261222009000 (מכשיר משותף) קודם.' : error.message);
       return NextResponse.json({ ok: true });
     }
     default: return bad('פעולה לא מוכרת');

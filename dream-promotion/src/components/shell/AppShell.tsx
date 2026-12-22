@@ -89,6 +89,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         if (r.ok) {
           current = j.business?.id ?? null; setBiz({ current: j.business, list: j.businesses ?? [], superAdmin: Boolean(j.superAdmin) });
           useApp.getState().setAccess(accessOf(j.access));
+          useApp.getState().setSharedDesk(j.sharedDesk === true);
           if (Array.isArray(j.modules)) setModules(j.modules);
         }
       } catch { /* the app still opens; data comes from row-level security anyway */ }

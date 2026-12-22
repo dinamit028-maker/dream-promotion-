@@ -38,6 +38,9 @@ interface AppState {
    *  leads only (2.109). The database enforces it too. */
   access: 'full' | 'register' | 'calendar' | 'agenda';
   setAccess: (a: 'full' | 'register' | 'calendar' | 'agenda') => void;
+  /** 2.148: a shared device (the office's tablet, business_members.shared_desk) — every new appointment names who booked it */
+  sharedDesk: boolean;
+  setSharedDesk: (v: boolean) => void;
   /** the register fills the whole screen (no menus) — a tablet / POS at the counter */
   kiosk: boolean;
   setKiosk: (k: boolean) => void;
@@ -101,6 +104,8 @@ export const useApp = create<AppState>()(
       businessId: null,
       access: 'full',
       setAccess: (access) => set({ access }),
+      sharedDesk: false,
+      setSharedDesk: (sharedDesk) => set({ sharedDesk }),
       kiosk: false,
       setKiosk: (kiosk) => set({ kiosk }),
       syncing: false,
@@ -150,7 +155,7 @@ export const useApp = create<AppState>()(
       },
 
       signOutLocal: () => set({
-        userId: null, businessId: null, access: 'full', kiosk: false, onboarded: false, brand: emptyBrand, analysis: null,
+        userId: null, businessId: null, access: 'full', sharedDesk: false, kiosk: false, onboarded: false, brand: emptyBrand, analysis: null,
         content: [], media: [], leads: [], activities: [], ads: [], pronunciations: [],
       }),
       openEditor: (id) => set({ editingId: id }),

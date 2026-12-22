@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic';
 
 /**
  * The business this user works in now, and the ones they may switch to.
- *  GET  → { business, businesses[], superAdmin, access, modules } — drives the "העסק נעול" banner, the business switcher
+ *  GET  → { business, businesses[], superAdmin, access, sharedDesk, modules } — drives the "העסק נעול" banner, the business switcher
  *         and the register-only screen of a cashier (access 'register'), the calendar-and-leads screens (access 'calendar')
  *  POST { id } → work in that business from now on (super admin: any; others: one they are a member of).
  *        Row-level security then shows only that business's data (migration 20261004002500).
@@ -36,7 +36,14 @@ export async function GET(req: Request) {
   }
   const businesses = list.map((b) => { const v = bizView(b); return { id: b.id, name: b.name, state: v.state, lastDay: v.lastDay, daysLeft: v.daysLeft }; });
   const access = superAdmin ? 'full' : await memberAccess(userId, id);
-  return NextResponse.json({ business: businesses.find((b) => b.id === id) ?? null, businesses, superAdmin, access, modules: await businessModules(id) });
+  // 2.148 (migration 9000): a shared device (the office's tablet) — every new appointment names who booked it. Before the
+  // migration (no column), or a super admin: false
+  let sharedDesk = false;
+  if (!superAdmin && id) {
+    const { data: sd, error: sdErr } = await db.from('business_members').select('shared_desk').eq('user_id', userId).eq('business_id', id).maybeSingle();
+    sharedDesk = !sdErr && Boolean((sd as { shared_desk?: boolean } | null)?.shared_desk);
+  }
+  return NextResponse.json({ business: businesses.find((b) => b.id === id) ?? null, businesses, superAdmin, access, sharedDesk, modules: await businessModules(id) });
 }
 
 export async function POST(req: Request) {

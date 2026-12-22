@@ -20,6 +20,8 @@ export interface Appointment {
   locationId?: string | null;
   /** 2.105 (migration 5700): the practitioner (a person of the team, lead_staff); none = waiting for one, or before the migration */
   staffId?: string | null;
+  /** 2.148 (migration 9000): who booked it on a shared device (the office's tablet) — set once, by the database's rules */
+  bookedByName?: string | null;
 }
 
 export const DEFAULT_SETTINGS: BookingSettings = {
@@ -31,7 +33,7 @@ export const DEFAULT_SETTINGS: BookingSettings = {
 const fromRow = (r: any): Appointment => ({
   id: r.id, serviceId: r.service_id, serviceName: r.service_name ?? '', leadId: r.lead_id, name: r.name, phone: r.phone ?? '', email: r.email ?? '',
   note: r.note ?? '', start: r.start_at, end: r.end_at, status: r.status, source: r.source, locationId: r.location_id ?? null,
-  staffId: r.staff_id ?? null,
+  staffId: r.staff_id ?? null, bookedByName: r.booked_by_name ?? null,
 });
 
 /** clear message for the errors a user can act on */
@@ -44,6 +46,8 @@ export const bookingError = (e: any): string => {
   if (e?.code === '23505' || /duplicate key.*slug/i.test(m)) return 'הכתובת הזו כבר תפוסה. בחרו כתובת אחרת.';
   if (/slug_check|check constraint.*slug/i.test(m)) return 'כתובת הדף: אותיות באנגלית קטנות, ספרות ומקף, 3–40 תווים.';
   if (e?.code === '42501' || /not allowed/i.test(m)) return 'אין הרשאה לקבוע תור בסניף הזה.';
+  // 2.148: the office's tablet — who booked it is required (migration 9000)
+  if (/booked_by_name/.test(m)) return 'כתבו מי קבע/ה את התור (עד 40 תווים).';
   if (/booking_services_deposit_check/.test(m)) return 'המקדמה: סכום גדול מאפס, ולא יותר ממחיר השירות.';
   if (/deposit/.test(m) && /column|schema cache/i.test(m)) return 'צריך להריץ את מיגרציה 20261010004300 (לינק לתשלום ומקדמה) ב-Supabase לפני שמגדירים מקדמה.';
   if (/relation .* does not exist|schema cache/i.test(m)) return 'צריך להריץ את מיגרציית זימון התורים ב-Supabase (20261003001000).';
@@ -178,6 +182,8 @@ export const BookingAPI = {
       ...(a.locationId ? { location_id: a.locationId } : {}),
       // 2.105: the practitioner — sent only when there is one (before migration 5700 there is no such column)
       ...(a.staffId ? { staff_id: a.staffId } : {}),
+      // 2.148: only from a shared device (before migration 9000 there is no such column)
+      ...(a.bookedByName ? { booked_by_name: a.bookedByName } : {}),
     }).select('*').single();
     if (error) throw error;
     return fromRow(data);
