@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261222008900 — a personal link to the copy of a signed health declaration (2.147.0).
--- Prepared — not applied yet. Run in the SQL Editor as ONE script, lock_timeout 5s. The word "delete" (which the MCP stops on)
+-- Applied to the live database on 22.12.2026 (via the MCP, with the owner's approval; verified read-only). Run as ONE script, lock_timeout 5s. The word "delete" (which the MCP stops on)
 -- is in it, unavoidably: the foreign keys' "on delete cascade" (below, and why) and the _viewer_delete policy's name and
 -- command. No statement that removes a row or an object; the rollback notes at the end are in words only.
 --
