@@ -143,7 +143,9 @@ export const OUTCOMES: { id: 'talked' | 'no_answer' | 'booked' | 'irrelevant'; l
   { id: 'irrelevant', label: '✕ לא רלוונטי', status: 'לא רלוונטי', kind: 'status', body: 'לא רלוונטי — עבר ל"לא רלוונטי"' },
 ];
 /** the outcome that the lead is already at (a stage answer that changes nothing is not logged twice) */
-export const outcomeIsCurrent = (o: (typeof OUTCOMES)[number], status: LeadStatus) => o.status !== null && o.status === status;
+// "דיברנו" on "מעוניין" is the same answer (both are "דיברנו" on the board) — it does not move the lead back
+export const outcomeIsCurrent = (o: (typeof OUTCOMES)[number], status: LeadStatus) =>
+  o.status !== null && (o.status === status || (o.id === 'talked' && status === 'מעוניין'));
 
 /** money, treatments and photos on a lead's card: a customer, or something is already there */
 export const showClientFile = (l: Pick<Lead, 'status' | 'value'>) => l.status === 'נסגר' || Number(l.value) > 0;

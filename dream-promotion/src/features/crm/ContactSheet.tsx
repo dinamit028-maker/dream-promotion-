@@ -40,7 +40,6 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
   const full = isCloudConfigured && !calendarOnly;
   const lead = leads.find((l) => l.id === leadId) ?? null;
   const history = useMemo(() => activities.filter((a) => a.leadId === leadId), [activities, leadId]);
-  const { view: routing } = useLeadRouting();
   const [outcomeAt, setOutcomeAt] = useState(0);
 
   const [draft, setDraft] = useState<Lead | null>(lead);
@@ -126,8 +125,10 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
     setOutcomeAt(t);
     if (o.status === null) { addActivity(lead!.id, o.kind, o.body); return; }
     if (outcomeIsCurrent(o, lead!.status)) return;
+    // a customer does not go back a stage by one tap
+    if (lead!.status === 'נסגר' && !window.confirm(`${lead!.name} כבר לקוח/ה. להעביר ל"${stageOf(o.status).label}"?`)) return;
     addActivity(lead!.id, 'status', o.body);
-    updateLead(lead!.id, { status: o.status });
+    updateLead(lead!.id, o.id === 'irrelevant' ? { status: o.status } : { status: o.status, lastContact: new Date().toISOString() });
   }
   const fuState = followupState(lead);
   const inbox = channelOfSource(lead.source);
@@ -156,16 +157,13 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
           <h3 className="truncate font-display text-xl font-extrabold">{lead.name}</h3>
           <p className="text-xs text-muted">
             {lead.source || 'ידני'} · נוסף {lead.date}{lead.lastContact ? ` · קשר אחרון ${formatIL(lead.lastContact, { dateStyle: 'short' })}` : ''}
-            {lead.value ? ` · ₪${Number(lead.value).toLocaleString('he-IL')}` : ''}
+            {lead.value && !calendarOnly ? ` · ₪${Number(lead.value).toLocaleString('he-IL')}` : ''}
           </p>
         </div>
         <CloseButton onClick={onClose} />
       </div>
 
-      {leadView && routing && routing.departments.length > 0 && (() => {
-        const d = routing.departments.find((x) => x.id === lead.departmentId);
-        return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? d.name : 'בלי מחלקה'}</p>;
-      })()}
+      {full && <DeptLine departmentId={lead.departmentId ?? null} />}
 
       {/* quick actions */}
       <div className="mb-4 flex flex-wrap gap-2">
@@ -225,7 +223,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <section aria-label="תשובות בטופס" className="mb-4 rounded-2xl bg-surface-2 p-3">
           <p className="mb-1.5 text-sm font-semibold">תשובות בטופס</p>
           <dl className="grid gap-1.5 text-sm">
-            {answers.map((x, i) => <div key={i}><dt className="text-xs text-muted" dir="auto">{x.q}</dt><dd className="font-semibold" dir="auto">{x.a}</dd></div>)}
+            {answers.map((x, i) => <div key={i}><dt className="text-right text-xs text-muted" dir="auto">{x.q}</dt><dd className="text-right font-semibold" dir="auto">{x.a}</dd></div>)}
           </dl>
         </section>
       )}
@@ -258,6 +256,13 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Chip on={false} onClick={() => quick(7)}>בעוד שבוע</Chip>
         {lead.nextFollowup && <button type="button" className="min-h-11 text-xs text-muted underline" onClick={() => setFollowup('', fu.time)}>ביטול</button>}
       </div>
+
+      <details className="mb-4 rounded-2xl border border-line p-3">
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold">שלב: {stageOf(lead.status).label}</summary>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {STAGES.map((s) => <Chip key={s.id} on={lead.status === s.id} onClick={() => setStage(s.id)}>{s.label}</Chip>)}
+        </div>
+      </details>
 
       {/* its department and the person responsible, and the WhatsApp messages about it (2.99) */}
       {full && <LeadRoutingPanel lead={lead} />}
@@ -324,7 +329,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
       )}
       {/* details */}
       <details className="mb-4 rounded-2xl border border-line p-3" open={!lead.phone}>
-        <summary className="cursor-pointer text-sm font-semibold">פרטים</summary>
+        <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold">פרטים</summary>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">
           <Field label="שם"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
           <Field label="טלפון"><Input value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} inputMode="tel" dir="ltr" /></Field>
@@ -336,7 +341,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
-          {!calendarOnly && <button type="button" className="text-xs text-(--danger) hover:underline"
+          {!calendarOnly && <button type="button" className="min-h-11 text-xs text-(--danger) hover:underline"
             onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
             מחיקת איש הקשר
           </button>}
@@ -348,7 +353,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
           <h3 className="truncate font-display text-xl font-extrabold">{lead.name}</h3>
           <p className="text-xs text-muted">
             {lead.source || 'ידני'} · נוסף {lead.date}{lead.lastContact ? ` · קשר אחרון ${formatIL(lead.lastContact, { dateStyle: 'short' })}` : ''}
-            {lead.value ? ` · ₪${Number(lead.value).toLocaleString('he-IL')}` : ''}
+            {lead.value && !calendarOnly ? ` · ₪${Number(lead.value).toLocaleString('he-IL')}` : ''}
           </p>
         </div>
         <CloseButton onClick={onClose} />
@@ -498,4 +503,12 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
       <p className={cx('text-xs text-muted')}>כל מה שנרשם כאן גלוי רק לכם.</p>
     </Modal>
   );
+}
+
+/** the lead's department under its name (the "לידים" screen) — only where the departments are read anyway */
+function DeptLine({ departmentId }: { departmentId: string | null }) {
+  const { view } = useLeadRouting();
+  if (!view || view.departments.length === 0) return null;
+  const d = view.departments.find((x) => x.id === departmentId);
+  return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? d.name : 'בלי מחלקה'}</p>;
 }

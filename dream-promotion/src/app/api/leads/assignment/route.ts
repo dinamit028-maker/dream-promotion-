@@ -66,16 +66,18 @@ export async function POST(req: Request) {
       if (!(s as any)?.active) return bad('צריך לבחור אדם מהצוות.');
       to = s as any;
     }
+    let note: { id: string; at: string; body: string } | null = null;
     const before = l.assigned_staff_id as string | null;
     if (before !== (to?.id ?? null)) {
       const up = await db.from('leads').update({ assigned_staff_id: to?.id ?? null, routed_at: l.routed_at ?? new Date().toISOString() })
         .eq('id', leadId).eq('business_id', c.biz);
       if (up.error) return bad(up.error.message, 'db', 500);
       const { data: prev } = before ? await db.from('lead_staff').select('name').eq('id', before).maybeSingle() : { data: null };
-      await db.from('lead_activities').insert({
-        user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note',
-        body: to ? `👤 הליד הועבר ל${to.name}${(prev as any)?.name ? ` (במקום ${(prev as any).name})` : ''}` : `👤 הליד כבר לא משויך ל${(prev as any)?.name ?? 'אף אחד'}`,
+      note = { id: crypto.randomUUID(), at: new Date().toISOString(), body: to ? `👤 הליד הועבר ל${to.name}${(prev as any)?.name ? ` (במקום ${(prev as any).name})` : ''}` : `👤 הליד כבר לא משויך ל${(prev as any)?.name ?? 'אף אחד'}` };
+      const ins = await db.from('lead_activities').insert({
+        id: note.id, user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note', body: note.body, created_at: note.at,
       });
+      if (ins.error) note = null;
     }
     let sent: unknown = null;
     if (to && body.send) {
@@ -95,7 +97,7 @@ export async function POST(req: Request) {
       }
     }
     const view = await card(c.biz, leadId, true);
-    return json({ ok: true, sent, ...(view && !('missing' in view) ? view : {}) });
+    return json({ ok: true, sent, note, ...(view && !('missing' in view) ? view : {}) });
   }
 
   // 2.151: move the lead to another department (the owner) — its person becomes the department's person. Never a WhatsApp
@@ -114,6 +116,7 @@ export async function POST(req: Request) {
       if (!(d as any)?.active) return bad('צריך לבחור מחלקה פעילה.');
       dept = d as any;
     }
+    let note: { id: string; at: string; body: string } | null = null;
     if ((l.department_id ?? null) !== (dept?.id ?? null)) {
       let staffId: string | null = l.assigned_staff_id ?? null;
       if (dept?.staff_id) {
@@ -124,13 +127,14 @@ export async function POST(req: Request) {
         .eq('id', leadId).eq('business_id', c.biz);
       if (up.error) return bad(up.error.message, 'db', 500);
       const { data: prev } = l.department_id ? await db.from('lead_departments').select('name').eq('id', l.department_id).eq('business_id', c.biz).maybeSingle() : { data: null };
-      await db.from('lead_activities').insert({
-        user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note',
-        body: dept ? `🏷️ הליד הועבר למחלקה ${dept.name}${(prev as any)?.name ? ` (מ${(prev as any).name})` : ''}` : `🏷️ הליד כבר לא במחלקה${(prev as any)?.name ? ` ${(prev as any).name}` : ''}`,
+      note = { id: crypto.randomUUID(), at: new Date().toISOString(), body: dept ? `🏷️ הליד הועבר למחלקה ${dept.name}${(prev as any)?.name ? ` (מ${(prev as any).name})` : ''}` : `🏷️ הליד כבר לא במחלקה${(prev as any)?.name ? ` ${(prev as any).name}` : ''}` };
+      const ins = await db.from('lead_activities').insert({
+        id: note.id, user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note', body: note.body, created_at: note.at,
       });
+      if (ins.error) note = null;
     }
     const view = await card(c.biz, leadId, true);
-    return json({ ok: true, sent: null, ...(view && !('missing' in view) ? view : {}) });
+    return json({ ok: true, sent: null, note, ...(view && !('missing' in view) ? view : {}) });
   }
 
   if (body.action === 'resend') {

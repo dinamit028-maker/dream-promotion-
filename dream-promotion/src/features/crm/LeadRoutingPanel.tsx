@@ -4,6 +4,7 @@ import { Button, SmallSelect } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import type { Lead } from '@/types';
+import { useApp } from '@/lib/store';
 import { NO_DEPARTMENT, WA_NOT_CONNECTED, noticeLine, type NoticeView } from './lead-routing';
 import { loadCard, patchLeadRouting, postAssignment, useLeadRouting, type CardRouting } from './lead-routing-data';
 
@@ -47,6 +48,10 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
     setBusy(null);
     if (!r.ok) { setMsg({ ok: false, text: r.body?.message ?? 'הפעולה לא הצליחה.' }); return; }
     if (r.body?.lead) { setCard(r.body); patchLeadRouting(r.body.lead); }
+    // the server wrote a note in the history — show it on the open card (only that row: a reload could drop a write still on its way)
+    const note = r.body?.note as { id: string; at: string; body: string } | null | undefined;
+    if (note?.id) useApp.setState((s) => (s.activities.some((a) => a.id === note.id) ? s
+      : { activities: [{ id: note.id, leadId: lead.id, kind: 'note', body: note.body, at: note.at }, ...s.activities] }));
     const sent = r.body?.sent;
     if (sent?.status === 'sent') setMsg({ ok: true, text: 'נשלח בוואטסאפ ✓' });
     else if (sent?.status === 'failed') setMsg({ ok: false, text: `לא נשלח — קוד ${sent.code}` });
@@ -88,15 +93,15 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
       {view.owner && view.departments.some((d) => d.active && d.id !== lead.departmentId) && (
         <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
           <div className="grid min-w-0 gap-1">
-            <label htmlFor={`${ids}-dept`} className="text-xs font-semibold text-ink-2">העברה למחלקה אחרת</label>
-            <SmallSelect id={`${ids}-dept`} value={toDept} onChange={(e) => setToDept(e.target.value)} className="w-48">
+            <label htmlFor={`${ids}-dept`} className="text-xs font-semibold text-ink-2">מחלקה אחרת</label>
+            <SmallSelect id={`${ids}-dept`} value={toDept} onChange={(e) => setToDept(e.target.value)} className="h-11 w-48">
               <option value="">בחירה…</option>
               {view.departments.filter((d) => d.active && d.id !== lead.departmentId).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
             </SmallSelect>
           </div>
           <Button size="sm" variant="primary" disabled={!toDept || Boolean(busy)}
             onClick={async () => { await act('dept', { action: 'department', leadId: lead.id, departmentId: toDept }); setToDept(''); }}>
-            {busy === 'dept' ? <><Spinner />בהעברה…</> : 'העברה למחלקה'}
+            {busy === 'dept' ? <><Spinner />משנה…</> : 'שינוי מחלקה'}
           </Button>
         </div>
       )}
@@ -105,7 +110,7 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
         <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
           <div className="grid min-w-0 gap-1">
             <label htmlFor={`${ids}-to`} className="text-xs font-semibold text-ink-2">העברה לאחראי אחר</label>
-            <SmallSelect id={`${ids}-to`} value={to} onChange={(e) => setTo(e.target.value)} className="w-48">
+            <SmallSelect id={`${ids}-to`} value={to} onChange={(e) => setTo(e.target.value)} className="h-11 w-48">
               <option value="">בחירה…</option>
               {active.filter((s) => s.id !== lead.assignedStaffId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               {lead.assignedStaffId && <option value="none">בלי אחראי</option>}
