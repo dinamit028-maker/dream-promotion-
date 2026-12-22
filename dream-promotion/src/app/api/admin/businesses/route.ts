@@ -72,6 +72,9 @@ async function joinOnly(db: ReturnType<typeof adminDb>, id: string, uid: string,
   if (error) return bad(!/access/.test(error.message) ? error.message
     : access === 'agenda' ? 'צריך להריץ את מיגרציה 20261105006400 (יומן בלבד).'
     : access === 'calendar' ? 'צריך להריץ את מיגרציה 20261028006000 (יומן ולידים).' : 'צריך להריץ את מיגרציה 20261004003000 (הרשאות קופה).');
+  // 2.148: "a shared device" is only a calendar member's — any other access turns it off (before migration 9000 the column
+  // is missing: the error is ignored, nothing to turn off)
+  if (access !== 'calendar' && access !== 'agenda') await db.from('business_members').update({ shared_desk: false }).eq('business_id', id).eq('user_id', uid);
   // a new member works in this business from now on (a cashier or a calendar member has nowhere else to work)
   await db.from('profiles').update({ current_business_id: id }).eq('id', uid);
   return null;

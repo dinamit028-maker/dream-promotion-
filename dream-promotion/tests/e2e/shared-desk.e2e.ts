@@ -192,7 +192,8 @@ async function main() {
       await step(`(${label}) next time the name is offered; a second name goes first; kept after a reload`, async () => {
         let d = await openNew(p);
         assert.deepEqual(await chips(d), ['דנה']);
-        console.log(`  the field opens with: "${await d.getByLabel(NAME_FIELD).inputValue()}"`);
+        assert.equal(await d.getByLabel(NAME_FIELD).inputValue(), '', 'empty each time: whoever sits there now picks or types');
+        assert.equal(await d.getByRole('button', { name: 'קביעת התור' }).isDisabled(), true);
         await fill(d, '15:00', 'שירה לדוגמה', '050-0000022');
         await d.getByLabel(NAME_FIELD).fill('  יעל  ');
         await d.getByRole('button', { name: 'קביעת התור' }).click();

@@ -112,3 +112,18 @@ test('before migration 9000: a clear message, the cards without the field, /api/
     assert.equal((await card()).members.find((m: any) => m.email === 'office@example.test').sharedDesk, undefined);
   } finally { migrated = true; tables.business_members.forEach((m, i) => { m.shared_desk = kept[i]; }); }
 });
+
+test('2.148 after QA: another access turns "a shared device" off (only a calendar member has it)', async () => {
+  const api = await import('../src/app/api/admin/businesses/route');
+  const add = (access: string) => api.PATCH(new Request('http://x/api/admin/businesses', { method: 'PATCH',
+    headers: { authorization: 'Bearer aviv', 'content-type': 'application/json' },
+    body: JSON.stringify({ id: 'sg', action: 'add_member', email: 'office@example.test', access }) }));
+  assert.equal((await call('aviv', 'office', true)).status, 200);
+  assert.equal((await add('calendar')).status, 200);
+  assert.equal(row('office')!.shared_desk, true, 'still a calendar member — stays on');
+  assert.equal((await add('full')).status, 200);
+  assert.equal(row('office')!.access, 'full');
+  assert.equal(row('office')!.shared_desk, false, 'an owner is never a shared device');
+  assert.equal((await me('office')).sharedDesk, false);
+  row('office')!.access = 'agenda'; row('office')!.role = 'editor';
+});

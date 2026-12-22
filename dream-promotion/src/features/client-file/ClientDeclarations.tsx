@@ -100,7 +100,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     setBusy(false);
     if (!r.ok) { win.close(); setMsg({ text: r.error }); await load(); return; }
     win.location.href = `/h/${r.data.token}?here=1`;
-    setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה לוחצים "סיום — חזרה לתוכנה", וכאן יופיע "📲 שליחת העתק".' });
+    setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה לוחצים "לצוות: סיום וחזרה לתוכנה", וכאן יופיע "📲 שליחת העתק".' });
     addActivity(leadId, 'note', `נפתחה הצהרת בריאות למילוי בקליניקה: ${names(r.data.request.template_ids)}`);
     setPicking(null);
     await load();
