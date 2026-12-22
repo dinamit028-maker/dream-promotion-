@@ -12,7 +12,7 @@ import type { NoticeView, RoutingView } from './lead-routing';
  * Every change goes through the server (the owner only) and answers with the fresh view.
  */
 export type NotReady = { ready: false; connected: boolean; owner: boolean; code: string; message: string };
-type State = { view: RoutingView | NotReady | null; biz: string | null; error: string | null };
+type State = { view: RoutingView | NotReady | null; biz: string | null; error: string | null; status?: number };
 let state: State = { view: null, biz: null, error: null };
 const subs = new Set<() => void>();
 const put = (s: Partial<State>) => { state = { ...state, ...s }; subs.forEach((f) => f()); };
@@ -38,8 +38,8 @@ export function loadLeadRouting(force = false): Promise<void> {
   const p = (async () => {
     const r = await api('/api/leads/departments');
     if (useApp.getState().businessId !== biz) return; // switched business meanwhile
-    if (r.ok && r.body) put({ view: r.body, biz, error: null });
-    else put({ view: null, biz, error: r.body?.message ?? 'לא הצלחנו לטעון את המחלקות.' });
+    if (r.ok && r.body) put({ view: r.body, biz, error: null, status: r.status });
+    else put({ view: null, biz, error: r.body?.message ?? 'לא הצלחנו לטעון את המחלקות.', status: r.status });
   })().finally(() => { if (inflight?.p === p) inflight = null; });
   inflight = { biz, p };
   return p;
@@ -51,7 +51,9 @@ export function useLeadRouting() {
   const biz = useApp((x) => x.businessId ?? null);
   useEffect(() => { void loadLeadRouting(); }, [biz]);
   const view = s.biz === biz ? s.view : null;
-  return { view: view && view.ready ? view : null, notReady: view && !view.ready ? view : null, error: s.biz === biz ? s.error : null };
+  const mine = s.biz === biz;
+  // errorStatus (2.150): 403 = the person may not see the departments (a calendar member); anything else — a failure to show
+  return { view: view && view.ready ? view : null, notReady: view && !view.ready ? view : null, error: mine ? s.error : null, errorStatus: mine && s.error ? s.status ?? 0 : 0 };
 }
 
 /** an answer of the server with the whole view — kept for every screen */

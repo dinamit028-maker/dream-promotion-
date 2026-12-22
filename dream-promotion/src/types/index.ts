@@ -137,6 +137,8 @@ export interface Lead {
    * (with no department: "ללא מחלקה") and why. Set by the server only — the database refuses them from the browser.
    */
   departmentId?: string | null; assignedStaffId?: string | null; routedAt?: string | null; routedBy?: string;
+  /** read only (2.150): where the row came from ('meta_lead_ads', 'site', 'meta_social' …) and when it was created — never saved */
+  externalSource?: string; createdAt?: string;
 }
 
 export type LeadActivityKind = 'note' | 'call' | 'whatsapp' | 'email' | 'meeting' | 'status' | 'purchase';

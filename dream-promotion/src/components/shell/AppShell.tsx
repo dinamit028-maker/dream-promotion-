@@ -28,7 +28,7 @@ import { multiLocation } from '@/features/locations/locations';
 import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_STOCK, withStock, type NavItem } from './app-nav';
 import { FavoritesList, MenuSearch, SearchButton, SearchDialog, StarButton, useMenuEntries, useSearchShortcut } from './MenuTools';
 import { useFavorites } from './favorites-store';
-import { LIMITED_SCREENS, accessOf, calendarAccess, limitedTarget } from './limited-access';
+import { accessOf, calendarAccess, limitedAllows, limitedTarget } from './limited-access';
 
 export { NAV } from './app-nav';
 // phones: the four screens opened daily sit in the tab bar; "עוד" opens a sheet with every other screen
@@ -143,7 +143,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // a business without the attendance module (2.107) has no "נוכחות" in the menu
   const NAV_ALL = withStock(multi).filter((n) => n.href !== '/attendance' || !modules || modules.includes('attendance'));
   const NAV_BOTTOM = cashier ? [] : isAdmin ? [...NAV_BOTTOM_ALL, NAV_ADMIN] : NAV_BOTTOM_ALL;
-  const NAV_MAIN = access === 'full' ? NAV_ALL : NAV.filter((n) => LIMITED_SCREENS[access].includes(n.href));
+  const NAV_MAIN = access === 'full' ? NAV_ALL : NAV.filter((n) => limitedAllows(access, n.href));
   // every screen the person may open — for the search and the favorites (a cashier gets neither)
   const entries = useMenuEntries({ admin: isAdmin });
   // a cashier opening any other screen lands in the register; a calendar member in the appointments

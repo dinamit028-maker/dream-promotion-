@@ -740,7 +740,7 @@ async function main() {
       await block(k.page, /^18:30–19:30 נגה ת\./).waitFor({ timeout: 120_000 });
       await expectHeads(k.page, ['שגית 5 תורים', 'קרין 4 תורים', 'גל 7 תורים'], 'she sees everyone');
       const bar = k.page.getByRole('navigation', { name: 'ניווט' });
-      assert.deepEqual((await bar.locator('a').allInnerTexts()).map((x: string) => x.trim()), ['לקוחות', 'תורים'], 'the phone\'s tabs: hers only');
+      assert.deepEqual((await bar.locator('a').allInnerTexts()).map((x: string) => x.trim()), ['לקוחות', 'לידים', 'תורים'], 'the phone\'s tabs: hers only (2.150: + "לידים", after "לקוחות")');
       assert.equal(await k.page.getByRole('button', { name: 'עוד' }).count(), 0, 'no "עוד"');
       assert.equal(await k.page.getByRole('link', { name: 'יצירת תוכן חדש' }).count(), 0, 'no "יצירה"');
       for (const t of ['מטפלות', 'שעות פעילות', 'דף הזמנה']) assert.equal(await k.page.getByRole('button', { name: t, exact: true }).count(), 0, `no "${t}"`);

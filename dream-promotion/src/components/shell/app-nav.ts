@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react';
 import {
   House, PencilSimpleLine, FilmSlate, SquaresFour, CalendarBlank, Images, Compass, Megaphone,
-  UsersThree, ChartLineUp, PlugsConnected, GearSix, ShieldCheck, CalendarCheck, IdentificationBadge, CashRegister, Wallet, Storefront, ClipboardText,
+  UsersThree, Target, ChartLineUp, PlugsConnected, GearSix, ShieldCheck, CalendarCheck, IdentificationBadge, CashRegister, Wallet, Storefront, ClipboardText,
   Package,
 } from '@/components/ui/Icon';
 
@@ -21,6 +21,8 @@ export const NAV: NavItem[] = [
   { href: '/strategy', label: 'אסטרטגיה', Icon: Compass },
   { href: '/ads', label: 'קמפיינים', Icon: Megaphone },
   { href: '/leads', label: 'לקוחות', Icon: UsersThree },
+  // after "לקוחות" (2.150): a calendar member's phone bar keeps "לקוחות" next to the + (NAV_MAIN.slice(0, 1))
+  { href: '/leads/inbox', label: 'לידים', Icon: Target },
   { href: '/appointments', label: 'תורים', Icon: CalendarCheck },
   { href: '/declarations', label: 'הצהרות בריאות', Icon: ClipboardText },
   { href: '/register', label: 'קופה', Icon: CashRegister },
