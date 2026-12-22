@@ -32,8 +32,30 @@ export function videoErrorMessage(raw?: string, code?: string): { title: string;
   return { title: 'היצירה נכשלה', body: raw ? raw.slice(0, 220) : 'שגיאה לא מזוהה מהמנוע.' };
 }
 
+/** What the AI provider answered, as a code the screens can explain (the provider's words never reach the screen). */
+export function aiProviderCode(status?: number, message?: string): string {
+  if (typeof status !== 'number') return 'ai_error';   // not the provider's answer (a bug of ours, the database) — never a guess
+  const t = String(message ?? '').toLowerCase();
+  if (status === 401) return 'ai_key_invalid';
+  if (t.includes('credit balance') || t.includes('billing')) return 'ai_no_credit';
+  if (status === 403) return 'ai_key_invalid';
+  if (status === 404) return 'ai_model_missing';
+  if (status === 429) return 'rate_limited';
+  if (status === 529) return 'ai_overloaded';
+  return 'ai_error';
+}
+
 export function aiErrorMessage(code?: string): string {
   const t = (code ?? '').toLowerCase();
+  if (t === 'ai_key_invalid') return 'מפתח ה-AI של המערכת לא תקין. פנו למנהל המערכת.';
+  if (t === 'ai_no_credit') return 'נגמרה היתרה בחשבון ה-AI של המערכת. פנו למנהל המערכת.';
+  if (t === 'ai_model_missing') return 'מודל ה-AI של המערכת לא זמין. פנו למנהל המערכת.';
+  if (t === 'ai_overloaded') return 'מנוע ה-AI עמוס כרגע. נסו שוב בעוד דקה.';
+  if (t === 'business_locked') return 'החשבון של העסק נעול. פנו למנהל המערכת.';
+  if (t === 'view_only') return 'יש לכם הרשאת צפייה בלבד.';
+  if (t === 'register_only' || t === 'calendar_only' || t === 'agenda_only') return 'להרשאה שלכם אין גישה לכלי ה-AI.';
+  if (t === 'unavailable') return 'השירות אינו זמין כרגע.';
+  if (t === 'too_large') return 'הבקשה ארוכה מדי. קצרו את הטקסט ונסו שוב.';
   if (t.includes('quota_exceeded')) return 'הגעתם למכסה החודשית. היא מתאפסת בתחילת החודש.';
   if (t.includes('no_api_key')) return 'מנוע ה-AI לא מוגדר — חסר ANTHROPIC_API_KEY בשרת.';
   if (t.includes('access_denied')) return 'קוד הגישה שגוי. עדכנו אותו במסך ההגדרות.';

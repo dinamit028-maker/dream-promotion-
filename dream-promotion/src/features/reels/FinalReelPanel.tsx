@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useApp } from '@/lib/store';
 import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { AIService } from '@/lib/services';
+import { aiErrorMessage } from '@/lib/errors';
 import { TranscribeService } from '@/lib/services/transcribe.service';
 import { Button, Card, Chip, Field, Input, Textarea } from '@/components/ui/primitives';
 import { AdapterNote, CloseButton, Modal, Spinner } from '@/components/ui/feedback';
@@ -259,7 +260,7 @@ export function FinalReelPanel({
       const keep = auto && written && written !== brief.trim();
       setSocial({ caption: keep ? written : String(r.caption ?? '').trim(), hashtags: tags });
     } catch (e: any) {
-      setSocialError(e.code === 'no_api_key' ? 'ה-AI לא מוגדר (חסר ANTHROPIC_API_KEY).' : 'יצירת הטקסט נכשלה. נסו שוב.');
+      setSocialError(e.code === 'no_api_key' ? 'ה-AI לא מוגדר (חסר ANTHROPIC_API_KEY).' : !e.code || e.code === 'ai_error' ? 'יצירת הטקסט נכשלה. נסו שוב.' : aiErrorMessage(e.code));
     } finally { setSocialBusy(false); }
   }
   // a finished reel without hashtags gets post text + hashtags written for it, once

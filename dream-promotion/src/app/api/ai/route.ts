@@ -1,3 +1,4 @@
+import { aiProviderCode } from '@/lib/errors';
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import {
@@ -171,7 +172,7 @@ export async function POST(req: Request) {
   } catch (e: any) {
     if (slot) await releaseUsage(slot, String(e?.message ?? e));
     return NextResponse.json(
-      { code: e?.status === 429 ? 'rate_limited' : 'ai_error', message: e?.message || 'unknown' },
+      { code: aiProviderCode(e?.status, e?.message), message: e?.message || 'unknown' },
       { status: 500 },
     );
   }

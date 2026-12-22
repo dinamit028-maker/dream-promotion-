@@ -351,13 +351,16 @@ export function fillTheme(d: Draft, lang: Lang, values: Record<string, string>, 
 // ---- the run --------------------------------------------------------------------------------------------------------------------
 export type AskAnswer = { ok: true; translations: Record<string, string>; rejected: Record<string, string> } | { ok: false; code: string; message: string };
 /** an answer that stops the whole run (the rest would fail the same way) — the quota first */
-export const STOP_CODES = ['quota_exceeded', 'quota_unavailable', 'too_many_running', 'rate_limited', 'no_api_key', 'access_denied', 'unauthorized'] as const;
+export const STOP_CODES = ['quota_exceeded', 'quota_unavailable', 'too_many_running', 'rate_limited', 'no_api_key', 'access_denied', 'unauthorized', 'ai_key_invalid', 'ai_no_credit', 'ai_model_missing'] as const;
 export const STOP_HE: Record<string, string> = {
   quota_exceeded: 'מכסת ה-AI החודשית של העסק נגמרה. מה שתורגם עד עכשיו נשמר — אפשר להמשיך בחודש הבא או אחרי הגדלת המכסה.',
   quota_unavailable: 'לא ניתן לבדוק את מכסת ה-AI כרגע. מה שתורגם נשמר — נסו שוב בעוד רגע, והתרגום ימשיך מאיפה שעצר.',
   too_many_running: 'יותר מדי יצירות AI רצות עכשיו. מה שתורגם נשמר — נסו שוב בעוד רגע, והתרגום ימשיך מאיפה שעצר.',
   rate_limited: 'יותר מדי בקשות בדקה האחרונה. מה שתורגם נשמר — נסו שוב בעוד רגע, והתרגום ימשיך מאיפה שעצר.',
   no_api_key: 'מנוע ה-AI לא מוגדר.',
+  ai_key_invalid: 'מפתח ה-AI של המערכת לא תקין. מה שתורגם נשמר — פנו למנהל המערכת.',
+  ai_no_credit: 'נגמרה היתרה בחשבון ה-AI של המערכת. מה שתורגם נשמר — פנו למנהל המערכת.',
+  ai_model_missing: 'מודל ה-AI של המערכת לא זמין. מה שתורגם נשמר — פנו למנהל המערכת.',
 };
 const stopHe = (code: string, message: string) => STOP_HE[code] ?? (message || 'התרגום נעצר.');
 
