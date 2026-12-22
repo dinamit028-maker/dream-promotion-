@@ -45,7 +45,8 @@ test('/api/ai: the provider\'s refusal becomes a code that says what to fix', as
 test('aiProviderCode: by status, and by the words when the status says nothing', () => {
   assert.equal(aiProviderCode(401, ''), 'ai_key_invalid');
   assert.equal(aiProviderCode(403, 'permission_error'), 'ai_key_invalid');
-  assert.equal(aiProviderCode(undefined, '401 {"type":"error","error":{"type":"authentication_error"}}'), 'ai_key_invalid');
+  assert.equal(aiProviderCode(undefined, '401 invalid x-api-key'), 'ai_error', 'no status — not the provider, never a guess');
+  assert.equal(aiProviderCode(undefined, 'billing overloaded'), 'ai_error');
   assert.equal(aiProviderCode(400, 'credit balance is too low'), 'ai_no_credit');
   assert.equal(aiProviderCode(undefined, 'fetch failed'), 'ai_error');
 });
@@ -54,7 +55,7 @@ test('aiErrorMessage: every code the server sends has its own sentence — never
   const generic = aiErrorMessage('something_else');
   assert.equal(generic, 'הפעולה נכשלה. נסו שוב.');
   for (const code of ['ai_key_invalid', 'ai_no_credit', 'ai_model_missing', 'ai_overloaded', 'business_locked', 'view_only',
-    'register_only', 'calendar_only', 'agenda_only', 'too_large', 'quota_exceeded', 'no_api_key', 'rate_limited', 'invalid_json']) {
+    'register_only', 'calendar_only', 'agenda_only', 'too_large', 'unavailable', 'quota_exceeded', 'no_api_key', 'rate_limited', 'invalid_json']) {
     const m = aiErrorMessage(code);
     assert.notEqual(m, generic, code);
     assert.match(m, /[א-ת]/, code);
