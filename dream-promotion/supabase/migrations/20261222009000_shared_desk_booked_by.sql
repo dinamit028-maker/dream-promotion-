@@ -1,6 +1,6 @@
 -- ============================================================================================================================
 -- Migration 20261222009000 — a shared office device: who booked the appointment (2.148.0).
--- Prepared only: NOT applied to the live database (needs the owner's explicit approval; the SQL Editor). Run as ONE script,
+-- Applied to the live database on 22.12.2026 (via the MCP, with the owner's approval; verified read-only). Run as ONE script,
 -- lock_timeout 5s. No statement that removes a row or an object; the rollback notes at the end are in words only.
 --
 -- Why (the owner's decision, 22.12.2026): a business may have an internal "office" account, signed in on the office's tablet,
