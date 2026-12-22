@@ -110,9 +110,10 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     if (!r.ok) { win?.close(); setMsg({ text: r.error }); return; }
     const link = `${window.location.origin}/hc/${r.data.token}`;
     const url = waLink(r.data.phone, copyMessage(r.data.business, r.data.firstName, link));
-    if (win && url) { win.location.href = url; setMsg({ text: 'נפתח וואטסאפ עם ההעתק ללקוח/ה.' }); }
-    else { win?.close(); setMsg({ text: 'אין מספר וואטסאפ ללקוח/ה — העתיקו את הקישור ושלחו אותו בעצמכם:', link }); }
-    addActivity(leadId, 'whatsapp', `נשלח העתק של הצהרת הבריאות: ${r.data.title}`);
+    if (win && url) {
+      win.location.href = url; setMsg({ text: 'נפתח וואטסאפ עם ההעתק ללקוח/ה.' });
+      addActivity(leadId, 'whatsapp', `נשלח העתק של הצהרת הבריאות: ${r.data.title}`);   // only when WhatsApp really opened
+    } else { win?.close(); setMsg({ text: url ? 'הדפדפן חסם את החלון — העתיקו את הקישור ושלחו אותו בעצמכם:' : 'אין מספר וואטסאפ ללקוח/ה — העתיקו את הקישור ושלחו אותו בעצמכם:', link }); }
   }
   async function openPdf(id: string) {
     const win = window.open('', '_blank');
@@ -196,7 +197,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
         <ul className="mt-3 grid gap-2">
           {data.declarations.map((d) => (
             <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm">
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 basis-56">
                 <span className="block font-semibold">{title.get(d.template_id)?.title ?? 'הצהרה'} · גרסה {d.template_version}</span>
                 <span className="block text-xs text-muted">
                   נחתמה {formatIL(d.signed_at)} · {d.valid_until ? (validOn(d.valid_until, today) ? `בתוקף עד ${ddmmyyyy(d.valid_until)}` : `פגה ב-${ddmmyyyy(d.valid_until)}`) : 'בלי הגבלת תוקף'}
@@ -208,8 +209,10 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
                   </span>
                 )}
               </span>
-              <Button size="sm" variant="ghost" onClick={() => openPdf(d.id)}>צפה ב-PDF</Button>
-              <Button size="sm" variant="ghost" disabled={busy} onClick={() => sendCopy(d.id)}>📲 העתק בוואטסאפ</Button>
+              <span className="flex flex-wrap gap-2">
+                <Button size="sm" variant="ghost" onClick={() => openPdf(d.id)}>צפה ב-PDF</Button>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={() => sendCopy(d.id)}>📲 העתק בוואטסאפ</Button>
+              </span>
             </li>
           ))}
         </ul>

@@ -61,7 +61,7 @@ const storage = {
     remove: async (paths: string[]) => { const gone = paths.filter((p) => files.delete(p)); return { data: gone.map((name) => ({ name })), error: null }; },
     list: async (folder: string) => ({ data: [...files.keys()].filter((p) => p.startsWith(`${folder}/`) && !p.slice(folder.length + 1).includes('/'))
       .map((p) => ({ name: p.slice(folder.length + 1), id: 'f' })), error: null }),
-    download: async (path: string) => { const f = files.get(path); return f ? { data: new Blob([f.bytes], { type: f.contentType }), error: null } : { data: null, error: { message: 'not found' } }; },
+    download: async (path: string) => { const f = files.get(path); return f ? { data: new Blob([new Uint8Array(f.bytes)], { type: f.contentType }), error: null } : { data: null, error: { message: 'not found' } }; },
     createSignedUrl: async (path: string, s: number) => { events.push(`sign:${path}`); return { data: { signedUrl: `https://sb.test/${path}?ttl=${s}` }, error: null }; },
   }),
 };

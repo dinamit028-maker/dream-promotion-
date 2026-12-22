@@ -42,7 +42,7 @@ const nextConfig = {
       {
         // a customer's health declaration (/h/<token>): never indexed, never framed, no script, style or connection
         // from anywhere but this site (Next's own inline scripts need 'unsafe-inline'; development also needs eval)
-        source: '/h/:path*',
+        source: '/:dir(h|hc)/:path*',   // 2.147: also the customer's copy (/hc/<token>)
         headers: [
           { key: 'X-Robots-Tag', value: 'noindex, nofollow' },
           { key: 'Referrer-Policy', value: 'no-referrer' },
