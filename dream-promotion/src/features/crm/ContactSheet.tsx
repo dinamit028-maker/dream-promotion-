@@ -14,6 +14,8 @@ import { authHeaders } from '@/lib/services/http';
 import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { CrmFinance } from './CrmFinance';
 import { LeadRoutingPanel } from './LeadRoutingPanel';
+import { OUTCOMES, formAnswers, outcomeIsCurrent, showClientFile } from './lead-board';
+import { useLeadRouting } from './lead-routing-data';
 import { ClientPhotos } from '@/features/client-file/ClientPhotos';
 import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
 import { ClientTimeline } from '@/features/client-file/ClientTimeline';
@@ -25,7 +27,12 @@ const REPLY_IN = { messenger: 'תשובה במסנג׳ר', fb: 'תשובה לת�
 const LOG_KINDS: LeadActivityKind[] = ['note', 'call', 'whatsapp', 'meeting', 'purchase'];
 
 /** One contact: details, stage, next follow-up, timeline, quick actions and an AI follow-up message. */
-export function ContactSheet({ leadId, onClose }: { leadId: string | null; onClose: () => void }) {
+/**
+ * leadView (2.151, from the "לידים" screen): the card of a lead, in the order of a call — name and department, call / WhatsApp,
+ * the form's answers, "מה קרה בשיחה", the follow-up reminder, moving it, the history; money, treatments and photos only for a
+ * customer or when something is already there (otherwise folded). Without it — the card exactly as before.
+ */
+export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: string | null; onClose: () => void; leadView?: boolean }) {
   const { leads, activities, brand, updateLead, deleteLead, addActivity, deleteActivity } = useApp();
   // 2.109: a calendar member ("יומן ולידים") — 2.111: the whole card but money (the owner of the system, 31.10.2026): the
   // client file, the AI follow-up and the messages are theirs too; no money, routing (the owner's) or deleting
@@ -33,6 +40,8 @@ export function ContactSheet({ leadId, onClose }: { leadId: string | null; onClo
   const full = isCloudConfigured && !calendarOnly;
   const lead = leads.find((l) => l.id === leadId) ?? null;
   const history = useMemo(() => activities.filter((a) => a.leadId === leadId), [activities, leadId]);
+  const { view: routing } = useLeadRouting();
+  const [outcomeAt, setOutcomeAt] = useState(0);
 
   const [draft, setDraft] = useState<Lead | null>(lead);
   const [tagsText, setTagsText] = useState('');
@@ -110,8 +119,19 @@ export function ContactSheet({ leadId, onClose }: { leadId: string | null; onClo
     window.open(url, '_blank', 'noopener');
     addActivity(lead!.id, 'whatsapp', text.slice(0, 300));
   }
+  /** "מה קרה בשיחה" — a stage answer moves the lead (and is logged once); "לא ענתה" is logged and the lead stays where it is */
+  function outcome(o: (typeof OUTCOMES)[number]) {
+    const t = Date.now();
+    if (t - outcomeAt < 700) return; // a double tap is one answer
+    setOutcomeAt(t);
+    if (o.status === null) { addActivity(lead!.id, o.kind, o.body); return; }
+    if (outcomeIsCurrent(o, lead!.status)) return;
+    addActivity(lead!.id, 'status', o.body);
+    updateLead(lead!.id, { status: o.status });
+  }
   const fuState = followupState(lead);
   const inbox = channelOfSource(lead.source);
+  const answers = leadView ? formAnswers(lead.notes, 8) : [];
   /** answers on Messenger / under the comment, through Meta — the server writes it into the history */
   async function sendReply() {
     const text = reply.text.trim();
@@ -130,6 +150,199 @@ export function ContactSheet({ leadId, onClose }: { leadId: string | null; onClo
 
   return (
     <Modal open={Boolean(leadId)} onClose={onClose} wide>
+      {leadView ? <>
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h3 className="truncate font-display text-xl font-extrabold">{lead.name}</h3>
+          <p className="text-xs text-muted">
+            {lead.source || 'ידני'} · נוסף {lead.date}{lead.lastContact ? ` · קשר אחרון ${formatIL(lead.lastContact, { dateStyle: 'short' })}` : ''}
+            {lead.value ? ` · ₪${Number(lead.value).toLocaleString('he-IL')}` : ''}
+          </p>
+        </div>
+        <CloseButton onClick={onClose} />
+      </div>
+
+      {leadView && routing && routing.departments.length > 0 && (() => {
+        const d = routing.departments.find((x) => x.id === lead.departmentId);
+        return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? d.name : 'בלי מחלקה'}</p>;
+      })()}
+
+      {/* quick actions */}
+      <div className="mb-4 flex flex-wrap gap-2">
+        {lead.phone && <a href={telLink(lead.phone)} onClick={() => addActivity(lead.id, 'call', 'התקשרתי')} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm font-semibold hover:border-primary">📞 התקשרות</a>}
+        {waLink(lead.phone) && <a href={waLink(lead.phone)} target="_blank" rel="noopener" onClick={() => addActivity(lead.id, 'whatsapp', 'פתחתי שיחת וואטסאפ')} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm font-semibold hover:border-primary">💬 וואטסאפ</a>}
+        {lead.email && <a href={`mailto:${lead.email}`} onClick={() => addActivity(lead.id, 'email', 'שלחתי מייל')} className="inline-flex min-h-11 items-center rounded-full border border-line px-4 text-sm font-semibold hover:border-primary">✉️ מייל</a>}
+        <Button size="sm" variant="ghost" onClick={suggest} disabled={ai.busy}>{ai.busy ? <><Spinner />מנסח…</> : '✨ הצעת הודעת המשך'}</Button>
+      </div>
+
+      {(ai.text || ai.error) && (
+        <div className="mb-4 rounded-2xl bg-primary-soft p-3">
+          {ai.error ? <p className="text-sm text-warn">{ai.error}</p> : (
+            <>
+              <Textarea value={ai.text} onChange={(e) => setAi({ ...ai, text: e.target.value })} className="min-h-[90px] bg-surface" aria-label="הודעת המשך" />
+              <div className="mt-2 flex flex-wrap gap-2">
+                {waLink(lead.phone) && <Button size="sm" variant="primary" onClick={() => sendWhatsApp(ai.text)}>שליחה בוואטסאפ</Button>}
+                <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(ai.text)}>העתקה</Button>
+                <Button size="sm" variant="ghost" onClick={suggest}>נוסח אחר</Button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {inbox && (
+        <div className="mb-4 rounded-2xl border border-line p-3">
+          <p className="mb-1.5 text-sm font-semibold">↩️ {REPLY_IN[inbox]}</p>
+          <Textarea value={reply.text} onChange={(e) => setReply({ ...reply, text: e.target.value, sent: false })} className="min-h-[70px]"
+            placeholder="כתבו כאן את התשובה — היא תישלח ישירות אליו/ה" aria-label={REPLY_IN[inbox]} />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="primary" onClick={sendReply} disabled={reply.busy || !reply.text.trim()}>{reply.busy ? <><Spinner />שולח…</> : 'שליחה'}</Button>
+            {reply.sent && <span className="text-xs font-semibold text-(--ok,#16a34a)">נשלח ✓ ונשמר בהיסטוריה</span>}
+          </div>
+          {reply.error && <p className="mt-2 text-sm text-warn">{reply.error}</p>}
+          {inbox === 'messenger' && <p className="mt-1.5 text-xs text-muted">במסנג׳ר אפשר לענות עד 24 שעות מההודעה האחרונה של הלקוח/ה.</p>}
+        </div>
+      )}
+
+      {posts.length > 0 && (
+        <div className="mb-4">
+          <p className="mb-1.5 text-sm font-semibold">הגיב/ה על {posts.length === 1 ? 'הפוסט' : 'הפוסטים'}</p>
+          <div className="flex gap-2 overflow-x-auto pb-1">
+            {posts.map((p) => (
+              <a key={p.url} href={p.url} target="_blank" rel="noopener" className="w-40 shrink-0 overflow-hidden rounded-xl border border-line hover:border-primary">
+                {p.image
+                  ? <img src={p.image} alt="" loading="lazy" className="h-40 w-40 object-cover" />
+                  : <span className="flex h-20 w-40 items-center justify-center bg-primary-soft text-2xl">🖼️</span>}
+                <span className="line-clamp-2 block p-1.5 text-xs text-ink-2" dir="auto">{p.text || 'פתיחת הפוסט'}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* the form's answers (2.151) */}
+      {answers.length > 0 && (
+        <section aria-label="תשובות בטופס" className="mb-4 rounded-2xl bg-surface-2 p-3">
+          <p className="mb-1.5 text-sm font-semibold">תשובות בטופס</p>
+          <dl className="grid gap-1.5 text-sm">
+            {answers.map((x, i) => <div key={i}><dt className="text-xs text-muted" dir="auto">{x.q}</dt><dd className="font-semibold" dir="auto">{x.a}</dd></div>)}
+          </dl>
+        </section>
+      )}
+
+      {/* what happened on the call (2.151) */}
+      <p className="mb-1.5 text-sm font-semibold">מה קרה בשיחה?</p>
+      <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+        {OUTCOMES.map((o) => {
+          const on = outcomeIsCurrent(o, lead.status);
+          return (
+            <button key={o.id} type="button" onClick={() => outcome(o)} aria-pressed={on}
+              className={cx('min-h-11 rounded-xl border px-3 text-sm font-bold text-ink', on ? 'border-primary bg-primary/15' : 'border-line hover:border-primary')}>
+              {o.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {/* follow-up */}
+      <p className="mb-1.5 text-sm font-semibold">
+        תזכורת לחזור אליו/ה
+        {fuState === 'overdue' && <span className="ms-2 text-xs font-bold text-(--danger)">עבר הזמן</span>}
+        {fuState === 'today' && <span className="ms-2 text-xs font-bold text-warn">היום</span>}
+      </p>
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Input type="date" value={fu.date} onChange={(e) => setFollowup(e.target.value, fu.time)} className="h-11 w-auto py-1" aria-label="תאריך" />
+        <Input type="time" value={fu.time} onChange={(e) => fu.date && setFollowup(fu.date, e.target.value)} className="h-11 w-auto py-1" aria-label="שעה" />
+        <Chip on={false} onClick={() => quick(1)}>מחר</Chip>
+        <Chip on={false} onClick={() => quick(3)}>בעוד 3 ימים</Chip>
+        <Chip on={false} onClick={() => quick(7)}>בעוד שבוע</Chip>
+        {lead.nextFollowup && <button type="button" className="min-h-11 text-xs text-muted underline" onClick={() => setFollowup('', fu.time)}>ביטול</button>}
+      </div>
+
+      {/* its department and the person responsible, and the WhatsApp messages about it (2.99) */}
+      {full && <LeadRoutingPanel lead={lead} />}
+
+      {/* timeline: CRM activities + the client file and appointments (§6) */}
+      {isCloudConfigured
+        ? <ClientTimeline leadId={lead.id} history={history} onDelete={calendarOnly ? undefined : deleteActivity} />
+        : history.length > 0 && (
+          <div className="mb-5">
+            <p className="mb-2 text-sm font-semibold">היסטוריה</p>
+            <ol className="grid max-h-60 gap-2 overflow-y-auto pe-1">
+              {history.map((a) => (
+                <li key={a.id} className="flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2 text-sm">
+                  <span aria-hidden>{ACTIVITY_HE[a.kind].icon}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="text-xs text-muted">{ACTIVITY_HE[a.kind].label} · {formatIL(a.at)}</span>
+                    {a.body && <span className="block whitespace-pre-wrap" dir="auto">{a.body}</span>}
+                  </span>
+                  {!calendarOnly && <button type="button" onClick={() => deleteActivity(a.id)} className="text-xs text-muted hover:text-(--danger)" aria-label="מחיקה">✕</button>}
+                </li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+      {/* log something */}
+      <div className="mb-4 rounded-2xl border border-line p-3">
+        <div className="mb-2 flex flex-wrap gap-1.5">
+          {LOG_KINDS.filter((k) => !calendarOnly || k !== 'purchase').map((k) => <Chip key={k} on={logKind === k} onClick={() => setLogKind(k)}>{ACTIVITY_HE[k].icon} {ACTIVITY_HE[k].label}</Chip>)}
+        </div>
+        <Textarea value={logText} onChange={(e) => setLogText(e.target.value)} className="min-h-[64px]"
+          placeholder={logKind === 'purchase' ? 'מה נקנה (לא חובה)' : 'מה קרה? למשל: מתעניינת בטיפול לייזר, ביקשה מחיר'} aria-label="תיעוד" />
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          {logKind === 'purchase' && <Input type="number" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="סכום ₪" className="h-9 w-32 py-1" aria-label="סכום" />}
+          <Button size="sm" variant="primary" onClick={log}>הוספה לתיעוד</Button>
+        </div>
+      </div>
+
+      {showClientFile(lead) ? <>
+      {/* the contact's money (2.51; T7 — 2.97): what is owed, documents, payments, a plan's payments, quotes, recurring charges,
+            links — and their packages (2.87), shown in the same box also while it is closed */}
+        {full && <CrmFinance leadId={lead.id} />}
+  
+        {/* the client file: declarations and photos (owner and marked practitioners only — nothing is shown to anyone else) */}
+        {isCloudConfigured && <ClientDeclarations leadId={lead.id} />}
+        {isCloudConfigured && <ClientSessions leadId={lead.id} />}
+        {isCloudConfigured && <ClientPhotos leadId={lead.id} />}
+  
+      </> : (
+        <details className="mb-4 rounded-2xl border border-line p-3">
+          <summary className="min-h-11 cursor-pointer content-center text-sm font-semibold">תיק לקוח{full ? ' וכספים' : ''}</summary>
+          <div className="mt-3">
+      {/* the contact's money (2.51; T7 — 2.97): what is owed, documents, payments, a plan's payments, quotes, recurring charges,
+                links — and their packages (2.87), shown in the same box also while it is closed */}
+            {full && <CrmFinance leadId={lead.id} />}
+      
+            {/* the client file: declarations and photos (owner and marked practitioners only — nothing is shown to anyone else) */}
+            {isCloudConfigured && <ClientDeclarations leadId={lead.id} />}
+            {isCloudConfigured && <ClientSessions leadId={lead.id} />}
+            {isCloudConfigured && <ClientPhotos leadId={lead.id} />}
+      
+          </div>
+        </details>
+      )}
+      {/* details */}
+      <details className="mb-4 rounded-2xl border border-line p-3" open={!lead.phone}>
+        <summary className="cursor-pointer text-sm font-semibold">פרטים</summary>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <Field label="שם"><Input value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} /></Field>
+          <Field label="טלפון"><Input value={draft.phone} onChange={(e) => setDraft({ ...draft, phone: e.target.value })} inputMode="tel" dir="ltr" /></Field>
+          <Field label="אימייל"><Input value={draft.email ?? ''} onChange={(e) => setDraft({ ...draft, email: e.target.value })} inputMode="email" dir="ltr" /></Field>
+          <Field label="מקור"><Input value={draft.source} onChange={(e) => setDraft({ ...draft, source: e.target.value })} placeholder="אינסטגרם, המלצה, אתר…" /></Field>
+          <Field label="תגיות (מופרדות בפסיק)"><Input value={tagsText} onChange={(e) => setTagsText(e.target.value)} placeholder="VIP, לייזר" /></Field>
+          {!calendarOnly && <Field label="ערך לקוח ₪"><Input type="number" inputMode="decimal" value={draft.value ?? 0} onChange={(e) => setDraft({ ...draft, value: Number(e.target.value) })} /></Field>}
+        </div>
+        <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
+          {!calendarOnly && <button type="button" className="text-xs text-(--danger) hover:underline"
+            onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
+            מחיקת איש הקשר
+          </button>}
+        </div>
+      </details>
+      </> : <>
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="truncate font-display text-xl font-extrabold">{lead.name}</h3>
@@ -281,6 +494,7 @@ export function ContactSheet({ leadId, onClose }: { leadId: string | null; onClo
           </button>}
         </div>
       </details>
+      </>}
       <p className={cx('text-xs text-muted')}>כל מה שנרשם כאן גלוי רק לכם.</p>
     </Modal>
   );

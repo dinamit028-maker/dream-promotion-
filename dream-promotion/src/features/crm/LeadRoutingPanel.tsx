@@ -20,6 +20,7 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
   const ids = useId();
   const [card, setCard] = useState<CardRouting | null>(null);
   const [to, setTo] = useState('');
+  const [toDept, setToDept] = useState('');
   const [send, setSend] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -30,7 +31,7 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
     if (r.ok && r.body?.ready) { setCard(r.body); patchLeadRouting(r.body.lead); }
   }, [lead.id]);
   useEffect(() => {
-    setCard(null); setMsg(null); setTo(''); setSend(true);
+    setCard(null); setMsg(null); setTo(''); setToDept(''); setSend(true);
     if (uses) void load();
   }, [lead.id, uses, load]);
 
@@ -82,6 +83,23 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
         </ul>
       )}
       {!view.connected && notices.length === 0 && <p className="mt-1 text-xs text-muted">{WA_NOT_CONNECTED} — הלידים משויכים, אבל הודעות לא נשלחות.</p>}
+
+      {/* 2.151: another department — its person becomes responsible; no WhatsApp message (that is "העברה לאחראי אחר") */}
+      {view.owner && view.departments.some((d) => d.active && d.id !== lead.departmentId) && (
+        <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">
+          <div className="grid min-w-0 gap-1">
+            <label htmlFor={`${ids}-dept`} className="text-xs font-semibold text-ink-2">העברה למחלקה אחרת</label>
+            <SmallSelect id={`${ids}-dept`} value={toDept} onChange={(e) => setToDept(e.target.value)} className="w-48">
+              <option value="">בחירה…</option>
+              {view.departments.filter((d) => d.active && d.id !== lead.departmentId).map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </SmallSelect>
+          </div>
+          <Button size="sm" variant="primary" disabled={!toDept || Boolean(busy)}
+            onClick={async () => { await act('dept', { action: 'department', leadId: lead.id, departmentId: toDept }); setToDept(''); }}>
+            {busy === 'dept' ? <><Spinner />בהעברה…</> : 'העברה למחלקה'}
+          </Button>
+        </div>
+      )}
 
       {view.owner && active.length > 0 && (
         <div className="mt-3 flex flex-wrap items-end gap-2 border-t border-line pt-3">

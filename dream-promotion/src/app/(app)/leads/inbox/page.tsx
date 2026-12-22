@@ -310,7 +310,7 @@ export default function LeadsInboxPage() {
         </div>
       </Modal>
 
-      <ContactSheet leadId={openId} onClose={() => setOpenId(null)} />
+      <ContactSheet leadId={openId} onClose={() => setOpenId(null)} leadView />
     </>
   );
 }

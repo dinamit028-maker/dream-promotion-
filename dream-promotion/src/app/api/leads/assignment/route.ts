@@ -98,6 +98,41 @@ export async function POST(req: Request) {
     return json({ ok: true, sent, ...(view && !('missing' in view) ? view : {}) });
   }
 
+  // 2.151: move the lead to another department (the owner) — its person becomes the department's person. Never a WhatsApp
+  // message: sending is only "העברה לאחראי אחר" with its checkbox.
+  if (body.action === 'department') {
+    const leadId = String(body.leadId ?? '');
+    const deptId = body.departmentId ? String(body.departmentId) : null;
+    const { data: lead, error } = await db.from('leads').select('id, department_id, assigned_staff_id, routed_at')
+      .eq('id', leadId).eq('business_id', c.biz).maybeSingle();
+    if (error) return json(NOT_READY, 409);
+    if (!lead) return bad('איש הקשר לא נמצא.', 'not_found', 404);
+    const l = lead as any;
+    let dept: { id: string; name: string; staff_id: string | null } | null = null;
+    if (deptId) {
+      const { data: d } = await db.from('lead_departments').select('id, name, staff_id, active').eq('id', deptId).eq('business_id', c.biz).maybeSingle();
+      if (!(d as any)?.active) return bad('צריך לבחור מחלקה פעילה.');
+      dept = d as any;
+    }
+    if ((l.department_id ?? null) !== (dept?.id ?? null)) {
+      let staffId: string | null = l.assigned_staff_id ?? null;
+      if (dept?.staff_id) {
+        const { data: s } = await db.from('lead_staff').select('id, active').eq('id', dept.staff_id).eq('business_id', c.biz).maybeSingle();
+        if ((s as any)?.active) staffId = dept.staff_id;
+      }
+      const up = await db.from('leads').update({ department_id: dept?.id ?? null, assigned_staff_id: staffId, routed_at: l.routed_at ?? new Date().toISOString() })
+        .eq('id', leadId).eq('business_id', c.biz);
+      if (up.error) return bad(up.error.message, 'db', 500);
+      const { data: prev } = l.department_id ? await db.from('lead_departments').select('name').eq('id', l.department_id).eq('business_id', c.biz).maybeSingle() : { data: null };
+      await db.from('lead_activities').insert({
+        user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note',
+        body: dept ? `🏷️ הליד הועבר למחלקה ${dept.name}${(prev as any)?.name ? ` (מ${(prev as any).name})` : ''}` : `🏷️ הליד כבר לא במחלקה${(prev as any)?.name ? ` ${(prev as any).name}` : ''}`,
+      });
+    }
+    const view = await card(c.biz, leadId, true);
+    return json({ ok: true, sent: null, ...(view && !('missing' in view) ? view : {}) });
+  }
+
   if (body.action === 'resend') {
     if (!whatsappConfigured()) return json({ code: 'not_connected', message: WA_NOT_CONNECTED }, 409);
     const id = String(body.id ?? '');
