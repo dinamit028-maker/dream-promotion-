@@ -80,6 +80,7 @@ async function main() {
       // signed_at / valid_until are set by the database's trigger (migration 4100) — stood in for here
       from: (t: string) => fakeDb(fake.tables, { onInsert: (table, row) => {
         if (table === 'declarations') { row.signed_at = new Date().toISOString(); row.valid_until = new Date(Date.now() + 365 * 86_400_000).toISOString().slice(0, 10); }
+        if (table === 'declaration_requests') row.sent_at ??= new Date().toISOString();   // the trigger's now() (migration 4100)
         return null;
       } }).from(t),
       auth: { getUser: async () => ({ data: { user: { id: OWNER } } }) },
@@ -224,6 +225,11 @@ async function main() {
         fake.tables.declaration_copy_links.length = 0;
         for (const [minutes, shown] of [[29, 1], [31, 0], [365 * 24 * 60, 0]] as const) {
           fake.tables.declarations[0].signed_at = new Date(Date.now() - minutes * 60_000).toISOString();
+          // the tablet link it was signed with — opened just before (a tablet link lives 2 hours)
+          for (const r of fake.tables.declaration_requests) if (r.status === 'signed') {
+            r.sent_at = new Date(Date.now() - (minutes + 1) * 60_000).toISOString();
+            r.expires_at = new Date(Date.now() - (minutes + 1) * 60_000 + 2 * 3_600_000).toISOString();
+          }
           await openCard(page, 'נועה בדיקה');
           await section(page).getByRole('button', { name: 'צפה ב-PDF' }).waitFor();
           assert.equal(await box(page).count(), shown, `${minutes} minutes`);
@@ -233,6 +239,10 @@ async function main() {
       await step(`(${tag}) two fresh ones: a button for each with its title; after one, the other stays`, async () => {
         const d = fake.tables.declarations[0];
         d.signed_at = new Date().toISOString();
+        for (const r of fake.tables.declaration_requests) if (r.status === 'signed') {   // signed on a tablet link of now
+          r.sent_at = new Date(Date.now() - 60_000).toISOString();
+          r.expires_at = new Date(Date.now() - 60_000 + 2 * 3_600_000).toISOString();
+        }
         fake.tables.declarations.push({ ...d, id: crypto.randomUUID() });
         await openCard(page, 'נועה בדיקה');
         await box(page).waitFor();

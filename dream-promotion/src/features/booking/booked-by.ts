@@ -7,7 +7,7 @@
 export const BOOKED_BY_MAX = 40;
 const KEEP = 8;
 
-export const cleanBookedBy = (s: string) => s.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+export const cleanBookedBy = (s: string) => s.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').replace(/\s+/g, ' ').trim();
 
 export function bookedByProblem(s: string): string | null {
   const v = cleanBookedBy(s);

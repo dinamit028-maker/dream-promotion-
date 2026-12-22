@@ -210,7 +210,11 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
       {(() => {
         // 2.148: back from the tablet — a declaration signed in the last 30 minutes, with no copy yet: the copy is one tap
         // away (WhatsApp opens on the customer's number with the message ready; it is sent from the clinic's WhatsApp)
+        // only what was signed HERE, on the tablet: a signed tablet link (it lives 2 hours — a phone's, 7 days), and the
+        // declaration signed while it was open
+        const tablet = data.requests.filter((r) => r.status === 'signed' && Date.parse(r.expires_at) - Date.parse(r.sent_at) <= 3 * 3_600_000);
         const fresh = data.declarations.filter((d) => Date.now() - Date.parse(d.signed_at) < FRESH_MS
+          && tablet.some((r) => Date.parse(r.sent_at) <= Date.parse(d.signed_at) && Date.parse(d.signed_at) <= Date.parse(r.expires_at))
           && !(data.copies ?? []).some((c) => c.declaration_id === d.id));
         if (!fresh.length) return null;
         return (

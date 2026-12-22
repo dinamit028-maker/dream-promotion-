@@ -27,3 +27,9 @@ test('2.148 the history: "אופיס (דנה)"', () => {
   assert.equal(whoBooked('אופיס', null), 'אופיס');
   assert.equal(whoBooked('', 'דנה'), 'דנה');
 });
+
+test('2.148 after review: control characters from a pasted name are cleaned like the database asks', () => {
+  assert.equal(cleanBookedBy('דנה\u0085לוי\u0007'), 'דנה לוי');
+  assert.equal(cleanBookedBy('\u2028דנה\u2029'), 'דנה');
+  assert.equal(bookedByProblem('\u0007\u0085'), 'כתבו מי קבע/ה את התור.');
+});

@@ -342,7 +342,9 @@ export async function PATCH(req: Request) {
       const { data: cur } = await db.from('business_members').select('access').eq('business_id', id).eq('user_id', uid).maybeSingle();
       if (!cur) return bad(`${email} לא חבר/ה בעסק הזה.`);
       if (body.on && !['calendar', 'agenda'].includes(String((cur as { access?: string }).access))) return bad('מכשיר משותף — רק למשתמש "יומן בלבד" או "יומן ולידים".');
-      const { error } = await db.from('business_members').update({ shared_desk: body.on }).eq('business_id', id).eq('user_id', uid);
+      let q = db.from('business_members').update({ shared_desk: body.on }).eq('business_id', id).eq('user_id', uid);
+      if (body.on) q = q.in('access', ['calendar', 'agenda']);   // the access read above may have changed since
+      const { error } = await q;
       if (error) return bad(/shared_desk/.test(error.message) ? 'צריך להריץ את מיגרציה 20261222009000 (מכשיר משותף) קודם.' : error.message);
       return NextResponse.json({ ok: true });
     }
