@@ -144,9 +144,12 @@ export const OUTCOMES: { id: 'talked' | 'no_answer' | 'booked' | 'irrelevant'; l
   { id: 'irrelevant', label: '✕ לא רלוונטי', status: 'לא רלוונטי', kind: 'status', body: 'לא רלוונטי — עבר ל"לא רלוונטי"' },
 ];
 /** the outcome that the lead is already at (a stage answer that changes nothing is not logged twice) */
-// "דיברנו" on "מעוניין" (the same column) or on "נקבע תור" (a call to confirm the appointment) does not move the lead back
+/** the answer shown as chosen: the lead's own stage ("דיברנו" also for "מעוניין" — the same column) */
 export const outcomeIsCurrent = (o: (typeof OUTCOMES)[number], status: LeadStatus) =>
-  o.status !== null && (o.status === status || (o.id === 'talked' && (status === 'מעוניין' || status === 'נקבע תור')));
+  o.status !== null && (o.status === status || (o.id === 'talked' && status === 'מעוניין'));
+/** "דיברנו" on a lead with an appointment (a call to confirm it): logged as a call, the lead stays in "נקבע תור" */
+export const outcomeKeepsStage = (o: (typeof OUTCOMES)[number], status: LeadStatus) => o.id === 'talked' && status === 'נקבע תור';
+export const KEPT_BOOKED_NOTE = '✓ דיברנו — התור נשאר';
 
 /** money, treatments and photos on a lead's card: a customer, or something is already there */
 export const showClientFile = (l: Pick<Lead, 'status' | 'value'>) => l.status === 'נסגר' || Number(l.value) > 0;

@@ -267,10 +267,18 @@ async function main() {
       await page.waitForTimeout(900);
       assert.equal(status(fake, NEW).status, 'נקבע תור');
       assert.ok(status(fake, NEW).last_contact_at, '"נקבע תור" updates the last contact');
+      // 2.151 review: with an appointment only "נקבע תור" is shown as chosen; "דיברנו" is logged as a call and keeps the stage
+      assert.equal(await outcome(page, '✓ דיברנו').getAttribute('aria-pressed'), 'false');
+      assert.equal(await outcome(page, '📅 נקבע תור').getAttribute('aria-pressed'), 'true');
+      await outcome(page, '✓ דיברנו').click();
+      await page.waitForTimeout(900);
+      assert.equal(status(fake, NEW).status, 'נקבע תור');
+      assert.deepEqual(acts(fake, NEW).at(-1), ['call', '✓ דיברנו — התור נשאר']);
+      await page.waitForTimeout(800);
       await outcome(page, '✕ לא רלוונטי').click();
       await page.waitForTimeout(900);
       assert.equal(status(fake, NEW).status, 'לא רלוונטי');
-      assert.equal(acts(fake, NEW).length, 2);
+      assert.equal(acts(fake, NEW).length, 3);
     });
 
     await step('"שלב": folded, names the stage; every stage is there — "מעוניין", "לקוח" and back to "חדש"', async () => {
@@ -374,6 +382,16 @@ async function main() {
       await dlg(page).locator('p').filter({ hasText: /^🏷️ לייזר נשים$/ }).waitFor();
       await dlg(page).getByText('👤 אחראי: אחראית ב').waitFor();
       await dlg(page).getByText('🏷️ הליד הועבר למחלקה אחרת').waitFor();
+      // the person responsible now is offered too — only to send them the lead; no box ticked = nothing to do
+      const who = dlg(page).getByLabel('העברה לאחראי אחר');
+      await who.selectOption('s2');
+      const send = dlg(page).getByRole('button', { name: 'שליחה בוואטסאפ', exact: true });
+      await dlg(page).getByLabel('לשלוח את הליד בוואטסאפ').uncheck();
+      assert.equal(await send.isDisabled(), true);
+      await dlg(page).getByLabel('לשלוח את הליד בוואטסאפ').check();
+      await send.click();
+      await dlg(page).getByText('נשמר ✓').waitFor();
+      assert.deepEqual(posts[1], { action: 'assign', leadId: NEW, staffId: 's2', send: true });
       await dlg(page).getByLabel('העברה לאחראי אחר').selectOption('s1');
       await dlg(page).getByRole('button', { name: 'העברה', exact: true }).click();
       await dlg(page).getByText('👤 הליד הועבר לאחראית א').waitFor();

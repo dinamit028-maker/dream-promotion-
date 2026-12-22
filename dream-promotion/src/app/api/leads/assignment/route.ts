@@ -79,6 +79,7 @@ export async function POST(req: Request) {
       });
       if (ins.error) note = null;
     }
+    const warning = before !== (to?.id ?? null) && !note ? 'השיוך נשמר, אבל זה לא נרשם בהיסטוריה.' : '';
     let sent: unknown = null;
     if (to && body.send) {
       const { data: dept } = l.department_id ? await db.from('lead_departments').select('name').eq('id', l.department_id).maybeSingle() : { data: null };
@@ -97,7 +98,7 @@ export async function POST(req: Request) {
       }
     }
     const view = await card(c.biz, leadId, true);
-    return json({ ok: true, sent, note, ...(view && !('missing' in view) ? view : {}) });
+    return json({ ok: true, sent, note, warning, ...(view && !('missing' in view) ? view : {}) });
   }
 
   // 2.151: move the lead to another department (the owner) — its person becomes the department's person. Never a WhatsApp

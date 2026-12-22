@@ -14,7 +14,7 @@ import { authHeaders } from '@/lib/services/http';
 import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { CrmFinance } from './CrmFinance';
 import { LeadRoutingPanel } from './LeadRoutingPanel';
-import { OUTCOMES, formAnswers, outcomeIsCurrent, showClientFile } from './lead-board';
+import { KEPT_BOOKED_NOTE, OUTCOMES, formAnswers, outcomeIsCurrent, outcomeKeepsStage, showClientFile } from './lead-board';
 import { useLeadRouting } from './lead-routing-data';
 import { ClientPhotos } from '@/features/client-file/ClientPhotos';
 import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
@@ -125,6 +125,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
     setLastOutcome({ id: o.id, at: t });
     if (o.status === null) { addActivity(lead!.id, o.kind, o.body); return; }
     if (outcomeIsCurrent(o, lead!.status)) return;
+    if (outcomeKeepsStage(o, lead!.status)) { addActivity(lead!.id, 'call', KEPT_BOOKED_NOTE); return; }
     // a customer does not go back a stage by one tap
     if (lead!.status === 'נסגר' && !window.confirm(`${lead!.name} כבר לקוח/ה. להעביר ל"${stageOf(o.status).label}"?`)) return;
     addActivity(lead!.id, 'status', o.body);

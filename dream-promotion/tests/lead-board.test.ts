@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Lead } from '../src/types';
 import {
-  LEAD_TAG, NONE, OUTCOMES, buildBoard, formAnswers, isRealLead, outcomeIsCurrent, readQuery, sections, showClientFile, stageGroupOf, total, waitingFor, writeQuery,
+  LEAD_TAG, NONE, OUTCOMES, buildBoard, formAnswers, isRealLead, outcomeIsCurrent, outcomeKeepsStage, readQuery, sections, showClientFile, stageGroupOf, total, waitingFor, writeQuery,
 } from '../src/features/crm/lead-board';
 
 const NOW = Date.parse('2026-12-22T12:00:00Z');
@@ -118,7 +118,10 @@ test('2.151: "מה קרה בשיחה" — where each answer moves the lead; "ל�
   assert.equal(stageGroupOf(by.irrelevant.status!), 'irrelevant');
   assert.equal(by.no_answer.status, null);
   assert.equal(by.no_answer.kind, 'note');
-  assert.equal(outcomeIsCurrent(by.talked, 'נקבע תור'), true);
+  // a lead with an appointment: only "נקבע תור" is shown as chosen; "דיברנו" is logged and keeps the stage
+  assert.deepEqual(OUTCOMES.filter((o) => outcomeIsCurrent(o, 'נקבע תור')).map((o) => o.id), ['booked']);
+  assert.equal(outcomeKeepsStage(by.talked, 'נקבע תור'), true);
+  assert.equal(outcomeKeepsStage(by.talked, 'חדש'), false);
   assert.equal(outcomeIsCurrent(by.booked, 'נוצר קשר'), false);
   for (const s of ['חדש', 'פנייה'] as const) assert.equal(outcomeIsCurrent(by.no_answer, s), false);
   assert.equal(outcomeIsCurrent(by.talked, 'נוצר קשר'), true);
