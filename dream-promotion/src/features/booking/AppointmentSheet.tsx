@@ -6,6 +6,7 @@ import { cx } from '@/lib/utils';
 import { BookingAPI, bookingError, type Appointment } from './booking.service';
 import { apptRange, defaultEnd, timesProblem } from './appt-times';
 import { DurationPicker } from './DurationPicker';
+import { whoBooked } from './booked-by';
 import { apptColor, dayOf, eventLine, eventWhen, eventWho, minuteOfDay, practitioners, shortDay, type ApptEvent, type CalStaff } from './calendar';
 
 /**
@@ -131,7 +132,7 @@ export function AppointmentSheet({ appt, staff, ready, version, extras, onClose,
                   {[...history].reverse().map((e) => (
                     <li key={e.id} className="grid grid-cols-[78px_1fr] gap-2 border-b border-dashed border-line py-1.5 text-sm last:border-0">
                       <time className="text-xs tabular-nums text-muted">{eventWhen(e.at)}</time>
-                      <span><b>{eventWho(e)}</b> · {eventLine(e)}</span>
+                      <span><b>{e.kind === 'created' ? whoBooked(eventWho(e), appt.bookedByName) : eventWho(e)}</b> · {eventLine(e)}</span>
                     </li>
                   ))}
                 </ul>

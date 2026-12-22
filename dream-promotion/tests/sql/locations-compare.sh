@@ -70,10 +70,10 @@ q "insert into public.stores (id, user_id, business_id, name, slug) values ('000
 # every row of the tables 4600 touches, without the columns it adds (and the empty ones a later migration adds: 5500, the
 # company that runs the site — stores.legal_*; 7000, documents.series_location_id / deposit_id; 7400, stores.seo_title /
 # favicon_url / og_image_url; 7700, orders.invoice_external / external_invoice_* / live_account; 7900, stores.languages /
-# translations and orders.lang (only of orders — stores.lang is older and stays compared); 8100, stores.meta_pixel_id — checked
-# empty below)
+# translations and orders.lang (only of orders — stores.lang is older and stays compared); 8100, stores.meta_pixel_id; 9000, appointments.booked_by_name
+# and business_members.shared_desk — checked empty below)
 TABLES="sales register_shifts sale_refunds documents document_drafts payments expenses appointments orders stores"
-LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url' - 'invoice_external' - 'external_invoice_number' - 'external_invoice_at' - 'external_invoice_by' - 'live_account' - 'languages' - 'translations' - 'meta_pixel_id'"
+LATER="- 'legal_name' - 'legal_number' - 'legal_number_kind' - 'legal_address' - 'legal_country' - 'a11y_widget' - 'staff_id' - 'series_location_id' - 'deposit_id' - 'seo_title' - 'favicon_url' - 'og_image_url' - 'invoice_external' - 'external_invoice_number' - 'external_invoice_at' - 'external_invoice_by' - 'live_account' - 'languages' - 'translations' - 'meta_pixel_id' - 'booked_by_name'"
 rows() {
   local out=""
   for t in $TABLES; do
@@ -81,8 +81,8 @@ rows() {
     out+="$t $(q "select count(*) || ' ' || md5(coalesce(string_agg((to_jsonb(x) - 'location_id' - 'register_id' $LATER $only)::text, '|' order by x.id::text), ''))
                   from public.$t x where x.business_id = '$B'")"$'\n'
   done
-  # 5800 (later) adds attendance_role — null for everyone
-  out+="members $(q "select md5(string_agg((to_jsonb(m) - 'locations' - 'attendance_role')::text, '|' order by m.user_id::text)) from public.business_members m where m.business_id = '$B'")"$'\n'
+  # 5800 (later) adds attendance_role — null for everyone; 9000 shared_desk — false for everyone (checked below)
+  out+="members $(q "select md5(string_agg((to_jsonb(m) - 'locations' - 'attendance_role' - 'shared_desk')::text, '|' order by m.user_id::text)) from public.business_members m where m.business_id = '$B'")"$'\n'
   out+="profiles $(q "select md5(string_agg((to_jsonb(p) - 'current_location_id')::text, '|' order by p.id::text)) from public.profiles p where p.id in ('$O', '$K')")"
   echo "$out"
 }
@@ -133,5 +133,8 @@ r=$(q "select (select count(*) filter (where languages <> '{}' or translations <
 [ "$r" = "0" ] || fail "7900 gave an old store languages or translations, or an old order a language (got $r)"
 r=$(q "select count(*) filter (where meta_pixel_id <> '') from public.stores where business_id = '$B'")
 [ "$r" = "0" ] || fail "8100 gave an old store a Meta Pixel (got $r)"
+r=$(q "select (select count(*) filter (where booked_by_name is not null) from public.appointments where business_id = '$B')
+              + (select count(*) filter (where shared_desk) from public.business_members where business_id = '$B')")
+[ "$r" = "0" ] || fail "9000 gave an old appointment a \"booked by\" or an old member a shared device (got $r)"
 echo "ok: one location, before and after 4600 → $(echo "$before_rows" | wc -l) tables' rows unchanged; the owner and the cashier see the same rows, sums and summary"
 as_pg dropdb "$DB" >/dev/null

@@ -1,4 +1,5 @@
 'use client';
+import { BOOKED_BY_MAX, bookedByProblem, cleanBookedBy, readNames, rememberName, saveNames } from './booked-by';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useApp } from '@/lib/store';
 import { calendarAccess } from '@/components/shell/limited-access';
@@ -736,9 +737,29 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
   phoneRequired: boolean;
   /** 2.110.2: "+ שירות חדש" from the appointment itself — a name and a length (no price: the owner sets it in "שירותים") */
   onAddService: (name: string, minutes: number) => Promise<{ id: string } | { error: string }>;
-  onCreate: (a: { serviceId: string; serviceName: string; start: string; end: string; locationId?: string; staffId?: string | null }, customer: { name: string; phone: string; note: string }) => Promise<string | null>;
+  onCreate: (a: { serviceId: string; serviceName: string; start: string; end: string; locationId?: string; staffId?: string | null; bookedByName?: string }, customer: { name: string; phone: string; note: string }) => Promise<string | null>;
 }) {
-  const { userId, leads } = useApp();
+  const { userId, leads, sharedDesk, businessId } = useApp();
+  // 2.148: the office's tablet — who booked it, required, empty each time (whoever sits there now picks or types it); the
+  // names typed on this tablet are offered as chips. On opening, the mark is read again: a tablet left open when the
+  // super admin turned it on asks at once (the database would refuse an appointment without a name)
+  const [bookedBy, setBookedBy] = useState('');
+  const [names, setNames] = useState<string[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    setBookedBy('');
+    let live = true;
+    void (async () => {
+      try {
+        const r = await fetch('/api/business/me', { headers: await authHeaders() });
+        const j = await r.json();
+        if (live && r.ok) useApp.getState().setSharedDesk(j.sharedDesk === true);
+      } catch { /* keep what the app knew */ }
+    })();
+    return () => { live = false; };
+  }, [open]);
+  useEffect(() => { if (open && sharedDesk) setNames(readNames(businessId)); }, [open, sharedDesk, businessId]);
+  const bookedByErr = sharedDesk ? bookedByProblem(bookedBy) : null;
   const pract = practitioners(staff);
   const [staffId, setStaffId] = useState('');
   const [staffTouched, setStaffTouched] = useState(false);
@@ -805,11 +826,17 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
   async function create() {
     if (!service || !time || !customer.name.trim()) return;
     if (timeProblem) { setErr(timeProblem); return; }
+    if (bookedByErr) { setErr(bookedByErr); return; }
     setSaving(true);
     const { start, end } = apptRange(date, time, endTime);
-    const e = await onCreate({ serviceId: service.id, serviceName: service.name, start, end, ...(at ? { locationId: at } : {}), ...(ready && staffId ? { staffId } : {}) }, { ...customer, name: customer.name.trim() });
+    const who = sharedDesk ? cleanBookedBy(bookedBy) : '';
+    const e = await onCreate({ serviceId: service.id, serviceName: service.name, start, end, ...(at ? { locationId: at } : {}), ...(ready && staffId ? { staffId } : {}), ...(who ? { bookedByName: who } : {}) }, { ...customer, name: customer.name.trim() });
     setSaving(false);
-    if (e) setErr(e); else { setCustomer({ name: '', phone: '', note: '' }); onClose(); }
+    if (e) setErr(e);
+    else {
+      if (who) saveNames(businessId, rememberName(names, who));
+      setCustomer({ name: '', phone: '', note: '' }); onClose();
+    }
   }
   return (
     <Modal open={open} onClose={onClose}>
@@ -866,9 +893,23 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
       </Field>
       <Field label={phoneRequired && !matchLead(leads, customer) ? 'טלפון (חובה ללקוח/ה חדש/ה)' : 'טלפון'}><Input value={customer.phone} onChange={(e) => setCustomer({ ...customer, phone: e.target.value })} inputMode="tel" dir="ltr" /></Field>
       <Field label="הערה (לא חובה)"><Input value={customer.note} onChange={(e) => setCustomer({ ...customer, note: e.target.value })} /></Field>
+      {sharedDesk && (
+        <div className="mb-3 rounded-2xl border border-line p-3">
+          <Field label="מי קבע/ה את התור? (חובה)">
+            <Input value={bookedBy} maxLength={BOOKED_BY_MAX} autoComplete="off" placeholder="השם שלך" onChange={(e) => setBookedBy(e.target.value)} aria-required
+              aria-invalid={Boolean(bookedBy) && Boolean(bookedByErr)} />
+          </Field>
+          {names.length > 0 && (
+            <div className="-mt-1 flex flex-wrap gap-1.5" role="group" aria-label="שמות שנרשמו בטאבלט הזה">
+              {names.map((n) => <Chip key={n} on={cleanBookedBy(bookedBy) === n} aria-pressed={cleanBookedBy(bookedBy) === n} onClick={() => setBookedBy(n)}>{n}</Chip>)}
+            </div>
+          )}
+          <p className="mt-1.5 text-xs text-muted">בהיסטוריה של התור יופיע ליד שם המשתמש — בסוגריים.</p>
+        </div>
+      )}
       {err && <p className="mb-3 text-sm text-warn">{err}</p>}
       <div className="flex gap-3">
-        <Button variant="primary" onClick={create} disabled={saving || !time || Boolean(timeProblem) || Boolean(customerProblem(leads, customer, phoneRequired))}>{saving ? 'שומר…' : 'קביעת התור'}</Button>
+        <Button variant="primary" onClick={create} disabled={saving || !time || Boolean(timeProblem) || Boolean(bookedByErr) || Boolean(customerProblem(leads, customer, phoneRequired))}>{saving ? 'שומר…' : 'קביעת התור'}</Button>
         <Button variant="ghost" onClick={onClose}>ביטול</Button>
       </div>
     </Modal>

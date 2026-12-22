@@ -31,6 +31,8 @@ async function api<T>(body: Record<string, unknown>): Promise<{ ok: true; data: 
   } catch { return { ok: false, code: 'offline', error: 'אין חיבור כרגע.' }; }
 }
 const ddmmyyyy = (d: string) => d.split('-').reverse().join('/');
+/** 2.148: how long after signing the card offers the copy at the top */
+const FRESH_MS = 30 * 60_000;
 
 export function ClientDeclarations({ leadId }: { leadId: string }) {
   const addActivity = useApp((s) => s.addActivity);
@@ -98,7 +100,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     setBusy(false);
     if (!r.ok) { win.close(); setMsg({ text: r.error }); await load(); return; }
     win.location.href = `/h/${r.data.token}?here=1`;
-    setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה חזרו לכרטיס ולחצו "📲 העתק בוואטסאפ".' });
+    setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה לוחצים "לצוות: סיום וחזרה לתוכנה", וכאן יופיע "📲 שליחת העתק".' });
     addActivity(leadId, 'note', `נפתחה הצהרת בריאות למילוי בקליניקה: ${names(r.data.request.template_ids)}`);
     setPicking(null);
     await load();
@@ -204,6 +206,31 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
             <Button size="sm" variant="ghost" onClick={() => navigator.clipboard?.writeText(msg.link!)}>העתקה</Button></div>}
         </div>
       )}
+
+      {(() => {
+        // 2.148: back from the tablet — a declaration signed in the last 30 minutes, with no copy yet: the copy is one tap
+        // away (WhatsApp opens on the customer's number with the message ready; it is sent from the clinic's WhatsApp)
+        // only what was signed HERE, on the tablet: a signed tablet link (it lives 2 hours — a phone's, 7 days), and the
+        // declaration signed while it was open
+        const tablet = data.requests.filter((r) => r.status === 'signed' && Date.parse(r.expires_at) - Date.parse(r.sent_at) <= 3 * 3_600_000);
+        const fresh = data.declarations.filter((d) => Date.now() - Date.parse(d.signed_at) < FRESH_MS
+          && tablet.some((r) => Date.parse(r.sent_at) <= Date.parse(d.signed_at) && Date.parse(d.signed_at) <= Date.parse(r.expires_at))
+          && !(data.copies ?? []).some((c) => c.declaration_id === d.id));
+        if (!fresh.length) return null;
+        return (
+          <div className="mt-3 rounded-2xl border-2 border-primary/40 bg-primary/5 p-3 text-sm" role="status">
+            <p className="font-bold">✓ ההצהרה נחתמה עכשיו</p>
+            <p className="mb-2 text-xs text-muted">שולחים ללקוח/ה העתק לוואטסאפ: נפתח וואטסאפ עם ההודעה והקישור — לוחצים "שליחה".</p>
+            <div className="flex flex-wrap gap-2">
+              {fresh.map((d) => (
+                <Button key={d.id} size="sm" variant="primary" disabled={busy} onClick={() => sendCopy(d.id)}>
+                  📲 שליחת העתק{fresh.length > 1 ? `: ${title.get(d.template_id)?.title ?? 'הצהרה'}` : ' בוואטסאפ'}
+                </Button>
+              ))}
+            </div>
+          </div>
+        );
+      })()}
 
       {data.declarations.length > 0 && (
         <ul className="mt-3 grid gap-2">
