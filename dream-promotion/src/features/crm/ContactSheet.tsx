@@ -40,7 +40,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
   const full = isCloudConfigured && !calendarOnly;
   const lead = leads.find((l) => l.id === leadId) ?? null;
   const history = useMemo(() => activities.filter((a) => a.leadId === leadId), [activities, leadId]);
-  const [outcomeAt, setOutcomeAt] = useState(0);
+  const [lastOutcome, setLastOutcome] = useState({ id: '', at: 0 });
 
   const [draft, setDraft] = useState<Lead | null>(lead);
   const [tagsText, setTagsText] = useState('');
@@ -121,8 +121,8 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
   /** "מה קרה בשיחה" — a stage answer moves the lead (and is logged once); "לא ענתה" is logged and the lead stays where it is */
   function outcome(o: (typeof OUTCOMES)[number]) {
     const t = Date.now();
-    if (t - outcomeAt < 700) return; // a double tap is one answer
-    setOutcomeAt(t);
+    if (lastOutcome.id === o.id && t - lastOutcome.at < 700) return; // a double tap is one answer (a quick correction is not)
+    setLastOutcome({ id: o.id, at: t });
     if (o.status === null) { addActivity(lead!.id, o.kind, o.body); return; }
     if (outcomeIsCurrent(o, lead!.status)) return;
     // a customer does not go back a stage by one tap
@@ -510,5 +510,5 @@ function DeptLine({ departmentId }: { departmentId: string | null }) {
   const { view } = useLeadRouting();
   if (!view || view.departments.length === 0) return null;
   const d = view.departments.find((x) => x.id === departmentId);
-  return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? d.name : 'בלי מחלקה'}</p>;
+  return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? `${d.name}${d.active ? '' : ' (הוסרה)'}` : 'בלי מחלקה'}</p>;
 }

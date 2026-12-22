@@ -104,37 +104,40 @@ export async function POST(req: Request) {
   // message: sending is only "העברה לאחראי אחר" with its checkbox.
   if (body.action === 'department') {
     const leadId = String(body.leadId ?? '');
-    const deptId = body.departmentId ? String(body.departmentId) : null;
+    const deptId = String(body.departmentId ?? '');
+    if (!deptId) return bad('צריך לבחור מחלקה פעילה.');
     const { data: lead, error } = await db.from('leads').select('id, department_id, assigned_staff_id, routed_at')
       .eq('id', leadId).eq('business_id', c.biz).maybeSingle();
     if (error) return json(NOT_READY, 409);
     if (!lead) return bad('איש הקשר לא נמצא.', 'not_found', 404);
     const l = lead as any;
-    let dept: { id: string; name: string; staff_id: string | null } | null = null;
-    if (deptId) {
-      const { data: d } = await db.from('lead_departments').select('id, name, staff_id, active').eq('id', deptId).eq('business_id', c.biz).maybeSingle();
-      if (!(d as any)?.active) return bad('צריך לבחור מחלקה פעילה.');
-      dept = d as any;
-    }
+    const { data: d } = await db.from('lead_departments').select('id, name, staff_id, active').eq('id', deptId).eq('business_id', c.biz).maybeSingle();
+    if (!(d as any)?.active) return bad('צריך לבחור מחלקה פעילה.');
+    const dept = d as { id: string; name: string; staff_id: string | null };
+    let warning = '';
     let note: { id: string; at: string; body: string } | null = null;
-    if ((l.department_id ?? null) !== (dept?.id ?? null)) {
+    if ((l.department_id ?? null) !== dept.id) {
       let staffId: string | null = l.assigned_staff_id ?? null;
-      if (dept?.staff_id) {
+      if (dept.staff_id) {
         const { data: s } = await db.from('lead_staff').select('id, active').eq('id', dept.staff_id).eq('business_id', c.biz).maybeSingle();
         if ((s as any)?.active) staffId = dept.staff_id;
       }
-      const up = await db.from('leads').update({ department_id: dept?.id ?? null, assigned_staff_id: staffId, routed_at: l.routed_at ?? new Date().toISOString() })
+      // only if nobody routed it in the meantime (the Meta import, a site request): what was read is what is changed
+      let q = db.from('leads').update({ department_id: dept.id, assigned_staff_id: staffId, routed_at: l.routed_at ?? new Date().toISOString() })
         .eq('id', leadId).eq('business_id', c.biz);
+      q = l.department_id ? q.eq('department_id', l.department_id) : q.is('department_id', null);
+      q = l.assigned_staff_id ? q.eq('assigned_staff_id', l.assigned_staff_id) : q.is('assigned_staff_id', null);
+      const up = await q.select('id');
       if (up.error) return bad(up.error.message, 'db', 500);
-      const { data: prev } = l.department_id ? await db.from('lead_departments').select('name').eq('id', l.department_id).eq('business_id', c.biz).maybeSingle() : { data: null };
-      note = { id: crypto.randomUUID(), at: new Date().toISOString(), body: dept ? `🏷️ הליד הועבר למחלקה ${dept.name}${(prev as any)?.name ? ` (מ${(prev as any).name})` : ''}` : `🏷️ הליד כבר לא במחלקה${(prev as any)?.name ? ` ${(prev as any).name}` : ''}` };
+      if (!up.data?.length) return bad('הליד השתנה בינתיים — פתחו את הכרטיס שוב ונסו שוב.', 'changed', 409);
+      note = { id: crypto.randomUUID(), at: new Date().toISOString(), body: '🏷️ הליד הועבר למחלקה אחרת' }; // no department names: the history is open to calendar members too
       const ins = await db.from('lead_activities').insert({
         id: note.id, user_id: c.userId, business_id: c.biz, lead_id: leadId, kind: 'note', body: note.body, created_at: note.at,
       });
-      if (ins.error) note = null;
+      if (ins.error) { note = null; warning = 'המחלקה הוחלפה, אבל זה לא נרשם בהיסטוריה.'; }
     }
     const view = await card(c.biz, leadId, true);
-    return json({ ok: true, sent: null, note, ...(view && !('missing' in view) ? view : {}) });
+    return json({ ok: true, sent: null, note, warning, ...(view && !('missing' in view) ? view : {}) });
   }
 
   if (body.action === 'resend') {

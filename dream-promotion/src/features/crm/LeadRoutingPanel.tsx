@@ -56,6 +56,7 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
     if (sent?.status === 'sent') setMsg({ ok: true, text: 'נשלח בוואטסאפ ✓' });
     else if (sent?.status === 'failed') setMsg({ ok: false, text: `לא נשלח — קוד ${sent.code}` });
     else if (sent?.message) setMsg({ ok: false, text: sent.message });
+    else if (r.body?.warning) setMsg({ ok: false, text: r.body.warning });
     else setMsg({ ok: true, text: 'נשמר ✓' });
   }
 
@@ -112,7 +113,8 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
             <label htmlFor={`${ids}-to`} className="text-xs font-semibold text-ink-2">העברה לאחראי אחר</label>
             <SmallSelect id={`${ids}-to`} value={to} onChange={(e) => setTo(e.target.value)} className="h-11 w-48">
               <option value="">בחירה…</option>
-              {active.filter((s) => s.id !== lead.assignedStaffId).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {/* the person responsible now too — only to send them the lead (e.g. after "שינוי מחלקה", which sends nothing) */}
+              {active.map((s) => <option key={s.id} value={s.id}>{s.name}{s.id === lead.assignedStaffId ? ' (אחראי/ת עכשיו)' : ''}</option>)}
               {lead.assignedStaffId && <option value="none">בלי אחראי</option>}
             </SmallSelect>
           </div>
@@ -122,9 +124,9 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
               לשלוח את הליד בוואטסאפ
             </label>
           )}
-          <Button size="sm" variant="primary" disabled={!to || Boolean(busy)}
+          <Button size="sm" variant="primary" disabled={!to || Boolean(busy) || (to === lead.assignedStaffId && !send)}
             onClick={() => act('assign', { action: 'assign', leadId: lead.id, staffId: to === 'none' ? null : to, send: to !== 'none' && send })}>
-            {busy === 'assign' ? <><Spinner />בהעברה…</> : 'העברה'}
+            {busy === 'assign' ? <><Spinner />בהעברה…</> : to && to === lead.assignedStaffId ? 'שליחה בוואטסאפ' : 'העברה'}
           </Button>
         </div>
       )}

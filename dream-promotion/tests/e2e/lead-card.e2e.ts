@@ -135,7 +135,7 @@ async function main() {
         } else {
           const d = view(true).departments.find((x) => x.id === body.departmentId && x.active);
           if (body.action !== 'department' || !d) return r.fulfill({ status: 400, json: { code: 'invalid', message: 'צריך לבחור מחלקה פעילה.' } });
-          l.department_id = d.id; l.assigned_staff_id = d.staffId; note = `🏷️ הליד הועבר למחלקה ${d.name}`;
+          l.department_id = d.id; l.assigned_staff_id = d.staffId; note = '🏷️ הליד הועבר למחלקה אחרת';
         }
         const row = { id: `f0000000-0000-4000-8000-0000000000${90 + posts.length}`, user_id: OWNER, business_id: BIZ, lead_id: l.id, kind: 'note',
           body: note, created_at: new Date().toISOString() };
@@ -230,14 +230,14 @@ async function main() {
       });
     }
 
-    await step('"לא ענתה": a call is logged, the status stays, the lead stays in "ממתינים"; a double tap is one', async () => {
+    await step('"לא ענתה": a note is logged, the status stays, the lead stays in "ממתינים"; a double tap is one', async () => {
       const { page, fake } = await context({ phone: true });
       await openCard(page, NEW, NEW_NAME);
       await outcome(page, '📵 לא ענתה').dblclick();
       await page.waitForTimeout(900);
-      assert.deepEqual(acts(fake, NEW), [['call', '📵 התקשרתי — לא ענתה']]);
+      assert.deepEqual(acts(fake, NEW), [['note', '📵 התקשרתי — לא ענתה']]);
       assert.equal(status(fake, NEW).status, 'חדש');
-      assert.ok(status(fake, NEW).last_contact_at);
+      assert.ok(!status(fake, NEW).last_contact_at, '2.151: nobody talked — "קשר אחרון" does not move');
       await dlg(page).getByText('📵 התקשרתי — לא ענתה').waitFor();
       await page.keyboard.press('Escape');
       assert.match(await page.getByRole('tab', { name: /^ממתינים/ }).innerText(), /ממתינים\s*1/);
@@ -373,7 +373,7 @@ async function main() {
       assert.deepEqual(posts[0], { action: 'department', leadId: NEW, departmentId: 'women' });
       await dlg(page).locator('p').filter({ hasText: /^🏷️ לייזר נשים$/ }).waitFor();
       await dlg(page).getByText('👤 אחראי: אחראית ב').waitFor();
-      await dlg(page).getByText('🏷️ הליד הועבר למחלקה לייזר נשים').waitFor();
+      await dlg(page).getByText('🏷️ הליד הועבר למחלקה אחרת').waitFor();
       await dlg(page).getByLabel('העברה לאחראי אחר').selectOption('s1');
       await dlg(page).getByRole('button', { name: 'העברה', exact: true }).click();
       await dlg(page).getByText('👤 הליד הועבר לאחראית א').waitFor();

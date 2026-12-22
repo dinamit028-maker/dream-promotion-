@@ -88,7 +88,7 @@ test('the owner moves a lead: the department, its person, one note — and no Wh
   assert.deepEqual([r.body.lead.departmentId, r.body.lead.assignedStaffId], ['brows', 'michal']);
   assert.deepEqual([lead().department_id, lead().assigned_staff_id, lead().routed_at, lead().routed_by], ['brows', 'michal', '2026-12-01T00:00:00.000Z', 'טופס: בדיקה']);
   assert.deepEqual(tables.lead_activities.map((a) => [a.business_id, a.user_id, a.lead_id, a.kind, a.body]),
-    [[BIZ, 'owner', 'lead-1', 'note', '🏷️ הליד הועבר למחלקה גבות (מלייזר)']]);
+    [[BIZ, 'owner', 'lead-1', 'note', '🏷️ הליד הועבר למחלקה אחרת']]);
   noMessage();
 });
 
@@ -96,7 +96,7 @@ test('a lead never routed gets routed_at', async () => {
   assert.equal((await move('owner', 'lead-new', 'laser')).status, 200);
   assert.ok(lead('lead-new').routed_at);
   assert.deepEqual([lead('lead-new').department_id, lead('lead-new').assigned_staff_id], ['laser', 'dana']);
-  assert.equal(tables.lead_activities[0].body, '🏷️ הליד הועבר למחלקה לייזר');
+  assert.equal(tables.lead_activities[0].body, '🏷️ הליד הועבר למחלקה אחרת');
   noMessage();
 });
 
@@ -131,6 +131,33 @@ test('a department that is off, of another business, or unknown: 400', async () 
 });
 
 test('the owner of another business does not touch the lead: 404', async () => {
-  for (const d of ['theirs', null]) assert.equal((await move('stranger', 'lead-1', d)).status, 404);
+  assert.equal((await move('stranger', 'lead-1', 'theirs')).status, 404);
   untouched(); noMessage();
+});
+
+test('no department (empty / null) is refused — the route never takes a lead out of its department', async () => {
+  for (const d of [null, '']) assert.equal((await move('owner', 'lead-1', d)).status, 400);
+  untouched(); noMessage();
+});
+
+test('routed by someone else in the meantime: 409, nothing written', async () => {
+  // the Meta import moves the lead after the owner's card read it — the owner's move does not overwrite it
+  const realFrom = (globalThis as any).__DP_TEST_ADMIN_DB__.from;
+  let reads = 0;
+  (globalThis as any).__DP_TEST_ADMIN_DB__.from = (t: string) => {
+    const q = realFrom(t);
+    if (t === 'leads') {
+      const then = q.then;
+      // right after the route's first read of the lead answers (its copy is the old one), the row changes in the "database"
+      q.then = (ok: any, no: any) => then((r: any) => { if (++reads === 1) { lead().department_id = 'empty'; lead().assigned_staff_id = null; } return ok(r); }, no);
+    }
+    return q;
+  };
+  try {
+    const r = await move('owner', 'lead-1', 'brows');
+    assert.equal(r.status, 409);
+    assert.equal(lead().department_id, 'empty');
+    assert.deepEqual(tables.lead_activities, []);
+    noMessage();
+  } finally { (globalThis as any).__DP_TEST_ADMIN_DB__.from = realFrom; }
 });

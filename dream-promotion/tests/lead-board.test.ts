@@ -117,7 +117,9 @@ test('2.151: "מה קרה בשיחה" — where each answer moves the lead; "ל�
   assert.equal(stageGroupOf(by.booked.status!), 'booked');
   assert.equal(stageGroupOf(by.irrelevant.status!), 'irrelevant');
   assert.equal(by.no_answer.status, null);
-  assert.equal(by.no_answer.kind, 'call');
+  assert.equal(by.no_answer.kind, 'note');
+  assert.equal(outcomeIsCurrent(by.talked, 'נקבע תור'), true);
+  assert.equal(outcomeIsCurrent(by.booked, 'נוצר קשר'), false);
   for (const s of ['חדש', 'פנייה'] as const) assert.equal(outcomeIsCurrent(by.no_answer, s), false);
   assert.equal(outcomeIsCurrent(by.talked, 'נוצר קשר'), true);
   assert.equal(outcomeIsCurrent(by.talked, 'חדש'), false);
