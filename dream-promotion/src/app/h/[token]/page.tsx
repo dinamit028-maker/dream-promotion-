@@ -98,7 +98,7 @@ export default function DeclarationPage(props: { params: Promise<{ token: string
       setDone(j.pdfs ?? []);
       window.scrollTo({ top: 0 });
     } catch {
-      setProblem({ id: '', message: 'אין חיבור כרגע — התשובות נשמרו בטלפון. נסו שוב בעוד רגע.' });
+      setProblem({ id: '', message: here ? 'אין חיבור כרגע — התשובות נשמרו במכשיר. נסו שוב בעוד רגע.' : 'אין חיבור כרגע — התשובות נשמרו בטלפון. נסו שוב בעוד רגע.' });
     } finally { setBusy(false); }
   }
 
@@ -112,7 +112,7 @@ export default function DeclarationPage(props: { params: Promise<{ token: string
   if (done && here) return shell(
     <div className="mt-10 rounded-2xl bg-white p-6 text-center shadow-sm">
       <p className="text-2xl font-bold">תודה, ההצהרה נחתמה ונשמרה ✓</p>
-      <p className="mt-2 text-zinc-600">העתק יישלח אליך בוואטסאפ. אפשר להחזיר את הטאבלט.</p>
+      <p className="mt-2 text-zinc-600">אפשר לבקש מהצוות העתק בוואטסאפ, ולהחזיר את הטאבלט.</p>
     </div>,
   );
   if (done) return shell(

@@ -20,7 +20,8 @@ import { REQUEST_LABEL, copyMessage, declarationMessage, initialPick, requestSta
 interface Tpl { id: string; family_id: string; title: string; treatment_type_ids: string[]; version: number; status: string; valid_days: number | null }
 interface Req { id: string; template_ids: string[]; status: RequestStatus; sent_at: string; opened_at: string | null; signed_at: string | null; expires_at: string }
 interface Decl { id: string; template_id: string; template_version: number; signer_name: string; signed_at: string; valid_until: string | null; marketing_ok: boolean; flags: string[] }
-interface Data { requests: Req[]; declarations: Decl[]; templates: Tpl[]; types: { id: string; name: string }[]; openTypes: string[]; business: string; owner?: boolean }
+interface Copy { id: string; declaration_id: string; created_at: string; expires_at: string; opened_at: string | null; open_count: number }
+interface Data { requests: Req[]; declarations: Decl[]; copies?: Copy[]; templates: Tpl[]; types: { id: string; name: string }[]; openTypes: string[]; business: string; owner?: boolean }
 
 async function api<T>(body: Record<string, unknown>): Promise<{ ok: true; data: T } | { ok: false; code: string; error: string }> {
   try {
@@ -89,10 +90,13 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
    *  in a new tab (in the tap itself); after signing, the copy goes out from the card ("העתק בוואטסאפ") */
   async function fillHere(ids: string[]) {
     const win = window.open('', '_blank');
+    // no window — no link is made (a link nobody opened would show as "sent")
+    if (!win) { setMsg({ text: 'הדפדפן חסם את החלון החדש. אפשרו חלונות קופצים לאתר ונסו שוב.' }); return; }
+    win.opener = null;   // the declaration's tab cannot reach this one
     setBusy(true); setMsg(null);
-    const r = await api<{ token: string; request: Req }>({ action: 'send', leadId, templateIds: ids });
+    const r = await api<{ token: string; request: Req }>({ action: 'send', leadId, templateIds: ids, here: true });
     setBusy(false);
-    if (!r.ok || !win) { win?.close(); setMsg({ text: r.ok ? 'הדפדפן חסם את החלון החדש.' : r.error }); await load(); return; }
+    if (!r.ok) { win.close(); setMsg({ text: r.error }); await load(); return; }
     win.location.href = `/h/${r.data.token}?here=1`;
     setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה חזרו לכרטיס ולחצו "📲 העתק בוואטסאפ".' });
     addActivity(leadId, 'note', `נפתחה הצהרת בריאות למילוי בקליניקה: ${names(r.data.request.template_ids)}`);
@@ -103,7 +107,8 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
    *  opened in the tap itself) */
   async function sendCopy(id: string) {
     const phone = useApp.getState().leads.find((l) => l.id === leadId)?.phone ?? '';
-    const win = waLink(phone) ? window.open('', '_blank') : null;
+    const tried = Boolean(waLink(phone));
+    const win = tried ? window.open('', '_blank') : null;
     setBusy(true); setMsg(null);
     const r = await api<{ token: string; phone: string; firstName: string; business: string; title: string }>({ action: 'copy', declarationId: id });
     setBusy(false);
@@ -113,7 +118,14 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     if (win && url) {
       win.location.href = url; setMsg({ text: 'נפתח וואטסאפ עם ההעתק ללקוח/ה.' });
       addActivity(leadId, 'whatsapp', `נשלח העתק של הצהרת הבריאות: ${r.data.title}`);   // only when WhatsApp really opened
-    } else { win?.close(); setMsg({ text: url ? 'הדפדפן חסם את החלון — העתיקו את הקישור ושלחו אותו בעצמכם:' : 'אין מספר וואטסאפ ללקוח/ה — העתיקו את הקישור ושלחו אותו בעצמכם:', link }); }
+    } else { win?.close(); setMsg({ text: !url ? 'אין מספר וואטסאפ ללקוח/ה — העתיקו את הקישור ושלחו אותו בעצמכם:' : tried ? 'הדפדפן חסם את החלון — העתיקו את הקישור ושלחו אותו בעצמכם:' : 'העתיקו את הקישור ושלחו אותו בעצמכם:', link }); }
+    await load();
+  }
+  async function cancelCopy(id: string) {
+    if (!window.confirm('לבטל את הקישור להעתק? מי שקיבל/ה אותו לא יוכל/תוכל לפתוח אותו.')) return;
+    const r = await api({ action: 'copy-cancel', copyId: id });
+    if (!r.ok) setMsg({ text: r.error });
+    await load();
   }
   async function openPdf(id: string) {
     const win = window.open('', '_blank');
@@ -213,6 +225,15 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
                 <Button size="sm" variant="ghost" onClick={() => openPdf(d.id)}>צפה ב-PDF</Button>
                 <Button size="sm" variant="ghost" disabled={busy} onClick={() => sendCopy(d.id)}>📲 העתק בוואטסאפ</Button>
               </span>
+              {(data.copies ?? []).filter((c) => c.declaration_id === d.id).slice(0, 3).map((c) => {
+                const live = Date.parse(c.expires_at) > Date.now();
+                return (
+                  <span key={c.id} className="flex w-full flex-wrap items-center gap-2 text-xs text-muted">
+                    <span className="min-w-0 flex-1">📲 העתק נשלח {formatIL(c.created_at, { dateStyle: 'short' })} · {c.open_count ? `נפתח ${c.open_count === 1 ? 'פעם אחת' : `${c.open_count} פעמים`}` : 'עוד לא נפתח'} · {live ? `בתוקף עד ${formatIL(c.expires_at, { dateStyle: 'short' })}` : 'לא בתוקף'}</span>
+                    {live && <button type="button" className="text-muted hover:text-(--danger)" onClick={() => cancelCopy(c.id)}>בטל קישור</button>}
+                  </span>
+                );
+              })}
             </li>
           ))}
         </ul>

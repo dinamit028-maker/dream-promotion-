@@ -65,9 +65,18 @@ update public.declaration_requests set status = 'signed'
 -- ======================================================================================================================
 select pg_temp.check((select relrowsecurity from pg_class where oid = 'public.declaration_copy_links'::regclass), 'RLS on');
 select pg_temp.check(not exists (select 1 from pg_policies where tablename = 'declaration_copy_links' and permissive = 'PERMISSIVE')
-  and (select count(*) from pg_policies where tablename = 'declaration_copy_links') = 1
-  and exists (select 1 from pg_policies where tablename = 'declaration_copy_links' and policyname = 'declaration_copy_links_calendar_only'
-              and permissive = 'RESTRICTIVE'), 'no permissive policy — only the restrictive _calendar_only');
+  and (select count(*) from pg_policies where tablename = 'declaration_copy_links') = 5
+  and (select array_agg(policyname::text || ':' || cmd order by policyname) from pg_policies
+        where tablename = 'declaration_copy_links' and permissive = 'RESTRICTIVE' and roles = '{authenticated}')
+      = array['declaration_copy_links_business_gate:ALL', 'declaration_copy_links_calendar_only:ALL',
+              'declaration_copy_links_viewer_delete:DELETE', 'declaration_copy_links_viewer_insert:INSERT',
+              'declaration_copy_links_viewer_update:UPDATE'],
+  'no permissive policy — the restrictive _business_gate, _viewer_insert / _update / _delete and _calendar_only');
+select pg_temp.check((select qual = with_check and qual like '%current_business_id()%' and qual like '%accessible_business_ids()%'
+  from pg_policies where tablename = 'declaration_copy_links' and policyname = 'declaration_copy_links_business_gate'),
+  'the gate: the current business, among the accessible ones (reading and writing)');
+select pg_temp.check((select bool_and(coalesce(qual, '') || coalesce(with_check, '') like '%can_write()%') from pg_policies
+  where tablename = 'declaration_copy_links' and policyname like 'declaration_copy_links_viewer_%'), 'the viewer rules: can_write()');
 select pg_temp.check(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
                                    unnest(array['select', 'insert', 'update', 'delete', 'truncate', 'references', 'trigger']) p
                                   where has_table_privilege(r, 'public.declaration_copy_links', p)),
@@ -98,6 +107,21 @@ update public.declaration_copy_links set opened_at = coalesce(opened_at, now()),
  where token_hash = pg_temp.h('copy89-1');
 select pg_temp.check((select open_count = 1 and opened_at is not null from public.declaration_copy_links
   where id = '00000000-0000-0000-0000-00000089a011'), 'an opening is counted');
+commit;
+-- the opening as the server does it (/hc): conditional on the count read — a second, stale write changes nothing
+begin;
+set local role service_role;
+update public.declaration_copy_links set open_count = 2 where id = '00000000-0000-0000-0000-00000089a011' and open_count = 1;
+update public.declaration_copy_links set open_count = 2 where id = '00000000-0000-0000-0000-00000089a011' and open_count = 1;
+select pg_temp.check((select open_count = 2 from public.declaration_copy_links where id = '00000000-0000-0000-0000-00000089a011'),
+  'the conditional count: the stale second write changes nothing');
+commit;
+-- a link cancelled (copy-cancel): expires now — allowed, since now is after the link was made
+begin;
+set local role service_role;
+update public.declaration_copy_links set expires_at = now() where id = '00000000-0000-0000-0000-00000089a012';
+select pg_temp.check((select expires_at = now() and expires_at > created_at from public.declaration_copy_links
+  where id = '00000000-0000-0000-0000-00000089a012'), 'a cancelled link expires now');
 commit;
 
 -- ======================================================================================================================
@@ -174,10 +198,10 @@ select pg_temp.check((select b.links = (select md5(string_agg(to_jsonb(x)::text,
                          and b.reqs  = (select md5(string_agg(to_jsonb(x)::text, '|' order by x.id)) from public.declaration_requests x)
                          and b.n_decls >= 3
                         from before89 b), 'the file run twice changes no row (links, every declaration in place, requests)');
-select pg_temp.check((select count(*) from pg_policies where tablename = 'declaration_copy_links') = 1
+select pg_temp.check((select count(*) from pg_policies where tablename = 'declaration_copy_links') = 5
   and (select count(*) from pg_indexes where tablename = 'declarations' and indexname = 'declarations_key_uq') = 1
   and (select count(*) from pg_constraint where conrelid = 'public.declaration_copy_links'::regclass and contype = 'f') = 2,
-  'still one policy, one key on declarations, two foreign keys');
+  'still five policies, one key on declarations, two foreign keys');
 select pg_temp.check(not exists (select 1 from unnest(array['anon', 'authenticated']) r,
                                    unnest(array['select', 'insert', 'update', 'delete', 'truncate']) p
                                   where has_table_privilege(r, 'public.declaration_copy_links', p)), 'still nothing for the browser');

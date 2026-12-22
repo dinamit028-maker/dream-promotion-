@@ -23,17 +23,16 @@ export default function DeclarationCopyPage(props: { params: Promise<{ token: st
     }).catch(() => setError('אין חיבור כרגע. נסו שוב בעוד רגע.'));
   }, [token]);
 
-  async function file(save: boolean) {
+  // the PDF is saved (a.download, as /h does) — opening a blob: address fails in WhatsApp's in-app browsers
+  async function file() {
     if (!info || busy) return;
     setBusy(true); setError('');
     try {
       const r = await fetch(`/api/hc/${token}`, { method: 'POST', cache: 'no-store' });
       if (!r.ok) { const j = await r.json().catch(() => null); setError(j?.message ?? 'לא הצלחנו לפתוח את הקובץ.'); return; }
       const url = URL.createObjectURL(await r.blob());
-      if (save) {
-        const a = document.createElement('a'); a.href = url; a.download = `${info.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'הצהרה'}.pdf`; a.click();
-        window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
-      } else window.location.href = url;
+      const a = document.createElement('a'); a.href = url; a.download = `${info.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'הצהרה'}.pdf`; a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
     } catch { setError('אין חיבור כרגע. נסו שוב בעוד רגע.'); } finally { setBusy(false); }
   }
 
@@ -47,10 +46,9 @@ export default function DeclarationCopyPage(props: { params: Promise<{ token: st
             <h1 className="mt-1 text-2xl font-bold">העתק: {info.title}</h1>
             <p className="mt-2 text-zinc-600">ההצהרה כפי שנחתמה. הקישור תקף עד {new Date(info.expiresAt).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem' })}.</p>
             <div className="mt-5 flex flex-col gap-2">
-              <button type="button" disabled={busy} onClick={() => file(false)} className={`${btn} border-[#6b3bf5] bg-[#6b3bf5] text-white disabled:opacity-60`}>
-                {busy ? 'פותח…' : 'פתיחת ההעתק (PDF)'}
+              <button type="button" disabled={busy} onClick={file} className={`${btn} border-[#6b3bf5] bg-[#6b3bf5] text-white disabled:opacity-60`}>
+                {busy ? 'פותח…' : 'הורדת ההעתק (PDF)'}
               </button>
-              <button type="button" disabled={busy} onClick={() => file(true)} className={`${btn} border-zinc-300 bg-white disabled:opacity-60`}>שמירה בטלפון</button>
             </div>
           </>
         )}

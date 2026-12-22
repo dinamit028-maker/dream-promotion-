@@ -62,10 +62,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   const { data: file, error } = await db.storage.from(CLIENT_BUCKET).download(got.pdfPath);
   if (error || !file) return json(502, { code: 'file_failed', message: 'לא הצלחנו לפתוח את הקובץ. נסו שוב בעוד רגע.' });
   // the first opening and how many times — best effort: the copy is shown even if this write fails
-  await db.from('declaration_copy_links').update({ opened_at: got.link.opened_at ?? new Date().toISOString(), open_count: (got.link.open_count ?? 0) + 1 }).eq('id', got.link.id);
+  // conditional on the count read, so two openings at the same moment do not overwrite each other silently (one is lost —
+  // the count is information only, never a limit)
+  await db.from('declaration_copy_links').update({ opened_at: got.link.opened_at ?? new Date().toISOString(), open_count: (got.link.open_count ?? 0) + 1 })
+    .eq('id', got.link.id).eq('open_count', got.link.open_count ?? 0);
   const name = `${got.title.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'הצהרה'}.pdf`;
   return new Response(await file.arrayBuffer(), {
     status: 200,
-    headers: { ...headers, 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="declaration.pdf"; filename*=UTF-8''${encodeURIComponent(name)}` },
+    headers: { ...headers, 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="declaration.pdf"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase())}` },
   });
 }

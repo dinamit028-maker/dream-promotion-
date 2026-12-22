@@ -1,8 +1,8 @@
 -- ============================================================================================================================
 -- Migration 20261222008900 — a personal link to the copy of a signed health declaration (2.147.0).
--- Prepared — not applied yet. Run in the SQL Editor as ONE script, lock_timeout 5s. The word the MCP stops on appears once,
--- unavoidably: the foreign key's "on delete cascade" (below, and why). No statement that removes anything; the rollback notes
--- at the end are in words only.
+-- Prepared — not applied yet. Run in the SQL Editor as ONE script, lock_timeout 5s. The word "delete" (which the MCP stops on)
+-- is in it, unavoidably: the foreign keys' "on delete cascade" (below, and why) and the _viewer_delete policy's name and
+-- command. No statement that removes a row or an object; the rollback notes at the end are in words only.
 --
 -- Why (the owner's decision, 22.12.2026): at the clinic the customer fills the health declaration on the clinic's tablet (the
 -- same /h/<token> page). After the signature, from the customer's card, the staff taps "העתק בוואטסאפ": the server makes a
@@ -18,10 +18,10 @@
 --      on declarations (id, business_id, lead_id) (id is already the primary key, so it is always unique; nothing changes in
 --      the rows).
 --   2. The server's only: RLS on, no permissive policy, nothing for anon / authenticated (like site_requests and 8600's
---      tables). No _business_gate: the browser has no privilege on the table at all, and with RLS on and no permissive policy
---      even a privilege given by mistake shows nothing — a gate would open nothing and guard nothing. The server (service
---      role) filters by business_id itself (workBusiness + leadOpenTo, as every client-file route). Only 6000's restrictive
---      _calendar_only is added (a re-run of 6000 would add it anyway; restrictive — it opens nothing).
+--      tables). The server (service role) filters by business_id itself (workBusiness + leadOpenTo, as every client-file
+--      route). Still, the rules of every table of a business (CLAUDE.md), all RESTRICTIVE so they open nothing:
+--      _business_gate (current_business_id() + accessible_business_ids()), _viewer_insert / _update / _delete (can_write())
+--      and 6000's _calendar_only — defense in depth, should a privilege or a permissive policy ever be added by mistake.
 --   3. Purge of a client file (client_file_purge, 20261009004100) removes the customer's declarations — and with them, through
 --      the foreign key's "on delete cascade", their copy links. So the purge needs no change (no function replaced) and never
 --      fails on this table. Same when the platform removes a business (businesses → declarations / links, cascade). The
@@ -71,11 +71,30 @@ create index if not exists declaration_copy_links_declaration_idx on public.decl
 alter table public.declaration_copy_links enable row level security;
 revoke all on public.declaration_copy_links from public, anon, authenticated;
 grant select, insert, update on public.declaration_copy_links to service_role;
-do $$ begin
-  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'declaration_copy_links'
-                  and policyname = 'declaration_copy_links_calendar_only') then
-    create policy declaration_copy_links_calendar_only on public.declaration_copy_links as restrictive for all to authenticated
-      using (not (select public.calendar_member())) with check (not (select public.calendar_member()));
+-- the rules of every table of a business (CLAUDE.md), all RESTRICTIVE — defense in depth: they open nothing (no permissive
+-- policy, no privilege), and if a privilege or a permissive policy were ever added by mistake, a browser would still see only
+-- its current business, write only with can_write(), and a calendar member nothing.
+do $$
+declare
+  t      constant text := 'declaration_copy_links';
+  gate   constant text := 'business_id = (select public.current_business_id()) and business_id in (select public.accessible_business_ids())';
+  writer constant text := '(select public.can_write())';
+  cal    constant text := 'not (select public.calendar_member())';
+  op text;
+begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_business_gate') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_business_gate', t, gate, gate);
+  end if;
+  foreach op in array array['insert', 'update', 'delete'] loop
+    if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_viewer_' || op) then
+      execute format('create policy %I on public.%I as restrictive for %s to authenticated %s', t || '_viewer_' || op, t, op,
+        case op when 'insert' then format('with check (%s)', writer) when 'update' then format('using (%s) with check (%s)', writer, writer)
+                else format('using (%s)', writer) end);
+    end if;
+  end loop;
+  -- 6000's rule on every table with RLS (a re-run of 6000 / 6400 would add it anyway)
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_calendar_only') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_calendar_only', t, cal, cal);
   end if;
 end $$;
 

@@ -246,11 +246,12 @@ async function main() {
         assert.equal(await p.getByText('נועה').count(), 0, 'the page does not name the customer');
         await shot(p, `hc-${tag}`);
         await axe(p, `hc ${tag}`);
-        const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'שמירה בטלפון' }).click()]);
-        assert.equal(dl.suggestedFilename(), 'הצהרת בריאות ללייזר.pdf');
-        assert.equal(readFileSync(await dl.path()).subarray(0, 5).toString(), '%PDF-');
-        const [posted] = await Promise.all([p.waitForResponse((r: any) => r.url().includes('/api/hc/') && r.request().method() === 'POST'), p.getByRole('button', { name: 'פתיחת ההעתק (PDF)' }).click()]);
-        assert.equal(posted.status(), 200);
+        // 2.147 after review: one button, a download (a blob: navigation fails in WhatsApp's in-app browsers) — twice, each counted
+        for (let k = 0; k < 2; k++) {
+          const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'הורדת ההעתק (PDF)' }).click()]);
+          assert.equal(dl.suggestedFilename(), 'הצהרת בריאות ללייזר.pdf');
+          assert.equal(readFileSync(await dl.path()).subarray(0, 5).toString(), '%PDF-');
+        }
         await c.close();
       }
       assert.equal(fake.tables.declaration_copy_links[0].open_count, 4);
@@ -262,7 +263,7 @@ async function main() {
       fake.tables.declaration_copy_links[0].expires_at = new Date(Date.now() - 1000).toISOString();
       await p.goto(`${BASE}${hcPath}`);
       await p.getByText('הקישור להעתק פג').waitFor();
-      assert.equal(await p.getByRole('button', { name: 'שמירה בטלפון' }).count(), 0);
+      assert.equal(await p.getByRole('button', { name: 'הורדת ההעתק (PDF)' }).count(), 0);
       await shot(p, 'hc-expired-390');
       await axe(p, 'hc expired');
       await p.goto(`${BASE}/hc/${'0'.repeat(64)}`);

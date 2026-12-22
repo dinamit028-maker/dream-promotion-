@@ -540,3 +540,21 @@ test('the copy (2.147): a personal link to one signed declaration — its hash o
   const text = copyMessage('קליניקת נועם', 'נועה', 'https://x/hc/abc');
   assert.ok(text.startsWith('היי נועה, ') && text.includes('https://x/hc/abc') && text.includes('7 ימים'));
 });
+
+test('2.147 after review: a copy link is cancelled from the card; a tablet link lasts 2 hours', async () => {
+  const { t, sent } = await sentLink();
+  await pub(sent.body.token, { declarations: [{ answers: full, acks: [true], signerName: 'נועה כהן', signature: await signature(), confirm: true }] });
+  const d = tables.declarations[0];
+  tables.declaration_copy_links = [];
+  const c = await staff(PRAC, { action: 'copy', declarationId: d.id });
+  const card = await staff(PRAC, { action: 'lead', leadId: NOA });
+  assert.equal(card.body.copies.length, 1);
+  assert.ok(!JSON.stringify(card.body.copies).includes('token'), 'never the token or its hash');
+  assert.equal((await staff(OTHER, { action: 'copy-cancel', copyId: card.body.copies[0].id })).status, 404, 'another business');
+  assert.equal((await staff(PRAC, { action: 'copy-cancel', copyId: card.body.copies[0].id })).status, 200);
+  assert.equal((await copyPub(c.body.token, true)).status, 410, 'the link stops at once');
+
+  const here = await staff(PRAC, { action: 'send', leadId: NOA, templateIds: [t.id], here: true });
+  const ttl = Date.parse(here.body.request.expires_at) - Date.now();
+  assert.ok(ttl > 1.9 * 3_600_000 && ttl <= 2 * 3_600_000, `2 hours, was ${ttl}`);
+});
