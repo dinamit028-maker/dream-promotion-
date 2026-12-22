@@ -134,3 +134,22 @@ export function writeQuery(v: { dept: string; stage: StageId; q: string }): stri
   const s = p.toString();
   return s ? `?${s}` : '';
 }
+
+/** 2.151 — "מה קרה בשיחה" on the lead card: which stage each answer moves to (null = stays where it is, only logged) */
+export const OUTCOMES: { id: 'talked' | 'no_answer' | 'booked' | 'irrelevant'; label: string; status: LeadStatus | null; kind: 'status' | 'note'; body: string }[] = [
+  { id: 'talked', label: '✓ דיברנו', status: 'נוצר קשר', kind: 'status', body: 'דיברנו — עבר ל"נוצר קשר"' },
+  // a note, not a call: nobody talked, so "קשר אחרון" does not move
+  { id: 'no_answer', label: '📵 לא ענתה', status: null, kind: 'note', body: '📵 התקשרתי — לא ענתה' },
+  { id: 'booked', label: '📅 נקבע תור', status: 'נקבע תור', kind: 'status', body: 'נקבע תור — עבר ל"נקבע תור"' },
+  { id: 'irrelevant', label: '✕ לא רלוונטי', status: 'לא רלוונטי', kind: 'status', body: 'לא רלוונטי — עבר ל"לא רלוונטי"' },
+];
+/** the outcome that the lead is already at (a stage answer that changes nothing is not logged twice) */
+/** the answer shown as chosen: the lead's own stage ("דיברנו" also for "מעוניין" — the same column) */
+export const outcomeIsCurrent = (o: (typeof OUTCOMES)[number], status: LeadStatus) =>
+  o.status !== null && (o.status === status || (o.id === 'talked' && status === 'מעוניין'));
+/** "דיברנו" on a lead with an appointment (a call to confirm it): logged as a call, the lead stays in "נקבע תור" */
+export const outcomeKeepsStage = (o: (typeof OUTCOMES)[number], status: LeadStatus) => o.id === 'talked' && status === 'נקבע תור';
+export const KEPT_BOOKED_NOTE = '✓ דיברנו — התור נשאר';
+
+/** money, treatments and photos on a lead's card: a customer, or something is already there */
+export const showClientFile = (l: Pick<Lead, 'status' | 'value'>) => l.status === 'נסגר' || Number(l.value) > 0;

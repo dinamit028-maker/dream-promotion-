@@ -75,7 +75,7 @@ export function ClientTimeline({ leadId, history, onDelete }: { leadId: string; 
                 </button>
               )}
             </span>
-            {r.activityId && onDelete && <button type="button" onClick={() => onDelete(r.activityId!)} className="text-xs text-muted hover:text-(--danger)" aria-label="מחיקה">✕</button>}
+            {r.activityId && onDelete && <button type="button" onClick={() => onDelete(r.activityId!)} className="-my-2 inline-flex min-h-11 min-w-11 items-center justify-center text-xs text-muted hover:text-(--danger)" aria-label="מחיקה">✕</button>}
           </li>
         ))}
         {!shown.length && <li className="text-xs text-muted">אין אירועים מהסוג הזה.</li>}

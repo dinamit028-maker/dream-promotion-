@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Lead } from '../src/types';
 import {
-  LEAD_TAG, NONE, buildBoard, formAnswers, isRealLead, readQuery, sections, stageGroupOf, total, waitingFor, writeQuery,
+  LEAD_TAG, NONE, OUTCOMES, buildBoard, formAnswers, isRealLead, outcomeIsCurrent, outcomeKeepsStage, readQuery, sections, showClientFile, stageGroupOf, total, waitingFor, writeQuery,
 } from '../src/features/crm/lead-board';
 
 const NOW = Date.parse('2026-12-22T12:00:00Z');
@@ -108,4 +108,29 @@ test('2.150 the choice lives in the address — a refresh keeps it, a bad value 
   const v = { dept: 'abc', stage: 'talked' as const, q: 'דנה' };
   assert.deepEqual(readQuery(writeQuery(v)), v);
   assert.equal(writeQuery({ dept: 'all', stage: 'waiting', q: '' }), '');
+});
+
+test('2.151: "מה קרה בשיחה" — where each answer moves the lead; "לא ענתה" stays in ממתינים', () => {
+  const by = Object.fromEntries(OUTCOMES.map((o) => [o.id, o]));
+  assert.deepEqual(OUTCOMES.map((o) => o.id), ['talked', 'no_answer', 'booked', 'irrelevant']);
+  assert.equal(stageGroupOf(by.talked.status!), 'talked');
+  assert.equal(stageGroupOf(by.booked.status!), 'booked');
+  assert.equal(stageGroupOf(by.irrelevant.status!), 'irrelevant');
+  assert.equal(by.no_answer.status, null);
+  assert.equal(by.no_answer.kind, 'note');
+  // a lead with an appointment: only "נקבע תור" is shown as chosen; "דיברנו" is logged and keeps the stage
+  assert.deepEqual(OUTCOMES.filter((o) => outcomeIsCurrent(o, 'נקבע תור')).map((o) => o.id), ['booked']);
+  assert.equal(outcomeKeepsStage(by.talked, 'נקבע תור'), true);
+  assert.equal(outcomeKeepsStage(by.talked, 'חדש'), false);
+  assert.equal(outcomeIsCurrent(by.booked, 'נוצר קשר'), false);
+  for (const s of ['חדש', 'פנייה'] as const) assert.equal(outcomeIsCurrent(by.no_answer, s), false);
+  assert.equal(outcomeIsCurrent(by.talked, 'נוצר קשר'), true);
+  assert.equal(outcomeIsCurrent(by.talked, 'חדש'), false);
+});
+
+test('2.151: money, treatments and photos — a customer, or a value already there', () => {
+  assert.equal(showClientFile({ status: 'חדש', value: 0 }), false);
+  assert.equal(showClientFile({ status: 'נקבע תור', value: undefined as unknown as number }), false);
+  assert.equal(showClientFile({ status: 'נסגר', value: 0 }), true);
+  assert.equal(showClientFile({ status: 'חדש', value: 350 }), true);
 });
