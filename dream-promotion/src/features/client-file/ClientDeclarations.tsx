@@ -8,7 +8,7 @@ import { authHeaders } from '@/lib/services/http';
 import { useApp } from '@/lib/store';
 import { waLink } from '@/features/crm/crm';
 import { CLIENT_FILE_CHANGED } from './photos';
-import { REQUEST_LABEL, declarationMessage, initialPick, requestState, validOn, type RequestStatus } from './declarations';
+import { REQUEST_LABEL, copyMessage, declarationMessage, initialPick, requestState, validOn, type RequestStatus } from './declarations';
 
 /**
  * Health declarations in the client card (docs/CLIENT FILE ENGINEERING HE.md §5.2, 5.4): a badge at the top ("בתוקף
@@ -47,6 +47,12 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     setData(r.data);
   }, [leadId]);
   useEffect(() => { setData(null); setHidden(false); setPicking(null); setMsg(null); load(); }, [load]);
+  // 2.147: back from the tab where the declaration was signed on the tablet — the card shows it at once
+  useEffect(() => {
+    const again = () => { if (document.visibilityState === 'visible') void load(); };
+    window.addEventListener('focus', again); document.addEventListener('visibilitychange', again);
+    return () => { window.removeEventListener('focus', again); document.removeEventListener('visibilitychange', again); };
+  }, [load]);
 
   const title = useMemo(() => new Map((data?.templates ?? []).map((t) => [t.id, t])), [data]);
   if (hidden || !data) return null;
@@ -78,6 +84,35 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     addActivity(leadId, 'whatsapp', `נשלחה הצהרת בריאות: ${names(r.data.request.template_ids)}`);
     setPicking(null);
     await load();
+  }
+  /** 2.147: the declaration filled here, on the clinic's tablet — the same link and page as the customer's phone, opened
+   *  in a new tab (in the tap itself); after signing, the copy goes out from the card ("העתק בוואטסאפ") */
+  async function fillHere(ids: string[]) {
+    const win = window.open('', '_blank');
+    setBusy(true); setMsg(null);
+    const r = await api<{ token: string; request: Req }>({ action: 'send', leadId, templateIds: ids });
+    setBusy(false);
+    if (!r.ok || !win) { win?.close(); setMsg({ text: r.ok ? 'הדפדפן חסם את החלון החדש.' : r.error }); await load(); return; }
+    win.location.href = `/h/${r.data.token}?here=1`;
+    setMsg({ text: 'ההצהרה נפתחה בלשונית חדשה למילוי וחתימה כאן. אחרי החתימה חזרו לכרטיס ולחצו "📲 העתק בוואטסאפ".' });
+    addActivity(leadId, 'note', `נפתחה הצהרת בריאות למילוי בקליניקה: ${names(r.data.request.template_ids)}`);
+    setPicking(null);
+    await load();
+  }
+  /** 2.147: a personal link to the copy of one signed declaration, on WhatsApp to the customer's number (the window is
+   *  opened in the tap itself) */
+  async function sendCopy(id: string) {
+    const phone = useApp.getState().leads.find((l) => l.id === leadId)?.phone ?? '';
+    const win = waLink(phone) ? window.open('', '_blank') : null;
+    setBusy(true); setMsg(null);
+    const r = await api<{ token: string; phone: string; firstName: string; business: string; title: string }>({ action: 'copy', declarationId: id });
+    setBusy(false);
+    if (!r.ok) { win?.close(); setMsg({ text: r.error }); return; }
+    const link = `${window.location.origin}/hc/${r.data.token}`;
+    const url = waLink(r.data.phone, copyMessage(r.data.business, r.data.firstName, link));
+    if (win && url) { win.location.href = url; setMsg({ text: 'נפתח וואטסאפ עם ההעתק ללקוח/ה.' }); }
+    else { win?.close(); setMsg({ text: 'אין מספר וואטסאפ ללקוח/ה — העתיקו את הקישור ושלחו אותו בעצמכם:', link }); }
+    addActivity(leadId, 'whatsapp', `נשלח העתק של הצהרת הבריאות: ${r.data.title}`);
   }
   async function openPdf(id: string) {
     const win = window.open('', '_blank');
@@ -138,11 +173,12 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
               </div>
             </div>
           ))}
-          {!picking.length && <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">👆 לחצו על שם ההצהרה כדי לסמן אותה, ואז "שלח בוואטסאפ".</p>}
+          {!picking.length && <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">👆 לחצו על שם ההצהרה כדי לסמן אותה, ואז "שלח בוואטסאפ" — או "מילוי כאן, בטאבלט".</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" variant="primary" disabled={!picking.length || busy} onClick={() => send({ action: 'send', leadId, templateIds: picking })}>
               {busy ? <><Spinner />שולח…</> : 'שלח בוואטסאפ'}
             </Button>
+            <Button size="sm" variant="soft" disabled={!picking.length || busy} onClick={() => fillHere(picking)}>📝 מילוי כאן, בטאבלט</Button>
             <Button size="sm" variant="ghost" onClick={() => setPicking(null)}>ביטול</Button>
           </div>
         </div>
@@ -173,6 +209,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
                 )}
               </span>
               <Button size="sm" variant="ghost" onClick={() => openPdf(d.id)}>צפה ב-PDF</Button>
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => sendCopy(d.id)}>📲 העתק בוואטסאפ</Button>
             </li>
           ))}
         </ul>

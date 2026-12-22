@@ -25,6 +25,10 @@ export default function DeclarationPage(props: { params: Promise<{ token: string
   const [problem, setProblem] = useState<{ id: string; message: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<{ title: string; file: string; pdf: string }[] | null>(null);
+  // 2.147: "?here=1" — filled on the clinic's tablet (from the client card): no copy is saved on the tablet after signing;
+  // the clinic sends the customer a copy on WhatsApp from the card
+  const [here, setHere] = useState(false);
+  useEffect(() => { setHere(new URLSearchParams(window.location.search).get('here') === '1'); }, []);
 
   useEffect(() => {
     fetch(`/api/h/${token}`, { cache: 'no-store' }).then(async (r) => {
@@ -105,6 +109,12 @@ export default function DeclarationPage(props: { params: Promise<{ token: string
   );
   if (error) return shell(<p className="mt-16 text-center text-lg" role="alert">{error}</p>);
   if (!page) return shell(<p className="mt-16 text-center" aria-live="polite">טוען…</p>);
+  if (done && here) return shell(
+    <div className="mt-10 rounded-2xl bg-white p-6 text-center shadow-sm">
+      <p className="text-2xl font-bold">תודה, ההצהרה נחתמה ונשמרה ✓</p>
+      <p className="mt-2 text-zinc-600">העתק יישלח אליך בוואטסאפ. אפשר להחזיר את הטאבלט.</p>
+    </div>,
+  );
   if (done) return shell(
     <div className="mt-10 rounded-2xl bg-white p-6 text-center shadow-sm">
       <p className="text-2xl font-bold">תודה, ההצהרה התקבלה ✓</p>

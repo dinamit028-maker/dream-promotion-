@@ -2,7 +2,7 @@ import { adminDb } from '@/lib/server/admin';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { businessName, clientFileCaller, isClientFileOwner, notInstalled, NOT_READY, calendarLeads, leadOpenTo } from '@/lib/server/client-file';
 import { newToken } from '@/lib/server/declarations';
-import { canApprove, cleanAcks, cleanFields, declarationGap, firstName, flagged, LIMITS, type Field } from '@/features/client-file/declarations';
+import { canApprove, cleanAcks, cleanFields, COPY_LINK_DAYS, declarationGap, firstName, flagged, LIMITS, type Field } from '@/features/client-file/declarations';
 import { CLIENT_BUCKET, PHOTO_LINK_SECONDS, isUuid } from '@/features/client-file/photos';
 
 export const runtime = 'nodejs';
@@ -19,6 +19,8 @@ export const runtime = 'nodejs';
  *   send             a new link for approved templates: the token is returned ONCE (for the WhatsApp message), only its
  *                    hash is kept; resend = the old link cancelled + a new one; cancel
  *   open             a signed declaration's PDF: the view is written in the log first, then a link for 5 minutes
+ *   copy             (2.147) a personal link (/hc/<token>) to the copy of one signed declaration, for the customer's
+ *                    WhatsApp: the token is returned ONCE, only its hash is kept; with the phone of the card
  */
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
@@ -321,6 +323,27 @@ export async function POST(req: Request) {
         if (!g.ok) gaps[a.id] = { type: g.type };
       }
       return json(200, { gaps });
+    }
+
+    // 2.147: a personal link to the copy of ONE signed declaration, for the customer's WhatsApp — the token once (only its
+    // hash is kept, migration 8900), COPY_LINK_DAYS days; the customer's phone comes from the card, never from the browser
+    if (action === 'copy') {
+      if (!isUuid(body.declarationId)) return bad('הצהרה לא מוכרת.');
+      const { data: d } = await db.from('declarations').select('id, lead_id, template_id, pdf_path').eq('id', body.declarationId).eq('business_id', business).maybeSingle();
+      const row = d as { id: string; lead_id: string; template_id: string; pdf_path: string } | null;
+      if (!row || !row.pdf_path.startsWith(`${business}/${row.lead_id}/`)) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
+      const lead = await ownLead(row.lead_id);
+      if (!lead) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
+      const { token, hash } = newToken();
+      const now = Date.now();
+      const { error } = await db.from('declaration_copy_links').insert({
+        id: crypto.randomUUID(), business_id: business, lead_id: lead.id, declaration_id: row.id, token_hash: hash,
+        created_by: userId, created_at: new Date(now).toISOString(), expires_at: new Date(now + COPY_LINK_DAYS * 86_400_000).toISOString(),
+      });
+      if (notInstalled(error)) return bad('צריך להריץ את מיגרציה 20261222008900 כדי לשלוח העתק.', 'copy_not_ready', 409);
+      if (error) return bad('לא הצלחנו להכין את הקישור להעתק — נסו שוב.', 'copy_failed', 500);
+      const { data: t } = await db.from('declaration_templates').select('title').eq('id', row.template_id).eq('business_id', business).maybeSingle();
+      return json(200, { token, phone: lead.phone, firstName: firstName(lead.name), business: await businessName(business), title: (t as { title: string } | null)?.title ?? 'הצהרת בריאות' });
     }
 
     if (action === 'open') {
