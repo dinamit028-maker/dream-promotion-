@@ -67,6 +67,17 @@ function campaignMatches(rule: DeptRule, facts: LeadFacts): boolean {
 const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)}…` : s);
 
 /**
+ * 2.152 — routed_by of a contact that came in through a form / the site: never empty, so the "לידים" screen shows it
+ * (`isRealLead` = routed_at and routed_by). No rule → "<where> · ללא מחלקה". A known contact that keeps the person it already
+ * has (nothing is reassigned) → "פנייה חוזרת · <where>".
+ */
+export function enquiryReason(r: Pick<Routed, 'by'>, where: string, kept = false): string {
+  const w = oneLine(where, 200) || 'פנייה';
+  if (kept) return cut(`פנייה חוזרת · ${w}`, 300);
+  return r.by || cut(`${w} · ${NO_DEPARTMENT}`, 300);
+}
+
+/**
  * The department of a lead. When several rules match, the most specific wins: a question and its answer (what the customer
  * asked for), then the form, then the campaign; within the same kind, the department that is first in the list.
  * No department → the default recipient when the business set one (the lead is marked "ללא מחלקה" either way).

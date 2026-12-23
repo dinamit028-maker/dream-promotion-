@@ -140,7 +140,9 @@ test('a known contact keeps its person; the routed person still gets the message
   const lead = tables.leads.find((l) => l.id === 'lead-2')!;
   assert.equal(lead.assigned_staff_id, 'sagit', 'not moved to the site\'s department');
   assert.equal(wa.length, 1);
-  assert.equal(wa[0].to, '972501110988', 'the message goes by the routing (the department\'s person)');
+  assert.equal(wa[0].to, '972501110988', 'the message goes by the routing (the department\'s person)');  // 2.152: marked as a new enquiry (shows on "לידים"), its department and person untouched
+  assert.equal(lead.routed_by, 'פנייה חוזרת · פנייה מהאתר');
+  assert.ok(lead.routed_at && Date.now() - Date.parse(lead.routed_at) < 60_000);
 });
 
 test('two at once (the storefront\'s call and the cron): routed once, one message', async () => {

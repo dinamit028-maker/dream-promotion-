@@ -36,14 +36,16 @@ export const deptKeyOf = (l: Pick<Lead, 'departmentId'>, activeIds: Set<string>)
 const DAY = 86_400_000;
 export const FRESH_DAYS = 3;
 /** when the lead came in: the row's creation time, else its date */
-export const arrivedAt = (l: Pick<Lead, 'createdAt' | 'date'>) => {
+// 2.152: a known contact that filled a form again arrived when the server marked it (routed_at) — not when it was first added
+export const arrivedAt = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>) => {
   const t = Date.parse(l.createdAt || '') || Date.parse(l.date || '');
-  return Number.isNaN(t) ? 0 : t;
+  const r = Date.parse(l.routedAt || '');
+  return Math.max(Number.isNaN(t) ? 0 : t, Number.isNaN(r) ? 0 : r);
 };
-export const isFresh = (l: Pick<Lead, 'createdAt' | 'date'>, now = Date.now()) => now - arrivedAt(l) <= FRESH_DAYS * DAY;
+export const isFresh = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>, now = Date.now()) => now - arrivedAt(l) <= FRESH_DAYS * DAY;
 
 /** "מחכה 3 שעות" / "מחכה 5 ימים" */
-export function waitingFor(l: Pick<Lead, 'createdAt' | 'date'>, now = Date.now()): string {
+export function waitingFor(l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>, now = Date.now()): string {
   const at = arrivedAt(l);
   if (!at) return '';
   const min = Math.max(0, Math.floor((now - at) / 60_000));

@@ -251,7 +251,7 @@ test('sync: each new lead → its department and person, one WhatsApp message to
   const b = lead('L-B');
   assert.deepEqual([b.department_id, b.assigned_staff_id, b.routed_by], ['micro', 'michal', 'שאלה בטופס: איזה טיפול? — מיקרובליידינג']);
   const c = lead('L-C');
-  assert.deepEqual([c.department_id, c.assigned_staff_id, c.routed_by, Boolean(c.routed_at)], [null, null, '', true], 'no department, no default: "ללא מחלקה", nobody gets it');
+  assert.deepEqual([c.department_id, c.assigned_staff_id, c.routed_by, Boolean(c.routed_at)], [null, null, 'טופס: טופס כללי · ללא מחלקה', true], 'no department, no default: "ללא מחלקה" (2.152: the reason is never empty — it shows on "לידים"), nobody gets it');
   assert.equal(notes(c.id).length, 0);
   const d = lead('L-D');
   assert.deepEqual([d.department_id, d.assigned_staff_id], ['micro', 'michal'], 'a lead of three days ago is assigned…');
@@ -301,6 +301,13 @@ test('an existing customer\'s new enquiry: its department\'s person hears of it;
   assert.deepEqual(wa.map((m) => m.to), ['972501111111']);
   assert.equal(wa[0].params[1], 'רותם');
   assert.ok(notes(b.id).some((n) => n.dedupe_key === 'lead:L-F:dana' && n.status === 'sent'));
+  // 2.152: the department stays, but the contact is marked as a new enquiry — it shows on "לידים", as arriving now
+  assert.equal(b.department_id, 'micro');
+  assert.equal(b.routed_by, 'פנייה חוזרת · טופס: טופס לייזר');
+  assert.ok(Date.now() - Date.parse(b.routed_at) < 60_000, 'routed_at = now');
+  const { isRealLead, arrivedAt } = await import('../src/features/crm/lead-board');
+  assert.equal(isRealLead({ externalSource: '', tags: [], routedAt: b.routed_at, routedBy: b.routed_by }), true);
+  assert.ok(arrivedAt({ createdAt: '2026-01-01T00:00:00Z', date: '2026-01-01', routedAt: b.routed_at }) === Date.parse(b.routed_at));
 });
 
 test('a failure: one more try, Meta\'s whole error on the row, a push to the owners only; a timeout is never tried again', async () => {
