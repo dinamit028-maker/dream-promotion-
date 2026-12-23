@@ -211,3 +211,30 @@ test('2.152 review: a later move by hand (routed_at, no reason) does not stop th
   assert.equal(row('known').routed_at, new Date(Date.parse(m.createdAt)).toISOString());
   assert.ok(isRealLead(asLead(row('known'))));
 });
+
+test('2.153 (Aviv): a contact with an appointment ahead (booked / confirmed) keeps its stage; a past or cancelled one does not', async () => {
+  const appt = (status: string, inMs: number) => ({ id: `ap-${status}-${inMs}`, business_id: BIZ, lead_id: 'cust', status, start_at: new Date(Date.now() + inMs).toISOString() });
+  for (const [list, want] of [
+    [[appt('booked', 2 * D)], 'נקבע תור'], [[appt('confirmed', H)], 'נקבע תור'],
+    [[appt('cancelled', 2 * D), appt('done', -2 * D), appt('booked', -D)], 'חדש'], [[], 'חדש'],
+  ] as const) {
+    reset(); wa = [];
+    row('cust').status = 'נקבע תור';
+    tables.appointments = [...list];
+    await run(['טופס ממופה', [meta(`M-A${list.length}${want}`, '0500000012')]]);
+    assert.equal(row('cust').status, want, JSON.stringify(list.map((a) => a.status)));
+    assert.equal(wa.length, 1, 'the message goes either way');
+  }
+  // another business's appointment for the same lead id does not count
+  reset(); row('cust').status = 'נסגר';
+  tables.appointments = [{ id: 'ap-x', business_id: 'biz-other', lead_id: 'cust', status: 'booked', start_at: new Date(Date.now() + D).toISOString() }];
+  await run(['טופס ממופה', [meta('M-AX', '0500000012')]]);
+  assert.equal(row('cust').status, 'חדש');
+});
+
+test('2.153: the client file stays open on the card of one that came back (showClientFile)', async () => {
+  const { showClientFile } = await import('../src/features/crm/lead-board');
+  assert.equal(showClientFile({ status: 'חדש', value: 0 } as any), false);
+  assert.equal(showClientFile({ status: 'חדש', value: 0 } as any, true), true);
+  assert.equal(showClientFile({ status: 'נסגר', value: 0 } as any), true);
+});

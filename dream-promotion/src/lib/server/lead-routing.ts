@@ -65,6 +65,13 @@ export type RouteInput = {
  * One lead from a Meta form: sets the contact's department and person (a new contact always; an existing one only when it has
  * no person yet) and queues the message to the person. Returns the queued row's id (null: nobody to send to / already queued).
  */
+/** an appointment of this contact from now on that is booked or confirmed (a failure reads as "yes": the stage stays) */
+async function hasAppointmentAhead(businessId: string, leadId: string, now: Date): Promise<boolean> {
+  const { data, error } = await adminDb().from('appointments').select('id').eq('business_id', businessId).eq('lead_id', leadId)
+    .in('status', ['booked', 'confirmed']).gte('start_at', now.toISOString()).limit(1);
+  return Boolean(error) || (Array.isArray(data) && data.length > 0);
+}
+
 export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now = new Date()): Promise<string | null> {
   const db = adminDb();
   const { businessId, leadId, formName, lead } = input;
@@ -93,7 +100,9 @@ export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now =
   }
   // 2.153: a known contact (a customer, booked, not relevant) that fills a fresh ad form again is back on "ממתינים" — only if
   // nobody changed its stage in the meantime (conditional on the stage that was read), with a note that says why
-  if (input.existing && (assign || keptLater) && (BACK_TO_NEW as readonly string[]).includes(status) && isFresh(lead.createdAt, now.getTime())) {
+  // (Aviv, 23.12.2026: not when it already has an appointment ahead that is not cancelled — it is booked)
+  if (input.existing && (assign || keptLater) && (BACK_TO_NEW as readonly string[]).includes(status) && isFresh(lead.createdAt, now.getTime())
+    && !(await hasAppointmentAhead(businessId, leadId, now))) {
     const { data: back } = await db.from('leads').update({ status: 'חדש' }).eq('id', leadId).eq('business_id', businessId).eq('status', status).select('id');
     if (Array.isArray(back) && back.length === 1 && input.owner) {
       await db.from('lead_activities').insert({ user_id: input.owner, business_id: businessId, lead_id: leadId, kind: 'note', body: BACK_TO_NEW_NOTE });
