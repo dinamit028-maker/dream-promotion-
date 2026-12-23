@@ -2,7 +2,7 @@ import { adminDb } from './admin';
 import { pushToUser } from './push';
 import { sendNewLead, whatsappConfigured, type WaSend } from './whatsapp';
 import {
-  NO_DEPARTMENT, isFresh, leadFacts, leadTemplateParams, routeLead, waErrorCode,
+  NO_DEPARTMENT, enquiryAt, enquiryReason, isFresh, leadFacts, leadTemplateParams, routeLead, waErrorCode,
   type DeptRule, type RoutingDept, type WaError,
 } from '@/features/crm/lead-routing';
 import type { MappedLead } from '@/features/crm/meta-leads';
@@ -68,14 +68,23 @@ export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now =
   const { businessId, leadId, formName, lead } = input;
   const r = routeLead(cfg.depts, leadFacts(lead, formName), cfg.defaultStaffId);
   let assign = true;
+  let markedAt: string | null = null;
   if (input.existing) {
-    const { data } = await db.from('leads').select('assigned_staff_id').eq('id', leadId).eq('business_id', businessId).maybeSingle();
+    const { data } = await db.from('leads').select('assigned_staff_id, routed_at, routed_by').eq('id', leadId).eq('business_id', businessId).maybeSingle();
     assign = !(data as any)?.assigned_staff_id;
+    markedAt = (data as any)?.routed_by ? (data as any).routed_at ?? null : null; // a move by hand (no reason) is no mark
   }
-  if (assign) {
-    const { error } = await db.from('leads').update({
-      department_id: r.departmentId, assigned_staff_id: r.staffId, routed_at: now.toISOString(), routed_by: r.by,
-    }).eq('id', leadId).eq('business_id', businessId);
+  const where = formName ? `טופס: ${formName}` : 'טופס';
+  const at = enquiryAt(lead.createdAt, now); // 2.152: when the form was filled
+  // 2.152: a known contact that has a person keeps the department and the person, but is marked as a new enquiry, so it
+  // shows on "לידים" — only when this enquiry is later than its mark (an older form read after a newer one changes nothing);
+  // the message still goes to the routed person, as before
+  const keptLater = !assign && !(Date.parse(markedAt || '') >= Date.parse(at));
+  if (assign || keptLater) {
+    const { error } = await db.from('leads').update(assign
+      ? { department_id: r.departmentId, assigned_staff_id: r.staffId, routed_at: at, routed_by: enquiryReason(r, where) }
+      : { routed_at: at, routed_by: enquiryReason(r, where, true) },
+    ).eq('id', leadId).eq('business_id', businessId);
     if (error) throw new Error(`route_lead: ${error.message}`);
   }
   const person = r.staffId ? cfg.staff.get(r.staffId) : null;

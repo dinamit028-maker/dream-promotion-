@@ -2,7 +2,7 @@ import { adminDb } from './admin';
 import { pushToUser } from './push';
 import { whatsappConfigured } from './whatsapp';
 import { claim, deliver, loadRouting, queueMessage, type RoutingConfig } from './lead-routing';
-import { NO_DEPARTMENT, isFresh, leadTemplateParams } from '@/features/crm/lead-routing';
+import { NO_DEPARTMENT, enquiryAt, enquiryReason, isFresh, leadTemplateParams } from '@/features/crm/lead-routing';
 import { routeSite, siteDetails, type SiteRequest } from '@/features/crm/site-leads';
 import { leadRecipients, siteLeadMail } from '@/features/crm/site-lead-mail';
 import { emailFrom } from '@/features/store/commerce';
@@ -72,12 +72,19 @@ async function routeTaken(r: SiteRequest, now: Date): Promise<SiteRouted> {
   const route = routeSite(cfg.depts, r, await siteDepartment(r.business_id, cfg), cfg.defaultStaffId);
   // the contact: a new one gets the department and the person; a known one keeps a person it already has
   let assign = r.new_contact;
+  let markedAt: string | null = null;
   if (!assign) {
-    const { data } = await db.from('leads').select('assigned_staff_id').eq('id', r.lead_id).eq('business_id', r.business_id).maybeSingle();
+    const { data } = await db.from('leads').select('assigned_staff_id, routed_at, routed_by').eq('id', r.lead_id).eq('business_id', r.business_id).maybeSingle();
     assign = !(data as any)?.assigned_staff_id;
+    markedAt = (data as any)?.routed_by ? (data as any).routed_at ?? null : null; // a move by hand (no reason) is no mark
   }
-  if (assign) {
-    const { error } = await db.from('leads').update({ department_id: route.departmentId, assigned_staff_id: route.staffId, routed_at: now.toISOString(), routed_by: route.by })
+  const at = enquiryAt(r.created_at, now); // 2.152: when the request was made
+  // 2.152: never an empty reason, and a known contact that keeps its person is marked as a new enquiry — both show on "לידים"
+  // (a known contact: only when this request is later than its mark)
+  if (assign || !(Date.parse(markedAt || '') >= Date.parse(at))) {
+    const { error } = await db.from('leads').update(assign
+      ? { department_id: route.departmentId, assigned_staff_id: route.staffId, routed_at: at, routed_by: enquiryReason(route, 'פנייה מהאתר') }
+      : { routed_at: at, routed_by: enquiryReason(route, 'פנייה מהאתר', true) })
       .eq('id', r.lead_id).eq('business_id', r.business_id);
     if (error) throw new Error(`route_site: ${error.message}`);
   }
