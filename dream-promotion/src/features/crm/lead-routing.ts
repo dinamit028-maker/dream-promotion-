@@ -77,6 +77,14 @@ export function enquiryAt(madeAt: string | null | undefined, now: Date): string 
   return !Number.isNaN(t) && t <= now.getTime() ? new Date(t).toISOString() : now.toISOString();
 }
 
+/**
+ * 2.153 (Aviv, 23.12.2026): a known contact in one of these stages that fills an ad form again (Meta) is a lead again — back to
+ * "חדש", so it is on "ממתינים". Only a fresh form (FRESH_HOURS, like the message); a note on the card says why. Nothing else
+ * of the contact changes (the client file, money and appointments stay). A site request does not do this.
+ */
+export const BACK_TO_NEW = ['נסגר', 'נקבע תור', 'לא רלוונטי'] as const;
+export const BACK_TO_NEW_NOTE = '🔁 פנייה חוזרת מטופס — הוחזרה ל"ממתינים"';
+
 /** the start of routed_by of a known contact's new enquiry (the card shows it as "פנייה אחרונה", not "לפי") */
 export const REPEAT_PREFIX = 'פנייה חוזרת · ';
 

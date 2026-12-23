@@ -15,6 +15,7 @@ import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { CrmFinance } from './CrmFinance';
 import { LeadRoutingPanel } from './LeadRoutingPanel';
 import { KEPT_BOOKED_NOTE, OUTCOMES, formAnswers, outcomeIsCurrent, outcomeKeepsStage, showClientFile } from './lead-board';
+import { BACK_TO_NEW_NOTE } from './lead-routing';
 import { useLeadRouting } from './lead-routing-data';
 import { ClientPhotos } from '@/features/client-file/ClientPhotos';
 import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
@@ -302,7 +303,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         </div>
       </div>
 
-      {showClientFile(lead) ? <>
+      {showClientFile(lead, history.some((a) => a.body === BACK_TO_NEW_NOTE)) ? <>
       {/* the contact's money (2.51; T7 — 2.97): what is owed, documents, payments, a plan's payments, quotes, recurring charges,
             links — and their packages (2.87), shown in the same box also while it is closed */}
         {full && <CrmFinance leadId={lead.id} />}

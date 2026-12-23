@@ -99,13 +99,33 @@ test('a known contact with a person: "פנייה חוזרת", new in "ממתינ
   assert.equal(l.routed_at, at, 'and it does not become new again');
 });
 
-test('a known customer ("נסגר") shows in "לקוחות", not in "ממתינים"; its removed department stays as it was', async () => {
+test('2.153 (Aviv): a known customer ("נסגר") that fills a fresh ad form is back on "ממתינים" — only its stage changes, with a note', async () => {
   const before = rest({ ...row('cust') });
   await run(['טופס ממופה', [meta('M-3', '0500000012')]]);
-  assert.deepEqual(rest(row('cust')), before);
+  assert.deepEqual(rest(row('cust')), { ...before, status: 'חדש' }, 'only the stage (and the mark) changed; its removed department stays as it was');
   const l = asLead(row('cust'));
-  assert.equal(buildBoard([l], new Set(['a']), 'all', 'waiting', () => true).stageCounts.waiting, 0);
-  assert.equal(buildBoard([l], new Set(['a']), 'all', 'customers', () => true).stageCounts.customers, 1);
+  assert.equal(buildBoard([l], new Set(['a']), 'all', 'waiting', () => true).stageCounts.waiting, 1);
+  assert.equal(buildBoard([l], new Set(['a']), 'all', 'customers', () => true).stageCounts.customers, 0);
+  const notes = tables.lead_activities.filter((n) => n.lead_id === 'cust' && n.body === '🔁 פנייה חוזרת מטופס — הוחזרה ל"ממתינים"');
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].business_id, BIZ);
+  assert.equal(wa.length, 1, 'one message, as before');
+});
+
+test('2.153: "נקבע תור" and "לא רלוונטי" go back to "חדש"; "דיברנו" / "מעוניין" / "חדש" stay as they are', async () => {
+  for (const [st, want] of [['נקבע תור', 'חדש'], ['לא רלוונטי', 'חדש'], ['נוצר קשר', 'נוצר קשר'], ['מעוניין', 'מעוניין'], ['פנייה', 'פנייה']] as const) {
+    reset(); wa = [];
+    row('cust').status = st;
+    await run(['טופס ממופה', [meta(`M-${st}`, '0500000012')]]);
+    assert.equal(row('cust').status, want, st);
+    assert.equal(tables.lead_activities.filter((n) => n.body.startsWith('🔁')).length, want === st ? 0 : 1, st);
+  }
+});
+
+test('2.153: an old ad form (more than 24 hours) does not bring a customer back', async () => {
+  await run(['טופס ממופה', [{ ...meta('M-OLD', '0500000012'), createdAt: ago(3 * D) }]]);
+  assert.equal(row('cust').status, 'נסגר');
+  assert.equal(tables.lead_activities.filter((n) => n.body.startsWith('🔁')).length, 0);
 });
 
 test('the same phone twice in one form\'s batch: routed once, one message', async () => {
@@ -190,4 +210,31 @@ test('2.152 review: a later move by hand (routed_at, no reason) does not stop th
   assert.equal(row('known').routed_by, 'פנייה חוזרת · טופס: טופס ממופה');
   assert.equal(row('known').routed_at, new Date(Date.parse(m.createdAt)).toISOString());
   assert.ok(isRealLead(asLead(row('known'))));
+});
+
+test('2.153 (Aviv): a contact with an appointment ahead (booked / confirmed) keeps its stage; a past or cancelled one does not', async () => {
+  const appt = (status: string, inMs: number, lenMs = H) => ({ id: `ap-${status}-${inMs}`, business_id: BIZ, lead_id: 'cust', status, start_at: new Date(Date.now() + inMs).toISOString(), end_at: new Date(Date.now() + inMs + lenMs).toISOString() });
+  for (const [list, want] of [
+    [[appt('booked', 2 * D)], 'נקבע תור'], [[appt('confirmed', H)], 'נקבע תור'], [[appt('booked', -20 * 60_000)], 'נקבע תור'],
+    [[appt('cancelled', 2 * D), appt('done', -2 * D), appt('booked', -D)], 'חדש'], [[], 'חדש'],
+  ] as const) {
+    reset(); wa = [];
+    row('cust').status = 'נקבע תור';
+    tables.appointments = [...list];
+    await run(['טופס ממופה', [meta(`M-A${list.length}${want}`, '0500000012')]]);
+    assert.equal(row('cust').status, want, JSON.stringify(list.map((a) => a.status)));
+    assert.equal(wa.length, 1, 'the message goes either way');
+  }
+  // another business's appointment for the same lead id does not count
+  reset(); row('cust').status = 'נסגר';
+  tables.appointments = [{ id: 'ap-x', business_id: 'biz-other', lead_id: 'cust', status: 'booked', start_at: new Date(Date.now() + D).toISOString(), end_at: new Date(Date.now() + D + H).toISOString() }];
+  await run(['טופס ממופה', [meta('M-AX', '0500000012')]]);
+  assert.equal(row('cust').status, 'חדש');
+});
+
+test('2.153: the client file stays open on the card of one that came back (showClientFile)', async () => {
+  const { showClientFile } = await import('../src/features/crm/lead-board');
+  assert.equal(showClientFile({ status: 'חדש', value: 0 } as any), false);
+  assert.equal(showClientFile({ status: 'חדש', value: 0 } as any, true), true);
+  assert.equal(showClientFile({ status: 'נסגר', value: 0 } as any), true);
 });

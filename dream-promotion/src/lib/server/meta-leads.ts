@@ -81,7 +81,7 @@ export async function importLeads(businessId: string, owner: string, formName: s
   const route = async (leadId: string, m: MappedLead, existing: boolean) => {
     if (!routing || routedHere.has(leadId)) return;
     routedHere.add(leadId);
-    try { await routeMetaLead(routing, { businessId, leadId, formName, lead: m, existing }); }
+    try { await routeMetaLead(routing, { businessId, leadId, formName, lead: m, existing, owner }); }
     catch (e: any) { console.error('[lead-routing]', String(e?.message ?? e).slice(0, 200)); }
   };
 

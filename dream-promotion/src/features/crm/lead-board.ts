@@ -155,4 +155,5 @@ export const outcomeKeepsStage = (o: (typeof OUTCOMES)[number], status: LeadStat
 export const KEPT_BOOKED_NOTE = '✓ דיברנו — התור נשאר';
 
 /** money, treatments and photos on a lead's card: a customer, or something is already there */
-export const showClientFile = (l: Pick<Lead, 'status' | 'value'>) => l.status === 'נסגר' || Number(l.value) > 0;
+/** a customer — or one that was, and filled an ad form again (2.153: the note BACK_TO_NEW_NOTE on its card) */
+export const showClientFile = (l: Pick<Lead, 'status' | 'value'>, wasCustomer = false) => wasCustomer || l.status === 'נסגר' || Number(l.value) > 0;
