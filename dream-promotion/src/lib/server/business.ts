@@ -84,11 +84,26 @@ export const accessOf = (v: unknown): Access => (v === 'register' || v === 'cale
 /** the refusal for a member who is not 'full' */
 export const limitedRefusal = (a: Access) => (a === 'calendar' ? CALENDAR_ONLY : a === 'agenda' ? AGENDA_ONLY : REGISTER_ONLY);
 
-/** the access of a member in a business; the super admin, and rows from before 2.50, are 'full' */
+/** Postgres "undefined column": a database from before the migration that added the column (the legacy path) */
+export const missingColumn = (e: { code?: string } | null | undefined) => e?.code === '42703';
+
+/**
+ * the access of a member in a business; the super admin, and rows from before 2.50, are 'full'.
+ * 2.154.0: fails CLOSED — any database error but a missing column (42703, before the migration: nobody is register-only yet)
+ * answers 'register', the narrowest access (every check that wants 'full' refuses it).
+ */
 export async function memberAccess(userId: string, businessId: string | null): Promise<Access> {
+  return (await memberAccessRead(userId, businessId)) ?? 'register';
+}
+/** 2.154.0: the same, but null when the database failed — for a screen that would rather keep what it had than shrink */
+export async function memberAccessRead(userId: string, businessId: string | null): Promise<Access | null> {
   if (!businessId || await isSuperAdmin(userId)) return 'full';
   const { data, error } = await adminDb().from('business_members').select('access').eq('business_id', businessId).eq('user_id', userId).maybeSingle();
-  if (error) return 'full'; // before the migration there is no access column — nobody is register-only yet
+  if (error) {
+    if (missingColumn(error)) return 'full';
+    console.error('[business] memberAccess failed', (error as { code?: string }).code ?? '');
+    return null;
+  }
   return accessOf((data as { access?: string } | null)?.access);
 }
 /** a cashier or a calendar member — everything a cashier may not do (the name is from before 2.109) */
@@ -102,11 +117,18 @@ export async function registerOnly(userId: string): Promise<boolean> {
  */
 export const VIEW_ONLY = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות או לפרסם.' } as const;
 export type Role = 'owner' | 'editor' | 'viewer';
-/** the role of a member in a business; the super admin, and a missing row, count as 'owner' (the other checks refuse them) */
+/**
+ * the role of a member in a business; the super admin, and a missing row, count as 'owner' (the other checks refuse them).
+ * 2.154.0: a database error (but a missing column, 42703) fails CLOSED — 'viewer', which writes nothing.
+ */
 export async function memberRole(userId: string, businessId: string | null): Promise<Role> {
   if (!businessId || await isSuperAdmin(userId)) return 'owner';
   const { data, error } = await adminDb().from('business_members').select('role').eq('business_id', businessId).eq('user_id', userId).maybeSingle();
-  if (error) return 'owner';
+  if (error) {
+    if (missingColumn(error)) return 'owner';
+    console.error('[business] memberRole failed', (error as { code?: string }).code ?? '');
+    return 'viewer';
+  }
   const r = (data as { role?: string } | null)?.role;
   return r === 'viewer' ? 'viewer' : r === 'editor' ? 'editor' : 'owner';
 }
@@ -118,6 +140,16 @@ export async function blockedFor(userId: string): Promise<typeof LOCKED | typeof
   if (access !== 'full') return limitedRefusal(access);
   if ((await memberRole(userId, await businessOf(userId))) === 'viewer') return VIEW_ONLY;
   return null;
+}
+
+/**
+ * 2.154.0: the gate of routes that only READ (a viewer may read): a locked business, a cashier, a calendar or agenda member
+ * → the refusal to send. Routes that change, spend or publish use blockedFor (which refuses a viewer too).
+ */
+export async function readBlockedFor(userId: string): Promise<typeof LOCKED | typeof REGISTER_ONLY | typeof CALENDAR_ONLY | typeof AGENDA_ONLY | null> {
+  if (await userLocked(userId)) return LOCKED;
+  const access = await memberAccess(userId, await businessOf(userId));
+  return access !== 'full' ? limitedRefusal(access) : null;
 }
 
 /** who gets the business's notifications (a sale, low stock): its full-access members */

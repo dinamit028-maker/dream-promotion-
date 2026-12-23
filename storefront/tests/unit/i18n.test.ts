@@ -174,7 +174,7 @@ test('the shared helpers speak the store\'s language — Hebrew by default, exac
 });
 
 test('the accessibility statement in English and Arabic: the same facts, the same parts, no Hebrew — Hebrew unchanged', () => {
-  const facts = { name: ' Follow Me ', phone: '0503566969', whatsapp: '972503566969', email: 'a@b.co', widget: true };
+  const facts = { name: ' Follow Me ', phone: '0500000012', whatsapp: '972500000012', email: 'a@b.co', widget: true };
   const hebrew = a11yStatement(facts);
   assert.equal(a11yStatement(facts, 'he'), hebrew);
   assert.match(hebrew, /^## נגישות באתר/);
@@ -183,7 +183,7 @@ test('the accessibility statement in English and Arabic: the same facts, the sam
     assert.doesNotMatch(s, HEBREW, lang);
     assert.equal(s.match(/^## /gm)?.length, hebrew.match(/^## /gm)?.length, `${lang}: the same headings`);
     assert.equal(s.match(/^- /gm)?.length, 6, `${lang}: the menu's six choices`);
-    assert.match(s, /\u20660503566969\u2069/, `${lang}: the phone as its own run`);
+    assert.match(s, /\u20660500000012\u2069/, `${lang}: the phone as its own run`);
     assert.match(s, /Follow Me/);
     assert.match(s, /a@b\.co/);
     assert.equal(a11yStatement({ ...facts, widget: false }, lang).match(/^- /gm), null, `${lang}: no menu, no list`);

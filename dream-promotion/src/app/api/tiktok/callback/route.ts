@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { oauthCookie, readState, sameBrowser } from '@/lib/server/secrets';
 import { canUseBusiness, memberAccess } from '@/lib/server/business';
 import { TIKTOK_OAUTH_COOKIE, exchangeCode, saveAccount } from '@/lib/server/tiktok';
+import { oauthReason } from '@/lib/server/oauth-reason';
+import { logFail } from '@/lib/server/fail';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,7 +21,8 @@ export async function GET(req: Request) {
     return r;
   };
   const err = url.searchParams.get('error');
-  if (err) return back(`tiktok=error&reason=${encodeURIComponent(url.searchParams.get('error_description') || err)}`);
+  // 2.154.0: only a known reason code goes back to the screen — never TikTok's own free-text description
+  if (err) return back(`tiktok=error&reason=${oauthReason(err)}`);
   const state = readState<{ u: string; b?: string; p: string; c?: string }>(url.searchParams.get('state'));
   const code = url.searchParams.get('code');
   if (!state || state.p !== 'tiktok' || !code || !state.b) return back('tiktok=error&reason=expired');
@@ -30,6 +33,8 @@ export async function GET(req: Request) {
     return back('tiktok=connected');
   } catch (e: any) {
     const m = String(e?.message ?? e);
-    return back(`tiktok=error&reason=${/other_business/.test(m) ? 'other_business' : encodeURIComponent(m.slice(0, 160))}`);
+    if (/other_business/.test(m)) return back('tiktok=error&reason=other_business');
+    logFail('tiktok.callback', e);
+    return back('tiktok=error&reason=failed');
   }
 }

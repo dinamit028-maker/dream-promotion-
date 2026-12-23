@@ -14,7 +14,7 @@ export function videoErrorMessage(raw?: string, code?: string): { title: string;
     return { title: 'אין יתרה בחשבון fal', body: 'הקרדיט נגמר. טענו עוד ב-fal.ai ונסו שוב — הקליף הזה לא חויב.' };
   }
   if (t.includes('access_denied') || t.includes('401')) {
-    return { title: 'קוד הגישה שגוי', body: 'עדכנו את קוד הגישה במסך ההגדרות כך שיתאים ל-APP_ACCESS_CODE שבשרת.' };
+    return { title: 'צריך להתחבר', body: 'ההתחברות חסרה או פגה. התחברו מחדש ונסו שוב.' };
   }
   if (t.includes('no_fal_key') || t.includes('503')) {
     return { title: 'מנוע הווידאו לא מוגדר', body: 'חסר FAL_KEY במשתני הסביבה, או שלא בוצעה פריסה מחדש אחרי שהוספתם אותו.' };

@@ -168,8 +168,8 @@ const tables: Record<string, any[]> = {
     { id: 'r2', business_id: BIZ, department_id: 'micro', kind: 'answer', form_id: '', form_name: '', campaign: '', question: 'איזה טיפול?', answer: 'מיקרובליידינג' },
   ],
   lead_routing: [], lead_notifications: [], push_subscriptions: [
-    { id: 'p-owner', user_id: 'owner', endpoint: 'https://push.test/owner', keys: { p256dh: 'x', auth: 'y' } },
-    { id: 'p-dana', user_id: 'u-dana', endpoint: 'https://push.test/dana', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p-owner', user_id: 'owner', endpoint: 'https://fcm.googleapis.com/fcm/send/owner', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p-dana', user_id: 'u-dana', endpoint: 'https://fcm.googleapis.com/fcm/send/dana', keys: { p256dh: 'x', auth: 'y' } },
   ],
 };
 const field = (name: string, v: string) => ({ name, values: [v] });
@@ -323,7 +323,7 @@ test('a failure: one more try, Meta\'s whole error on the row, a push to the own
   const n = notes(lead('L-G').id)[0];
   assert.deepEqual([n.status, n.attempts, n.error_code, n.error.code, n.error.fbtrace, n.error.details], ['failed', 2, '131030', '131030', 'Fb1', 'Recipient phone number not in allowed list']);
   assert.equal(n.error.response.error.code, 131030, 'Meta\'s answer as it came');
-  assert.deepEqual(pushes.map((p) => p.endpoint), ['https://push.test/owner'], 'the owner — not דנה, not a cashier');
+  assert.deepEqual(pushes.map((p) => p.endpoint), ['https://fcm.googleapis.com/fcm/send/owner'], 'the owner — not דנה, not a cashier');
   assert.equal(pushes[0].title, '⚠️ ליד לא נשלח בוואטסאפ');
   assert.equal(pushes[0].body, 'גלי · לייזר → דנה · קוד 131030');
 
@@ -510,7 +510,7 @@ test('the template waits for Meta\'s approval (132001): the lead is kept "failed
   assert.deepEqual([n.status, n.attempts, n.error_code, n.error.code, n.error.fbtrace], ['failed', 2, '132001', '132001', 'Tpl1']);
   assert.equal(n.error.details, 'template name (lead_assigned) does not exist in he', 'Meta\'s whole error is kept');
   assert.equal(wa.length, 2, 'the first try and one more — then it waits');
-  assert.deepEqual(pushes.map((p) => [p.endpoint, p.body]), [['https://push.test/owner', 'טל · לייזר → דנה · קוד 132001']]);
+  assert.deepEqual(pushes.map((p) => [p.endpoint, p.body]), [['https://fcm.googleapis.com/fcm/send/owner', 'טל · לייזר → דנה · קוד 132001']]);
 
   // the timer, again and again: a failed message is never sent by itself, and never queued a second time
   for (let i = 0; i < 2; i++) { tables.meta_lead_sync.length = 0; await syncLeads({ deadline: Date.now() + 40_000 }); }

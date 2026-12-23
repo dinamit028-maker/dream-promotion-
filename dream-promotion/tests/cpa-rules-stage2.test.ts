@@ -189,9 +189,14 @@ test('the PDF: the bytes kept are the bytes sent; the mark is drawn; a copy says
   const text = (b: Uint8Array, n: string) => { const f = path.join(dir, n); writeFileSync(f, b); return execFileSync('pdftotext', ['-layout', f, '-']).toString(); };
   assert.match(text(sent, 'o.pdf'), /^\W*מקור\W*\s/, 'the mark "מקור" is drawn');
   assert.doesNotMatch(text(sent, 'o2.pdf'), /העתק נאמן למקור/);
-  const r2 = await route.GET(new Request('http://x?via=storefront'), { params: Promise.resolve({ token: TOKEN }) });
+  // 2.154.0: ?via=storefront counts only with the storefront's secret header — without it, the plain PDF channel
+  process.env.COMMERCE_SECRET = 'test-commerce-secret-0123456789';
+  const r1 = await route.GET(new Request('http://x?via=storefront'), { params: Promise.resolve({ token: TOKEN }) });
+  await r1.arrayBuffer();
+  const r2 = await route.GET(new Request('http://x?via=storefront', { headers: { 'x-commerce-secret': 'test-commerce-secret-0123456789' } }), { params: Promise.resolve({ token: TOKEN }) });
   assert.match(text(new Uint8Array(await r2.arrayBuffer()), 'c.pdf'), /העתק נאמן למקור/, 'a true copy');
-  assert.deepEqual(opens.map((o) => o.channel), ['pdf', 'storefront']);
+  assert.deepEqual(opens.map((o) => o.channel), ['pdf', 'pdf', 'storefront']);
+  delete process.env.COMMERCE_SECRET;
 });
 
 test('awaiting its allocation number: 409, a Hebrew message, nothing of the document; not found / locked as before', async () => {

@@ -608,7 +608,7 @@ echo "ok: one entry undone from 8 connections at once → one reversal, 7 refuse
 # ---- 22. lead departments: a WhatsApp message is queued once and taken once (5300) -------------------------------------------------
 LL=00000000-0000-0000-0000-0000000cc5b1; LS=00000000-0000-0000-0000-0000000cc5a1; LN=00000000-0000-0000-0000-0000000cc5c1
 q "insert into public.leads (id, user_id, business_id, name, phone) values ('$LL', '$U', '$B', 'ליד עומס', '050-5555555') on conflict do nothing;
-   insert into public.lead_staff (id, business_id, name, phone) values ('$LS', '$B', 'צוות עומס', '972501112233') on conflict do nothing;" >/dev/null
+   insert into public.lead_staff (id, business_id, name, phone) values ('$LS', '$B', 'צוות עומס', '972500000012') on conflict do nothing;" >/dev/null
 server_script() { # $1 = file, $2 = the statement — as the server does it (service_role), each connection its own transaction
   printf 'begin;\nset local role service_role;\n%s\ncommit;\n' "$2" > "$1"; chmod 644 "$1"
 }

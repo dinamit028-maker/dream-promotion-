@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { adminDb } from '@/lib/server/admin';
 import { requireAdmin } from '@/lib/server/admin-auth';
 import { isSuperAdmin } from '@/lib/server/business';
@@ -53,7 +54,7 @@ export async function PATCH(req: Request) {
   }
   const { data, error } = await db.from('social_accounts').update({ business_id: businessId, updated_at: new Date().toISOString() })
     .eq('id', accountId).select('id').maybeSingle();
-  if (error) return NextResponse.json({ code: 'db', message: error.message }, { status: 400 });
+  if (error) return failed('admin.meta', error, 'db', 400);
   if (!data) return NextResponse.json({ code: 'not_found' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

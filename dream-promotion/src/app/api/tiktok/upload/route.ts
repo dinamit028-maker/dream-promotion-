@@ -15,11 +15,12 @@ export async function POST(req: Request) {
   if (blocked) return NextResponse.json(blocked, { status: 403 });
   const body = await req.json().catch(() => ({}));
   const db = adminDb();
-  const { data: media } = await db.from('media').select('id, url, kind').eq('id', body.mediaId).eq('business_id', await workBusiness(userId)).maybeSingle();
+  const biz = await workBusiness(userId);
+  const { data: media } = await db.from('media').select('id, url, kind').eq('id', body.mediaId).eq('business_id', biz).maybeSingle();
   if (!media || media.kind !== 'video') return NextResponse.json({ code: 'bad_media', message: 'choose a video from your library' }, { status: 400 });
 
   const { data: log } = await db.from('social_posts').insert({
-    user_id: userId, account_id: body.accountId, provider: 'tiktok', content_id: body.contentId ?? null,
+    user_id: userId, business_id: biz, account_id: body.accountId, provider: 'tiktok', content_id: body.contentId ?? null,
     media_id: media.id, mode: 'draft', status: 'sending',
   }).select('id').single();
   const mark = (patch: Record<string, unknown>) =>

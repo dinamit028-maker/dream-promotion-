@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
-import { blockedFor, workBusiness } from '@/lib/server/business';
+import { blockedFor, readBlockedFor, workBusiness } from '@/lib/server/business';
 import type { Destination } from '@/lib/server/scheduler';
+import { failed } from '@/lib/server/fail';
 
 export const runtime = 'nodejs';
 
@@ -14,6 +15,8 @@ export const runtime = 'nodejs';
 export async function GET(req: Request) {
   const userId = await userFromRequest(req);
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
+  const readBlocked = await readBlockedFor(userId);
+  if (readBlocked) return NextResponse.json(readBlocked, { status: 403 });
   const contentId = new URL(req.url).searchParams.get('contentId');
   const db = adminDb();
   const biz = await workBusiness(userId);
@@ -72,13 +75,15 @@ export async function POST(req: Request) {
   // one plan per item: a schedule that has not started yet is replaced
   if (contentId) await db.from('scheduled_posts').update({ status: 'cancelled' }).eq('business_id', biz).eq('content_id', contentId).eq('status', 'scheduled');
   const { data, error } = await db.from('scheduled_posts').insert(row).select('id').single();
-  if (error) return NextResponse.json({ code: 'db_error', message: `${error.message} — run migration 20261001000600` }, { status: 500 });
+  if (error) return failed('schedule', error, 'db_error');
   return NextResponse.json({ id: data.id });
 }
 
 export async function DELETE(req: Request) {
   const userId = await userFromRequest(req);
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
+  const blocked = await blockedFor(userId);
+  if (blocked) return NextResponse.json(blocked, { status: 403 });
   const id = new URL(req.url).searchParams.get('id');
   const { data } = await adminDb().from('scheduled_posts').update({ status: 'cancelled' })
     .eq('id', id).eq('business_id', await workBusiness(userId)).eq('status', 'scheduled').select('id').maybeSingle();

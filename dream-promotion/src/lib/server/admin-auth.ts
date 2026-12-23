@@ -28,3 +28,14 @@ export async function requireAdmin(req: Request) {
   const a = await adminFromRequest(req);
   return a ? { admin: a } : { denied: NextResponse.json({ code: 'forbidden', message: 'admins only' }, { status: 403 }) };
 }
+
+/**
+ * 2.154.0: the platform owner only (profiles.is_super_admin) — an ADMIN_EMAILS admin is refused. The id, or a ready 403.
+ * For what shows every business's data or spends the platform's money (admin/costs, admin/benchmark).
+ */
+export async function superAdminOnly(req: Request): Promise<string | Response> {
+  const r = await requireAdmin(req);
+  if (!r.admin) return r.denied ?? NextResponse.json({ code: 'forbidden' }, { status: 403 });
+  if (!(await isSuperAdmin(r.admin.id))) return NextResponse.json({ code: 'forbidden', message: 'מנהל-על בלבד' }, { status: 403 });
+  return r.admin.id;
+}

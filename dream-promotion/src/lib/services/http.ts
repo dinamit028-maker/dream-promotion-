@@ -13,7 +13,7 @@ export async function authHeaders(): Promise<Record<string, string>> {
   const h: Record<string, string> = { 'Content-Type': 'application/json' };
   if (workingOn) h['x-dp-content'] = workingOn;
   const code = useApp.getState().accessCode;
-  if (code) h['x-access-code'] = code;
+  if (code && process.env.NEXT_PUBLIC_VERCEL_ENV !== 'production') h['x-access-code'] = code;   // 2.154.0: the live site ignores it
   if (isCloudConfigured) {
     try {
       const { data } = await supabase().auth.getSession();

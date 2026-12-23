@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { adminDb } from '@/lib/server/admin';
 import { requireAdmin } from '@/lib/server/admin-auth';
 import { accessOf, isSuperAdmin, type Access } from '@/lib/server/business';
@@ -98,7 +99,7 @@ export async function GET(req: Request) {
     // the businesses' locations (migration 4600 — before it, none: every business is one place)
     db.from('business_locations').select('id, business_id, name, active, sort, created_at').order('sort').order('created_at'),
   ]);
-  if (biz.error) return NextResponse.json({ code: 'db', message: biz.error.message }, { status: 500 });
+  if (biz.error) return failed('admin/businesses', biz.error, 'db');
   const ids = [...new Set((members.data ?? []).map((m) => m.user_id))];
   const { data: people } = await db.from('profiles').select('id, email, full_name').in('id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']);
   const person = new Map((people ?? []).map((p) => [p.id, p]));

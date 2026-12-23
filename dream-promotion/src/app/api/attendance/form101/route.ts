@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { attendanceCaller } from '@/lib/server/attendance';
 import { newToken } from '@/lib/server/declarations';
-import { ATTACH_TYPES, FORM101_BUCKET, MAX_FILE_BYTES, employerOf, form101Ready } from '@/lib/server/form101';
+import { ATTACH_TYPES, FORM101_BUCKET, MAX_FILE_BYTES, employerOf, form101Ready, sniffAttachment } from '@/lib/server/form101';
 import { LINK_DAYS, cleanForm, missingAttachments, taxYearOf, warnings, type AttachKind } from '@/features/attendance/form101';
 import { israelParts } from '@/lib/il-time';
 
@@ -140,13 +140,15 @@ export async function POST(req: Request) {
     const file = form?.get('file');
     if (!(file instanceof File)) return bad(400, 'bad_request', 'חסר קובץ.');
     if (file.size > MAX_FILE_BYTES) return bad(413, 'too_big', 'הקובץ גדול מדי (עד 4MB).');
-    const type = ATTACH_TYPES[file.type] ? file.type : '';
+    // 2.154.0: the type by the file's first bytes, as /api/f101/<token>/file — never what the browser says
+    const paperBytes = Buffer.from(await file.arrayBuffer());
+    const type = sniffAttachment(paperBytes) ?? '';
     if (!type) return bad(415, 'bad_type', 'אפשר לצרף רק תמונה או PDF.');
     const { data: s } = await db.from('form101_submissions').select('id, employee_id, paper_path').eq('id', String(body.submissionId ?? '')).eq('business_id', c.businessId).maybeSingle();
     if (!s) return bad(404, 'not_found', 'הטופס לא נמצא.');
     if ((s as { paper_path: string | null }).paper_path) return bad(409, 'done', 'הטופס החתום ביד כבר צורף.');
     const path = `${c.businessId}/${(s as { employee_id: string }).employee_id}/paper-${(s as { id: string }).id}.${ATTACH_TYPES[type]}`;
-    const up = await db.storage.from(FORM101_BUCKET).upload(path, Buffer.from(await file.arrayBuffer()), { contentType: type, upsert: false });
+    const up = await db.storage.from(FORM101_BUCKET).upload(path, paperBytes, { contentType: type, upsert: false });
     if (up.error) return bad(500, 'server_error', 'הקובץ לא נשמר. נסו שוב.');
     const { error } = await db.from('form101_submissions').update({ paper_path: path, paper_by: c.userId }).eq('id', (s as { id: string }).id).is('paper_path', null);
     if (error) return bad(500, 'server_error', 'לא נשמר. נסו שוב.');

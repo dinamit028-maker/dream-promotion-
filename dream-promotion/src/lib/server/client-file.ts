@@ -35,7 +35,9 @@ export async function clientFileCaller(req: Request, opts: { write?: boolean } =
   if (opts.write && !(await isSuperAdmin(userId)) && (await memberRole(userId, business)) === 'viewer') {
     return { ok: false, status: 403, body: VIEW_ONLY };
   }
-  return { ok: true, userId, business, agenda: (await memberAccess(userId, business)) === 'agenda' };
+  // 'register' never passes the database's rule; here it is memberAccess failing closed (2.154.0) — the narrowest view, as agenda
+  const access = await memberAccess(userId, business);
+  return { ok: true, userId, business, agenda: access === 'agenda' || access === 'register' };
 }
 
 /** the leads of this business that have an appointment (any status, anyone's) — the clients an agenda member may open */

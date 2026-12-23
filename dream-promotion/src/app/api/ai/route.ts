@@ -1,4 +1,5 @@
-import { aiProviderCode } from '@/lib/errors';
+import { aiErrorMessage, aiProviderCode } from '@/lib/errors';
+import { logFail } from '@/lib/server/fail';
 import { NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 import {
@@ -171,9 +172,9 @@ export async function POST(req: Request) {
     }
   } catch (e: any) {
     if (slot) await releaseUsage(slot, String(e?.message ?? e));
-    return NextResponse.json(
-      { code: aiProviderCode(e?.status, e?.message), message: e?.message || 'unknown' },
-      { status: 500 },
-    );
+    // 2.154.0: the code says what to fix; the provider's / database's own text goes to the log only
+    const code = aiProviderCode(e?.status, e?.message);
+    logFail('ai', e);
+    return NextResponse.json({ code, message: aiErrorMessage(code) }, { status: 500 });
   }
 }

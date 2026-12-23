@@ -19,12 +19,21 @@ export async function enablePush(userId: string): Promise<{ ok: boolean; message
   if (perm !== 'granted') return { ok: false, message: 'ההרשאה להתראות לא אושרה. אפשר לאשר בהגדרות הדפדפן.' };
   const reg = await navigator.serviceWorker.register('/sw.js');
   await navigator.serviceWorker.ready;
-  const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(KEY) });
-  const j = sub.toJSON();
+  const fresh = () => reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(KEY) });
+  const sub = (await reg.pushManager.getSubscription()) ?? await fresh();
   // 2.112: through the server — the same for the owner and a calendar member (whose browser reads no push table)
   void userId;
-  const r = await fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-    body: JSON.stringify({ endpoint: j.endpoint, keys: j.keys, label: deviceLabel() }) }).catch(() => null);
+  const save = async (s: PushSubscription) => {
+    const j = s.toJSON();
+    return fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+      body: JSON.stringify({ endpoint: j.endpoint, keys: j.keys, label: deviceLabel() }) }).catch(() => null);
+  };
+  let r = await save(sub);
+  // 2.154.0: this browser's address belongs to another account (someone else signed in here before) — the server never
+  // moves it; a new address is made for this account instead (the old one stops working)
+  if (r?.status === 409) {
+    try { await sub.unsubscribe(); r = await save(await fresh()); } catch { /* keeps the 409's message */ }
+  }
   if (!r?.ok) return { ok: false, message: ((await r?.json().catch(() => null)) as { message?: string } | null)?.message || 'לא נשמר. נסו שוב.' };
   return { ok: true, message: 'ההתראות הופעלו במכשיר הזה.' };
 }

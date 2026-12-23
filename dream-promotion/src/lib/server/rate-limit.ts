@@ -37,5 +37,7 @@ export const PUBLIC_LIMITS = {
   quoteRead: 60, quoteAnswer: 10, docRead: 60, docPdf: 20, bookRead: 120, bookPost: 10, declarationRead: 60, declarationSign: 10,
   payRead: 60, payStart: 10, payCheck: 30, form101Read: 60, form101File: 30, form101Sign: 10, joinRead: 30, joinUse: 10,
   copyRead: 60, copyFile: 20,
+  // 2.154.0: the employee's clock (/api/clock/<token>) — per address, and a whole shift may clock in from the office's one Wi-Fi
+  clockRead: 60, clockPunch: 10,
 } as const;
 export const MINUTE = 60_000;

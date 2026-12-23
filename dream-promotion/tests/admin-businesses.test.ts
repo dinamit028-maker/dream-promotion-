@@ -201,7 +201,7 @@ test('admin API (2.109): "יומן ולידים" — a new sign-in opened by the
   assert.deepEqual(['calendar', 'editor'].join(), (({ access, role }) => [access, role].join())(tables.business_members.find((x) => x.user_id === 'u-meitar' && x.business_id === 'sg')));
   db.auth.admin.getUserById = realGet;
   const { cleanEmail } = await import('../src/features/admin/business-state');
-  assert.equal(cleanEmail('\u202bgal.shahar4@Gmail.com \u200e'), 'gal.shahar4@gmail.com');
+  assert.equal(cleanEmail('\u202bdana.test4@Example.test \u200e'), 'dana.test4@example.test');
 
   // 2.111: the client's card — the AI follow-up is hers; any other paid call is not
   process.env.NEXT_PUBLIC_SUPABASE_URL ??= 'http://sb.test'; process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ??= 'anon';

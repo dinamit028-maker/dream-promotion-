@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
 import { blockedFor, workBusiness } from '@/lib/server/business';
 import { syncLeads } from '@/lib/server/meta-leads';
@@ -55,7 +56,7 @@ export async function PATCH(req: Request) {
   const body = await req.json().catch(() => ({}));
   const { data, error } = await adminDb().from('social_accounts').update({ leads_enabled: Boolean(body.enabled), updated_at: new Date().toISOString() })
     .eq('id', String(body.accountId ?? '')).eq('business_id', c.biz).eq('provider', 'facebook').select('id').maybeSingle();
-  if (error) return NextResponse.json({ code: 'db', message: error.message }, { status: 500 });
+  if (error) return failed('meta/leads', error, 'db');
   if (!data) return NextResponse.json({ code: 'not_found', message: 'העמוד לא שייך לעסק הזה' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

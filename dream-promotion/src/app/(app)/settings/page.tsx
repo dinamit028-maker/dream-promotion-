@@ -84,13 +84,16 @@ export default function SettingsPage() {
         )}
       </Card>
 
-      <Card className="mb-4">
-        <h3 className="font-display text-xl font-extrabold">קוד גישה</h3>
-        <p className="mt-1 text-sm text-muted">משתמשים מחוברים לא צריכים קוד — החשבון מספיק. הקוד נחוץ רק לגישה בלי התחברות.</p>
-        <div className="mt-3 max-w-sm">
-          <Input type="password" autoComplete="off" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} placeholder="קוד גישה" />
-        </div>
-      </Card>
+      {/* 2.154.0: the server ignores the access code in production — the field is shown in a test copy only */}
+      {process.env.NEXT_PUBLIC_VERCEL_ENV !== 'production' && (
+        <Card className="mb-4">
+          <h3 className="font-display text-xl font-extrabold">קוד גישה (סביבת בדיקה בלבד)</h3>
+          <p className="mt-1 text-sm text-muted">משתמשים מחוברים לא צריכים קוד — החשבון מספיק. הקוד עובד רק בעותק בדיקה, ובאתר החי אין לו שום השפעה.</p>
+          <div className="mt-3 max-w-sm">
+            <Input type="password" autoComplete="off" value={accessCode} onChange={(e) => setAccessCode(e.target.value)} placeholder="קוד גישה" />
+          </div>
+        </Card>
+      )}
 
       <Card>
         <h3 className="font-display text-xl font-extrabold">מצב המערכת</h3>

@@ -17,10 +17,10 @@ const tables: Record<string, any[]> = {
     { business_id: 'other', user_id: 'stranger', role: 'owner', access: 'full' },
   ],
   push_subscriptions: [
-    { id: 'p1', user_id: 'owner', endpoint: 'https://push.test/owner', keys: { p256dh: 'x', auth: 'y' } },
-    { id: 'p2', user_id: 'manager', endpoint: 'https://push.test/manager', keys: { p256dh: 'x', auth: 'y' } },
-    { id: 'p3', user_id: 'cashier', endpoint: 'https://push.test/cashier', keys: { p256dh: 'x', auth: 'y' } },
-    { id: 'p4', user_id: 'stranger', endpoint: 'https://push.test/stranger', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p1', user_id: 'owner', endpoint: 'https://fcm.googleapis.com/fcm/send/owner', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p2', user_id: 'manager', endpoint: 'https://fcm.googleapis.com/fcm/send/manager', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p3', user_id: 'cashier', endpoint: 'https://fcm.googleapis.com/fcm/send/cashier', keys: { p256dh: 'x', auth: 'y' } },
+    { id: 'p4', user_id: 'stranger', endpoint: 'https://fcm.googleapis.com/fcm/send/stranger', keys: { p256dh: 'x', auth: 'y' } },
   ],
   sales: [{ id: 'S1', business_id: BIZ, total: 240, method: 'cash', status: 'paid', customer_name: 'דנה', employee_name: 'נועה',
     items: [{ name: 'קרם לחות', price: 120, qty: 2, itemId: 'cream', kind: 'product' }] }],
@@ -48,11 +48,11 @@ test('a cashier\'s sale reaches the managers\' phones (not the cashier\'s), with
   assert.equal(j.sent, 2);
   assert.deepEqual(j.lowStock, ['קרם לחות: נשארה יחידה אחת']);
   const sale = sent.filter((s) => s.title.startsWith('💰'));
-  assert.deepEqual(sale.map((s) => s.endpoint).sort(), ['https://push.test/manager', 'https://push.test/owner']);
+  assert.deepEqual(sale.map((s) => s.endpoint).sort(), ['https://fcm.googleapis.com/fcm/send/manager', 'https://fcm.googleapis.com/fcm/send/owner']);
   assert.match(sale[0].title, /עסקה חדשה ₪240/);
   assert.match(sale[0].body, /דנה · מזומן · קרם לחות · מוכר\/ת: נועה/);
   const stock = sent.filter((s) => s.title === '⚠️ מלאי נמוך');
-  assert.deepEqual(stock.map((s) => s.endpoint).sort(), ['https://push.test/manager', 'https://push.test/owner']);
+  assert.deepEqual(stock.map((s) => s.endpoint).sort(), ['https://fcm.googleapis.com/fcm/send/manager', 'https://fcm.googleapis.com/fcm/send/owner']);
   assert.ok(!sent.some((s) => s.endpoint.endsWith('/cashier') || s.endpoint.endsWith('/stranger')), 'nobody else is notified');
 });
 

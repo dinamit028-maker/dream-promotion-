@@ -74,7 +74,7 @@ export default function AdminPage() {
       setReport(j);
     } catch (e: any) { setError(e.message); } finally { setLoading(false); }
   }, [range, custom]);
-  useEffect(() => { if (allowed) void load(); }, [allowed, load]);
+  useEffect(() => { if (allowed && superAdmin) void load(); }, [allowed, superAdmin, load]);   // 2.154.0: costs are the platform owner's only
 
   if (allowed === null) return <div className="flex items-center gap-2 text-muted"><Spinner />בודק הרשאה…</div>;
   if (!allowed) return (
@@ -90,16 +90,16 @@ export default function AdminPage() {
       <PageHead title="ניהול" sub="פנימי — עסקים, חיבורים ועלויות ספקים. לא מוצג ללקוחות." />
       <div className="mb-4 flex flex-wrap gap-2">
         <Chip on={tab === 'businesses'} onClick={() => setTab('businesses')}>עסקים</Chip>
-        <Chip on={tab === 'costs'} onClick={() => setTab('costs')}>עלויות</Chip>
-        <Chip on={tab === 'health'} onClick={() => setTab('health')}>מצב הספקים</Chip>
-        <Chip on={tab === 'bench'} onClick={() => setTab('bench')}>השוואת ספקים</Chip>
+        {superAdmin && <Chip on={tab === 'costs'} onClick={() => setTab('costs')}>עלויות</Chip>}
+        {superAdmin && <Chip on={tab === 'health'} onClick={() => setTab('health')}>מצב הספקים</Chip>}
+        {superAdmin && <Chip on={tab === 'bench'} onClick={() => setTab('bench')}>השוואת ספקים</Chip>}
         <Chip on={tab === 'connections'} onClick={() => setTab('connections')}>חיבורים ונכסים</Chip>
         {superAdmin && <Chip on={tab === 'site-import'} onClick={() => setTab('site-import')}>ייבוא אתר</Chip>}
       </div>
 
       {tab === 'businesses' && <BusinessesPanel onAssets={() => setTab('connections')} />}
 
-      {(tab === 'costs' || tab === 'health') && (
+      {superAdmin && (tab === 'costs' || tab === 'health') && (
         <Card className="mb-4">
           <div className="flex flex-wrap items-center gap-2">
             {RANGES.map((r) => <Chip key={r.id} on={range === r.id} onClick={() => setRange(r.id)}>{r.label}</Chip>)}
@@ -206,7 +206,7 @@ export default function AdminPage() {
         </Card>
       )}
 
-      {tab === 'bench' && <Benchmark />}
+      {tab === 'bench' && superAdmin && <Benchmark />}
       {tab === 'connections' && <ConnectionsPanel />}
       {tab === 'site-import' && superAdmin && <SiteImportPanel />}
     </>

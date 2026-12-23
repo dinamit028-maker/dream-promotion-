@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
 import { accessTokenFor, publishStatus } from '@/lib/server/tiktok';
+import { blockedFor } from '@/lib/server/business';
 
 export const runtime = 'nodejs';
 
@@ -8,6 +9,8 @@ export const runtime = 'nodejs';
 export async function POST(req: Request) {
   const userId = await userFromRequest(req);
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
+  const blocked = await blockedFor(userId); // it writes the post's status — as the route that sent it
+  if (blocked) return NextResponse.json(blocked, { status: 403 });
   const body = await req.json().catch(() => ({}));
   try {
     const s = await publishStatus(await accessTokenFor(userId, body.accountId), String(body.publishId));
