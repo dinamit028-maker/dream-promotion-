@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { adminDb } from '@/lib/server/admin';
 import { MEDIA_MS, runMediaJobs } from '@/lib/server/admin-media-jobs';
 
@@ -7,11 +8,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 /** CRON_SECRET, as /api/cron/site-import (Authorization: Bearer, or x-cron-secret from pg_cron — supabase/cron-media-jobs.sql) */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 
 /**
  * Admin media jobs (2.131.0, lib/server/admin-media-jobs.ts — migration 20261214007800) — every minute: the due jobs (an Instagram

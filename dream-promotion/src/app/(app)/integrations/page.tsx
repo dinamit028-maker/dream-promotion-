@@ -10,6 +10,7 @@ const REASONS: Record<string, string> = {
   expired: 'עבר יותר מדי זמן. נסו שוב.',
   denied: 'החיבור הושלם בדפדפן אחר מזה שהתחיל אותו, ולכן לא נשמר. מתחילים ומסיימים באותו דפדפן.',
   other_business: 'חשבון ה-TikTok הזה כבר מחובר לעסק אחר. קודם מנתקים אותו שם.',
+  failed: 'משהו השתבש בדרך. נסו שוב.',
 };
 
 
@@ -38,7 +39,8 @@ export default function IntegrationsPage() {
     if (q.get('tiktok') === 'connected') setNotice({ ok: true, text: 'חשבון TikTok חובר בהצלחה.' });
     if (q.get('tiktok') === 'error') {
       const r = q.get('reason') || '';
-      setNotice({ ok: false, text: `החיבור ל-TikTok לא הושלם. ${REASONS[r] ?? r}` });
+      // 2.154.0: only our own sentences — never text from the address
+      setNotice({ ok: false, text: `החיבור ל-TikTok לא הושלם. ${(Object.hasOwn(REASONS, r) ? REASONS[r] : REASONS.failed)}` });
     }
     if (q.get('tiktok')) history.replaceState(null, '', '/integrations');
     load();

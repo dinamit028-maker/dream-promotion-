@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { adminDb } from '@/lib/server/admin';
 import { appOrigin } from '@/lib/server/paylinks';
 import { MigrationMissing, RUN_MS, runDue } from '@/lib/server/site-import/runner';
@@ -8,11 +9,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 /** CRON_SECRET, as /api/cron/commerce (Authorization: Bearer, or x-cron-secret from pg_cron — supabase/cron-site-import.sql) */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 
 /** Site import (2.127.0) — every minute: the due jobs (scanning / importing) go on, so the import continues with the screen closed. */
 export async function POST(req: Request) { return GET(req); }

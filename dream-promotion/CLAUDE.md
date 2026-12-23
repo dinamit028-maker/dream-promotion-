@@ -367,6 +367,7 @@
   - חיבור OAuth חדש: ערך חד-פעמי ב-state ובעוגייה (`oauthOnce` / `sameBrowser`, lib/server/secrets.ts), כמו רשות המסים, Meta ו-TikTok.
   - שרשרת ה-hash של היומן מגלה שינוי, לא מונעת אותו — לא לכתוב "לא ניתן לשינוי".
   - תפקיד viewer קורא בלבד: `can_write()` במסד, `blockedFor` / `financeCaller(req, { write: true })` בשרת.
+- אבטחה (מ-2.154.0): כותרות האבטחה הכלליות ב-`next.config.mjs` (הבלוק הכללי ראשון — בלוק מאוחר יותר עם אותו מפתח גובר, כמו /pay, ‏/h, ‏/hc). כל נתיב עם משתמש — `blockedFor` (כתיבה) או `readBlockedFor` (קריאה), או בודק משלו (`*Caller`, ‏`superAdminOnly` / `requireAdmin`, ‏`canUseBusiness` / `userLocked`). חריגים מכוונים — נתיב שקופאי/ת או יומן חייבים: `notify/sale`, ‏`notify/test`, ‏`push/subscribe` (רק `userLocked`), ‏`doc/delivery` (`canUseBusiness`), ‏`meta/connect` (מנהל-על) — לא להוסיף להם `blockedFor`. `/api/business/me` — שגיאת מסד = 503 (`memberAccessRead`), לא מסך קופה. `memberAccess` / `memberRole` נכשלים לסגור (רק 42703 = מלא / בעלים). טיימר — רק `cronAllowed` (`lib/server/secret-check.ts`), בלי השוואה משלו. שגיאת מסד לדפדפן — רק הודעה כללית (`lib/server/fail.ts`).
 
 <!-- BEGIN:nextjs-agent-rules -->
 

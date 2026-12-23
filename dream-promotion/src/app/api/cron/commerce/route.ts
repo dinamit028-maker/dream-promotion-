@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { finalizePending, pushStoreAlerts, sendQueuedEmails } from '@/lib/server/commerce';
 import { paylinksCron } from '@/lib/server/paylinks';
 import { recurringCron } from '@/lib/server/recurring';
@@ -26,11 +27,7 @@ export const maxDuration = 60;
  * The calendar (migration 6300): 15 minutes before an appointment, and at 10:00 the day before — a phone notification to its
  * practitioner and the owners (features/booking/alerts.ts), each once.
  */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!allowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });

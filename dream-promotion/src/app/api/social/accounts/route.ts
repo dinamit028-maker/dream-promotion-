@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
-import { businessOf, isSuperAdmin } from '@/lib/server/business';
+import { blockedFor, businessOf, isSuperAdmin, readBlockedFor } from '@/lib/server/business';
+import { failed } from '@/lib/server/fail';
 import { open } from '@/lib/server/secrets';
 import { revoke, tiktokConfigured } from '@/lib/server/tiktok';
 import { metaConfigured } from '@/lib/server/meta';
@@ -14,10 +15,11 @@ export async function GET(req: Request) {
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
   const [biz, superAdmin] = await Promise.all([businessOf(userId), isSuperAdmin(userId)]);
   const configured = { tiktok: tiktokConfigured(), meta: metaConfigured() };
-  if (!biz) return NextResponse.json({ configured, superAdmin, accounts: [] });
+  // 2.154.0: a cashier / calendar / agenda / locked user sees no accounts (an empty list, so a screen that asks never breaks)
+  if (!biz || (!superAdmin && await readBlockedFor(userId))) return NextResponse.json({ configured, superAdmin, accounts: [] });
   const { data, error } = await adminDb().from('social_accounts')
     .select('id, provider, display_name, avatar_url, created_at, refresh_expires_at, scope, status').eq('business_id', biz).order('created_at');
-  if (error) return NextResponse.json({ code: 'db', message: error.message, configured, superAdmin, accounts: [] });
+  if (error) return failed('social/accounts', error, 'db', 200, { configured, superAdmin, accounts: [] });
   return NextResponse.json({
     configured, superAdmin,
     accounts: (data ?? []).map((a) => ({
@@ -36,6 +38,8 @@ export async function GET(req: Request) {
 export async function DELETE(req: Request) {
   const userId = await userFromRequest(req);
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
+  const blocked = await blockedFor(userId);
+  if (blocked) return NextResponse.json(blocked, { status: 403 });
   const id = new URL(req.url).searchParams.get('id');
   const db = adminDb();
   const biz = await businessOf(userId);

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { syncInbox } from '@/lib/server/meta-inbox';
 
 export const runtime = 'nodejs';
@@ -9,11 +10,7 @@ export const maxDuration = 60;
  * Timer: comments and messages from Meta into the leads board, every 10 minutes (Supabase pg_cron →
  * supabase/cron-meta-inbox.sql). Only accounts switched on, in an open business (a locked one is skipped).
  */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!allowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });

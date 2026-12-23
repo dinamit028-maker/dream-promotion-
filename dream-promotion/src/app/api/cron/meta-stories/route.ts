@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { adminDb } from '@/lib/server/admin';
 import { importStories, metaAccount } from '@/lib/server/meta';
 import { businessOpen } from '@/lib/server/business';
@@ -12,11 +13,7 @@ export const maxDuration = 60;
  * Runs every 10 minutes from Supabase (pg_cron → supabase/cron-stories.sql) and once a day from
  * Vercel Cron as a safety net. Both send CRON_SECRET: Vercel as "Authorization: Bearer", Supabase as "x-cron-secret".
  */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!allowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });

@@ -27,7 +27,7 @@ test('the Organization: the company that runs the site, in its own country', () 
 });
 
 test('the Organization before the migration (no country): the store\'s country, as before', () => {
-  const o = org(site({ name: 'החנות בע"מ', number: '512345678', number_kind: 'dealer', address: 'המגנים 56, גן יבנה' }));
+  const o = org(site({ name: 'החנות בע"מ', number: '512345678', number_kind: 'dealer', address: 'רחוב הדוגמה 1, עיר בדיקה' }));
   assert.equal(o.name, 'החנות בע"מ');
   assert.equal(o.address.addressCountry, 'IL');
 });

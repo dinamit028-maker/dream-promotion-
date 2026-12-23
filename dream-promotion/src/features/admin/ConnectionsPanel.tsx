@@ -25,6 +25,7 @@ const REASONS: Record<string, string> = {
   access_denied: 'החיבור בוטל בפייסבוק.', user_denied: 'החיבור בוטל בפייסבוק.', expired: 'עבר יותר מדי זמן. נסו שוב.',
   no_pages: 'לא חזר אף עמוד. בחלון של פייסבוק בחרו "כל הדפים הנוכחיים והעתידיים".', admin_only: 'רק מנהל-על יכול לחבר את Meta.',
   denied: 'החיבור הושלם בדפדפן אחר מזה שהתחיל אותו, ולכן לא נשמר. מתחילים ומסיימים באותו דפדפן ובאותה כתובת.',
+  failed: 'משהו השתבש בדרך. נסו שוב.',
 };
 
 export function ConnectionsPanel() {
@@ -49,7 +50,7 @@ export function ConnectionsPanel() {
       setNotice({ ok: !missing.length, text: ['החיבור ל-Meta עודכן.', added ? `${added} נכסים חדשים מחכים לשיוך לעסק.` : '',
         missing.length ? `${missing.length} נכסים לא חזרו באישור וסומנו כמנותקים: ${missing.join(', ')}.` : ''].filter(Boolean).join(' ') });
     }
-    if (q.get('meta') === 'error') { const r = q.get('reason') || ''; setNotice({ ok: false, text: `החיבור ל-Meta לא הושלם. ${REASONS[r] ?? r}` }); }
+    if (q.get('meta') === 'error') { const r = q.get('reason') || ''; setNotice({ ok: false, text: `החיבור ל-Meta לא הושלם. ${(Object.hasOwn(REASONS, r) ? REASONS[r] : REASONS.failed)}` }); }
     if (q.get('meta')) history.replaceState(null, '', '/admin?tab=connections');
     void load();
   }, [load]);

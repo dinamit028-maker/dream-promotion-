@@ -4,6 +4,7 @@ import { israelToIso, israelParts } from '@/lib/il-time';
 import { distanceMeters } from '@/features/timeclock/hours';
 import { LINK_NOT_VALID, isClockToken } from '@/features/timeclock/clock-app';
 import { UNAVAILABLE, businessOpen } from '@/lib/server/business';
+import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -50,9 +51,13 @@ async function state(emp: any) {
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
+  const limited = rateLimited(req, 'clock-read', 300, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
+  if (limited) return limited;
   const emp = await employeeOf(params.token);
   if (!emp) return NextResponse.json(NOT_FOUND, { status: 404 });
   if (emp === 'locked') return NextResponse.json(UNAVAILABLE, { status: 403 });
+  const perLink = rateLimited(req, `clock-read:${params.token.slice(0, 80)}`, PUBLIC_LIMITS.clockRead, MINUTE);   // then per employee link — only a real one
+  if (perLink) return perLink;
   const site = new URL(req.url).searchParams.get('site');
   const siteOk = !scanRequired(emp) || (Boolean(site) && site === emp.rules.site_code);
   return NextResponse.json({ ...(await state(emp)), siteOk }, { headers: { 'Cache-Control': 'no-store' } });
@@ -60,9 +65,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
+  const limited = rateLimited(req, 'clock-punch', 120, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
+  if (limited) return limited;
   const emp = await employeeOf(params.token);
   if (!emp) return NextResponse.json(NOT_FOUND, { status: 404 });
   if (emp === 'locked') return NextResponse.json(UNAVAILABLE, { status: 403 });
+  const perLink = rateLimited(req, `clock-punch:${params.token.slice(0, 80)}`, PUBLIC_LIMITS.clockPunch, MINUTE);   // then per employee link — only a real one
+  if (perLink) return perLink;
   if (!emp.active) return NextResponse.json({ code: 'inactive', message: 'העובד/ת לא פעיל/ה. פנו למנהל/ת.' }, { status: 403 });
   const body = await req.json().catch(() => ({}));
   const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) <= 180 ? v : null);

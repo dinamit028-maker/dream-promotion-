@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
-import { businessOf, isSuperAdmin, memberAccess } from '@/lib/server/business';
+import { businessOf, isSuperAdmin, memberAccessRead } from '@/lib/server/business';
 import { bizView } from '@/features/admin/business-state';
 
 export const runtime = 'nodejs';
@@ -35,7 +36,9 @@ export async function GET(req: Request) {
     list = ids.length ? (await db.from('businesses').select('id, name, status, paid_until, grace_days').in('id', ids).order('name')).data ?? [] : [];
   }
   const businesses = list.map((b) => { const v = bizView(b); return { id: b.id, name: b.name, state: v.state, lastDay: v.lastDay, daysLeft: v.daysLeft }; });
-  const access = superAdmin ? 'full' : await memberAccess(userId, id);
+  const access = superAdmin ? 'full' : await memberAccessRead(userId, id);
+  // 2.154.0: a database hiccup never shows an owner the cashier's screen — the app keeps what it had (a 503 is not ok)
+  if (!access) return NextResponse.json({ code: 'unavailable', message: 'נסו שוב בעוד רגע' }, { status: 503 });
   // 2.148 (migration 9000): a shared device (the office's tablet) — every new appointment names who booked it. Before the
   // migration (no column), or a super admin: false
   let sharedDesk = false;
@@ -58,6 +61,6 @@ export async function POST(req: Request) {
   ]);
   if (!biz || (!superAdmin && !member)) return NextResponse.json({ code: 'forbidden', message: 'אין גישה לעסק הזה' }, { status: 403 });
   const { error } = await db.from('profiles').update({ current_business_id: id }).eq('id', userId);
-  if (error) return NextResponse.json({ code: 'db', message: error.message }, { status: 500 });
+  if (error) return failed('business/me', error, 'db');
   return NextResponse.json({ ok: true });
 }

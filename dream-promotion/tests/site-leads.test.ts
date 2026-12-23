@@ -67,7 +67,7 @@ function reset() {
   for (const k of Object.keys(tables)) delete tables[k];
   Object.assign(tables, {
     business_members: [{ business_id: BIZ, user_id: 'owner', role: 'owner', access: 'full' }],
-    push_subscriptions: [{ id: 'ps1', user_id: 'owner', endpoint: 'https://push.test/owner', keys: { p256dh: 'x', auth: 'y' } }],
+    push_subscriptions: [{ id: 'ps1', user_id: 'owner', endpoint: 'https://fcm.googleapis.com/fcm/send/owner', keys: { p256dh: 'x', auth: 'y' } }],
     lead_staff: [
       { id: 'gal', business_id: BIZ, name: 'גל', phone: '972501110988', active: true, member_user_id: null },
       { id: 'sagit', business_id: BIZ, name: 'שגית', phone: '972501110969', active: true, member_user_id: null },

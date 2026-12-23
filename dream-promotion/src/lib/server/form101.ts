@@ -14,6 +14,17 @@ import { DECLARATION, FORM, cleanForm, pdfSections, type AttachKind, type Employ
 export const FORM101_BUCKET = 'form101-files';
 export const FORM_CODE = `${FORM.code} · ${FORM.updated}`;
 export const ATTACH_TYPES: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/heic': 'heic', 'application/pdf': 'pdf' };
+/** 2.154.0: the most files one link may upload (its pending folder) */
+export const MAX_LINK_FILES = 20;
+/** what a file really is, by its first bytes (never by what the browser says) — one of ATTACH_TYPES, or null */
+const MAGIC: [string, (b: Buffer) => boolean][] = [
+  ['application/pdf', (b) => b.subarray(0, 5).toString('latin1') === '%PDF-'],
+  ['image/jpeg', (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff],
+  ['image/png', (b) => b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47],
+  ['image/webp', (b) => b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP'],
+  ['image/heic', (b) => b.subarray(4, 8).toString('latin1') === 'ftyp' && /^(heic|heix|mif1|msf1|heim|heis)$/.test(b.subarray(8, 12).toString('latin1'))],
+];
+export const sniffAttachment = (b: Buffer): string | null => MAGIC.find(([, ok]) => ok(b))?.[0] ?? null;
 export const MAX_FILE_BYTES = 4 * 1024 * 1024;   // a phone photo resized in the browser; a PDF as it is (under Vercel's body limit)
 
 /** חלק א: the business's legal name and address (the business details), the deductions file and phone (attendance settings) */

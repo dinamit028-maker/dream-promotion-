@@ -302,8 +302,8 @@ test('a clinic’s real form: ID number, phone, headings, and contraindications 
   assert.equal(israeliId('39337423'), '039337423', 'fewer than 9 digits: padded with zeros');
   assert.equal(israeliId('123456789'), null, 'a wrong check digit');
   assert.equal(israeliId('12-34'), null);
-  assert.equal(israeliPhone('050-356-6969'), '0503566969');
-  assert.equal(israeliPhone('+972 50 3566969'), '0503566969');
+  assert.equal(israeliPhone('050-000-0012'), '0500000012');
+  assert.equal(israeliPhone('+972 50 0000012'), '0500000012');
   assert.equal(israeliPhone('12345'), null);
 
   const fields = cleanFields([

@@ -1,5 +1,6 @@
 import webpush from 'web-push';
 import { adminDb } from './admin';
+import { pushEndpointAllowed } from './push-endpoint';
 
 /**
  * Phone notifications for the business owner (Web Push — free, no third-party service).
@@ -15,6 +16,7 @@ export async function pushToUser(userId: string, payload: { title: string; body:
   const { data: subs } = await db.from('push_subscriptions').select('id, endpoint, keys').eq('user_id', userId);
   let sent = 0;
   await Promise.all((subs ?? []).map(async (s: any) => {
+    if (!pushEndpointAllowed(String(s.endpoint ?? ''))) return; // 2.154.0: an old subscription outside the push services is never sent to
     try {
       await webpush.sendNotification({ endpoint: s.endpoint, keys: s.keys }, JSON.stringify(payload), { TTL: 3600, urgency: 'high' });
       sent++;

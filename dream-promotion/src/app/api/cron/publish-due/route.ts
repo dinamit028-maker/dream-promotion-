@@ -1,15 +1,12 @@
 import { NextResponse } from 'next/server';
+import { cronAllowed } from '@/lib/server/secret-check';
 import { publishDue } from '@/lib/server/scheduler';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
 
 /** Timer: publishes scheduled posts that are due. Called every 5 minutes by Supabase pg_cron (supabase/cron-publish.sql). */
-function allowed(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  return req.headers.get('authorization') === `Bearer ${secret}` || req.headers.get('x-cron-secret') === secret;
-}
+const allowed = (req: Request) => cronAllowed(req);
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!allowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });

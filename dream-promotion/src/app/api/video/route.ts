@@ -71,8 +71,9 @@ export async function POST(req: Request) {
       if (!handle || !requestId) return NextResponse.json({ code: 'bad_request', message: 'unknown job' }, { status: 400 });
       const st = await videoStatus(handle, requestId);
       if (!st) return NextResponse.json({ code: 'bad_request', message: 'unknown job' }, { status: 400 });
-      if (st.state === 'succeeded') { await finishUsage(requestId, true); return NextResponse.json({ status: 'COMPLETED', url: st.url, duration: st.durationSec ?? null }); }
-      if (st.state === 'failed') { await finishUsage(requestId, false, true); return NextResponse.json({ status: 'FAILED', code: failureCode(new ProviderError('fal', st.kind, st.error)), error: st.error }); }
+      // 2.154.0: only the caller's own job is closed
+      if (st.state === 'succeeded') { await finishUsage(requestId, true, false, await requestUser(req)); return NextResponse.json({ status: 'COMPLETED', url: st.url, duration: st.durationSec ?? null }); }
+      if (st.state === 'failed') { await finishUsage(requestId, false, true, await requestUser(req)); return NextResponse.json({ status: 'FAILED', code: failureCode(new ProviderError('fal', st.kind, st.error)), error: st.error }); }
       return NextResponse.json(st.state === 'queued' ? { status: 'IN_QUEUE', position: st.position ?? null } : { status: 'IN_PROGRESS', position: null });
     }
 

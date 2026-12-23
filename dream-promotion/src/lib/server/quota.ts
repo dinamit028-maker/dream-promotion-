@@ -140,17 +140,26 @@ export async function releaseUsage(r: Reservation, reason: string) {
   if (error) console.warn('[quota] release failed:', error.message);
 }
 
-/** A running job ended. refund: the provider dropped it before billing (cancelled in queue, failed). */
-export async function finishUsage(requestId: string, ok: boolean, refund = false) {
+/**
+ * A running job ended. refund: the provider dropped it before billing (cancelled in queue, failed).
+ * 2.154.0: the caller's (userId — null for the shared bucket of the access code): a job id of someone else's job closes
+ * nothing (finish_usage itself matches the job id only).
+ */
+export async function finishUsage(requestId: string, ok: boolean, refund: boolean, userId: string | null) {
   const sb = db();
   if (!sb || !requestId) return;
+  let own = sb.from('usage').select('id').eq('request_id', requestId).limit(1);
+  own = userId ? own.eq('user_id', userId) : own.is('user_id', null);
+  const { data: mine, error: ownErr } = await own;
+  if (ownErr) { if (!/request_id/.test(ownErr.message)) console.warn('[quota] finish check failed:', ownErr.message); return; }
+  if (!mine?.length) return;
   const { error } = await sb.rpc('finish_usage', { p_request_id: requestId, p_ok: ok, p_refund: refund });
   if (error && !MISSING_FN.test(`${error.code} ${error.message}`)) console.warn('[quota] finish failed:', error.message);
 }
 
 /** Cancelled while still queued, so nothing was billed. */
 export async function refundUsage(userId: string | null, requestId: string) {
-  await finishUsage(requestId, false, true);
+  await finishUsage(requestId, false, true, userId);
   const sb = db();
   if (!sb) return;
   // rows written before the reservation functions existed

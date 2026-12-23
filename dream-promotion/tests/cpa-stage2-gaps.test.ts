@@ -57,8 +57,11 @@ test('the customer\'s door: a document waiting for its number — the code and t
   const route = await import('../src/app/api/doc/[token]/route');
   const pdf = await import('../src/app/api/doc/[token]/pdf/route');
   const ctx = { params: Promise.resolve({ token: TOKEN }) };
-  const answers = [await route.GET(new Request('http://x'), ctx), await pdf.GET(new Request('http://x'), ctx), await pdf.GET(new Request('http://x?via=storefront'), ctx),
+  process.env.COMMERCE_SECRET = 'test-commerce-secret-0123456789';   // 2.154.0: ?via=storefront counts only with its header
+  const answers = [await route.GET(new Request('http://x'), ctx), await pdf.GET(new Request('http://x'), ctx),
+    await pdf.GET(new Request('http://x?via=storefront', { headers: { 'x-commerce-secret': 'test-commerce-secret-0123456789' } }), ctx),
     await pdf.GET(new Request('http://x?via=%27%3B--'), ctx)];
+  delete process.env.COMMERCE_SECRET;
   for (const r of answers) {
     assert.equal(r.status, 409);
     const text = await r.text();

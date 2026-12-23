@@ -64,8 +64,12 @@ export async function notifyLead(requestId: string): Promise<boolean> {
 export async function documentPdf(docToken: string): Promise<Response | 'awaiting' | null> {
   const base = (process.env.DASHBOARD_URL ?? '').replace(/\/+$/, '');
   if (!/^https?:\/\//.test(base) || !/^[0-9a-f]{32,128}$/.test(docToken)) return null;
+  // 2.154.0: the dashboard counts ?via=storefront only with the shared secret (else it is the plain PDF channel)
+  const secret = process.env.COMMERCE_SECRET ?? '';
   try {
-    const r = await fetch(`${base}/api/doc/${docToken}/pdf?via=storefront`, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+    const r = await fetch(`${base}/api/doc/${docToken}/pdf?via=storefront`, {
+      cache: 'no-store', signal: AbortSignal.timeout(20_000), ...(secret.length >= 16 ? { headers: { 'x-commerce-secret': secret } } : {}),
+    });
     if (r.status === 409) { const j = await r.json().catch(() => ({})); return j?.code === 'awaiting_allocation' ? 'awaiting' : null; }
     return r.ok ? r : null;
   } catch {

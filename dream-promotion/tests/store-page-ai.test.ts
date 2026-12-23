@@ -17,12 +17,12 @@ const tables: Record<string, any[]> = {
   profiles: [{ id: 'owner', is_super_admin: false }, { id: 'cashier', is_super_admin: false }, { id: 'other', is_super_admin: false }],
   business_members: [{ business_id: A, user_id: 'owner', access: 'full' }, { business_id: A, user_id: 'cashier', access: 'register' }, { business_id: B, user_id: 'other', access: 'full' }],
   stores: [
-    { id: 's-a', business_id: A, name: 'FollowMe', address: 'המגנים 56 גן יבנה', phone: '0503566969', email: 'a@x.co', whatsapp: '972503566969', country: 'IL',
+    { id: 's-a', business_id: A, name: 'FollowMe', address: 'הדוגמה 1 עיר בדיקה', phone: '0500000012', email: 'a@x.co', whatsapp: '972500000012', country: 'IL',
       description: 'שקיות ממותגות', checkout_enabled: true, delivery_enabled: true, delivery_price: 30, free_delivery_over: 300, delivery_note: 'כל הארץ',
       pickup_enabled: false, pickup_note: '', ga4_id: 'G-1', storefront_password: 'secret-pass' },
     { id: 's-b', business_id: B, name: 'Other', country: 'IL' },
   ],
-  register_settings: [{ business_id: A, legal_name: 'פולו מי אופנה בע"מ', dealer_number: '515778223', company_number: '', entity_type: null }],
+  register_settings: [{ business_id: A, legal_name: 'חנות בדיקה בע"מ', dealer_number: '512345678', company_number: '', entity_type: null }],
 };
 const memberOf: Record<string, string> = { owner: A, cashier: A, other: B };
 before(() => { (globalThis as any).__DP_TEST_ADMIN_DB__ = { ...fakeDb(tables), rpc: async (_: string, a: any) => ({ data: memberOf[a.uid] ?? null, error: null }) }; });
@@ -61,7 +61,7 @@ test('the editor writes by itself only on an empty page or one with "[…]" — 
 
 test('the store\'s details come from the server, for the business the user works in — never a password, never another business', async () => {
   const f = (await pageFacts('owner', { kind: 'policy', policy: 'returns', title: 'ביטולים', current: '[…]' }))!;
-  assert.equal(f.store.name, 'FollowMe'); assert.equal(f.store.legalName, 'פולו מי אופנה בע"מ'); assert.equal(f.store.number, '515778223');
+  assert.equal(f.store.name, 'FollowMe'); assert.equal(f.store.legalName, 'חנות בדיקה בע"מ'); assert.equal(f.store.number, '512345678');
   assert.equal(f.selling.deliveryPrice, 30); assert.equal(f.selling.freeDeliveryOver, 300); assert.equal(f.analytics, true);
   assert.ok(!JSON.stringify(f).includes('secret-pass'), 'the store password never reaches the AI');
   assert.equal((await pageFacts('other', { kind: 'page', title: 'x' }))!.store.name, 'Other');
@@ -74,7 +74,7 @@ test('the prompt: the store\'s details and the law in; the rules on brackets, cl
   const f = (await pageFacts('owner', { kind: 'policy', policy: 'returns', title: 'ביטולים והחזרות', current: '' })) as PageFacts;
   const text = factsText(f);
   assert.match(text, /משלוח: 30 ₪, חינם מעל 300 ₪ \(כל הארץ\)/);
-  assert.match(text, /ע\.מ\.: 515778223/);
+  assert.match(text, /ע\.מ\.: 512345678/);
   const prompt = storePagePrompt({ name: 'FollowMe', industry: 'שקיות' } as any, f);
   assert.match(prompt, /14 ימים/); assert.match(prompt, /\[3–5 ימי עסקים — לעדכן\]/); assert.match(prompt, /אסור לכתוב "האתר נגיש"/);
   assert.match(prompt, /לבדוק עם עורך דין לפני הפרסום/);
@@ -94,7 +94,7 @@ test('short texts people leave empty: a category\'s description, the store\'s se
   const f = (await pageFacts('owner', { kind: 'page' }))!;
   const prompt = storeTextPrompt({ name: 'FollowMe' } as any, f.store, { field: 'collection', title: 'שקיות בד', tags: ['בד'], current: '' });
   assert.match(prompt, /שקיות בד/); assert.match(prompt, /בלי מחירים, מבצעים, משלוח/);
-  assert.doesNotMatch(prompt, /515778223|0503566969/, 'a category\'s text needs no legal number or phone');
+  assert.doesNotMatch(prompt, /512345678|0500000012/, 'a category\'s text needs no legal number or phone');
 });
 
 test('2.103: a store that names the company that runs it — the AI writes with that company (the law stays the store\'s country\'s)', async () => {
@@ -106,10 +106,10 @@ test('2.103: a store that names the company that runs it — the AI writes with 
       ['Good Luck Forever Inc.', '12-3456789', 'ein', '221 Rutgers St, Maplewood, NJ 07040', 'IL']);
     const text = factsText(f);
     assert.match(text, /השם החוקי: Good Luck Forever Inc\./); assert.match(text, /EIN: 12-3456789/);
-    assert.doesNotMatch(text, /פולו מי אופנה|515778223/, 'never the business\'s name or number beside it');
+    assert.doesNotMatch(text, /חנות בדיקה|512345678/, 'never the business\'s name or number beside it');
   } finally {
     for (const k of ['legal_name', 'legal_number', 'legal_number_kind', 'legal_address', 'legal_country']) delete s[k];
   }
   const back = (await pageFacts('owner', { kind: 'page', title: 'x' }))!;
-  assert.equal(back.store.legalName, 'פולו מי אופנה בע"מ', 'without one — the business\'s details, as before');
+  assert.equal(back.store.legalName, 'חנות בדיקה בע"מ', 'without one — the business\'s details, as before');
 });

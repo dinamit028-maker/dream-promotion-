@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { adminDb, userFromRequest } from '@/lib/server/admin';
 import { blockedFor, workBusiness } from '@/lib/server/business';
 import { syncInbox } from '@/lib/server/meta-inbox';
@@ -46,7 +47,7 @@ export async function PATCH(req: Request) {
   const body = await req.json().catch(() => ({}));
   const { data, error } = await adminDb().from('social_accounts').update({ inbox_enabled: Boolean(body.enabled), updated_at: new Date().toISOString() })
     .eq('id', String(body.accountId ?? '')).eq('business_id', c.biz).in('provider', ['facebook', 'instagram']).select('id').maybeSingle();
-  if (error) return NextResponse.json({ code: 'db', message: error.message }, { status: 500 });
+  if (error) return failed('meta/inbox', error, 'db');
   if (!data) return NextResponse.json({ code: 'not_found', message: 'החשבון לא שייך לעסק הזה' }, { status: 404 });
   return NextResponse.json({ ok: true });
 }

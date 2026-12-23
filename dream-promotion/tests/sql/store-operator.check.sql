@@ -35,7 +35,7 @@ insert into public.stores (id, user_id, business_id, name, template, country) va
   ('00000000-0000-0000-0000-000000555001', '00000000-0000-0000-0000-0000000550a1', '00000000-0000-0000-0000-00000055b001', 'Shop', 'kit', 'IL');
 
 -- ---- 1. no company of its own: the business's details, as before ---------------------------------------------------------------
-select pg_temp.check(pg_temp.legal() = '{"name": "החנות בע\"מ", "number": "512345678", "number_kind": "dealer", "address": "המגנים 56, גן יבנה", "country": "IL"}'::jsonb,
+select pg_temp.check(pg_temp.legal() = '{"name": "החנות בע\"מ", "number": "512345678", "number_kind": "dealer", "address": "רחוב הדוגמה 1, עיר בדיקה", "country": "IL"}'::jsonb,
   'without a company of its own, the site shows the business''s details (as before): ' || pg_temp.legal()::text);
 select pg_temp.check(public.sf_store('00000000-0000-0000-0000-000000555001', false) ? 'legal' = false, 'a store that is not on the air shows a shopper nothing of it');
 

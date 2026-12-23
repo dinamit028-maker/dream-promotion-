@@ -40,9 +40,12 @@ test('"paid" reaches the dashboard with the shared secret; without its settings 
     assert.equal(await documentPdf('../../etc'), null, 'only a share token goes to the dashboard');
     // 2.119: the storefront names its channel; a document waiting for its allocation number is 'awaiting', never a file
     const asked: string[] = [];
-    globalThis.fetch = (async (url: string) => { asked.push(url); return new Response(JSON.stringify({ code: 'awaiting_allocation', message: 'x' }), { status: 409 }); }) as any;
+    const sent: RequestInit[] = [];
+    globalThis.fetch = (async (url: string, init: RequestInit) => { asked.push(url); sent.push(init); return new Response(JSON.stringify({ code: 'awaiting_allocation', message: 'x' }), { status: 409 }); }) as any;
     assert.equal(await documentPdf('e'.repeat(64)), 'awaiting');
     assert.equal(asked[0], `https://dash.example/api/doc/${'e'.repeat(64)}/pdf?via=storefront`);
+    // 2.154.0: the dashboard counts the storefront's channel only with the shared secret
+    assert.equal((sent[0].headers as Record<string, string>)['x-commerce-secret'], 'commerce-secret-0123456789');
     globalThis.fetch = (async () => new Response(JSON.stringify({ code: 'not_found' }), { status: 404 })) as any;
     assert.equal(await documentPdf('e'.repeat(64)), null);
     const route = await import('../../src/app/site/[host]/orders/[ref]/document/route');

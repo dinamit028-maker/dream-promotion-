@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { requireAdmin } from '@/lib/server/admin-auth';
+import { superAdminOnly } from '@/lib/server/admin-auth';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -35,8 +35,9 @@ function groupBy(rows: Row[], key: (r: Row) => string) {
 }
 
 export async function GET(req: Request) {
-  const gate = await requireAdmin(req);
-  if (gate.denied) return gate.denied;
+  // 2.154.0: every business's costs and emails — the platform owner only
+  const gate = await superAdminOnly(req);
+  if (typeof gate !== 'string') return gate;
 
   const url = new URL(req.url);
   const now = new Date();

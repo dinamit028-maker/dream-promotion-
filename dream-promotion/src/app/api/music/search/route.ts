@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { userFromRequest } from '@/lib/server/admin';
+import { businessOf, readBlockedFor } from '@/lib/server/business';
 
 export const runtime = 'nodejs';
 
@@ -15,6 +16,10 @@ const API = 'https://api.openverse.org/v1/audio/';
 export async function GET(req: Request) {
   const userId = await userFromRequest(req);
   if (!userId) return NextResponse.json({ code: 'no_session' }, { status: 401 });
+  // 2.154.0: a member of an open business with full access only (it was an open search proxy for any account)
+  const blocked = await readBlockedFor(userId);
+  if (blocked) return NextResponse.json(blocked, { status: 403 });
+  if (!(await businessOf(userId))) return NextResponse.json({ code: 'no_business', message: 'החשבון לא משויך לעסק.' }, { status: 403 });
   const url = new URL(req.url);
   const q = (url.searchParams.get('q') || 'background music').slice(0, 80);
   const page = Math.max(1, Math.min(10, Number(url.searchParams.get('page')) || 1));

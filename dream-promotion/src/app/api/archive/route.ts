@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
+import { failed } from '@/lib/server/fail';
 import { createClient } from '@supabase/supabase-js';
 import { BlockedUrlError, safeFetch } from '@/lib/server/safe-fetch';
-import { blockedFor } from '@/lib/server/business';
+import { blockedFor, workBusiness } from '@/lib/server/business';
+import { archiveKind } from '@/lib/server/media-kind';
 
 export const runtime = 'nodejs';
 export const maxDuration = 60;
@@ -30,10 +32,12 @@ export async function POST(req: Request) {
   if (blocked) return NextResponse.json(blocked, { status: 403 });
 
   try {
-    const { url, kind = 'video', name = '' } = await req.json();
+    const { url, kind: rawKind = 'video', name = '' } = await req.json();
     if (typeof url !== 'string' || !url.startsWith('https://')) {
       return NextResponse.json({ code: 'bad_request', message: 'url required' }, { status: 400 });
     }
+    const kind = archiveKind(rawKind);
+    if (!kind) return NextResponse.json({ code: 'bad_request', message: 'kind must be video, image or audio' }, { status: 400 });
 
     // only the AI providers' CDNs and this project's storage; checked on every redirect (SSRF)
     let res: Response;
@@ -52,15 +56,16 @@ export async function POST(req: Request) {
     const path = `${user.id}/${kind}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
 
     const up = await admin.storage.from('assets').upload(path, buf, { contentType: fixedType, upsert: false });
-    if (up.error) return NextResponse.json({ code: 'upload_failed', message: up.error.message }, { status: 200 });
+    if (up.error) return failed('archive', up.error, 'upload_failed', 200);
 
     // a long-lived signed link, since the bucket is private
     const signed = await admin.storage.from('assets').createSignedUrl(path, 60 * 60 * 24 * 365);
     const finalUrl = signed.data?.signedUrl ?? url;
 
+    // the business is the server's (2.154.0) — never the database's default for a row written by the service role
     const row = await admin.from('media').insert({
-      user_id: user.id, url: finalUrl, storage_path: path, name,
-      kind: kind === 'video' ? 'video' : kind === 'audio' ? 'audio' : 'image',
+      user_id: user.id, business_id: await workBusiness(user.id), url: finalUrl, storage_path: path, name: String(name).slice(0, 200),
+      kind,
       source: 'generated',
     }).select('id').single();
 

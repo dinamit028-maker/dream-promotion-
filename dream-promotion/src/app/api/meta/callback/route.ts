@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { oauthCookie, readState, sameBrowser } from '@/lib/server/secrets';
 import { isSuperAdmin } from '@/lib/server/business';
 import { META_OAUTH_COOKIE, exchangeCode, saveMetaConnection } from '@/lib/server/meta';
+import { oauthReason } from '@/lib/server/oauth-reason';
+import { logFail } from '@/lib/server/fail';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,7 +17,8 @@ export async function GET(req: Request) {
     return r;
   };
   const err = url.searchParams.get('error');
-  if (err) return back(`meta=error&reason=${encodeURIComponent(url.searchParams.get('error_reason') || err)}`);
+  // 2.154.0: only a known reason code goes back to the screen — never Facebook's free text
+  if (err) return back(`meta=error&reason=${oauthReason(url.searchParams.get('error_reason') || err)}`);
   const state = readState<{ u: string; p: string; m: string; c?: string }>(url.searchParams.get('state'));
   const code = url.searchParams.get('code');
   if (!state || state.p !== 'meta' || !code) return back('meta=error&reason=expired');
@@ -27,6 +30,7 @@ export async function GET(req: Request) {
     if (!r.assets) return back('meta=error&reason=no_pages');
     return back(`meta=connected&added=${r.added}&missing=${encodeURIComponent(r.missing.join('|'))}`);
   } catch (e: any) {
-    return back(`meta=error&reason=${encodeURIComponent(String(e?.message ?? e).slice(0, 160))}`);
+    logFail('meta.callback', e);
+    return back('meta=error&reason=failed');
   }
 }

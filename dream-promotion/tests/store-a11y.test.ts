@@ -17,12 +17,12 @@ test('one statement, two identical copies (the dashboard and the site)', () => {
 });
 
 test('the statement\'s editor starts with the site\'s automatic text, and a note to the owner that blocks publishing it unread', () => {
-  const b = { name: 'Follow Me', phone: '0503566969', email: 'followtheshops@gmail.com', address: 'המגנים 56, גן יבנה', whatsapp: '972503566969', widget: true };
+  const b = { name: 'Follow Me', phone: '0500000012', email: 'shop@example.test', address: 'רחוב הדוגמה 1, עיר בדיקה', whatsapp: '972500000012', widget: true };
   const d = policyDraft('accessibility', b);
   assert.equal(d.title, 'הצהרת נגישות');
   const auto = a11yStatement({ name: b.name, phone: b.phone, whatsapp: b.whatsapp, email: b.email, widget: true });
   assert.ok(d.body.startsWith(auto), 'the same text as the site');
-  assert.match(d.body, /טלפון \/ וואטסאפ: \u20660503566969\u2069/);
+  assert.match(d.body, /טלפון \/ וואטסאפ: \u20660500000012\u2069/);
   assert.ok(hasPlaceholders(d.body), 'a note in brackets: not published before someone deletes it');
   assert.ok(!hasPlaceholders(auto), 'the site\'s own text has none');
   assert.doesNotMatch(d.body.replace(/\[[^\]]*\]/g, ''), /האתר נגיש|עומד בתקן|מונגש|מאושר/, 'outside the note nothing is claimed');

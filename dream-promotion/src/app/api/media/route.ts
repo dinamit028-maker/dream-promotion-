@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
-import { blockedFor } from '@/lib/server/business';
+import { blockedFor, workBusiness } from '@/lib/server/business';
+import { failed } from '@/lib/server/fail';
 
 export const runtime = 'nodejs';
 
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
       }
       const path = `${user.id}/upload/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
       const { data, error } = await admin.storage.from('assets').createSignedUploadUrl(path);
-      if (error || !data) return NextResponse.json({ code: 'sign_failed', message: error?.message ?? 'no link' }, { status: 500 });
+      if (error || !data) return failed('media.sign', error ?? 'no link', 'sign_failed');
       return NextResponse.json({ path, token: data.token });
     }
 
@@ -73,17 +74,18 @@ export async function POST(req: Request) {
       }
       const kind = family;
       const signed = await admin.storage.from('assets').createSignedUrl(path, 60 * 60 * 24 * 365);
-      if (!signed.data?.signedUrl) return NextResponse.json({ code: 'read_link_failed', message: signed.error?.message ?? '' }, { status: 500 });
+      if (!signed.data?.signedUrl) return failed('media.read_link', signed.error ?? 'no link', 'read_link_failed');
+      // the business is the server's (2.154.0) — never the database's default for a row written by the service role
       const row = await admin.from('media').insert({
-        user_id: user.id, url: signed.data.signedUrl, storage_path: path,
+        user_id: user.id, business_id: await workBusiness(user.id), url: signed.data.signedUrl, storage_path: path,
         name: String(body.name || '').slice(0, 200), kind, source: 'upload',
       }).select('id').single();
-      if (row.error) return NextResponse.json({ code: 'row_failed', message: row.error.message }, { status: 500 });
+      if (row.error) return failed('media.row', row.error, 'row_failed');
       return NextResponse.json({ id: row.data.id, url: signed.data.signedUrl });
     }
 
     return NextResponse.json({ code: 'bad_request', message: 'unknown action' }, { status: 400 });
   } catch (e: any) {
-    return NextResponse.json({ code: 'media_error', message: e?.message ?? 'unknown' }, { status: 500 });
+    return failed('media', e, 'media_error');
   }
 }

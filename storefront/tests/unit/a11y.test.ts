@@ -72,11 +72,11 @@ test('the boot script applies what readPrefs reads — the same rules, never an 
 });
 
 test('the automatic statement: the name, the menu as it is, the contact — and no claim', () => {
-  const on = a11yStatement({ name: 'Follow Me', phone: '050-3566969', whatsapp: '972503566969', email: 'shop@example.com', widget: true });
+  const on = a11yStatement({ name: 'Follow Me', phone: '050-0000012', whatsapp: '972500000012', email: 'shop@example.com', widget: true });
   assert.match(on, /^## נגישות באתר/);
   assert.match(on, /ב-Follow Me אנחנו רוצים שכל אחד ואחת יוכלו להשתמש באתר/);
   for (const o of A11Y_MENU_OPTIONS) assert.ok(on.includes(`- ${o}`), o);
-  assert.match(on, /טלפון \/ וואטסאפ: \u2066050-3566969\u2069/, 'the same number once — a left-to-right run');
+  assert.match(on, /טלפון \/ וואטסאפ: \u2066050-0000012\u2069/, 'the same number once — a left-to-right run');
   assert.match(on, /מייל: \u2066shop@example\.com\u2069/);
   assert.doesNotMatch(on, /\[|\]/, 'no [brackets]: it is shown as it is');
   for (const claim of ['האתר נגיש', 'נגיש במלואו', 'מונגש', 'עומד בתקן', 'עומד בדרישות', '5568', 'WCAG', 'מאושר']) assert.ok(!on.includes(claim), claim);
