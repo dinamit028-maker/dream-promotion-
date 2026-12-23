@@ -172,3 +172,13 @@ test('2.152: enquiryAt — the form\'s own time when it is in the past, otherwis
   assert.equal(enquiryAt('2026-06-01T08:00:00Z', now), '2026-06-01T08:00:00.000Z');
   for (const v of [null, undefined, '', 'not a date', '2026-07-01T00:00:00Z']) assert.equal(enquiryAt(v as any, now), now.toISOString(), String(v));
 });
+
+test('2.152 review: a known contact\'s mark never moves back — an older form read after a newer one changes nothing', async () => {
+  const newer = { ...meta('M-N', '0500000011'), createdAt: ago(H) };
+  const older = { ...meta('M-O', '0500000011'), createdAt: ago(20 * D) };
+  await run(['טופס ממופה', [newer]], ['טופס לא ממופה', [older]]);
+  assert.equal(row('known').routed_at, new Date(Date.parse(newer.createdAt)).toISOString());
+  assert.equal(row('known').routed_by, 'פנייה חוזרת · טופס: טופס ממופה');
+  assert.equal(row('known').assigned_staff_id, 's-b');
+});
+

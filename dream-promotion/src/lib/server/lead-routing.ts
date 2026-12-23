@@ -68,18 +68,25 @@ export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now =
   const { businessId, leadId, formName, lead } = input;
   const r = routeLead(cfg.depts, leadFacts(lead, formName), cfg.defaultStaffId);
   let assign = true;
+  let markedAt: string | null = null;
   if (input.existing) {
-    const { data } = await db.from('leads').select('assigned_staff_id').eq('id', leadId).eq('business_id', businessId).maybeSingle();
+    const { data } = await db.from('leads').select('assigned_staff_id, routed_at').eq('id', leadId).eq('business_id', businessId).maybeSingle();
     assign = !(data as any)?.assigned_staff_id;
+    markedAt = (data as any)?.routed_at ?? null;
   }
   const where = formName ? `טופס: ${formName}` : 'טופס';
-  // 2.152: a known contact that has a person keeps the department and the person, but is marked as a new enquiry (now),
-  // so it shows on "לידים"; the message still goes to the routed person, as before
-  const { error } = await db.from('leads').update(assign
-    ? { department_id: r.departmentId, assigned_staff_id: r.staffId, routed_at: now.toISOString(), routed_by: enquiryReason(r, where) }
-    : { routed_at: enquiryAt(lead.createdAt, now), routed_by: enquiryReason(r, where, true) }, // when the form was filled
-  ).eq('id', leadId).eq('business_id', businessId);
-  if (error) throw new Error(`route_lead: ${error.message}`);
+  const at = enquiryAt(lead.createdAt, now); // 2.152: when the form was filled
+  // 2.152: a known contact that has a person keeps the department and the person, but is marked as a new enquiry, so it
+  // shows on "לידים" — only when this enquiry is later than its mark (an older form read after a newer one changes nothing);
+  // the message still goes to the routed person, as before
+  const keptLater = !assign && !(Date.parse(markedAt || '') >= Date.parse(at));
+  if (assign || keptLater) {
+    const { error } = await db.from('leads').update(assign
+      ? { department_id: r.departmentId, assigned_staff_id: r.staffId, routed_at: at, routed_by: enquiryReason(r, where) }
+      : { routed_at: at, routed_by: enquiryReason(r, where, true) },
+    ).eq('id', leadId).eq('business_id', businessId);
+    if (error) throw new Error(`route_lead: ${error.message}`);
+  }
   const person = r.staffId ? cfg.staff.get(r.staffId) : null;
   if (!person?.active) return null;
   const params = leadTemplateParams({ department: r.departmentId ? r.departmentName : NO_DEPARTMENT, name: lead.name, phone: lead.phone, formName, email: lead.email, answers: lead.answers });

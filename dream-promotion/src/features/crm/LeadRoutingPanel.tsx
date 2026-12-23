@@ -5,7 +5,7 @@ import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import type { Lead } from '@/types';
 import { useApp } from '@/lib/store';
-import { NO_DEPARTMENT, WA_NOT_CONNECTED, noticeLine, type NoticeView } from './lead-routing';
+import { NO_DEPARTMENT, REPEAT_PREFIX, WA_NOT_CONNECTED, noticeLine, type NoticeView } from './lead-routing';
 import { loadCard, patchLeadRouting, postAssignment, useLeadRouting, type CardRouting } from './lead-routing-data';
 
 const TONE = { ok: 'text-(--ok,#16a34a)', wait: 'text-ink-2', bad: 'text-(--danger)', off: 'text-muted' } as const;
@@ -66,7 +66,7 @@ export function LeadRoutingPanel({ lead }: { lead: Lead }) {
         <span className="font-semibold">🏷️ {dept ? `מחלקה: ${dept.name}${dept.active ? '' : ' (הוסרה)'}` : lead.routedAt ? NO_DEPARTMENT : 'מחלקה: —'}</span>
         <span className="font-semibold">👤 אחראי: {staffName(lead.assignedStaffId) || '—'}</span>
       </div>
-      {lead.routedBy && <p className="mt-0.5 text-xs text-muted" dir="auto">לפי {lead.routedBy}</p>}
+      {lead.routedBy && <p className="mt-0.5 text-xs text-muted" dir="auto">{lead.routedBy.startsWith(REPEAT_PREFIX) ? `פנייה אחרונה: ${lead.routedBy.slice(REPEAT_PREFIX.length)}` : `לפי ${lead.routedBy}`}</p>}
 
       {notices.length > 0 && (
         <ul className="mt-2 grid gap-1.5">

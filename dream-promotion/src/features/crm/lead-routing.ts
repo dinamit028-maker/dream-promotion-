@@ -77,9 +77,12 @@ export function enquiryAt(madeAt: string | null | undefined, now: Date): string 
   return !Number.isNaN(t) && t <= now.getTime() ? new Date(t).toISOString() : now.toISOString();
 }
 
+/** the start of routed_by of a known contact's new enquiry (the card shows it as "פנייה אחרונה", not "לפי") */
+export const REPEAT_PREFIX = 'פנייה חוזרת · ';
+
 export function enquiryReason(r: Pick<Routed, 'by'>, where: string, kept = false): string {
   const w = oneLine(where, 200) || 'פנייה';
-  if (kept) return cut(`פנייה חוזרת · ${w}`, 300);
+  if (kept) return cut(`${REPEAT_PREFIX}${w}`, 300);
   return r.by || cut(`${w} · ${NO_DEPARTMENT}`, 300);
 }
 

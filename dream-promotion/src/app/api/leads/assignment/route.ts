@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     let note: { id: string; at: string; body: string } | null = null;
     const before = l.assigned_staff_id as string | null;
     if (before !== (to?.id ?? null)) {
-      const up = await db.from('leads').update({ assigned_staff_id: to?.id ?? null, routed_at: l.routed_at ?? new Date().toISOString() })
+      const up = await db.from('leads').update({ assigned_staff_id: to?.id ?? null, ...(l.routed_at ? {} : { routed_at: new Date().toISOString() }) })
         .eq('id', leadId).eq('business_id', c.biz);
       if (up.error) return bad(up.error.message, 'db', 500);
       const { data: prev } = before ? await db.from('lead_staff').select('name').eq('id', before).maybeSingle() : { data: null };
@@ -124,7 +124,7 @@ export async function POST(req: Request) {
         if ((s as any)?.active) staffId = dept.staff_id;
       }
       // only if nobody routed it in the meantime (the Meta import, a site request): what was read is what is changed
-      let q = db.from('leads').update({ department_id: dept.id, assigned_staff_id: staffId, routed_at: l.routed_at ?? new Date().toISOString() })
+      let q = db.from('leads').update({ department_id: dept.id, assigned_staff_id: staffId, ...(l.routed_at ? {} : { routed_at: new Date().toISOString() }) })
         .eq('id', leadId).eq('business_id', c.biz);
       q = l.department_id ? q.eq('department_id', l.department_id) : q.is('department_id', null);
       q = l.assigned_staff_id ? q.eq('assigned_staff_id', l.assigned_staff_id) : q.is('assigned_staff_id', null);
