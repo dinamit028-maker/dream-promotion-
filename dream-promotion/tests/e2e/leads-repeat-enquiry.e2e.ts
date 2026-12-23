@@ -118,11 +118,11 @@ async function main() {
         await noSideways();
         await page.screenshot({ path: path.join(SHOTS, `leads-repeat-inbox-${tag}.png`), fullPage: true });
       });
-      await step('its card says "לפי פנייה חוזרת · ..." with the department and the person it had', async () => {
+      await step('its card says "פנייה אחרונה: ..." with the department and the person it had', async () => {
         await page.locator('button strong:visible', { hasText: 'בדיקה חוזרת' }).first().click();
         const d = page.getByRole('dialog').last();
         const panel = d.getByRole('region', { name: 'מחלקה ואחראי' });
-        await panel.getByText(`לפי ${REASON}`, { exact: true }).waitFor();
+        await panel.getByText(`פנייה אחרונה: ${REASON.replace("פנייה חוזרת · ", "")}`, { exact: true }).waitFor();
         await panel.getByText('🏷️ מחלקה: לייזר גברים').waitFor();
         await panel.getByText('👤 אחראי: אחראית א').waitFor();
         await panel.scrollIntoViewIfNeeded();
