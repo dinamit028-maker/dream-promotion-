@@ -36,16 +36,17 @@ export const deptKeyOf = (l: Pick<Lead, 'departmentId'>, activeIds: Set<string>)
 const DAY = 86_400_000;
 export const FRESH_DAYS = 3;
 /** when the lead came in: the row's creation time, else its date */
-// 2.152: a known contact that filled a form again arrived when the server marked it (routed_at) — not when it was first added
-export const arrivedAt = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>) => {
+// 2.152: a known contact that filled a form again arrived when the server marked it (routed_at with a reason) — not when it
+// was first added. A move by hand writes routed_at without a reason: that is not an arrival.
+export const arrivedAt = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt' | 'routedBy'>>) => {
   const t = Date.parse(l.createdAt || '') || Date.parse(l.date || '');
-  const r = Date.parse(l.routedAt || '');
+  const r = l.routedBy ? Date.parse(l.routedAt || '') : NaN;
   return Math.max(Number.isNaN(t) ? 0 : t, Number.isNaN(r) ? 0 : r);
 };
-export const isFresh = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>, now = Date.now()) => now - arrivedAt(l) <= FRESH_DAYS * DAY;
+export const isFresh = (l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt' | 'routedBy'>>, now = Date.now()) => now - arrivedAt(l) <= FRESH_DAYS * DAY;
 
 /** "מחכה 3 שעות" / "מחכה 5 ימים" */
-export function waitingFor(l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt'>>, now = Date.now()): string {
+export function waitingFor(l: Pick<Lead, 'createdAt' | 'date'> & Partial<Pick<Lead, 'routedAt' | 'routedBy'>>, now = Date.now()): string {
   const at = arrivedAt(l);
   if (!at) return '';
   const min = Math.max(0, Math.floor((now - at) / 60_000));

@@ -2,7 +2,7 @@ import { adminDb } from './admin';
 import { pushToUser } from './push';
 import { whatsappConfigured } from './whatsapp';
 import { claim, deliver, loadRouting, queueMessage, type RoutingConfig } from './lead-routing';
-import { NO_DEPARTMENT, enquiryReason, isFresh, leadTemplateParams } from '@/features/crm/lead-routing';
+import { NO_DEPARTMENT, enquiryAt, enquiryReason, isFresh, leadTemplateParams } from '@/features/crm/lead-routing';
 import { routeSite, siteDetails, type SiteRequest } from '@/features/crm/site-leads';
 import { leadRecipients, siteLeadMail } from '@/features/crm/site-lead-mail';
 import { emailFrom } from '@/features/store/commerce';
@@ -79,7 +79,7 @@ async function routeTaken(r: SiteRequest, now: Date): Promise<SiteRouted> {
   // 2.152: never an empty reason, and a known contact that keeps its person is marked as a new enquiry — both show on "לידים"
   const { error } = await db.from('leads').update(assign
     ? { department_id: route.departmentId, assigned_staff_id: route.staffId, routed_at: now.toISOString(), routed_by: enquiryReason(route, 'פנייה מהאתר') }
-    : { routed_at: now.toISOString(), routed_by: enquiryReason(route, 'פנייה מהאתר', true) })
+    : { routed_at: enquiryAt(r.created_at, now), routed_by: enquiryReason(route, 'פנייה מהאתר', true) })
     .eq('id', r.lead_id).eq('business_id', r.business_id);
   if (error) throw new Error(`route_site: ${error.message}`);
   const person = route.staffId ? cfg.staff.get(route.staffId) : null;

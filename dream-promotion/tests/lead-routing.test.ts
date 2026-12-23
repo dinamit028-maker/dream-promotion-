@@ -304,10 +304,11 @@ test('an existing customer\'s new enquiry: its department\'s person hears of it;
   // 2.152: the department stays, but the contact is marked as a new enquiry — it shows on "לידים", as arriving now
   assert.equal(b.department_id, 'micro');
   assert.equal(b.routed_by, 'פנייה חוזרת · טופס: טופס לייזר');
-  assert.ok(Date.now() - Date.parse(b.routed_at) < 60_000, 'routed_at = now');
+  // routed_at = when the form was filled (Meta's created_time), not when it was imported
+  assert.equal(b.routed_at, new Date(Date.parse(meta['/111/leads'].data.find((x: any) => x.id === 'L-F').created_time)).toISOString());
   const { isRealLead, arrivedAt } = await import('../src/features/crm/lead-board');
   assert.equal(isRealLead({ externalSource: '', tags: [], routedAt: b.routed_at, routedBy: b.routed_by }), true);
-  assert.ok(arrivedAt({ createdAt: '2026-01-01T00:00:00Z', date: '2026-01-01', routedAt: b.routed_at }) === Date.parse(b.routed_at));
+  assert.ok(arrivedAt({ createdAt: '2026-01-01T00:00:00Z', date: '2026-01-01', routedAt: b.routed_at, routedBy: b.routed_by }) === Date.parse(b.routed_at));
 });
 
 test('a failure: one more try, Meta\'s whole error on the row, a push to the owners only; a timeout is never tried again', async () => {

@@ -71,6 +71,12 @@ const cut = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1)
  * (`isRealLead` = routed_at and routed_by). No rule → "<where> · ללא מחלקה". A known contact that keeps the person it already
  * has (nothing is reassigned) → "פנייה חוזרת · <where>".
  */
+/** when the enquiry was made: the form's / request's own time when it is a real time in the past, otherwise now */
+export function enquiryAt(madeAt: string | null | undefined, now: Date): string {
+  const t = Date.parse(madeAt || '');
+  return !Number.isNaN(t) && t <= now.getTime() ? new Date(t).toISOString() : now.toISOString();
+}
+
 export function enquiryReason(r: Pick<Routed, 'by'>, where: string, kept = false): string {
   const w = oneLine(where, 200) || 'פנייה';
   if (kept) return cut(`פנייה חוזרת · ${w}`, 300);

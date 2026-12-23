@@ -2,7 +2,7 @@ import { adminDb } from './admin';
 import { pushToUser } from './push';
 import { sendNewLead, whatsappConfigured, type WaSend } from './whatsapp';
 import {
-  NO_DEPARTMENT, enquiryReason, isFresh, leadFacts, leadTemplateParams, routeLead, waErrorCode,
+  NO_DEPARTMENT, enquiryAt, enquiryReason, isFresh, leadFacts, leadTemplateParams, routeLead, waErrorCode,
   type DeptRule, type RoutingDept, type WaError,
 } from '@/features/crm/lead-routing';
 import type { MappedLead } from '@/features/crm/meta-leads';
@@ -77,7 +77,7 @@ export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now =
   // so it shows on "לידים"; the message still goes to the routed person, as before
   const { error } = await db.from('leads').update(assign
     ? { department_id: r.departmentId, assigned_staff_id: r.staffId, routed_at: now.toISOString(), routed_by: enquiryReason(r, where) }
-    : { routed_at: now.toISOString(), routed_by: enquiryReason(r, where, true) },
+    : { routed_at: enquiryAt(lead.createdAt, now), routed_by: enquiryReason(r, where, true) }, // when the form was filled
   ).eq('id', leadId).eq('business_id', businessId);
   if (error) throw new Error(`route_lead: ${error.message}`);
   const person = r.staffId ? cfg.staff.get(r.staffId) : null;
