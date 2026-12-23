@@ -118,7 +118,8 @@ async function main() {
         const d = page.getByRole('dialog').last();
         await d.getByText('שלב: ליד חדש').waitFor();
         await d.getByText(BACK_TO_NEW_NOTE).waitFor();
-        assert.equal(await d.locator('summary', { hasText: 'תיק לקוח וכספים' }).count(), 0, 'not folded');
+        assert.equal(await d.locator('summary', { hasText: 'תיק לקוח' }).count(), 0, 'not folded');
+        await d.getByText('💰 כספים', { exact: true }).waitFor(); // the client file's money box is there (owner)
         await noSideways();
         await d.getByRole('region', { name: 'מחלקה ואחראי' }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: path.join(SHOTS, `leads-back-card-${tag}.png`) });

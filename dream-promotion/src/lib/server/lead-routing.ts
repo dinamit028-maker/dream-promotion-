@@ -65,10 +65,10 @@ export type RouteInput = {
  * One lead from a Meta form: sets the contact's department and person (a new contact always; an existing one only when it has
  * no person yet) and queues the message to the person. Returns the queued row's id (null: nobody to send to / already queued).
  */
-/** an appointment of this contact from now on that is booked or confirmed (a failure reads as "yes": the stage stays) */
+/** an appointment of this contact not over yet (going on now, or ahead) that is booked or confirmed (a failure reads as "yes": the stage stays) */
 async function hasAppointmentAhead(businessId: string, leadId: string, now: Date): Promise<boolean> {
   const { data, error } = await adminDb().from('appointments').select('id').eq('business_id', businessId).eq('lead_id', leadId)
-    .in('status', ['booked', 'confirmed']).gte('start_at', now.toISOString()).limit(1);
+    .in('status', ['booked', 'confirmed']).gte('end_at', now.toISOString()).limit(1); // one going on now counts too
   return Boolean(error) || (Array.isArray(data) && data.length > 0);
 }
 

@@ -213,9 +213,9 @@ test('2.152 review: a later move by hand (routed_at, no reason) does not stop th
 });
 
 test('2.153 (Aviv): a contact with an appointment ahead (booked / confirmed) keeps its stage; a past or cancelled one does not', async () => {
-  const appt = (status: string, inMs: number) => ({ id: `ap-${status}-${inMs}`, business_id: BIZ, lead_id: 'cust', status, start_at: new Date(Date.now() + inMs).toISOString() });
+  const appt = (status: string, inMs: number, lenMs = H) => ({ id: `ap-${status}-${inMs}`, business_id: BIZ, lead_id: 'cust', status, start_at: new Date(Date.now() + inMs).toISOString(), end_at: new Date(Date.now() + inMs + lenMs).toISOString() });
   for (const [list, want] of [
-    [[appt('booked', 2 * D)], 'נקבע תור'], [[appt('confirmed', H)], 'נקבע תור'],
+    [[appt('booked', 2 * D)], 'נקבע תור'], [[appt('confirmed', H)], 'נקבע תור'], [[appt('booked', -20 * 60_000)], 'נקבע תור'],
     [[appt('cancelled', 2 * D), appt('done', -2 * D), appt('booked', -D)], 'חדש'], [[], 'חדש'],
   ] as const) {
     reset(); wa = [];
@@ -227,7 +227,7 @@ test('2.153 (Aviv): a contact with an appointment ahead (booked / confirmed) kee
   }
   // another business's appointment for the same lead id does not count
   reset(); row('cust').status = 'נסגר';
-  tables.appointments = [{ id: 'ap-x', business_id: 'biz-other', lead_id: 'cust', status: 'booked', start_at: new Date(Date.now() + D).toISOString() }];
+  tables.appointments = [{ id: 'ap-x', business_id: 'biz-other', lead_id: 'cust', status: 'booked', start_at: new Date(Date.now() + D).toISOString(), end_at: new Date(Date.now() + D + H).toISOString() }];
   await run(['טופס ממופה', [meta('M-AX', '0500000012')]]);
   assert.equal(row('cust').status, 'חדש');
 });
