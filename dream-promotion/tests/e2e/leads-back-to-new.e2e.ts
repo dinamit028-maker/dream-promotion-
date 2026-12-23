@@ -113,13 +113,12 @@ async function main() {
         await noSideways();
         await page.screenshot({ path: path.join(SHOTS, `leads-back-inbox-${tag}.png`), fullPage: true });
       });
-      await step('the card: the note, "חדש", and the client file folded (value 0) but reachable', async () => {
+      await step('the card: the note, "חדש", and the client file open (she was a customer — 2.153 review round)', async () => {
         await page.locator('button strong:visible', { hasText: 'בדיקה לקוחה' }).first().click();
         const d = page.getByRole('dialog').last();
         await d.getByText('שלב: ליד חדש').waitFor();
-        const fold = d.locator('summary', { hasText: 'תיק לקוח וכספים' });
-        await fold.waitFor();
-        assert.equal(await fold.evaluate((e: Element) => (e.parentElement as HTMLDetailsElement).open), false);
+        await d.getByText(BACK_TO_NEW_NOTE).waitFor();
+        assert.equal(await d.locator('summary', { hasText: 'תיק לקוח וכספים' }).count(), 0, 'not folded');
         await noSideways();
         await d.getByRole('region', { name: 'מחלקה ואחראי' }).scrollIntoViewIfNeeded();
         await page.screenshot({ path: path.join(SHOTS, `leads-back-card-${tag}.png`) });
