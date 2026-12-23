@@ -70,9 +70,9 @@ export async function routeMetaLead(cfg: RoutingConfig, input: RouteInput, now =
   let assign = true;
   let markedAt: string | null = null;
   if (input.existing) {
-    const { data } = await db.from('leads').select('assigned_staff_id, routed_at').eq('id', leadId).eq('business_id', businessId).maybeSingle();
+    const { data } = await db.from('leads').select('assigned_staff_id, routed_at, routed_by').eq('id', leadId).eq('business_id', businessId).maybeSingle();
     assign = !(data as any)?.assigned_staff_id;
-    markedAt = (data as any)?.routed_at ?? null;
+    markedAt = (data as any)?.routed_by ? (data as any).routed_at ?? null : null; // a move by hand (no reason) is no mark
   }
   const where = formName ? `טופס: ${formName}` : 'טופס';
   const at = enquiryAt(lead.createdAt, now); // 2.152: when the form was filled

@@ -74,9 +74,9 @@ async function routeTaken(r: SiteRequest, now: Date): Promise<SiteRouted> {
   let assign = r.new_contact;
   let markedAt: string | null = null;
   if (!assign) {
-    const { data } = await db.from('leads').select('assigned_staff_id, routed_at').eq('id', r.lead_id).eq('business_id', r.business_id).maybeSingle();
+    const { data } = await db.from('leads').select('assigned_staff_id, routed_at, routed_by').eq('id', r.lead_id).eq('business_id', r.business_id).maybeSingle();
     assign = !(data as any)?.assigned_staff_id;
-    markedAt = (data as any)?.routed_at ?? null;
+    markedAt = (data as any)?.routed_by ? (data as any).routed_at ?? null : null; // a move by hand (no reason) is no mark
   }
   const at = enquiryAt(r.created_at, now); // 2.152: when the request was made
   // 2.152: never an empty reason, and a known contact that keeps its person is marked as a new enquiry — both show on "לידים"

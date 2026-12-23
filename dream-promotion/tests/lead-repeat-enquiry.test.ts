@@ -182,3 +182,12 @@ test('2.152 review: a known contact\'s mark never moves back — an older form r
   assert.equal(row('known').assigned_staff_id, 's-b');
 });
 
+
+test('2.152 review: a later move by hand (routed_at, no reason) does not stop the form from marking the contact', async () => {
+  Object.assign(row('known'), { routed_at: ago(5 * 60_000), routed_by: '' });
+  const m = { ...meta('M-H', '0500000011'), createdAt: ago(10 * 60_000) };
+  await run(['טופס ממופה', [m]]);
+  assert.equal(row('known').routed_by, 'פנייה חוזרת · טופס: טופס ממופה');
+  assert.equal(row('known').routed_at, new Date(Date.parse(m.createdAt)).toISOString());
+  assert.ok(isRealLead(asLead(row('known'))));
+});
