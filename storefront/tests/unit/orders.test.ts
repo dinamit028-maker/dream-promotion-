@@ -79,7 +79,7 @@ test('2.135 — a request\'s answer: the Hebrew exactly as before (the server\'s
     not_paid: 'אפשר לבקש ביטול או החזרה רק על הזמנה ששולמה. בשאלות — צרו איתנו קשר.',
     already: 'כבר התקבלה בקשה על ההזמנה הזו. נחזור אליכם.',
     rate: 'יותר מדי בקשות. חכו כמה דקות ונסו שוב.',
-    bot: 'משהו בבקשה לא תקין. נסו שוב.',
+    bot: 'משהו בבקשה לא תקין. רעננו את הדף ונסו שוב.',
   };
   assert.deepEqual(REQUEST_ERRORS, OLD);
   for (const [code, words] of Object.entries(OLD)) assert.equal(requestText(heClient, code), words, code);

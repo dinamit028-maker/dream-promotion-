@@ -5,6 +5,7 @@ import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { icsFile } from '@/features/booking/slots';
 import { waLink } from '@/features/crm/crm';
+import { giveUpAfter, SLOW_TEXT_HE } from '@/lib/give-up';
 
 /**
  * The public booking page of one business: dream-promotion.vercel.app/book/<slug>.
@@ -52,8 +53,13 @@ export default function BookPage(props: { params: Promise<{ slug: string }> }) {
     if (!start || !serviceId) return;
     setBusy(true); setError(null);
     try {
-      const r = await fetch(`/api/book/${params.slug}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, serviceId, start }) });
-      const j = await r.json();
+      // 2.155.0: never a spinner for ever (BotID's check runs before the request leaves) — after 15 s: reload and try again
+      const got = await giveUpAfter(async (signal) => {
+        const r = await fetch(`/api/book/${params.slug}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...form, serviceId, start }), signal });
+        return { r, j: await r.json() };
+      });
+      if (got === 'slow') { setError(SLOW_TEXT_HE); return; }
+      const { r, j } = got;
       if (!r.ok) {
         setError(j.message || 'לא הצלחנו לקבוע את התור. נסו שוב.');
         if (j.code === 'slot_taken' && day) { setStart(null); setDay(null); setTimeout(() => setDay(day), 0); }

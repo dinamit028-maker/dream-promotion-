@@ -57,16 +57,55 @@ export async function busyBetween(businessId: string, fromIso: string, toIso: st
   return (data ?? []).map((r: any) => ({ start: r.start_at, end: r.end_at }));
 }
 
-/** The booking lands in the business's CRM: an existing contact (same phone) or a new one, plus a timeline entry.
- *  userId = the business owner (recorded as creator); businessId is explicit — never the owner's "current" business. */
-export async function attachToCrm(userId: string, businessId: string, p: { name: string; phone: string; email: string; summary: string }) {
+/**
+ * 2.155.0 — a phone as a filter the database can run: the digits of its phone_key (crm.ts phoneDigits — the same rule as
+ * public.phone_key) without a leading 972, joined by '%'. Every stored phone with the same key has these digits in this
+ * order ("0521112233", "+972 52-111-2233", "00972521112233"), so the database returns a few candidates and phoneDigits
+ * decides — no list of every contact of the business is read. '' = not a phone (fewer than 9 digits).
+ */
+export function phonePattern(phone: string): string {
+  const key = phoneDigits(phone);
+  if (key.length < 9) return '';
+  const core = key.startsWith('972') ? key.slice(3) : key;
+  return `%${core.split('').join('%')}%`;
+}
+
+/** the business's contact with this phone (the oldest one — the database's own choice in commerce_upsert_customer), or null */
+export async function leadByPhone(businessId: string, phone: string): Promise<{ id: string } | null> {
+  const pattern = phonePattern(phone), key = phoneDigits(phone);
+  if (!pattern) return null;
+  const { data } = await adminDb().from('leads').select('id, phone, created_at').eq('business_id', businessId)
+    .like('phone', pattern).order('created_at').limit(50);
+  const hit = ((data ?? []) as any[]).find((l) => phoneDigits(l.phone ?? '') === key);
+  return hit ? { id: String(hit.id) } : null;
+}
+
+/** how many upcoming active appointments this phone has at the business (the page allows a few) */
+export async function upcomingForPhone(businessId: string, phone: string, nowIso = new Date().toISOString()): Promise<number> {
+  const pattern = phonePattern(phone), key = phoneDigits(phone);
+  if (!pattern) return 0;
+  const { data } = await adminDb().from('appointments').select('phone').eq('business_id', businessId)
+    .in('status', ['booked', 'confirmed']).gt('start_at', nowIso).like('phone', pattern).limit(50);
+  return ((data ?? []) as any[]).filter((r) => phoneDigits(r.phone ?? '') === key).length;
+}
+
+/** the fixed line on the card of a contact who already existed — never the visitor's own words (2.155.0) */
+export const existingLeadNote = (serviceName: string) => `📅 נקבע תור אונליין · ${serviceName}`;
+
+/**
+ * The booking lands in the business's CRM. userId = the business owner (recorded as creator); businessId is explicit —
+ * never the owner's "current" business.
+ *  - A contact with the same phone (2.155.0): it is only linked. Its stage, name and notes stay as they are, and its
+ *    timeline gets one fixed line (existingLeadNote) — anyone can type any phone on a public page, so nothing the visitor
+ *    typed (name, note) is written to someone else's card. What they typed stays on the appointment itself.
+ *  - A new phone: a new contact ("הזמנת תור אונליין", "נקבע תור") with the booking's summary, as before.
+ */
+export async function attachToCrm(userId: string, businessId: string,
+  p: { name: string; phone: string; email: string; summary: string; serviceName: string }) {
   const db = adminDb();
-  const digits = phoneDigits(p.phone);
-  const { data: leads } = await db.from('leads').select('id, phone, status').eq('business_id', businessId).limit(5000);
-  let lead = (leads ?? []).find((l: any) => digits && phoneDigits(l.phone) === digits) as any;
-  if (lead) {
-    if (lead.status !== 'נסגר') await db.from('leads').update({ status: 'נקבע תור' }).eq('id', lead.id).eq('business_id', businessId);
-  } else {
+  let lead: any = await leadByPhone(businessId, p.phone);
+  const existing = Boolean(lead);
+  if (!lead) {
     const ins = await db.from('leads').insert({
       user_id: userId, business_id: businessId, name: p.name, phone: p.phone, source: 'הזמנת תור אונליין', status: 'נקבע תור',
       ...(p.email ? { email: p.email } : {}),
@@ -76,6 +115,9 @@ export async function attachToCrm(userId: string, businessId: string, p: { name:
       lead = (await db.from('leads').insert({ user_id: userId, business_id: businessId, name: p.name, phone: p.phone, source: 'הזמנת תור אונליין', status: 'נקבע תור' }).select('id').single()).data;
     }
   }
-  if (lead?.id) await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting', body: p.summary }).then(() => {}, () => {});
+  if (lead?.id) {
+    await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting',
+      body: existing ? existingLeadNote(p.serviceName) : p.summary }).then(() => {}, () => {});
+  }
   return lead?.id as string | undefined;
 }

@@ -1,16 +1,15 @@
 import { cookies } from 'next/headers';
-import { after, NextResponse } from 'next/server';
-import { ACCOUNT_COOKIE, ACCOUNT_DAYS, CODE_RE, codeHash, isSession, newCode, newSession, normEmail, sessionHash } from '@/lib/account';
+import { NextResponse } from 'next/server';
+import { ACCOUNT_COOKIE, ACCOUNT_DAYS, CODE_RE, codeHash, isSession, newSession, normEmail, sessionHash } from '@/lib/account';
 import { data } from '@/lib/data';
-import { sendAccountCode } from '@/lib/dashboard';
 import { readJson, sameOrigin } from '@/lib/request';
 import { allowed } from '@/lib/shop';
 import { getSite, hostOf } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
 
 /**
- * 2.145: "החשבון שלי" — {action: 'code', email} sends a code (only the database knows whether this email bought here: the
- * answer is "sent" either way); {action: 'verify', email, code} opens a session (an httpOnly cookie of this host);
+ * 2.145: "החשבון שלי" — the code is asked at /api/account/code (2.155.0, its own address so BotID checks it alone);
+ * {action: 'verify', email, code} opens a session (an httpOnly cookie of this host);
  * {action: 'logout'} ends it. The store comes from the host only. The answers are codes; the page words them (useT).
  */
 type Ctx = { params: Promise<{ host: string }> };
@@ -36,25 +35,8 @@ export async function POST(req: Request, { params }: Ctx) {
   const email = normEmail(body.email);
   if (!email) return answer({ ok: false, error: 'email' });
 
-  if (body.action === 'code') {
-    if (!(await allowed(req, site, 'acct-code', 5, 900))) return answer({ ok: false, error: 'rate' }, 429);
-    const code = newCode();
-    let r;
-    try { r = await data.accountCode(store, email, codeHash(store, email, code)); } catch { return answer({ ok: false, error: 'error' }, 503); }
-    if (!r) return answer({ ok: false, error: 'unavailable' }, 503);
-    // the database's own limit (per email) is answered as "sent": it only exists for an email that bought here
-    if (!r.ok && r.error === 'rate') return answer({ ok: true });
-    if (!r.ok) return answer({ ok: false, error: 'error' });
-    // a request only when this email has orders here and was not sent one just now — the shopper is told "sent" either way
-    // a failed send is not told either: it would tell that this email bought here (the shopper can send again)
-    // sent after the answer, so an email with orders is not answered later than one without (review 2.145)
-    if (r.request) {
-      const req2 = r.request;
-      const job = () => sendAccountCode(req2, code).then((ok) => { if (!ok) console.error('[account] code not sent'); });
-      try { after(job); } catch { void job().catch(() => undefined); }
-    }
-    return answer({ ok: true });
-  }
+  // 2.155.0: the code request has its own address (/api/account/code — the one BotID checks); this one no longer sends codes
+  if (body.action === 'code') return answer({ ok: false, error: 'reload' }, 400);
 
   if (body.action === 'verify') {
     if (!(await allowed(req, site, 'acct-verify', 10, 900))) return answer({ ok: false, error: 'rate' }, 429);

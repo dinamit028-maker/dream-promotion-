@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { businessOpen } from '@/lib/server/business';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 import { readInvite, takeInvite, type InviteRow } from '@/lib/server/invites';
 import { homeOf, isInviteToken } from '@/features/admin/invite';
 
@@ -36,7 +36,7 @@ async function load(token: string): Promise<{ error: Response } | Loaded> {
 }
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }): Promise<Response> {
-  const limited = rateLimited(req, 'join-read', PUBLIC_LIMITS.joinRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'join-read', PUBLIC_LIMITS.joinRead, MINUTE);
   if (limited) return limited;
   const { token } = await ctx.params;
   if (!isInviteToken(token)) return gone('not_found', 404);
@@ -46,7 +46,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }): Promise<Response> {
-  const limited = rateLimited(req, 'join-use', PUBLIC_LIMITS.joinUse, MINUTE);
+  const limited = await sharedRateLimited(req, 'join-use', PUBLIC_LIMITS.joinUse, MINUTE);
   if (limited) return limited;
   const { token } = await ctx.params;
   if (!isInviteToken(token)) return gone('not_found', 404);

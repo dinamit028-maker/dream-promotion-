@@ -5,6 +5,7 @@ import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { useApp } from '@/lib/store';
 import { Button, Card, Field, Input } from '@/components/ui/primitives';
 import { AdapterNote, Spinner } from '@/components/ui/feedback';
+import { PASSWORD_RULE_HE, passwordProblem, weakPasswordError } from '@/features/admin/business-state';
 
 export type Mode = 'in' | 'up' | 'reset' | 'newpass';
 
@@ -12,6 +13,19 @@ export type Mode = 'in' | 'up' | 'reset' | 'newpass';
 export const isRecoveryLink = (hash: string) => /(^|[#&])type=recovery(&|$)/.test(hash);
 /** a reset / confirmation link that failed (expired, used twice): the server says so in the address */
 export const linkError = (hash: string) => /(^|[#&])error(_code)?=/.test(hash);
+
+/**
+ * What is wrong with the password of this step, before it is sent (2.155.0): a new account and a new password follow the
+ * one rule (passwordProblem — the same as the super admin's and the invite's); signing in checks nothing here, so an
+ * existing password keeps working. null = send.
+ */
+export function authPasswordProblem(mode: Mode, password: string, password2 = ''): string | null {
+  if (mode !== 'up' && mode !== 'newpass') return null;
+  const weak = passwordProblem(password);
+  if (weak) return weak;
+  if (mode === 'newpass' && password !== password2) return 'שתי הסיסמאות לא זהות.';
+  return null;
+}
 
 /** Email and password — the same form on /auth and in the landing-page dialog. */
 export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?: Mode; compact?: boolean }) {
@@ -55,9 +69,9 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
     setBusy(true); setError(null); setNotice(null);
     try {
       const sb = supabase();
+      const weak = authPasswordProblem(mode, password, password2);
+      if (weak) { setError(weak); return; }
       if (mode === 'newpass') {
-        if (password.length < 6) throw new Error('password should be at least 6 characters');
-        if (password !== password2) { setError('שתי הסיסמאות לא זהות.'); return; }
         const { data, error } = await sb.auth.updateUser({ password });
         if (error) throw error;
         recovering.current = false;
@@ -122,8 +136,9 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
         {mode === 'newpass' && (
           <>
             <Field label="סיסמה חדשה">
-              <Input type="password" dir="ltr" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="לפחות 6 תווים" />
+              <Input type="password" dir="ltr" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} aria-describedby="password-rule" />
             </Field>
+            <p id="password-rule" className="-mt-2 mb-3 text-xs text-muted">{PASSWORD_RULE_HE}</p>
             <Field label="שוב, לאימות">
               <Input type="password" dir="ltr" autoComplete="new-password" value={password2} onChange={(e) => setPassword2(e.target.value)}
                 onKeyDown={(e) => e.key === 'Enter' && submit()} />
@@ -136,9 +151,10 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
             <Input type="password" dir="ltr" value={password}
               autoComplete={mode === 'up' ? 'new-password' : 'current-password'}
               onChange={(e) => setPassword(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && submit()} placeholder="לפחות 6 תווים" />
+              onKeyDown={(e) => e.key === 'Enter' && submit()} aria-describedby={mode === 'up' ? 'password-rule' : undefined} />
           </Field>
         )}
+        {mode === 'up' && <p id="password-rule" className="-mt-2 mb-3 text-xs text-muted">{PASSWORD_RULE_HE}</p>}
 
         {error && <p className="mb-3 text-sm text-(--danger)">{error}</p>}
         {notice && <p className="mb-3 text-sm text-ok">{notice}</p>}
@@ -183,7 +199,10 @@ export function explainAuthError(message: string): string {
   if (m.includes('different from the old')) return 'הסיסמה החדשה צריכה להיות שונה מהקודמת.';
   if (m.includes('security purposes') || m.includes('rate limit') || m.includes('too many')) return 'יותר מדי ניסיונות. המתינו כדקה ונסו שוב.';
   if (m.includes('session') && (m.includes('missing') || m.includes('expired'))) return 'פג תוקף ההתחברות. בקשו קישור חדש לאיפוס הסיסמה.';
-  if (m.includes('password')) return 'הסיסמה צריכה להיות באורך שש תווים לפחות.';
+  // 2.155.0: a password known from leaks / below the rule — the one wording (weakPasswordError), not "too short"
+  const weak = weakPasswordError(message);
+  if (weak) return weak;
+  if (m.includes('password')) return `הסיסמה צריכה להיות ${PASSWORD_RULE_HE}.`;
   if (m.includes('email')) return 'כתובת המייל לא תקינה.';
   if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) return 'אין חיבור לשרת. בדקו את החיבור לאינטרנט ונסו שוב.';
   if (typeof console !== 'undefined') console.error('auth:', message);

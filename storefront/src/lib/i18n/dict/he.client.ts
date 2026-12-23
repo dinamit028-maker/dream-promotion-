@@ -187,7 +187,7 @@ export const heClient = {
       coupon: 'יש בעיה בקופון.',
       zero_total: 'הסכום לתשלום הוא 0. צרו איתנו קשר להשלמת ההזמנה.',
       provider: 'לא הצלחנו לפתוח את עמוד התשלום. נסו שוב בעוד רגע.',
-      bot: 'משהו בבקשה לא תקין. נסו שוב.',
+      bot: 'משהו בבקשה לא תקין. רעננו את הדף ונסו שוב.',
     } as Record<string, string>,
   },
   /** 2.135: "ביטול / החזרה" (OrderRequest) — the order's page and /cancel */
@@ -214,7 +214,7 @@ export const heClient = {
       not_paid: 'אפשר לבקש ביטול או החזרה רק על הזמנה ששולמה. בשאלות — צרו איתנו קשר.',
       already: 'כבר התקבלה בקשה על ההזמנה הזו. נחזור אליכם.',
       rate: 'יותר מדי בקשות. חכו כמה דקות ונסו שוב.',
-      bot: 'משהו בבקשה לא תקין. נסו שוב.',
+      bot: 'משהו בבקשה לא תקין. רעננו את הדף ונסו שוב.',
     } as Record<string, string>,
   },
   quote: {
@@ -254,7 +254,7 @@ export const heClient = {
     /** the answer of a request that was not recorded */
     errors: {
       bad_request: 'משהו השתבש. נסו שוב.',
-      bot: 'משהו השתבש. נסו שוב.',
+      bot: 'משהו השתבש. רעננו את הדף ונסו שוב.',
       rate: 'נשלחו הרבה פניות בזמן קצר. נסו שוב בעוד כמה דקות.',
       too_many: 'נשלחו הרבה פניות בזמן קצר. נסו שוב בעוד כמה דקות.',
       store: 'האתר לא מקבל פניות כרגע.',
@@ -322,6 +322,8 @@ export const heClient = {
     sendFailed: 'לא הצלחנו לשלוח את המייל. נסו שוב בעוד כמה דקות.',
     unavailable: 'החשבון עוד לא זמין בחנות הזו.',
     failed: 'משהו השתבש. נסו שוב.',
+    /** 2.155.0: the code request was not accepted (BotID) — reload and try again */
+    reload: 'משהו בבקשה לא תקין. רעננו את הדף ונסו שוב.',
   },
   looks: {
     region: 'קרוסלת לוקים',
@@ -344,6 +346,8 @@ export const heClient = {
   net: {
     offline: 'אין חיבור לאינטרנט. נסו שוב.',
     error: 'משהו השתבש. נסו שוב.',
+    /** 2.155.0: a protected form that waited 15 seconds (postJson timeoutMs) */
+    slow: 'זה לוקח יותר מדי זמן. רעננו את הדף ונסו שוב.',
   },
 };
 

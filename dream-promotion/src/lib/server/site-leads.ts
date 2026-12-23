@@ -8,6 +8,7 @@ import { leadRecipients, siteLeadMail } from '@/features/crm/site-lead-mail';
 import { emailFrom } from '@/features/store/commerce';
 import { emailConfigured, sendEmail } from './email';
 import { dashboardOrigin } from './reminders';
+import { BUSINESS_CAPS, capAllows } from './rate-limit';
 
 /**
  * A request of the site (2.102, migration 20261017005400) — "בקשת הצעת מחיר" of a product sold by a quote, or the contact form —
@@ -28,7 +29,9 @@ const BASE_COLUMNS = 'id, business_id, kind, item_id, model, item_name, lead_id,
 /** 2.126: + the contact form's country (migration 20261212007400) — before it, the same read without it */
 const COLUMNS = `${BASE_COLUMNS}, country`;
 
-export type SiteRouted = { status: 'routed' | 'already' | 'not_found' | 'no_contact'; department?: string; staff?: string | null; message?: string | null; sent?: string };
+export type SiteRouted = { status: 'routed' | 'already' | 'not_found' | 'no_contact'; department?: string; staff?: string | null; message?: string | null; sent?: string;
+  /** 2.155.0: over the business's hourly cap — routed (department, person, on "לידים"), but nothing sent */
+  quiet?: boolean };
 
 /** the department the owner chose for the site's requests — null before the migration, or when none (or it was removed) */
 async function siteDepartment(businessId: string, cfg: RoutingConfig | null): Promise<RoutingConfig['depts'][number] | null> {
@@ -54,7 +57,13 @@ export async function routeSiteRequest(requestId: string, now = new Date()): Pro
   const { data: took } = await db.from('site_requests').update({ routed_at: now.toISOString() }).eq('id', r.id).is('routed_at', null).select('id');
   if (!Array.isArray(took) || took.length !== 1) return { status: 'already' };
   try {
-    const out = await routeTaken(r, now);
+    // 2.155.0: the site's requests a business hears about — at most 60 an hour (`lead-biz:<business>`, the database's counter;
+    // counted here, once per recorded request, for the storefront's call and the cron alike). Over it the request is still
+    // recorded and routed — never lost — only no WhatsApp, push or email goes out (a flood must not cost or spam). No answer
+    // from the counter = as before.
+    const quiet = !(await capAllows(`lead-biz:${r.business_id}`, BUSINESS_CAPS.siteLeadsPerHour, 3600));
+    const out = await routeTaken(r, now, !quiet);
+    if (quiet) return { ...out, quiet: true };
     await pushOwners(r);
     await mailOwners(r);
     return out;
@@ -64,7 +73,7 @@ export async function routeSiteRequest(requestId: string, now = new Date()): Pro
   }
 }
 
-async function routeTaken(r: SiteRequest, now: Date): Promise<SiteRouted> {
+async function routeTaken(r: SiteRequest, now: Date, notify = true): Promise<SiteRouted> {
   const db = adminDb();
   if (!r.lead_id) return { status: 'no_contact' };
   const cfg = await loadRouting(r.business_id);
@@ -89,6 +98,7 @@ async function routeTaken(r: SiteRequest, now: Date): Promise<SiteRouted> {
     if (error) throw new Error(`route_site: ${error.message}`);
   }
   const person = route.staffId ? cfg.staff.get(route.staffId) : null;
+  if (!notify) return { status: 'routed', department: route.departmentName, staff: person?.active ? person.name : null, message: null };
   if (!person?.active) return { status: 'routed', department: route.departmentName, staff: null, message: null };
   const params = leadTemplateParams({ department: route.departmentId ? route.departmentName : NO_DEPARTMENT, name: r.name, phone: r.phone, details: siteDetails(r) });
   const fresh = isFresh(r.created_at, now.getTime());

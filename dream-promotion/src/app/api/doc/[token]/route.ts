@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { UNAVAILABLE } from '@/lib/server/business';
 import { adminDb } from '@/lib/server/admin';
 import { documentPdf, headRefusal, keepDelivered, later, publicDoc, sharedDocument, shareRefusal } from '@/lib/server/doc-share';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
@@ -14,7 +14,7 @@ export const maxDuration = 30;
  */
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'doc-read', PUBLIC_LIMITS.docRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'doc-read', PUBLIC_LIMITS.docRead, MINUTE);
   if (limited) return limited;
   const s = await sharedDocument(params.token, 'link');
   if (!s.ok) return NextResponse.json(s.status === 403 ? UNAVAILABLE : shareRefusal(s.code), { status: s.status, headers: { 'Cache-Control': 'no-store' } });

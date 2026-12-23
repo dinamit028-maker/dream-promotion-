@@ -1,6 +1,6 @@
 import { adminDb } from '@/lib/server/admin';
 import { businessOpen, UNAVAILABLE } from '@/lib/server/business';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 import { businessName } from '@/lib/server/client-file';
 import { hashToken, isToken } from '@/lib/server/declarations';
 import { CLIENT_BUCKET } from '@/features/client-file/photos';
@@ -43,7 +43,7 @@ async function load(token: string): Promise<{ error: Response } | { link: LinkRo
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'declaration-copy-read', PUBLIC_LIMITS.copyRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'declaration-copy-read', PUBLIC_LIMITS.copyRead, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return gone(false);
   const got = await load(token);
@@ -53,7 +53,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'declaration-copy-file', PUBLIC_LIMITS.copyFile, MINUTE);
+  const limited = await sharedRateLimited(req, 'declaration-copy-file', PUBLIC_LIMITS.copyFile, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return gone(false);
   const got = await load(token);

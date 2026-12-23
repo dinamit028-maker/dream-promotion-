@@ -5,7 +5,7 @@ import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { useApp } from '@/lib/store';
 import { Button, Card, Field, Input } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
-import { passwordProblem } from './business-state';
+import { PASSWORD_RULE_HE, passwordProblem, weakPasswordError } from './business-state';
 import { JOIN_GONE } from './invite';
 
 /**
@@ -69,7 +69,7 @@ export function JoinScreen({ token }: { token: string }) {
     setBusy(true); setError(null);
     try {
       const { error } = await supabase().auth.updateUser({ password });
-      if (error) { setError(/different|same/i.test(error.message) ? 'זו כבר הסיסמה שלך — אפשר להמשיך.' : 'לא הצלחנו לשמור את הסיסמה. נסו שוב.'); return; }
+      if (error) { setError(/different|same/i.test(error.message) ? 'זו כבר הסיסמה שלך — אפשר להמשיך.' : weakPasswordError(error.message) ?? 'לא הצלחנו לשמור את הסיסמה. נסו שוב.'); return; }
       setStep('done');
     } catch { setError('אין חיבור לאינטרנט. נסו שוב.'); }
     finally { setBusy(false); }
@@ -105,7 +105,7 @@ export function JoinScreen({ token }: { token: string }) {
             <p className="mb-4 text-sm text-muted">אפשר לבחור את הסיסמה שהטלפון מציע — הוא ישמור אותה, ובכניסה הבאה ימלא אותה לבד.</p>
             {/* the user name for the phone's password manager — the email of this sign-in */}
             <input type="email" name="username" autoComplete="username" value={email} readOnly className="sr-only" tabIndex={-1} aria-hidden />
-            <Field label="סיסמה (8 תווים לפחות, אותיות ומספרים)">
+            <Field label={`סיסמה (${PASSWORD_RULE_HE})`}>
               <Input dir="ltr" type="password" name="new-password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
             </Field>
             <Button type="submit" variant="primary" className="w-full" disabled={busy || !password}>{busy ? <Spinner /> : null}שמירת הסיסמה</Button>

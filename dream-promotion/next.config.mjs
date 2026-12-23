@@ -1,8 +1,11 @@
 import { readFileSync } from 'node:fs';
+import { withBotId } from 'botid/next/config';
 /** @type {import('next').NextConfig} */
 const BUILD_ID = process.env.VERCEL_GIT_COMMIT_SHA || String(Date.now());
 const APP_VERSION = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
 const BUILD_DATE = new Date().toISOString().slice(0, 10);
+// 2.155.0: Vercel BotID is OFF unless the project sets BOTID=1 (a build on Vercel only) — the same switch as isBot()
+const BOTID_ON = process.env.VERCEL === '1' && process.env.BOTID === '1';
 
 /**
  * 2.154.0 — security headers on every page and API answer. Next applies every block whose source matches, and when two
@@ -43,7 +46,9 @@ const nextConfig = {
   },
   // the client compares this with /api/version and reloads itself after every deploy
   // NEXT_PUBLIC_VERCEL_ENV (2.154.0): the settings screen hides the access-code field in production, where the server ignores it
-  env: { NEXT_PUBLIC_BUILD_ID: BUILD_ID, NEXT_PUBLIC_APP_VERSION: APP_VERSION, NEXT_PUBLIC_BUILD_DATE: BUILD_DATE, NEXT_PUBLIC_VERCEL_ENV: process.env.VERCEL_ENV ?? '' },
+  // NEXT_PUBLIC_BOTID (2.155.0): '1' only with BOTID=1 in a build made on Vercel — the browser marks the booking requests then only
+  env: { NEXT_PUBLIC_BUILD_ID: BUILD_ID, NEXT_PUBLIC_APP_VERSION: APP_VERSION, NEXT_PUBLIC_BUILD_DATE: BUILD_DATE, NEXT_PUBLIC_VERCEL_ENV: process.env.VERCEL_ENV ?? '',
+    NEXT_PUBLIC_BOTID: BOTID_ON ? '1' : '' },
   async headers() {
     return [
       {
@@ -102,4 +107,6 @@ const nextConfig = {
     ];
   },
 };
-export default nextConfig;
+// 2.155.0: Vercel BotID — only when switched on (BOTID_ON): its script and requests are routed by the platform, and the
+// wrapper adds the same routes (unframed) for a deployment where they are not. Off = the config exactly as before.
+export default BOTID_ON ? withBotId(nextConfig) : nextConfig;

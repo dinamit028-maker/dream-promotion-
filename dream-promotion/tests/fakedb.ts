@@ -25,6 +25,12 @@ export function fakeDb(tables: Record<string, Row[]>, rules: {
       lte(k: string, v: any) { filters.push((r) => r[k] <= v); return q; }, limit(n: number) { limit = n; return q; },
       eq(k: string, v: any) { filters.push((r) => r[k] === v); return q; },
       neq(k: string, v: any) { filters.push((r) => r[k] !== v); return q; },
+      // like('phone', '%5%2%…%'): SQL LIKE — '%' any run, '_' one character (2.155.0: the booking's phone lookup)
+      like(k: string, v: string) {
+        const esc = (c: string) => (c === '%' ? '.*' : c === '_' ? '.' : c.replace(/[.*+?^$()|[\]{}\\]/g, '\\$&'));
+        const re = new RegExp('^' + v.split('').map(esc).join('') + '$', 's');
+        filters.push((r) => r[k] != null && re.test(String(r[k]))); return q;
+      },
       ilike(k: string, v: string) { filters.push((r) => String(r[k] ?? '').toLowerCase() === v.toLowerCase()); return q; },
       in(k: string, v: any[]) { filters.push((r) => v.includes(r[k])); return q; },
       lt(k: string, v: any) { filters.push((r) => r[k] < v); return q; },

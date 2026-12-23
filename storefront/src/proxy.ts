@@ -84,5 +84,6 @@ export function proxy(request: NextRequest) {
 
 export const config = {
   // kit-images/: the starter kits' default pictures (2.62), files of this app — the same for every store
-  matcher: ['/((?!_next/static|_next/image|favicon.ico|kit-images/).*)'],
+  // 149e9513-…/: Vercel BotID's own script and requests (2.155.0, BOTID_PREFIX in lib/botid-paths.ts) — not a store's page
+  matcher: ['/((?!_next/static|_next/image|favicon.ico|kit-images/|149e9513-01fa-4fb0-aad4-566afd725d1b/).*)'],
 };
