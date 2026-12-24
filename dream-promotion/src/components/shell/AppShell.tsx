@@ -29,6 +29,9 @@ import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_STOCK, withStock, type NavItem } fr
 import { FavoritesList, MenuSearch, SearchButton, SearchDialog, StarButton, useMenuEntries, useSearchShortcut } from './MenuTools';
 import { useFavorites } from './favorites-store';
 import { accessOf, calendarAccess, limitedAllows, limitedTarget } from './limited-access';
+import { MfaChallenge } from '@/features/auth/MfaChallenge';
+import { MfaNudge } from '@/features/auth/MfaNudge';
+import { sessionNeedsCode } from '@/features/auth/session-aal';
 
 export { NAV } from './app-nav';
 // phones: the four screens opened daily sit in the tab bar; "עוד" opens a sheet with every other screen
@@ -71,6 +74,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const loadedOnce = useRef(false);
   // the first load of the account, while it is on its way (a re-run of the effect waits for it — see below)
   const hydrating = useRef<Promise<void> | null>(null);
+  // 2.156.0: two-step sign-in — a session (also one restored on reload) whose code was not entered yet sees the code screen
+  // only; `codeRound` re-runs the load once the code is in (the session is aal2 from then on)
+  const [needCode, setNeedCode] = useState(false);
+  const [codeRound, setCodeRound] = useState(0);
 
   // with accounts configured, nothing renders until we know who this is
   useEffect(() => {
@@ -80,6 +87,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (!alive) return;
       const u = data.session?.user;
       if (!u) { router.replace('/auth'); return; }
+      if (await sessionNeedsCode()) { if (alive) { setNeedCode(true); setChecking(false); } return; }
+      if (!alive) return;
       const meta = (u.user_metadata ?? {}) as { full_name?: string; name?: string };
       setMe(meta.full_name || meta.name || u.email || null);
       let current: string | null = null;
@@ -114,7 +123,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       if (!session?.user && location.pathname !== '/') router.replace('/auth');
     });
     return () => { alive = false; sub.subscription.unsubscribe(); };
-  }, [hydrate, router, userId, businessId]);
+  }, [hydrate, router, userId, businessId, codeRound]);
   const [aiReady, setAiReady] = useState<boolean | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   // 2.96 (T11): the search in the menu — a window on a computer (the search field at the top of the menu, or Ctrl+K)
@@ -122,13 +131,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const closeSearch = useCallback(() => setSearchOpen(false), []);
   const [isAdmin, setIsAdmin] = useState(false);
+  // 2.156.0: asked only once the account is checked and the code (if needed) is in — an aal1 super admin with two-step
+  // sign-in is no admin until then; `codeRound` asks again after the code
+  const ready = !checking && !needCode;
   useEffect(() => {
-    if (!isCloudConfigured) return;
+    if (!isCloudConfigured || !ready) return;
     (async () => {
       try { const r = await fetch('/api/admin/me', { headers: await authHeaders() }); setIsAdmin(Boolean((await r.json()).admin)); }
       catch { /* not an admin */ }
     })();
-  }, []);
+  }, [codeRound, ready]);
   /** work in another business: saved on the server, then the whole app reloads with that business's data */
   async function switchBusiness(id: string) {
     if (!id || id === biz?.current?.id) return;
@@ -145,10 +157,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const NAV_BOTTOM = cashier ? [] : isAdmin ? [...NAV_BOTTOM_ALL, NAV_ADMIN] : NAV_BOTTOM_ALL;
   const NAV_MAIN = access === 'full' ? NAV_ALL : NAV.filter((n) => limitedAllows(access, n.href));
   // every screen the person may open — for the search and the favorites (a cashier gets neither)
-  const entries = useMenuEntries({ admin: isAdmin });
+  const entries = useMenuEntries({ admin: isAdmin, enabled: ready });   // 2.156.0: no menu checks behind the code screen
   // a cashier opening any other screen lands in the register; a calendar member in the appointments
   const elsewhere = limitedTarget(access, path);
-  useEffect(() => { if (elsewhere && !checking) router.replace(elsewhere); }, [elsewhere, checking, router]);
+  useEffect(() => { if (elsewhere && ready) router.replace(elsewhere); }, [elsewhere, ready, router]);
   useEffect(() => { setMoreOpen(false); setSearchOpen(false); }, [path]);
   useEffect(() => {
     if (!moreOpen) return;
@@ -174,10 +186,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   // signed in, but no business yet (a new account before the system admin opens one, or a member who was removed): nothing
   // can be saved without a business, so the app says so instead of opening screens whose saves would fail
   const noBusiness = Boolean(biz && !biz.current && !biz.superAdmin);
-  useEffect(() => { if (hydrated && !checking && !onboarded && !cashier && !noBusiness && !attendanceOnly) router.replace('/onboarding'); }, [hydrated, checking, onboarded, cashier, noBusiness, attendanceOnly, router]);
+  // 2.156.0: never while the code screen is up — the account (and `onboarded`) is not loaded until the code is in
+  useEffect(() => { if (hydrated && ready && !onboarded && !cashier && !noBusiness && !attendanceOnly) router.replace('/onboarding'); }, [hydrated, ready, onboarded, cashier, noBusiness, attendanceOnly, router]);
   // attendance only: every other address of the app is the module's home
   const outside = attendanceOnly && !cashier ? attendanceOnlyTarget(path) : null;
-  useEffect(() => { if (outside && !checking) router.replace(outside); }, [outside, checking, router]);
+  useEffect(() => { if (outside && ready) router.replace(outside); }, [outside, ready, router]);
 
   const sideItem = ({ href, label, Icon }: NavItem) => {
     const on = path === href;
@@ -233,6 +246,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         : `העסק "${biz.current.name}" נעול כרגע${biz.current.state === 'expired' ? ' (תקופת השימוש הסתיימה)' : ''}. הנתונים שמורים ולא נמחקו — כדי לחדש את השירות פנו למנהל המערכת.`}
     </p>
   ) : null;
+
+  if (needCode) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-bg p-6">
+        <div className="w-full max-w-md rounded-lg border border-line bg-(--glass) p-6 shadow-sm">
+          <MfaChallenge onSignOut={() => void signOut()}
+            onDone={() => { setNeedCode(false); setChecking(true); setCodeRound((n) => n + 1); }} />
+        </div>
+      </main>
+    );
+  }
 
   if (checking) {
     return (
@@ -355,6 +379,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {/* the register uses the whole width of a big screen (1920 and up) — every other screen stays readable at 1240 */}
         <main className={cx('mx-auto w-full px-4 pb-32 pt-6 sm:px-6', register ? 'max-w-none' : 'max-w-[1240px]')}>
           {lockedNotice}
+          {biz?.superAdmin && <MfaNudge superAdmin path={path} />}
           {children}
         </main>
       </div>

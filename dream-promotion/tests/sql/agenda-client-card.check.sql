@@ -3,6 +3,11 @@
 -- of Dana's is booked (by her phone: calendar_find_client); a client she opens herself is hers. Gal (calendar) sees both, as before.
 --   "Salon" A: owner a1, Gal a2 (calendar), Karin a3 (agenda); Miriam f001 (an appointment — booked by the owner), Dana f002 (none).
 \set ON_ERROR_STOP 1
+-- 2.156 (migration 9100): the browser has no privilege on the client file's health tables any more — the server reads and writes
+-- them. Their row-level security stays as the second line; this file checks it with the privileges of before 9100 put back for
+-- this file only (taken again at its end).
+grant select, insert, update, delete on public.declarations, public.declaration_requests, public.client_photos,
+  public.client_treatments, public.client_sessions to authenticated;
 set client_min_messages = warning;
 
 create or replace function pg_temp.check(ok boolean, msg text) returns void language plpgsql as $$
@@ -88,3 +93,7 @@ set local role authenticated;
 select pg_temp.as_user('00000000-0000-0000-0000-0000000660a3');
 select pg_temp.check(pg_temp.seen('social_messages') = 1, 'after the first draft: Miriam''s messages again');
 commit;
+
+-- 9100: the privileges this file put back, taken again
+revoke all on public.declarations, public.declaration_requests, public.client_photos, public.client_treatments, public.client_sessions
+  from authenticated;

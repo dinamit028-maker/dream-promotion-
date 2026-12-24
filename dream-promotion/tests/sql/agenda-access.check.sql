@@ -3,6 +3,11 @@
 -- every cashier rule is hers; no part in attendance.
 --   "Salon" A: owner a1, Gal a2 (calendar), Karin a3 (agenda).
 \set ON_ERROR_STOP 1
+-- 2.156 (migration 9100): the browser has no privilege on the client file's health tables any more — the server reads and writes
+-- them. Their row-level security stays as the second line; this file checks it with the privileges of before 9100 put back for
+-- this file only (taken again at its end).
+grant select, insert, update, delete on public.declarations, public.declaration_requests, public.client_photos,
+  public.client_treatments, public.client_sessions to authenticated;
 set client_min_messages = warning;
 
 create or replace function pg_temp.check(ok boolean, msg text) returns void language plpgsql as $$
@@ -69,3 +74,7 @@ commit;
 
 \i supabase/migrations/20261105006400_agenda_access.sql
 select pg_temp.check((select pg_get_constraintdef(oid) like '%agenda%' from pg_constraint where conname = 'business_members_access_check'), 'idempotent');
+
+-- 9100: the privileges this file put back, taken again
+revoke all on public.declarations, public.declaration_requests, public.client_photos, public.client_treatments, public.client_sessions
+  from authenticated;

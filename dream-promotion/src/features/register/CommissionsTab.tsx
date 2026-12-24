@@ -7,6 +7,7 @@ import { Spinner } from '@/components/ui/feedback';
 import { israelParts } from '@/lib/il-time';
 import { ils, type ItemKind, type Line, type Refund, type Sale } from './money';
 import { cleanPct, commissionReport, commissionsCsv, type CommissionEmployee } from './commissions';
+import { loadEmployeePay, payHidden } from '@/features/attendance/employee-pay';
 
 /**
  * "עמלות": a percent per employee for treatments and for products, and the month's report —
@@ -23,11 +24,20 @@ export function CommissionsTab({ sales, refunds, catalog, onLoadOlder }: {
   const [emps, setEmps] = useState<CommissionEmployee[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  // 2.156.0: employees_pay() gives the percents only to the attendance admin and payroll — anyone else sees no commissions
+  const [denied, setDenied] = useState(false);
 
   const load = useCallback(async () => {
-    const { data, error: e } = await supabase().from('employees').select('id, name, active, commission_service_pct, commission_product_pct').order('created_at');
-    if (e) { setError(/commission_/.test(e.message) ? 'צריך להריץ את מיגרציה 20261004003000 (עמלות) ב-Supabase.' : 'לא הצלחנו לטעון עובדים.'); setEmps([]); return; }
-    setEmps(((data ?? []) as any[]).map((r) => ({ id: r.id, name: r.name, servicePct: Number(r.commission_service_pct ?? 0), productPct: Number(r.commission_product_pct ?? 0) })));
+    // 2.156.0 (migration 9100): the names from the table, the percents only from employees_pay() (before 9100 — read directly)
+    const [{ data, error: e }, pay] = await Promise.all([
+      supabase().from('employees').select('id, name, active').order('created_at'),
+      loadEmployeePay(supabase() as any),
+    ]);
+    if (e) { setError('לא הצלחנו לטעון עובדים.'); setEmps([]); return; }
+    const list = (data ?? []) as any[];
+    setDenied(payHidden(list.map((r) => String(r.id)), pay));
+    setEmps(((data ?? []) as any[]).map((r) => ({ id: r.id, name: r.name,
+      servicePct: Number(pay.get(String(r.id))?.commission_service_pct ?? 0), productPct: Number(pay.get(String(r.id))?.commission_product_pct ?? 0) })));
   }, []);
   useEffect(() => { void load(); }, [load]);
 
@@ -68,6 +78,10 @@ export function CommissionsTab({ sales, refunds, catalog, onLoadOlder }: {
   }
 
   if (!emps || !rep) return <div className="py-8 text-center"><Spinner /></div>;
+  if (denied) {
+    return <Card className="p-4"><p className="font-bold">אין הרשאה לראות עמלות</p>
+      <p className="mt-1 text-sm text-muted">אחוזי העמלה והסכומים מוצגים רק למנהל/ת הנוכחות ולשכר.</p></Card>;
+  }
   return (
     <div className="grid gap-4">
       {error && <p className="rounded-2xl bg-warn/10 p-3 text-sm text-warn">{error}</p>}

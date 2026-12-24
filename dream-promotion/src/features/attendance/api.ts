@@ -3,6 +3,7 @@ import { israelToIso } from '@/lib/il-time';
 import { newToken } from '@/features/timeclock/hours';
 import { addDay, daysOfMonth, type AbsenceKind, type EngineAbsence, type EngineEntry, type Method } from './hours-engine';
 import type { ContractRules } from './overtime-rules';
+import { EMPLOYEE_COLUMNS, loadEmployeePay, withPay } from './employee-pay';
 import { toEmployee, toPrivate, toTrack, type AttRole, type Department, type Employee, type PrivateDetails, type WorkTrack } from './people';
 
 /**
@@ -49,15 +50,17 @@ export async function myRole(): Promise<AttRole> {
 export interface Setup { employees: Employee[]; departments: Department[]; tracks: WorkTrack[]; privates: Map<string, PrivateDetails>; approvers: Approver[] }
 export interface Approver { id: string; userId: string; departmentId: string | null; employeeId: string | null; active: boolean }
 export async function loadSetup(o: { privates?: boolean } = {}): Promise<Setup> {
-  const [e, d, t, a, p] = await Promise.all([
-    must(db().from('employees').select('*').order('created_at')),
+  // 2.156.0 (migration 9100): the columns the browser may read; the pay and the clock link from employees_pay()
+  const [e, d, t, a, p, pay] = await Promise.all([
+    must(db().from('employees').select(EMPLOYEE_COLUMNS).order('created_at')),
     must(db().from('departments').select('*').order('created_at')),
     must(db().from('work_tracks').select('*').order('created_at')),
     must(db().from('attendance_approvers').select('*').eq('active', true).order('created_at')),
     o.privates ? must(db().from('employee_private').select('*')) : Promise.resolve([]),
+    loadEmployeePay(db() as any),
   ]);
   return {
-    employees: (e as any[]).map(toEmployee),
+    employees: withPay(e as any[], pay).map(toEmployee),
     departments: (d as any[]).map((r) => ({ id: r.id, name: r.name, active: r.active })),
     tracks: (t as any[]).map(toTrack),
     approvers: (a as any[]).map((r) => ({ id: r.id, userId: r.approver_user_id, departmentId: r.department_id, employeeId: r.employee_id, active: r.active })),
@@ -140,6 +143,7 @@ const employeeRow = (f: EmployeeForm) => ({
   track_id: f.trackId || null, start_date: f.startDate || null, end_date: f.endDate || null,
 });
 export async function addEmployee(userId: string, f: EmployeeForm): Promise<string> {
+  // only the id comes back (9100: the token is not readable from the browser)
   const row = await must(db().from('employees').insert({ ...employeeRow(f), user_id: userId, token: newToken() }).select('id').single());
   return (row as any).id;
 }

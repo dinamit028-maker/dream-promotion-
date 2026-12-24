@@ -10,6 +10,7 @@ import { isCloudConfigured, supabase } from '@/lib/supabase/client';
 import { useAiReady } from '@/hooks/useAiReady';
 import { Button, Card, Field, Input, PageHead, Pill, Select, Textarea } from '@/components/ui/primitives';
 import { Sparkle } from '@/components/ui/Icon';
+import { AccountSecurity } from '@/features/auth/AccountSecurity';
 
 export default function SettingsPage() {
   const aiReady = useAiReady();
@@ -83,6 +84,9 @@ export default function SettingsPage() {
           </p>
         )}
       </Card>
+
+      {/* 2.156.0: two-step sign-in — every signed-in person */}
+      {isCloudConfigured && <AccountSecurity />}
 
       {/* 2.154.0: the server ignores the access code in production — the field is shown in a test copy only */}
       {process.env.NEXT_PUBLIC_VERCEL_ENV !== 'production' && (

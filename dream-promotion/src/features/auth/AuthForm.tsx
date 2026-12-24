@@ -6,8 +6,10 @@ import { useApp } from '@/lib/store';
 import { Button, Card, Field, Input } from '@/components/ui/primitives';
 import { AdapterNote, Spinner } from '@/components/ui/feedback';
 import { PASSWORD_RULE_HE, passwordProblem, weakPasswordError } from '@/features/admin/business-state';
+import { MfaChallenge } from './MfaChallenge';
+import { sessionNeedsCode } from './session-aal';
 
-export type Mode = 'in' | 'up' | 'reset' | 'newpass';
+export type Mode = 'in' | 'up' | 'reset' | 'newpass' | 'mfa';
 
 /** the address a password-reset link lands on: signed in for one purpose — choosing a new password */
 export const isRecoveryLink = (hash: string) => /(^|[#&])type=recovery(&|$)/.test(hash);
@@ -37,6 +39,8 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
   const [password2, setPassword2] = useState('');
   // a password-reset link: never go on into the app before the new password is saved
   const recovering = useRef(false);
+  // 2.156.0: a new password of an account with two-step sign-in needs the code first (Supabase: aal2) — then back here
+  const afterCode = useRef<Mode | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,6 +60,8 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
       // the recovery event comes a moment after the session: wait for it before deciding to go in
       await new Promise((r) => setTimeout(r, 50));
       if (data.session?.user && !recovering.current) {
+        // 2.156.0: a session restored before its code was entered — the code screen, not the app
+        if (await sessionNeedsCode()) { setMode('mfa'); return; }
         await hydrate(data.session.user.id);
         router.replace('/dashboard');
       }
@@ -73,6 +79,9 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
       if (weak) { setError(weak); return; }
       if (mode === 'newpass') {
         const { data, error } = await sb.auth.updateUser({ password });
+        if (error && ((error as { code?: string }).code === 'insufficient_aal' || /aal2/i.test(error.message))) {
+          afterCode.current = 'newpass'; setMode('mfa'); return;
+        }
         if (error) throw error;
         recovering.current = false;
         setNotice('הסיסמה עודכנה. נכנסים לחשבון…');
@@ -90,6 +99,8 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
       } else {
         const { data, error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
+        // 2.156.0: two-step sign-in is on → the code before the app
+        if (data.user && await sessionNeedsCode()) { setPassword(''); setMode('mfa'); return; }
         if (data.user) { await hydrate(data.user.id); router.replace('/dashboard'); }
       }
     } catch (e: any) {
@@ -110,7 +121,20 @@ export function AuthForm({ initialMode = 'in', compact = false }: { initialMode?
     );
   }
 
-  const body = (
+  const mfaBody = mode === 'mfa' ? (
+    <MfaChallenge
+      onDone={async () => {
+        if (afterCode.current === 'newpass') { afterCode.current = null; setMode('newpass'); setNotice('הקוד אושר. עכשיו אפשר לשמור את הסיסמה החדשה.'); return; }
+        const { data } = await supabase().auth.getUser();
+        if (data.user) { await hydrate(data.user.id); router.replace('/dashboard'); }
+      }}
+      onSignOut={async () => {
+        try { await supabase().auth.signOut(); } catch { /* already signed out */ }
+        setMode('in'); setError(null); setNotice(null);
+      }} />
+  ) : null;
+
+  const body = mfaBody ?? (
       <>
         <div className="mb-6 flex items-center gap-2.5">
           <span aria-hidden className="relative h-9 w-9 rounded-xl bg-primary">

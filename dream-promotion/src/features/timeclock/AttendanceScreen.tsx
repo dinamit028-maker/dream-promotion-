@@ -11,6 +11,7 @@ import { waLink } from '@/features/crm/crm';
 import { dayOf, hhmm, minutesOf, monthRange, newSiteCode, newToken, reportCsv, totals, type Employee, type Entry } from './hours';
 import QRCode from 'qrcode';
 import { geoMessage, retryable } from './geo';
+import { EMPLOYEE_BASE_COLUMNS, loadEmployeePay, withPay } from '@/features/attendance/employee-pay';
 
 /** Owner side of the time clock (toolbox stage 6). Runs with the owner's session — RLS separates businesses. */
 const toEmp = (r: any): Employee => ({ id: r.id, name: r.name, phone: r.phone ?? '', hourlyRate: r.hourly_rate == null ? null : Number(r.hourly_rate), active: r.active, token: r.token });
@@ -49,13 +50,15 @@ export function AttendanceScreen() {
       const toIso = new Date(new Date(israelToIso(to, '00:00')).getTime() + 864e5).toISOString();
       const qs = await sb.from('timeclock_settings').select('*').maybeSingle();
       setQr(qs.error ? null : (qs.data as any) ?? null);
-      const [e, t, open] = await Promise.all([
-        sb.from('employees').select('*').order('created_at'),
+      // 2.156.0 (migration 9100): the columns the browser may read; the rate and the clock link from employees_pay()
+      const [e, t, open, pay] = await Promise.all([
+        sb.from('employees').select(EMPLOYEE_BASE_COLUMNS).order('created_at'),
         sb.from('time_entries').select('*').gte('clock_in', fromIso).lt('clock_in', toIso).order('clock_in'),
         sb.from('time_entries').select('*').is('clock_out', null),
+        loadEmployeePay(sb as any),
       ]);
       if (e.error) throw e.error; if (t.error) throw t.error;
-      setEmps((e.data ?? []).map(toEmp));
+      setEmps(withPay((e.data ?? []) as any[], pay).map(toEmp));
       const all = new Map<string, Entry>();
       for (const r of [...(t.data ?? []), ...(open.data ?? [])]) all.set(r.id, toEntry(r));
       setEntries([...all.values()]);
@@ -68,7 +71,7 @@ export function AttendanceScreen() {
 
   const sums = useMemo(() => totals(entries, emps, from, to), [entries, emps, from, to]);
   const openNow = entries.filter((e) => !e.clockOut);
-  const link = (e: Employee) => (typeof window !== 'undefined' ? `${window.location.origin}/clock/${e.token}` : '');
+  const link = (e: Employee) => (typeof window !== 'undefined' && e.token ? `${window.location.origin}/clock/${e.token}` : '');
 
   async function run(fn: () => PromiseLike<{ error: any }>, ok?: string) {
     const { error: e } = await fn();

@@ -5,7 +5,7 @@
 -- 1. The file run twice: anon has no insert / update / delete / truncate / references / trigger anywhere in public (also not
 --    on a column), no usage / update on a sequence; everything captured in 0 is the same, and so are the rows.
 -- 2. anon is refused for lack of privilege (42501), before any policy; authenticated still writes under its RLS.
--- 3. A table created afterwards (default privileges of postgres): anon may read (RLS decides) but not write; the others as before.
+-- 3. A table created afterwards (default privileges of postgres): anon may not write — nor read, since 9100; the others as before.
 -- Everything is rolled back at the end. Every check raises "CHECK FAILED: …" when the database does not behave.
 \set ON_ERROR_STOP 1
 set client_min_messages = warning;
@@ -135,7 +135,12 @@ begin
     exception when insufficient_privilege then null;       -- 42501 — the grant, not a policy
     end;
   end loop;
-  perform count(*) from public.businesses;                 -- reading is still a privilege anon has (RLS filters it)
+  -- 9100 (after 8300): anon does not read either — refused by privilege too
+  begin
+    perform count(*) from public.businesses;
+    raise exception 'CHECK FAILED: anon read businesses (9100 took its SELECT)';
+  exception when insufficient_privilege then null;
+  end;
   reset role;
 end $$;
 select pg_temp.check((select rows = pg_temp.rows_md5() from before83), 'the refused statements changed nothing');
@@ -156,7 +161,8 @@ select pg_temp.check(not has_table_privilege('anon', 'public.zz_probe_8300', 'IN
   and not has_table_privilege('anon', 'public.zz_probe_8300', 'UPDATE') and not has_table_privilege('anon', 'public.zz_probe_8300', 'DELETE')
   and not has_table_privilege('anon', 'public.zz_probe_8300', 'TRUNCATE') and not has_table_privilege('anon', 'public.zz_probe_8300', 'TRIGGER')
   and not has_table_privilege('anon', 'public.zz_probe_8300', 'REFERENCES'), 'a new table: no write for anon');
-select pg_temp.check(has_table_privilege('anon', 'public.zz_probe_8300', 'SELECT'), 'a new table: anon''s SELECT default untouched (RLS decides)');
+-- (8300 left anon's SELECT default; 9100 took it too: a new table gives anon nothing)
+select pg_temp.check(not has_table_privilege('anon', 'public.zz_probe_8300', 'SELECT'), 'a new table: no SELECT for anon either (9100)');
 select pg_temp.check(has_table_privilege('authenticated', 'public.zz_probe_8300', 'INSERT')
   and has_table_privilege('authenticated', 'public.zz_probe_8300', 'DELETE')
   and has_table_privilege('service_role', 'public.zz_probe_8300', 'INSERT'), 'a new table: authenticated / service_role as before');

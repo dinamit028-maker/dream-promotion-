@@ -23,7 +23,8 @@ import { saveFile, today, XLSX_TYPE } from './ui';
  * An employee is never deleted: "העברה לארכיון" ends them (active off, an end date) — their hours stay.
  */
 const dmy = (d: string | null) => (d ? formatIL(d, { day: '2-digit', month: '2-digit', year: 'numeric' }) : '');
-const clockLink = (e: Employee) => (typeof window !== 'undefined' ? `${window.location.origin}/clock/${e.token}` : '');
+// 2.156.0: the link only for whoever gets the token (employees_pay() — the admin); never /clock/ with nothing after it
+const clockLink = (e: Employee) => (typeof window !== 'undefined' && e.token ? `${window.location.origin}/clock/${e.token}` : '');
 
 export function Employees() {
   const att = useAtt();
@@ -53,7 +54,9 @@ export function Employees() {
   const missingForms = forms ? withoutForm(setup.employees, forms.submitted.map((x) => ({ employeeId: x.employee_id, taxYear: year })), year) : [];
 
   async function invite(e: Employee) {
-    const url = inviteLink(e, att.businessName, clockLink(e));
+    const link = clockLink(e);
+    if (!link) { setErr('אין גישה לקישור האישי של העובד/ת.'); return; }
+    const url = inviteLink(e, att.businessName, link);
     if (!url) { setErr(`ל${e.name} אין מספר טלפון תקין.`); return; }
     window.open(url, '_blank', 'noopener');
     try { await markInvited(e.id); await att.reload(); } catch { /* the message was opened anyway */ }
@@ -247,7 +250,7 @@ function EmployeeEditor({ value, onClose, onInvite, form101, year }: { value: Em
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy || !f.name.trim() || idBad || payBad} onClick={() => void save()}>שמירה</Button>
         {value?.active && <Button variant="soft" disabled={busy} onClick={() => onInvite(value)}><WhatsappLogo size={16} aria-hidden />זימון בוואטסאפ</Button>}
-        {value?.active && <Button variant="ghost" disabled={busy} onClick={() => { void navigator.clipboard?.writeText(clockLink(value)); att.say('הקישור הועתק'); }}>העתקת הקישור</Button>}
+        {value?.active && value.token && <Button variant="ghost" disabled={busy} onClick={() => { void navigator.clipboard?.writeText(clockLink(value)); att.say('הקישור הועתק'); }}>העתקת הקישור</Button>}
         {value?.active && <Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm('ליצור קישור חדש? הקישור הישן יפסיק לעבוד מיד.')) void act(() => newLink(value.id), 'נוצר קישור חדש'); }}>קישור חדש</Button>}
         {value?.active && <Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm(`להעביר את ${value.name} לארכיון? השעות נשמרות, והקישור האישי מפסיק להחתים.`)) void act(() => setEmployeeActive(value.id, false, today()), 'הועבר/ה לארכיון'); }}>העברה לארכיון</Button>}
         {value && !value.active && <Button variant="ghost" disabled={busy} onClick={() => void act(() => setEmployeeActive(value.id, true), 'הוחזר/ה לפעילים')}>החזרה לפעילים</Button>}

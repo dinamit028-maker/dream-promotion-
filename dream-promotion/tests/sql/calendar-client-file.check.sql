@@ -3,6 +3,11 @@
 -- and a full member the owner did not mark — as before; the owner's parts (the practitioners, the views log) stay the owner's.
 --   "Salon" A: owner a1, Gal a2 (calendar), cashier a3, editor a4 (full, not marked).
 \set ON_ERROR_STOP 1
+-- 2.156 (migration 9100): the browser has no privilege on the client file's health tables any more — the server reads and writes
+-- them. Their row-level security stays as the second line; this file checks it with the privileges of before 9100 put back for
+-- this file only (taken again at its end).
+grant select, insert, update, delete on public.declarations, public.declaration_requests, public.client_photos,
+  public.client_treatments, public.client_sessions to authenticated;
 set client_min_messages = warning;
 
 create or replace function pg_temp.check(ok boolean, msg text) returns void language plpgsql as $$
@@ -57,3 +62,6 @@ commit;
 \i supabase/migrations/20261031006200_calendar_client_file.sql
 select pg_temp.check(public.client_files_allowed_for('00000000-0000-0000-0000-0000000620a2', '00000000-0000-0000-0000-00000062b001'), 'idempotent');
 
+-- 9100: the privileges this file put back, taken again
+revoke all on public.declarations, public.declaration_requests, public.client_photos, public.client_treatments, public.client_sessions
+  from authenticated;

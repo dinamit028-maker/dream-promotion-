@@ -30,6 +30,46 @@ const apiTreatment = async (leadId: string, title: string, typeId: string | null
     return r.ok && j?.treatment?.id ? { ok: true, id: String(j.treatment.id) } : { ok: false, error: j?.message ?? 'הטיפול לא נשמר — נסו שוב.' };
   } catch { return { ok: false, error: 'אין חיבור כרגע.' }; }
 };
+/**
+ * 2.156.0: the treatments and sessions come from the server (/api/client-file/sessions — migration 20261224009100 takes the
+ * browser's access away); the server logs the opening. null = nothing to show (no access, or the client file is not installed).
+ */
+const apiSessions = async (leadId: string): Promise<{ treatments: TreatmentRow[]; sessions: SessionRow[] } | null> => {
+  try {
+    const r = await fetch(`/api/client-file/sessions?lead=${encodeURIComponent(leadId)}`, { headers: await authHeaders() });
+    if (r.ok) {
+      const j = await r.json();
+      return { treatments: (j.treatments ?? []) as TreatmentRow[], sessions: ((j.sessions ?? []) as any[]).map(toSession) };
+    }
+  } catch { /* the route did not answer — as before 2.156.0 below */ }
+  return directSessions(leadId);
+};
+/**
+ * The read of before 2.156.0 — when the route refused or did not answer. Safe: the database's rules (RLS) decide, as they did;
+ * after migration 9100 the browser has no access to these tables, the read fails and nothing is shown.
+ */
+const directSessions = async (leadId: string): Promise<{ treatments: TreatmentRow[]; sessions: SessionRow[] } | null> => {
+  const sb = supabase();
+  const [t, s] = await Promise.all([
+    sb.from('client_treatments').select('id, lead_id, title, area, started_at, status, treatment_type_id').eq('lead_id', leadId).order('started_at', { ascending: false }),
+    sb.from('client_sessions').select(SESSION_COLUMNS).eq('lead_id', leadId).order('at', { ascending: false }).limit(300),
+  ]);
+  if (t.error || s.error) return null;
+  return { treatments: (t.data ?? []) as TreatmentRow[], sessions: ((s.data ?? []) as any[]).map(toSession) };
+};
+type Write = { ok: true; data: any } | { ok: false; legacy: true } | { ok: false; legacy?: false; error: string };
+/** a write of the card on the server; `legacy` = before migration 9100 — the card writes as before 2.156.0 */
+const apiSessionWrite = async (body: Record<string, unknown>): Promise<Write> => {
+  try {
+    const r = await fetch('/api/client-file/sessions', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => null);
+    if (r.ok) return { ok: true, data: j };
+    // a refusal with a reason to show (the package, the time, already cancelled) — shown; anything else (no function yet,
+    // refused, no answer) — the write of before 2.156.0, which the database itself allows or refuses
+    if (r.status === 400 || (r.status === 409 && j?.code !== 'legacy')) return { ok: false, error: j?.message ?? 'לא נשמר — נסו שוב.' };
+    return { ok: false, legacy: true };
+  } catch { return { ok: false, legacy: true }; }
+};
 const changedFile = (leadId: string) => {
   packagesChanged(leadId);
   window.dispatchEvent(new CustomEvent<string>(CLIENT_FILE_CHANGED, { detail: leadId }));
@@ -47,21 +87,15 @@ export function ClientSessions({ leadId }: { leadId: string }) {
   const [flash, setFlash] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const sb = supabase();
-    const allowed = await sb.rpc('client_files_allowed');
+    const allowed = await supabase().rpc('client_files_allowed');
     if (allowed.error || allowed.data !== true) { setShown('hidden'); return; }
-    const [t, s, y, p] = await Promise.all([
-      sb.from('client_treatments').select('id, lead_id, title, area, started_at, status, treatment_type_id').eq('lead_id', leadId).order('started_at', { ascending: false }),
-      sb.from('client_sessions').select(SESSION_COLUMNS).eq('lead_id', leadId).order('at', { ascending: false }).limit(300),
-      loadTreatmentTypes(),
-      loadPackages(leadId),
-    ]);
-    // the client file or migration 4200 is not in this database: nothing is shown (the card works as before)
-    if (t.error || s.error || (!p.ok && p.missing)) { setShown('hidden'); return; }
+    const [f, y, p] = await Promise.all([apiSessions(leadId), loadTreatmentTypes(), loadPackages(leadId)]);
+    // no access, the client file or migration 4200 is not in this database: nothing is shown (the card works as before)
+    if (!f || (!p.ok && p.missing)) { setShown('hidden'); return; }
     const pk = p.ok ? p.data : [];
     const u = await loadUses(pk.map((x) => x.id));
-    setTreatments((t.data ?? []) as TreatmentRow[]);
-    setSessions(((s.data ?? []) as any[]).map(toSession));
+    setTreatments(f.treatments);
+    setSessions(f.sessions);
     setTypes(y); setPackages(pk); setUses(u.ok ? u.data : []);
     setShown('ready');
   }, [leadId]);
@@ -201,14 +235,24 @@ function AddSession({ leadId, treatments, types, packages, onClose, onDone }: {
           setCreated({ id: r.id, typeId: newType || null }); tid = r.id;   // a retry does not create it twice
         }
       }
-      const { error: e } = await supabase().rpc('client_session_add', {
-        p_lead: leadId, p_treatment: tid, p_at: sessionAt(day), p_notes: notes.trim().slice(0, MAX_SESSION_NOTES), p_package: pkg || null, p_id: sessionId,
-      });
-      // a press that raced another one of this dialog: the session with this id is already saved
-      if (e && !/client_sessions_pkey/.test(`${e.message} ${e.details ?? ''}`)) { setError(packageError(e)); return; }
-      // what was saved, not what is picked now (a retry of a saved session does not change it)
-      const { data: use } = await supabase().from('client_package_uses').select('package_id').eq('session_id', sessionId).is('returned_at', null).maybeSingle();
-      const name = packages.find((p) => p.id === use?.package_id)?.name;
+      const at = sessionAt(day), text = notes.trim().slice(0, MAX_SESSION_NOTES);
+      // 2.156.0: on the server (the id fixed on the device — a retry is the same session)
+      const w = await apiSessionWrite({ action: 'add', leadId, treatmentId: tid, at, notes: text, packageId: pkg || null, id: sessionId });
+      let usedPackage: string | null = null;
+      if (w.ok) usedPackage = w.data?.packageId ?? null;
+      else if (!w.legacy) { setError(w.error); return; }
+      else {
+        // before migration 20261224009100: as before 2.156.0
+        const { error: e } = await supabase().rpc('client_session_add', {
+          p_lead: leadId, p_treatment: tid, p_at: at, p_notes: text, p_package: pkg || null, p_id: sessionId,
+        });
+        // a press that raced another one of this dialog: the session with this id is already saved
+        if (e && !/client_sessions_pkey/.test(`${e.message} ${e.details ?? ''}`)) { setError(packageError(e)); return; }
+        // what was saved, not what is picked now (a retry of a saved session does not change it)
+        const { data: use } = await supabase().from('client_package_uses').select('package_id').eq('session_id', sessionId).is('returned_at', null).maybeSingle();
+        usedPackage = use?.package_id ?? null;
+      }
+      const name = packages.find((p) => p.id === usedPackage)?.name;
       onDone(name ? `הטיפול נרשם ונוכה מהחבילה "${name}"` : 'הטיפול נרשם');
     } finally { setBusy(false); }
   }
@@ -255,11 +299,17 @@ function CancelSession({ session, use, pkgName, onClose, onDone }: {
   const [error, setError] = useState<string | null>(null);
   async function go() {
     setBusy(true); setError(null);
-    const { data, error: e } = await supabase().from('client_sessions').update({ cancelled_at: new Date().toISOString(), cancel_reason: reason.trim().slice(0, 300) })
-      .eq('id', session.id).is('cancelled_at', null).select('id');
-    setBusy(false);
-    if (e) { setError(packageError(e)); return; }
-    if (!(data ?? []).length) { setError('הטיפול כבר בוטל, או שאין הרשאה.'); return; }
+    const why = reason.trim().slice(0, 300);
+    // 2.156.0: on the server; before migration 20261224009100 — as before
+    const w = await apiSessionWrite({ action: 'cancel', sessionId: session.id, reason: why });
+    if (!w.ok && !w.legacy) { setBusy(false); setError(w.error); return; }
+    if (!w.ok) {
+      const { data, error: e } = await supabase().from('client_sessions').update({ cancelled_at: new Date().toISOString(), cancel_reason: why })
+        .eq('id', session.id).is('cancelled_at', null).select('id');
+      setBusy(false);
+      if (e) { setError(packageError(e)); return; }
+      if (!(data ?? []).length) { setError('הטיפול כבר בוטל, או שאין הרשאה.'); return; }
+    } else setBusy(false);
     onDone(use ? `הטיפול בוטל, וחזר לחבילה "${pkgName.get(use.packageId) ?? ''}"` : 'הטיפול בוטל');
   }
   return (

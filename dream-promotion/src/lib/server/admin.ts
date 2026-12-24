@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { bearerOf, rememberVerified } from './jwt-claims';
 
 let client: SupabaseClient | null = null;
 /** Service-role client — server only. */
@@ -11,12 +12,18 @@ export function adminDb(): SupabaseClient {
   if (!client) client = createClient(url, key, { auth: { persistSession: false } });
   return client;
 }
-/** The signed-in user behind a request's Bearer token, or null. */
+/**
+ * The signed-in user behind a request's Bearer token, or null.
+ * 2.156.0: a token Supabase accepted is remembered (until it expires), so its `aal` claim can be trusted — `userAal(req)`
+ * and the super admin's two-step rule (`isSuperAdmin`, lib/server/mfa.ts) read it without asking Supabase again.
+ */
 export async function userFromRequest(req: Request): Promise<string | null> {
-  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const token = bearerOf(req.headers.get('authorization'));
   if (!token) return null;
   try {
     const { data } = await adminDb().auth.getUser(token);
-    return data.user?.id ?? null;
+    const id = data.user?.id ?? null;
+    if (id) rememberVerified(token, id);
+    return id;
   } catch { return null; }
 }
