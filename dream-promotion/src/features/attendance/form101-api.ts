@@ -1,6 +1,7 @@
 import { authHeaders } from '@/lib/services/http';
 import { waLink } from '@/features/crm/crm';
 import { form101Text, type AttachKind, type RequestStatus } from './form101';
+import { PHONE_NEEDED, cardPhoneOk } from '@/features/links/factor';
 
 /**
  * טופס 101 for the employer's screens — only through /api/attendance/form101 (the tables are read by the admin and payroll, and
@@ -17,6 +18,9 @@ export interface EmployeeForms { forms: FormRow[]; links: LinkRow[]; employerRea
 export interface YearState { year: number; submitted: { employee_id: string; version: number; submitted_at: string; reviewed_at: string | null }[]; open: { employee_id: string; status: string }[] }
 
 class NotReady extends Error {}
+/** 2.157.0: the employee has no phone on the card — ask the manager to which number the link goes (then sendForm again with it) */
+export class PhoneNeeded extends Error { constructor() { super(PHONE_NEEDED.message); } }
+export const isPhoneNeeded = (e: unknown): e is PhoneNeeded => e instanceof PhoneNeeded;
 async function call<T>(method: 'GET' | 'POST', query: string, body?: unknown | FormData): Promise<T> {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
   const r = await fetch(`/api/attendance/form101${query}`, {
@@ -26,6 +30,7 @@ async function call<T>(method: 'GET' | 'POST', query: string, body?: unknown | F
   });
   const j = await r.json().catch(() => ({}));
   if (r.status === 503 && j?.code === 'not_ready') throw new NotReady(j.message);
+  if (r.status === 409 && j?.code === PHONE_NEEDED.code) throw new PhoneNeeded();
   if (!r.ok) throw new Error(j?.message || 'משהו השתבש. נסו שוב.');
   return j as T;
 }
@@ -48,17 +53,23 @@ export const loadEmployer = () => call<{ employer: { name: string; address: stri
 
 /**
  * a new link for the employee, sent on WhatsApp. The window opens in the tap itself (a phone blocks a window opened after a
- * request) and goes to WhatsApp once the server made the link; without a phone the link is copied instead.
+ * request) and goes to WhatsApp once the server made the link; a window the phone blocked — the message is copied instead.
+ * 2.157.0: the link opens only with the last 4 digits of the phone it is sent to, so it is never made without one: no phone on
+ * the card → PhoneNeeded (the screen asks "לאיזה מספר נשלח הקישור?" and calls again with `sendTo`), which the server records
+ * on the link. A link it could not record is not made (the server's error).
  */
 export async function sendForm(e: { id: string; name: string; phone: string }, business: string, kind: 'year' | 'update', year?: number,
-  opened?: Window | null): Promise<'whatsapp' | 'copied'> {
+  opened?: Window | null, sendTo?: string): Promise<'whatsapp' | 'copied'> {
+  // the number typed wins; else the card's — only when it is a phone (4 digits or more, as the server's cardPhoneOk)
+  const to = (sendTo ?? '').trim() || (cardPhoneOk(e.phone) ? e.phone.trim() : '');
+  if (!to) { opened?.close(); throw new PhoneNeeded(); }
   // a window opened by the caller in the same tap (when other requests come first, as saving a new employee)
-  const w = opened !== undefined ? opened : e.phone ? window.open('', '_blank') : null;
+  const w = opened !== undefined ? opened : window.open('', '_blank');
   try {
-    const r = await call<{ path: string; year: number }>('POST', '', { action: 'send', employeeId: e.id, kind, year });
+    const r = await call<{ path: string; year: number; phone?: string }>('POST', '', { action: 'send', employeeId: e.id, kind, year, ...(sendTo ? { phone: sendTo } : {}) });
     const link = `${window.location.origin}${r.path}`;
     const text = form101Text(e.name, business, link, r.year, kind === 'update');
-    const wa = e.phone ? waLink(e.phone, text) : '';
+    const wa = waLink(r.phone || to, text);
     if (w && wa) { w.location.href = wa; return 'whatsapp'; }
     w?.close();
     await navigator.clipboard?.writeText(text).catch(() => undefined);

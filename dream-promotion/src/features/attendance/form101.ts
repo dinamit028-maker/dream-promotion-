@@ -273,8 +273,8 @@ export const form101Text = (name: string, business: string, link: string, year: 
 
 export type RequestStatus = 'sent' | 'opened' | 'submitted' | 'cancelled' | 'expired';
 export const REQUEST_LABEL: Record<RequestStatus, string> = { sent: 'נשלח', opened: 'נפתח', submitted: 'מולא ונחתם', cancelled: 'בוטל', expired: 'פג תוקף' };
-/** a link is good for this long */
-export const LINK_DAYS = 30;
+/** a link is good for this long (2.157.0: 7 days — the owner, 24.12.2026; the database cuts a new one to 7 too, migration 9200) */
+export const LINK_DAYS = 7;
 
 // ---- חלק ח — the form's words for each item (shortened only where the form explains in a note under it) -----------------------
 type CreditFlag = { [K in keyof Form101Data['credits']]: Form101Data['credits'][K] extends boolean ? K : never }[keyof Form101Data['credits']];

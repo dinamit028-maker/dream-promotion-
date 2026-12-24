@@ -83,7 +83,9 @@ async function main() {
         return null;
       } }).from(t),
       auth: { getUser: async () => ({ data: { user: { id: OWNER } } }) },
-      rpc: async (fn: string) => ({ data: fn === 'business_for_user' ? BIZ : fn === 'client_files_allowed_for' || fn === 'client_file_owner_for' ? true : null, error: null }),
+      // 2.157.0: before migration 9200 — no second factor on /hc (link_factor_check missing, as the database answers then)
+      rpc: async (fn: string) => (fn.startsWith('link_factor') ? { data: null, error: { code: 'PGRST202', message: `Could not find the function public.${fn}` } }
+        : { data: fn === 'business_for_user' ? BIZ : fn === 'client_files_allowed_for' || fn === 'client_file_owner_for' ? true : null, error: null }),
       storage: { from: () => ({
         upload: async (p: string, b: Uint8Array) => { files.set(p, Buffer.from(b)); return { data: { path: p }, error: null }; },
         remove: async (ps: string[]) => { ps.forEach((p) => files.delete(p)); return { data: [], error: null }; },
@@ -271,16 +273,27 @@ async function main() {
       await c.close();
     });
 
-    await step('a customer without a phone: no window; the link is shown to copy', async () => {
+    await step('a customer without a phone: "to which number?" first (no window, no link); then WhatsApp to the number typed', async () => {
       const d: Record<string, any> = { ...fake.tables.declarations[0], id: crypto.randomUUID(), lead_id: DANA };
       d.pdf_path = `${BIZ}/${DANA}/declarations/x.pdf`;
       files.set(d.pdf_path, Buffer.from('%PDF-x'));
       fake.tables.declarations.push(d);
       await openCard(page, 'דנה בדיקה');
-      const before = tablet.pages().length;
+      const before = tablet.pages().length, links = fake.tables.declaration_copy_links.length;
       await section(page).getByRole('button', { name: '📲 העתק בוואטסאפ' }).click();
-      await section(page).getByText('אין מספר וואטסאפ').waitFor();
-      assert.equal(tablet.pages().length, before);
+      // 2.157.0: the copy opens only with the last 4 digits of the phone it was sent to — so the number is asked first
+      const ask = page.getByTestId('phone-ask');
+      await ask.getByRole('heading', { name: 'לאיזה מספר נשלח הקישור?' }).waitFor();
+      assert.equal(tablet.pages().length, before, 'no window before the number');
+      assert.equal(fake.tables.declaration_copy_links.length, links, 'no link before the number');
+      await shot(page, 'card-no-phone-ask-1280');
+      await ask.getByLabel('מספר הטלפון').fill('050-0000019');
+      const [tab] = await Promise.all([tablet.waitForEvent('page'), ask.getByRole('button', { name: 'שליחת הקישור' }).click()]);
+      await section(page).getByText('נפתח וואטסאפ עם ההעתק').waitFor();
+      for (let i = 0; i < 40 && !whatsapp.some((w) => w.includes('/972500000019')); i++) await page.waitForTimeout(250);
+      assert.equal(new URL(whatsapp.at(-1)!).pathname, '/972500000019', 'WhatsApp to the number typed');
+      assert.equal(await ask.count(), 0, 'the question is closed');
+      await tab.close();
       await section(page).scrollIntoViewIfNeeded();
       await shot(page, 'card-no-phone-1280', section(page));
       await page.waitForTimeout(1500);

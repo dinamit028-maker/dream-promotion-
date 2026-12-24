@@ -118,13 +118,15 @@ export async function POST(req: Request) {
     const tin = res.usage?.input_tokens ?? 0, tout = res.usage?.output_tokens ?? 0;
     const cost = (tin * PRICES.anthropicIn + tout * PRICES.anthropicOut) / 1e6;
     const userId = userId0;
-    await commitUsage(slot, { status: 'done', costUsd: cost, meta: { provider: 'anthropic', tin, tout } });
-    slot = null;
-    void logGeneration({
+    // 2.157.0: the ledger row first (ai_spend_check sums ai_generations), then commit — which releases the spend hold; the other
+    // order left a moment with neither the hold nor the row, when a parallel call could pass the cap. logGeneration never throws.
+    await logGeneration({
       userId, contentId: await contentIdFrom(req, userId), type: 'text', provider: 'anthropic', model: MODEL,
       status: 'succeeded', inputUnits: tin, outputUnits: tout, estimatedCostUsd: cost, actualCostUsd: cost,
       latencyMs: Date.now() - started, meta: { task },
     });
+    await commitUsage(slot, { status: 'done', costUsd: cost, meta: { provider: 'anthropic', tin, tout } });
+    slot = null;
 
     const text = res.content
       .filter((b): b is Anthropic.TextBlock => b.type === 'text')

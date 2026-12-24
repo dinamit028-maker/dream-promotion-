@@ -6,6 +6,9 @@ import { Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { STATE_HE, cleanEmail, emailOk, passwordProblem, validSlug, type BizState } from './business-state';
 import { MILESTONES, milestoneCount, type Milestones } from './milestones';
+import { capLine, capProblem, parseCap, usd } from './ai-caps';
+import { PhoneAsk } from '@/features/links/PhoneAsk';
+import { cardPhoneOk } from '@/features/links/factor';
 
 /**
  * Admin → "עסקים": the super admin's dashboard — one card per business with its state, payment date
@@ -28,6 +31,9 @@ type Biz = {
   milestones?: Milestones;
 };
 type Data = { businesses: Biz[]; current: string | null; unassignedAssets: number };
+/** 2.157.0 (migration 9200): this month's AI spend against the cap, per business (/api/admin/ai-caps) */
+type Caps = { ready: boolean; message?: string; month?: string; platform?: { spent: number; held?: number; cap: number; pct: number } | null;
+  businesses?: Record<string, { spent: number; held?: number; cap: number; pct: number; custom: boolean }> };
 type Access = 'full' | 'register' | 'calendar' | 'agenda';
 const ACCESS_HE: Record<Access, string> = { full: 'גישה מלאה (בעלים)', register: 'קופה בלבד (קופאי/ת)', calendar: 'יומן ולידים בלבד', agenda: 'יומן בלבד' };
 const limited = (m: { access?: Access }) => m.access === 'register' || m.access === 'calendar' || m.access === 'agenda';
@@ -52,6 +58,7 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState({ name: '', slug: '', ownerEmail: '', paidUntil: '' });
 
+  const [caps, setCaps] = useState<Caps | null>(null);
   const load = useCallback(async () => {
     try {
       const r = await fetch('/api/admin/businesses', { headers: await authHeaders() });
@@ -59,7 +66,30 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
       if (!r.ok) throw new Error(j.message || j.code);
       setData(j); setError(null);
     } catch (e: any) { setError(e.message); }
+    // the AI caps: their own call, so a failure leaves the cards as they are
+    try {
+      const r = await fetch('/api/admin/ai-caps', { headers: await authHeaders() });
+      if (r.ok) setCaps(await r.json());
+    } catch { /* the cards without the caps */ }
   }, []);
+  async function editCap(b: Biz) {
+    const now = caps?.businesses?.[b.id];
+    const v = window.prompt(`תקרת AI חודשית ל"${b.name}" בדולרים. ריק = ברירת המחדל ($20).`, now?.custom ? String(now.cap) : '');
+    if (v === null) return;
+    const cap = parseCap(v);
+    const problem = capProblem(cap);
+    if (problem) { setNotice({ ok: false, text: problem }); return; }
+    setBusy(`${b.id}:cap`); setNotice(null);
+    try {
+      const r = await fetch('/api/admin/ai-caps', { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
+        body: JSON.stringify({ business: b.id, cap }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.message || j.code);
+      setNotice({ ok: true, text: cap === null ? `"${b.name}": תקרת ה-AI חזרה לברירת המחדל ($20).` : `"${b.name}": תקרת ה-AI החודשית ${usd(cap)}.` });
+      await load();
+    } catch (e: any) { setNotice({ ok: false, text: e.message }); }
+    finally { setBusy(null); }
+  }
   useEffect(() => { void load(); }, [load]);
 
   async function call(method: 'POST' | 'PATCH', body: object, key: string, done: string) {
@@ -93,14 +123,20 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
   const [person, setPerson] = useState<{ biz: string; email: string; access: Access; how: How; password: string; phone: string } | null>(null);
   const [invited, setInvited] = useState<{ biz: string; email: string; link: string; whatsapp: string; expiresAt: string } | null>(null);
   const [copied, setCopied] = useState(false);
-  async function invitePerson(b: Biz) {
+  // 2.157.0: an invite opens only with the last 4 digits of the phone it is sent to — no phone typed: asked first
+  const [askInvite, setAskInvite] = useState<Biz | null>(null);
+  async function invitePerson(b: Biz, sendTo?: string) {
     if (!person) return;
     const email = cleanEmail(person.email);
+    const phone = sendTo || (cardPhoneOk(person.phone) ? person.phone.trim() : '');
+    if (!phone) { setNotice(null); setAskInvite(b); return; }
     setBusy(`${b.id}:invite`); setNotice(null); setInvited(null); setCopied(false);
     try {
       const r = await fetch('/api/admin/businesses', { method: 'PATCH', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) },
-        body: JSON.stringify({ id: b.id, action: 'invite', email, phone: person.phone, access: person.access }) });
+        body: JSON.stringify({ id: b.id, action: 'invite', email, phone, access: person.access }) });
       const j = await r.json().catch(() => ({}));
+      if (r.status === 409 && j.code === 'phone_needed') { setAskInvite(b); return; }
+      setAskInvite(null);
       if (!r.ok) throw new Error(j.message || j.code || 'לא הצלחנו ליצור את הקישור.');
       setInvited({ biz: b.id, email: j.email ?? email, link: j.link, whatsapp: j.whatsapp ?? '', expiresAt: j.expiresAt });
       setPerson(null);
@@ -195,6 +231,18 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
               <Mini label="לידים החודש" value={String(b.month.leads)} />
               <Mini label="עלות AI החודש" value={`$${b.month.costUsd.toFixed(2)}`} />
             </div>
+            {caps?.ready && caps.businesses?.[b.id] && (() => {
+              const line = capLine(caps.businesses[b.id]);
+              return (
+                <div className={cx('mt-2 flex flex-wrap items-center justify-between gap-2 rounded-xl p-2 text-sm',
+                  line.tone === 'over' ? 'bg-red-500/15' : line.tone === 'warn' ? 'bg-amber-500/15' : 'bg-surface-2')}>
+                  {/* Hebrew, right to left; only the amounts are isolated left-to-right */}
+                  <span>תקרת AI החודש: <strong><bdi dir="ltr">{line.parts.spent}</bdi> מתוך <bdi dir="ltr">{line.parts.cap}</bdi> (<bdi dir="ltr">{line.parts.pct}</bdi>)</strong>
+                    {line.parts.held && <> · <bdi dir="ltr">{line.parts.held}</bdi> בקריאות שרצות עכשיו</>}{line.parts.custom && ' · תקרה מיוחדת'}</span>
+                  <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => void editCap(b)}>{busy === `${b.id}:cap` ? <Spinner /> : null}שינוי תקרה</Button>
+                </div>
+              );
+            })()}
             {b.milestones && (
               <details className="mt-2 rounded-xl bg-surface-2 p-2 text-sm">
                 <summary className="cursor-pointer font-semibold">פיילוט: {milestoneCount(b.milestones)}/{MILESTONES.length} שלבים</summary>
@@ -284,7 +332,7 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
                     ))}
                   </div>
                   {person.how === 'invite' && (<>
-                    <Field label="טלפון לוואטסאפ (לא חובה — בלי טלפון מעתיקים את הקישור)">
+                    <Field label="טלפון לוואטסאפ (הקישור נפתח רק עם 4 הספרות האחרונות שלו)">
                       <Input dir="ltr" inputMode="tel" autoComplete="off" value={person.phone} onChange={(e) => setPerson({ ...person, phone: e.target.value })} placeholder="050-1234567" />
                     </Field>
                     <p className="mb-2 text-xs text-muted">נוצר קישור אישי (פעם אחת, 48 שעות). לוחצים עליו בטלפון, בוחרים סיסמה — והטלפון שומר אותה. גם למי ששכח/ה סיסמה.</p>
@@ -323,6 +371,8 @@ export function BusinessesPanel({ onAssets }: { onAssets: () => void }) {
           </div>
         )}
       </Card>
+      <PhoneAsk open={askInvite !== null} busy={busy !== null} onCancel={() => setAskInvite(null)} onSend={(p) => { if (askInvite) void invitePerson(askInvite, p); }}
+        note="ההזמנה נפתחת רק עם 4 הספרות האחרונות של המספר שאליו היא נשלחת — כתבו לאיזה מספר תשלחו את הקישור." />
     </div>
   );
 }

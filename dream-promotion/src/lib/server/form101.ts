@@ -3,7 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import { adminDb } from './admin';
 import { businessName } from './client-file';
 import { fontBytes, forceLtr, ilDateTime, visual } from './doc-pdf';
-import { DECLARATION, FORM, cleanForm, pdfSections, type AttachKind, type Employer, type Form101Data } from '@/features/attendance/form101';
+import { DECLARATION, FORM, cleanForm, pdfSections, prefill, type AttachKind, type Employer, type Form101Data } from '@/features/attendance/form101';
 
 /**
  * טופס 101 on the server (docs/FORM101_REQUIREMENTS_HE.md): the employer's part (חלק א), what the employee's link prefills,
@@ -193,3 +193,17 @@ export async function openRequest(tokenHash: string, businessOpen: (id: string) 
 }
 /** where a link's files go before the form is signed: the business's folder, the employee's, the link's */
 export const pendingFolder = (r: Pick<RequestRow, 'business_id' | 'employee_id' | 'id'>) => `${r.business_id}/${r.employee_id}/${r.id}`;
+
+// 2.157.0 — the link's two answers: the head (before the second factor) and the prefilled form (after it)
+/** what the page shows on top: the employer, the year, the form's edition — nothing of the employee */
+export async function pageHead(r: RequestRow) {
+  const employer = await employerOf(r.business_id);
+  return { employer: employer.name, taxYear: r.tax_year, update: r.kind === 'update', expiresAt: r.expires_at,
+    form: { code: FORM.code, updated: FORM.updated, year: FORM.taxYear } };
+}
+/** the form to fill, prefilled — after the second factor (or before the migration, where `markOpened` marks the link opened here) */
+export async function formPage(r: RequestRow, markOpened: boolean) {
+  if (markOpened && r.status === 'sent') await adminDb().from('form101_requests').update({ status: 'opened' }).eq('id', r.id).eq('status', 'sent');
+  const [head, src] = await Promise.all([pageHead(r), prefillSource(r.business_id, r.employee_id)]);
+  return linkJson(200, { ...head, data: prefill(src.base, src.last, r.tax_year, src.lastYear) });
+}

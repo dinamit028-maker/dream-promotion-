@@ -1,6 +1,8 @@
 'use client';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { SignaturePad, btn, input } from '@/features/client-file/DeclarationForm';
+import { FactorInput } from '@/features/links/FactorInput';
+import { answerOk, factorMessage, type FactorKind } from '@/features/links/factor';
 import {
   ATTACH_LABEL, COUNTS_OF, COUNT_LABEL, CREDIT_TEXT, DECLARATION, GENDER_LABEL, INCOME_KINDS, INCOME_LABEL, KIBBUTZ_LABEL, MARITAL_LABEL, STEPS,
   attachmentsAsked, married, problems, warnings, type AttachKind, type Child, type Form101Data, type OtherPayer, type Step,
@@ -12,6 +14,8 @@ import {
  * already has (and last year's form) come prefilled — the employee confirms or changes. "הבא" checks only the step's own
  * fields; the attachments the marked sections ask for are asked at the end (a missing one is said, never a refusal — the
  * accountant decides). The answers are kept in this browser tab if the page closes half way; the signature is not.
+ * 2.157.0: when the server asks (`factor`), the form opens only after the last 4 digits of the employee's phone (./open); the
+ * answer stays in this page's memory (never the tab's storage or the address) and goes with each file and the signature.
  */
 interface Page { employer: string; taxYear: number; update: boolean; form: { code: string; updated: string; year: number }; data: Form101Data }
 interface Attached { kind: AttachKind; path: string; name: string; sha256: string; type: string; size: number }
@@ -48,21 +52,49 @@ export function Form101Wizard({ token }: { token: string }) {
   const [uploading, setUploading] = useState<AttachKind | null>(null);
   const [sign, setSign] = useState({ name: '', signature: '', confirm: false });
   const [done, setDone] = useState<Done | null>(null);
+  // 2.157.0: the second factor — the question (null: none asked) and the answer that opened the form
+  const [gate, setGate] = useState<{ factor: FactorKind; attemptsLeft: number } | null>(null);
+  const [answer, setAnswer] = useState('');
+  const [gateBusy, setGateBusy] = useState(false);
 
   useEffect(() => {
     fetch(`/api/f101/${token}`, { cache: 'no-store' }).then(async (r) => {
       const j = await r.json().catch(() => null);
       if (!r.ok) { setError(j?.message ?? 'הקישור לא נמצא.'); return; }
-      setPage(j as Page);
-      let saved: { d?: Form101Data; files?: Attached[]; step?: number } | null = null;
-      try { saved = JSON.parse(sessionStorage.getItem(store) ?? 'null'); } catch { /* nothing kept */ }
-      setD(saved?.d ?? (j as Page).data);
-      setFiles(saved?.files ?? []);
-      setStep(Math.min(saved?.step ?? 0, STEPS.length - 1));
-      const e = (saved?.d ?? (j as Page).data).employee;
-      setSign((s) => ({ ...s, name: `${e.firstName} ${e.lastName}`.trim() }));
+      if (j?.factor) { setGate({ factor: j.factor, attemptsLeft: Number(j.attemptsLeft ?? 0) }); setPage({ ...(j as Page), data: undefined as never }); return; }
+      begin(j as Page);
     }).catch(() => setError('אין חיבור כרגע. נסו שוב בעוד רגע.'));
   }, [token, store]);
+
+  /** the form is here: what this tab kept, else the prefilled answers */
+  function begin(j: Page) {
+    setPage(j);
+    let saved: { d?: Form101Data; files?: Attached[]; step?: number } | null = null;
+    try { saved = JSON.parse(sessionStorage.getItem(store) ?? 'null'); } catch { /* nothing kept */ }
+    setD(saved?.d ?? j.data);
+    setFiles(saved?.files ?? []);
+    setStep(Math.min(saved?.step ?? 0, STEPS.length - 1));
+    const e = (saved?.d ?? j.data).employee;
+    setSign((s) => ({ ...s, name: `${e.firstName} ${e.lastName}`.trim() }));
+  }
+  /** a refusal of the second factor: a wrong answer stays on the question; a link that is over (locked, expired, …) — its words */
+  const refused = (j: any): boolean => {
+    if (!j || !['wrong', 'bad_answer', 'locked', 'expired', 'used', 'revoked', 'exhausted', 'no_factor', 'not_found'].includes(j.code)) return false;
+    if (j.code === 'wrong' || j.code === 'bad_answer') { setProblem(j.message); if (j.code === 'wrong') setAnswer(''); setD(null); setGate((g) => g && { ...g, attemptsLeft: Number(j.attemptsLeft ?? g.attemptsLeft) }); return true; }
+    setError(j.message ?? 'הקישור לא נמצא.');
+    return true;
+  };
+  async function unlock() {
+    if (!gate || gateBusy) return;
+    if (!answerOk(gate.factor, answer)) { setProblem(factorMessage('bad_answer', null, gate.factor)); return; }
+    setGateBusy(true); setProblem('');
+    try {
+      const r = await fetch(`/api/f101/${token}/open`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ answer }) });
+      const j = await r.json().catch(() => null);
+      if (!r.ok) { if (!refused(j)) setProblem(j?.message ?? 'לא הצלחנו לפתוח את הטופס. נסו שוב.'); return; }
+      begin(j as Page);
+    } catch { setProblem('אין חיבור כרגע. נסו שוב בעוד רגע.'); } finally { setGateBusy(false); }
+  }
   useEffect(() => {
     if (!d || done) return;
     try { sessionStorage.setItem(store, JSON.stringify({ d, files, step })); } catch { /* private mode */ }
@@ -71,6 +103,17 @@ export function Form101Wizard({ token }: { token: string }) {
   const visible = useMemo(() => STEPS.filter((s) => s.key !== 'spouse' || (d && married(d))), [d]);
   const current = visible[Math.min(step, visible.length - 1)];
   if (error) return <Shell><p className="mt-16 text-center text-lg" role="alert">{error}</p></Shell>;
+  if (page && gate && !d) return (
+    <Shell>
+      <div className="mt-8 rounded-2xl bg-white p-5 shadow-sm">
+        <p className="text-sm text-zinc-600">{page.employer}</p>
+        <h1 className="mt-1 text-xl font-bold">טופס 101 · שנת המס {page.taxYear}</h1>
+        <div className="mt-4"><FactorInput factor={gate.factor} value={answer} onChange={(v) => { setAnswer(v); setProblem(''); }} onEnter={unlock} disabled={gateBusy} /></div>
+        {problem && <p className="mt-2 text-[15px] text-red-700" role="alert">{problem}</p>}
+        <button type="button" className={`${primary} mt-4 w-full`} disabled={gateBusy} onClick={unlock}>{gateBusy ? 'בודק…' : 'המשך'}</button>
+      </div>
+    </Shell>
+  );
   if (!page || !d) return <Shell><p className="mt-16 text-center" aria-live="polite">טוען…</p></Shell>;
   if (done) return (
     <Shell>
@@ -103,10 +146,11 @@ export function Form101Wizard({ token }: { token: string }) {
     try {
       const fd = new FormData();
       fd.append('kind', kind);
+      if (gate) fd.append('answer', answer);
       fd.append('file', await fitFile(file), file.name);
       const r = await fetch(`/api/f101/${token}/file`, { method: 'POST', body: fd });
       const j = await r.json().catch(() => null);
-      if (!r.ok) { setProblem(j?.message ?? 'הקובץ לא נשמר. נסו שוב.'); return; }
+      if (!r.ok) { if (!refused(j)) setProblem(j?.message ?? 'הקובץ לא נשמר. נסו שוב.'); return; }
       setFiles((all) => [...all, j as Attached]);
     } catch { setProblem('אין חיבור כרגע. נסו שוב בעוד רגע.'); } finally { setUploading(null); }
   }
@@ -121,9 +165,10 @@ export function Form101Wizard({ token }: { token: string }) {
     setBusy(true); setProblem('');
     try {
       const r = await fetch(`/api/f101/${token}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data: d, attachments: files, signerName: sign.name, signature: sign.signature, confirm: sign.confirm }) });
+        body: JSON.stringify({ data: d, attachments: files, signerName: sign.name, signature: sign.signature, confirm: sign.confirm, ...(gate ? { answer } : {}) }) });
       const j = await r.json().catch(() => null);
       if (!r.ok) {
+        if (refused(j)) return;
         if (j?.code === 'missing' && j.step !== 'sign') { const i = visible.findIndex((s) => s.key === j.step); if (i >= 0) go(i); }
         if (j?.code === 'missing') setProblem(j.message); else setError(j?.message ?? 'הטופס לא נשמר. נסו שוב.');
         return;

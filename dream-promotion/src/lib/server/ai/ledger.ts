@@ -1,15 +1,19 @@
 import { adminDb } from '@/lib/server/admin';
-import { workBusiness } from '@/lib/server/business';
+import { businessOf, workBusiness } from '@/lib/server/business';
 
 /**
  * The generation ledger (public.ai_generations): one row per provider call, written by the
  * server only. Never throws — a ledger problem must not break a user's generation.
  * Without migration 500 the inserts fail quietly and a warning is logged once.
+ * 2.157.0: each row names its business explicitly (the one the caller works in — the same that the monthly cap of
+ * ai_spend_check counts, migration 9200), never left to the database's fill from the user alone.
  */
 export type GenerationType = 'text' | 'image' | 'video' | 'voice' | 'transcribe' | 'render';
 
 export interface GenerationStart {
   userId: string | null;
+  /** the business the call is charged to (default: the one the user works in now) */
+  businessId?: string | null;
   contentId?: string | null;
   type: GenerationType;
   provider: string;
@@ -47,8 +51,9 @@ export async function contentIdFrom(req: Request, userId: string | null): Promis
 
 export async function logGeneration(g: GenerationStart): Promise<string | null> {
   try {
+    const business = g.businessId !== undefined ? g.businessId : g.userId ? await businessOf(g.userId).catch(() => null) : null;
     const { data, error } = await adminDb().from('ai_generations').insert({
-      user_id: g.userId, content_id: g.contentId ?? null, generation_type: g.type, provider: g.provider, model: g.model,
+      user_id: g.userId, ...(business ? { business_id: business } : {}), content_id: g.contentId ?? null, generation_type: g.type, provider: g.provider, model: g.model,
       quality_mode: g.qualityMode ?? null, status: g.status ?? 'running',
       duration_seconds: g.durationSeconds ?? null, resolution: g.resolution ?? null,
       input_units: g.inputUnits ?? null, output_units: g.outputUnits ?? null,

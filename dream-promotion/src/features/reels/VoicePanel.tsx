@@ -7,8 +7,11 @@ import { Button, Card, Chip, Field, Input, Pill } from '@/components/ui/primitiv
 import { AdapterNote, Spinner } from '@/components/ui/feedback';
 import { Play, Plus, Trash, Sparkle } from '@/components/ui/Icon';
 import { cx } from '@/lib/utils';
+import { aiErrorMessage } from '@/lib/errors';
 
 export function voiceErrorText(code?: string, detail?: string) {
+  // 2.157.0: the monthly AI caps and our own refusals are not ElevenLabs' — the server's words, no provider named
+  if (code === 'business_cap' || code === 'platform_cap' || code === 'quota_unavailable' || code === 'too_many_running') return aiErrorMessage(code, detail);
   // ElevenLabs' own words, short — a generic line alone hid the real reason before
   const why = detail ? ` (ElevenLabs: ${detail.replace(/^\d+:\s*/, '').slice(0, 160)})` : '';
   if (code === 'quota_exceeded') return 'הגעתם למכסת הקריינות החודשית באפליקציה. היא מתאפסת בתחילת החודש.';

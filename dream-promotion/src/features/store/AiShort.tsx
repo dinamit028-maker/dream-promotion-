@@ -4,9 +4,12 @@ import { Button } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { AIService } from '@/lib/services/ai.service';
 import { useApp } from '@/lib/store';
+import { aiErrorMessage } from '@/lib/errors';
 import { type ShortAsk, type ShortCopy, wantsShortFill } from './page-ai';
 
+/** the words of a failed AI suggestion in the store. 2.157.0: the monthly caps (business_cap / platform_cap) — the server's words */
 export const aiErrorText = (e: any) => e?.code === 'no_api_key' ? 'ה-AI לא מוגדר בשרת (חסר ANTHROPIC_API_KEY).'
+  : e?.code === 'business_cap' || e?.code === 'platform_cap' ? aiErrorMessage(e.code, e?.message)
   : e?.code === 'quota_exceeded' ? String(e?.message || 'הגעתם למכסת ה-AI החודשית.')
   : e?.code === 'register_only' || e?.code === 'view_only' ? 'אין הרשאה לפעולה הזו.'
   : 'ה-AI לא הצליח הפעם — נסו שוב.';

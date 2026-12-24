@@ -50,7 +50,7 @@ export async function POST(req: Request) {
   const mime = file.type;
   if (!TYPES.has(mime)) return Response.json({ code: 'type', message: 'קריאה אוטומטית עובדת על JPEG / PNG / WEBP / PDF. בתמונה מאייפון (HEIC) — מצלמים שוב או ממלאים ידנית.' }, { status: 415 });
 
-  const r = await reserveUsage(c.userId, 'text', 1, { task: 'expense_scan' });
+  const r = await reserveUsage(c.userId, 'text', 1, { task: 'expense_scan' }, { business: c.businessId });
   if (r.denied) return r.denied;
   let slot: Reservation | null = r.reservation;
   const started = Date.now();
@@ -72,10 +72,12 @@ export async function POST(req: Request) {
     }
     const tin = res.usage?.input_tokens ?? 0, tout = res.usage?.output_tokens ?? 0;
     const cost = (tin * PRICES.anthropicScanIn + tout * PRICES.anthropicScanOut) / 1e6;
+    // 2.157.0: the ledger row first (ai_spend_check sums ai_generations), then commit — which releases the spend hold; the other
+    // order left a moment with neither the hold nor the row, when a parallel call could pass the cap. logGeneration never throws.
+    await logGeneration({ userId: c.userId, businessId: c.businessId, contentId: null, type: 'text', provider: 'anthropic', model: String(res.model ?? SCAN_MODEL), status: 'succeeded',
+      inputUnits: tin, outputUnits: tout, estimatedCostUsd: cost, actualCostUsd: cost, latencyMs: Date.now() - started, meta: { task: 'expense_scan', mime } });
     await commitUsage(slot!, { status: 'done', costUsd: cost, meta: { provider: 'anthropic', task: 'expense_scan', tin, tout } });
     slot = null;
-    void logGeneration({ userId: c.userId, contentId: null, type: 'text', provider: 'anthropic', model: String(res.model ?? SCAN_MODEL), status: 'succeeded',
-      inputUnits: tin, outputUnits: tout, estimatedCostUsd: cost, actualCostUsd: cost, latencyMs: Date.now() - started, meta: { task: 'expense_scan', mime } });
     if (res.stop_reason === 'refusal') return Response.json({ code: 'refused', message: 'הקריאה האוטומטית לא זמינה למסמך הזה — ממלאים ידנית.' }, { status: 422 });
     const text = (res.content ?? []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('\n');
     const start = text.indexOf('{'), end = text.lastIndexOf('}');

@@ -28,6 +28,9 @@ export const limitFor = (k: UsageKind) => {
 
 let admin: SupabaseClient | null = null;
 function db(): SupabaseClient | null {
+  // tests inject an in-memory database here (tests/security-phase4-ai.test.ts); never set in production
+  const injected = (globalThis as any).__DP_TEST_QUOTA_DB__;
+  if (injected) return injected;
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL, key = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!url || !key) return null;
   if (!admin) admin = createClient(url, key, { auth: { persistSession: false } });
@@ -73,7 +76,9 @@ const envInt = (name: string, def: number) => {
  * A slot reserved before spending. id is the usage row; null when the database functions
  * are not installed yet (then the older check-then-record path runs, see legacy).
  */
-export interface Reservation { id: string | null; userId: string | null; kind: UsageKind; units: number; legacy?: boolean }
+export interface Reservation { id: string | null; userId: string | null; kind: UsageKind; units: number; legacy?: boolean;
+  /** 2.157.0: the hold of the call's estimate on the monthly AI cap (ai_spend_check) — released by commitUsage / releaseUsage */
+  holdId?: string | null }
 
 const MISSING_FN = /reserve_usage|PGRST202|42883|function .* does not exist|schema cache/i;
 
@@ -82,11 +87,31 @@ const MISSING_FN = /reserve_usage|PGRST202|42883|function .* does not exist|sche
  * requests sent together cannot slip past the monthly quota, the number of jobs running at
  * once, or the per-minute limit. Returns { denied } with a ready 429 response, or { reservation }.
  * Afterwards call commitUsage (the provider accepted the job) or releaseUsage (it failed first).
+ * 2.157.0: first the monthly dollar caps of the business and of the platform (ai/spend.ts — ai_spend_check; before migration
+ * 9200 it lets everything through). The business: o.business when the route knows it, else the user's working business — a
+ * lookup that fails (not "no business") refuses the call (503): the business's cap is never skipped because the database did
+ * not answer. The estimate (estimateUsd) is held while the call runs; commitUsage / releaseUsage release it.
+ * (A super admin working inside a customer's business is charged to that business — the business they work in.)
  */
-export async function reserveUsage(userId: string | null, kind: UsageKind, units: number, meta: Record<string, unknown> = {}):
+export async function reserveUsage(userId: string | null, kind: UsageKind, units: number, meta: Record<string, unknown> = {},
+  o: { business?: string | null; estimateUsd?: number } = {}):
   Promise<{ denied: NextResponse; reservation?: undefined } | { denied?: undefined; reservation: Reservation }> {
   const sb = db();
   if (!sb) return { reservation: { id: null, userId, kind, units, legacy: true } };
+  // 2.157.0 (migration 9200): the business's and the platform's monthly dollars first — the per-user quota below stays as it was
+  const { spendGate, estimateUsd, releaseHold } = await import('./ai/spend');
+  let business: string | null = o.business ?? null;
+  if (o.business === undefined && userId) {
+    const { businessLookup } = await import('./business');
+    const found = await businessLookup(userId).catch(() => ({ business: null, error: true }));
+    if (found.error) return { denied: NextResponse.json({ code: 'quota_unavailable', message: 'לא ניתן לבדוק את המכסה כרגע. נסו שוב בעוד רגע.' }, { status: 503 }) };
+    business = found.business;
+  }
+  const gate = await spendGate(sb, business, o.estimateUsd ?? estimateUsd(kind, units, meta));
+  if (gate.denied) return { denied: gate.denied };
+  const holdId = gate.check?.hold_id ?? null;
+  // refused below (the per-user quota) or failed: the hold goes at once
+  const refuse = async (denied: NextResponse) => { await releaseHold(sb, holdId); return { denied }; };
   const g = GUARDS[kind];
   const { data, error } = await sb.rpc('reserve_usage', {
     p_user: userId, p_kind: kind, p_units: units, p_limit: limitFor(kind),
@@ -96,28 +121,38 @@ export async function reserveUsage(userId: string | null, kind: UsageKind, units
     if (MISSING_FN.test(`${error.code} ${error.message}`)) {
       console.warn('[quota] reserve_usage missing — run supabase/migrations/20261001000300. Falling back to the old check.');
       const over = await legacyDenied(userId, kind, units);
-      return over ? { denied: over } : { reservation: { id: null, userId, kind, units, legacy: true } };
+      return over ? refuse(over) : { reservation: { id: null, userId, kind, units, legacy: true, holdId } };
     }
     console.error('[quota] reserve failed:', error.message);
-    return { denied: NextResponse.json({ code: 'quota_unavailable', message: 'לא ניתן לבדוק את המכסה כרגע. נסו שוב בעוד רגע.' }, { status: 503 }) };
+    return refuse(NextResponse.json({ code: 'quota_unavailable', message: 'לא ניתן לבדוק את המכסה כרגע. נסו שוב בעוד רגע.' }, { status: 503 }));
   }
   const r = data as { ok: boolean; id?: string; reason?: string; used?: number; limit?: number; max?: number };
-  if (r.ok && r.id) return { reservation: { id: r.id, userId, kind, units } };
+  if (r.ok && r.id) return { reservation: { id: r.id, userId, kind, units, holdId } };
   if (r.reason === 'quota_exceeded') {
-    return { denied: NextResponse.json({
+    return refuse(NextResponse.json({
       code: 'quota_exceeded', kind, limit: r.limit, used: r.used, requested: units,
       message: `הגעתם למכסה החודשית: ${Math.round(Number(r.used ?? 0))} מתוך ${r.limit} ${LIMITS[kind].unit}.`,
-    }, { status: 429 }) };
+    }, { status: 429 }));
   }
   if (r.reason === 'too_many_running') {
-    return { denied: NextResponse.json({ code: 'too_many_running', kind, max: r.max,
-      message: `כבר רצות ${r.max} יצירות במקביל. חכו שאחת תסתיים ונסו שוב.` }, { status: 429 }) };
+    return refuse(NextResponse.json({ code: 'too_many_running', kind, max: r.max,
+      message: `כבר רצות ${r.max} יצירות במקביל. חכו שאחת תסתיים ונסו שוב.` }, { status: 429 }));
   }
   if (r.reason === 'rate_limited') {
-    return { denied: NextResponse.json({ code: 'rate_limited', kind, max: r.max,
-      message: 'יותר מדי בקשות בדקה האחרונה. נסו שוב בעוד רגע.' }, { status: 429 }) };
+    return refuse(NextResponse.json({ code: 'rate_limited', kind, max: r.max,
+      message: 'יותר מדי בקשות בדקה האחרונה. נסו שוב בעוד רגע.' }, { status: 429 }));
   }
-  return { denied: NextResponse.json({ code: 'bad_request', message: r.reason ?? 'refused' }, { status: 400 }) };
+  return refuse(NextResponse.json({ code: 'bad_request', message: r.reason ?? 'refused' }, { status: 400 }));
+}
+
+/** 2.157.0: the call is over — its hold on the monthly AI cap goes (best effort, never blocking; ai/spend.ts releaseHold) */
+async function releaseSpendHold(r: Reservation) {
+  if (!r.holdId) return;
+  const sb = db();
+  if (!sb) return;
+  const { releaseHold } = await import('./ai/spend');
+  await releaseHold(sb, r.holdId);
+  r.holdId = null;
 }
 
 /**
@@ -127,15 +162,23 @@ export async function reserveUsage(userId: string | null, kind: UsageKind, units
 export async function commitUsage(r: Reservation, o: { status: 'running' | 'done'; costUsd: number; requestId?: string; meta?: Record<string, unknown> }) {
   const sb = db();
   if (!sb) return;
-  if (r.legacy || !r.id) { await legacyRecord(r.userId, r.kind, r.units, o.costUsd, { ...(o.meta ?? {}), ...(o.requestId ? { requestId: o.requestId } : {}) }); return; }
-  const { error } = await sb.rpc('commit_usage', { p_id: r.id, p_status: o.status, p_cost: o.costUsd, p_request_id: o.requestId ?? null, p_meta: o.meta ?? {} });
-  if (error) console.warn('[quota] commit failed:', error.message);
+  try {
+    if (r.legacy || !r.id) { await legacyRecord(r.userId, r.kind, r.units, o.costUsd, { ...(o.meta ?? {}), ...(o.requestId ? { requestId: o.requestId } : {}) }); return; }
+    const { error } = await sb.rpc('commit_usage', { p_id: r.id, p_status: o.status, p_cost: o.costUsd, p_request_id: o.requestId ?? null, p_meta: o.meta ?? {} });
+    if (error) console.warn('[quota] commit failed:', error.message);
+  } finally {
+    // the provider has the call (its ledger row is written with it): the hold no longer counts — the database keeps counting
+    // a hold released after its check read the ledger, so the call is never counted as nothing
+    await releaseSpendHold(r);
+  }
 }
 
 /** The job failed before the provider accepted it: the units go back. Never throws. */
 export async function releaseUsage(r: Reservation, reason: string) {
   const sb = db();
-  if (!sb || r.legacy || !r.id) return;
+  if (!sb) return;
+  await releaseSpendHold(r);   // the call failed: its estimate no longer holds a part of the cap
+  if (r.legacy || !r.id) return;
   const { error } = await sb.rpc('release_usage', { p_id: r.id, p_reason: reason.slice(0, 200) });
   if (error) console.warn('[quota] release failed:', error.message);
 }

@@ -218,7 +218,7 @@ export default function ReelsPage() {
       if (v) { setClips({ 0: { status: 'done', url: v.url, kind: 'video' } as Clip }); setPresetVideo(null); }
       if (presetImage) { setPhotos({ 0: presetImage }); setPresetImage(null); }
     }
-    catch (e: any) { setPlanError(aiErrorMessage(e.code)); }
+    catch (e: any) { setPlanError(aiErrorMessage(e.code, e.message)); }
     finally { setPlanning(false); }
   }
 
@@ -290,7 +290,7 @@ export default function ReelsPage() {
       const list = (r.ideas ?? []).filter((x) => x?.brief);
       shownIdeas.current = [...list.map((x) => x.title), ...(more ? shownIdeas.current : [])].slice(0, 30);
       setIdeas(list);
-    } catch (e: any) { setIdeasError(aiErrorMessage(e.code)); }
+    } catch (e: any) { setIdeasError(aiErrorMessage(e.code, e.message)); }
     finally { setIdeasBusy(false); }
   }
 
@@ -307,7 +307,7 @@ export default function ReelsPage() {
       setScenes(scenes.map((s, n) => (n === i ? { ...s, videoPrompt: idea.videoPrompt, visual: idea.visual || s.visual } : s)));
       clearClip(i);
     } catch (e: any) {
-      setClips((c) => ({ ...c, [i]: { status: 'failed', error: aiErrorMessage(e.code) } }));
+      setClips((c) => ({ ...c, [i]: { status: 'failed', error: aiErrorMessage(e.code, e.message) } }));
     } finally { setRethinking(null); }
   }
 

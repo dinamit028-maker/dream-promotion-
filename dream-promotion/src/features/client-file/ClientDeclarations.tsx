@@ -9,6 +9,8 @@ import { useApp } from '@/lib/store';
 import { waLink } from '@/features/crm/crm';
 import { CLIENT_FILE_CHANGED } from './photos';
 import { REQUEST_LABEL, copyMessage, declarationMessage, initialPick, requestState, validOn, type RequestStatus } from './declarations';
+import { PhoneAsk } from '@/features/links/PhoneAsk';
+import { PHONE_NEEDED, cardPhoneOk } from '@/features/links/factor';
 
 /**
  * Health declarations in the client card (docs/CLIENT FILE ENGINEERING HE.md §5.2, 5.4): a badge at the top ("בתוקף
@@ -43,6 +45,8 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
   const [msg, setMsg] = useState<{ text: string; link?: string } | null>(null);
   const [purging, setPurging] = useState(false);
   const [confirmName, setConfirmName] = useState('');
+  // 2.157.0: the copy link opens only with the last 4 digits of the phone it is sent to — no phone on the card: ask first
+  const [askCopy, setAskCopy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const r = await api<Data>({ action: 'lead', leadId });
@@ -106,14 +110,20 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     await load();
   }
   /** 2.147: a personal link to the copy of one signed declaration, on WhatsApp to the customer's number (the window is
-   *  opened in the tap itself) */
-  async function sendCopy(id: string) {
-    const phone = useApp.getState().leads.find((l) => l.id === leadId)?.phone ?? '';
+   *  opened in the tap itself). 2.157.0: no phone on the card — "לאיזה מספר נשלח הקישור?" first (`sendTo`, the server sets it
+   *  as the link's factor); a link the server could not secure is not given */
+  async function sendCopy(id: string, sendTo?: string) {
+    const card = useApp.getState().leads.find((l) => l.id === leadId)?.phone ?? '';
+    // the same rule as the server (cardPhoneOk — 4 digits or more): "אין" or "12" on the card is no phone
+    const phone = sendTo || (cardPhoneOk(card) ? card : '');
+    if (!phone) { setMsg(null); setAskCopy(id); return; }
     const tried = Boolean(waLink(phone));
     const win = tried ? window.open('', '_blank') : null;
     setBusy(true); setMsg(null);
-    const r = await api<{ token: string; phone: string; firstName: string; business: string; title: string }>({ action: 'copy', declarationId: id });
+    const r = await api<{ token: string; phone: string; firstName: string; business: string; title: string }>({ action: 'copy', declarationId: id, ...(sendTo ? { phone: sendTo } : {}) });
     setBusy(false);
+    if (!r.ok && r.code === PHONE_NEEDED.code) { win?.close(); setAskCopy(id); return; }
+    setAskCopy(null);
     if (!r.ok) { win?.close(); setMsg({ text: r.error }); return; }
     const link = `${window.location.origin}/hc/${r.data.token}`;
     const url = waLink(r.data.phone, copyMessage(r.data.business, r.data.firstName, link));
@@ -149,7 +159,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
       const r = await fetch('/api/client-file/purge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ leadId, confirmName: confirmName }) });
       const j = await r.json().catch(() => null);
       if (!r.ok) { setMsg({ text: j?.message ?? 'המחיקה לא הצליחה — נסו שוב.' }); return; }
-      setMsg({ text: `תיק הלקוח של ${name} נמחק: ${j.counts.photos} צילומים, ${j.counts.declarations} הצהרות, ${j.counts.treatments} טיפולים. המחיקה נרשמה ביומן, בלי התוכן.` });
+      setMsg({ text: `תיק הלקוח של ${name} נמחק: ${j.counts.photos} צילומים, ${j.counts.declarations} הצהרות, ${j.counts.treatments} טיפולים. המחיקה נרשמה ביומן, בלי התוכן. עותק מוצפן נשאר בגיבוי עד 12 חודשים, ואז נמחק.` });
       setConfirmName(''); setPurging(false);
       window.dispatchEvent(new CustomEvent(CLIENT_FILE_CHANGED, { detail: leadId }));
       const { userId, businessId, hydrate } = useApp.getState();
@@ -281,18 +291,21 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
           })}
         </ul>
       )}
+      <PhoneAsk open={askCopy !== null} busy={busy} onCancel={() => setAskCopy(null)} onSend={(p) => { if (askCopy) void sendCopy(askCopy, p); }}
+        note="אין מספר טלפון בכרטיס הלקוח/ה. ההעתק נפתח רק עם 4 הספרות האחרונות של המספר שאליו נשלח הקישור." />
       {data.owner && (
         <div className="mt-4 border-t border-line pt-3">
           {!purging ? (
             <button type="button" className="text-xs text-(--danger) hover:underline" onClick={() => setPurging(true)}>🗑️ מחיקת תיק הלקוח (לבקשת הלקוח/ה)…</button>
           ) : (
             <div className="rounded-xl bg-red-500/10 p-3 text-sm">
-              <p className="mb-2 font-semibold">כל הצילומים, הטיפולים וההצהרות החתומות של הלקוח/ה יימחקו לצמיתות, כולל הקבצים. אי אפשר לשחזר.</p>
+              <p className="mb-2 font-semibold">כל הצילומים, הטיפולים וההצהרות החתומות של הלקוח/ה יימחקו מהמערכת, כולל הקבצים. אי אפשר להחזיר אותם מהמסך.</p>
+              <p className="mb-2 text-xs text-ink-2">עותק מוצפן נשאר בגיבוי עד 12 חודשים, ואז נמחק לצמיתות. אף אחד לא רואה אותו במערכת.</p>
               <p className="mb-2 text-xs text-muted">המחיקה נרשמת ביומן (מי ומתי), בלי התוכן. פרטי הקשר וההיסטוריה בכרטיס נשארים.</p>
               <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder="הקלידו את שם הלקוח/ה לאישור"
                 className="mb-2 w-full rounded-xl border border-line bg-surface px-3 py-2" aria-label="שם הלקוח/ה לאישור המחיקה" />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="primary" className="bg-red-600 shadow-none" disabled={busy || !confirmName.trim()} onClick={purge}>{busy ? <><Spinner />מוחק…</> : 'מחיקה לצמיתות'}</Button>
+                <Button size="sm" variant="primary" className="bg-red-600 shadow-none" disabled={busy || !confirmName.trim()} onClick={purge}>{busy ? <><Spinner />מוחק…</> : 'מחיקה מהמערכת'}</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setPurging(false); setConfirmName(''); }}>ביטול</Button>
               </div>
             </div>

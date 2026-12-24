@@ -3,7 +3,9 @@ import { superAdminOnly } from '@/lib/server/admin-auth';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { submitVideoDirect, videoProviders, videoStatus } from '@/lib/server/ai/router';
 import { ProviderError } from '@/lib/server/ai/types';
-import type { ProviderId } from '@/lib/server/ai/config';
+import { PRICES, type ProviderId } from '@/lib/server/ai/config';
+import { releaseHold, spendGate } from '@/lib/server/ai/spend';
+import { adminDb } from '@/lib/server/admin';
 
 export const runtime = 'nodejs';
 
@@ -38,11 +40,14 @@ export async function POST(req: Request) {
     const chosen = (Array.isArray(body.providers) ? body.providers : []).filter((p: string) => known.has(p as ProviderId)).slice(0, 4) as ProviderId[];
     if (!chosen.length) return NextResponse.json({ code: 'bad_request', message: 'choose providers' }, { status: 400 });
 
+    // 2.157.0: the platform's monthly AI cap counts a benchmark too (never a business's) — checked before any provider is called
+    const spend = await spendGate(adminDb(), null, (PRICES.falWanPerSec[resolution] ?? 0) * duration * chosen.length);
+    if (spend.denied) return spend.denied;
     const req2 = { prompt, duration, resolution, aspectRatio: '9:16', audio: true } as const;
     const results = await Promise.all(chosen.map(async (id) => {
       try { return { ok: true as const, startedAt: Date.now(), ...(await submitVideoDirect(id, { userId: gate, contentId: null }, { ...req2 })) }; }
       catch (e: any) { return { ok: false as const, provider: id, error: e instanceof ProviderError ? `${e.kind}: ${e.message}` : String(e?.message ?? e) }; }
-    }));
+    })).finally(() => releaseHold(adminDb(), spend.check?.hold_id));   // submitted (their ledger rows written) or failed: the hold goes
     return NextResponse.json({ duration, resolution, results });
   }
 

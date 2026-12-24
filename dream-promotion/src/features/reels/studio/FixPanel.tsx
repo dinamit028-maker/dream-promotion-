@@ -82,7 +82,7 @@ export function FixPanel({
       const raw = Array.isArray(r?.changes) ? r.changes : [];
       setAnswer({ summary: String(r?.summary ?? '').slice(0, 300), unsupported: String(r?.unsupported ?? '').slice(0, 300), ops, raw, of });
       setChosen(ops.map(() => true));
-    } catch (e: any) { setError(aiErrorMessage(e.code)); }
+    } catch (e: any) { setError(aiErrorMessage(e.code, e.message)); }
     finally { setAsking(false); }
   }
 

@@ -9,7 +9,9 @@ import { bizView, cleanEmail, emailOk, extendMonth, passwordProblem, todayIL, va
 import { FIRST_OF, type Milestones } from '@/features/admin/milestones';
 import { inviteWhatsapp } from '@/features/admin/invite';
 import { phoneDigits } from '@/features/crm/crm';
-import { createInvite, invitesMissing, NO_INVITES } from '@/lib/server/invites';
+import { createInvite, hashToken as inviteHash, invitesMissing, NO_INVITES } from '@/lib/server/invites';
+import { setLinkPhone } from '@/lib/server/link-phone';
+import { FACTOR_SET_FAILED, PHONE_NEEDED } from '@/features/links/factor';
 import { appOrigin } from '@/lib/server/paylinks';
 
 export const runtime = 'nodejs';
@@ -244,7 +246,10 @@ export async function PATCH(req: Request) {
       if (!emailOk(email)) return bad('נא לכתוב מייל תקין');
       const rawPhone = String(body.phone ?? '').trim();
       const phone = rawPhone ? phoneDigits(rawPhone) : '';
-      if (rawPhone && !/^[1-9]\d{8,14}$/.test(phone)) return bad('מספר הטלפון לא תקין.');
+      // 2.157.0 (migration 9200): the invite opens only with the last 4 digits of the phone it is sent to — so never without one
+      // (the screen asks "לאיזה מספר נשלח הקישור?"); the number is set on the link right after it is made. Never logged.
+      if (!rawPhone) return NextResponse.json(PHONE_NEEDED, { status: 409 });
+      if (!/^[1-9]\d{8,14}$/.test(phone)) return bad('מספר הטלפון לא תקין.');
       const access = accessOf(body.access);
       // the sign-in: theirs if confirmed; one never confirmed — confirmed now (whatever was typed at the sign-up stays theirs
       // until they choose a password); none — a new one with no password (only the link signs it in)
@@ -270,6 +275,11 @@ export async function PATCH(req: Request) {
       if (refused) return refused;
       const made = await createInvite(db, { business: id, user: uid, access, phone: phone || null, by: userId });
       if ('error' in made) return bad(invitesMissing(made.error) ? NO_INVITES : 'לא הצלחנו ליצור את הקישור. נסו שוב.', invitesMissing(made.error) ? 409 : 500);
+      if ((await setLinkPhone(db, 'join', inviteHash(made.token), phone)) === 'failed') {
+        // not handed out: the link stops at once
+        await db.from('member_invites').update({ revoked_at: new Date().toISOString() }).eq('token_hash', inviteHash(made.token)).is('used_at', null);
+        return NextResponse.json(FACTOR_SET_FAILED, { status: 500 });
+      }
       const { data: biz } = await db.from('businesses').select('name').eq('id', id).maybeSingle();
       const link = `${appOrigin(req)}/join/${made.token}`;
       return NextResponse.json({ ok: true, email, link, expiresAt: made.expiresAt,

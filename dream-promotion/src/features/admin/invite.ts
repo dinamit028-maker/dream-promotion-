@@ -34,4 +34,7 @@ export const JOIN_GONE: Record<string, string> = {
   expired: 'הקישור פג תוקף. בקשו קישור חדש.',
   revoked: 'נשלח קישור חדש במקום הזה — השתמשו בחדש.',
   closed: 'העסק לא פעיל כרגע.',
+  // 2.157.0: the second factor (migration 9200)
+  locked: 'הקישור ננעל. בקשו מהעסק קישור חדש.',
+  no_factor: 'לא ניתן לאמת את הקישור הזה. פנו לעסק לקישור חדש.',
 };

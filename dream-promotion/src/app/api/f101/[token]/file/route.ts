@@ -4,6 +4,7 @@ import { hashToken, isToken, sha256 } from '@/lib/server/declarations';
 import { adminDb } from '@/lib/server/admin';
 import { ATTACH_TYPES, FORM101_BUCKET, MAX_FILE_BYTES, MAX_LINK_FILES, linkGone, linkJson, openRequest, pendingFolder, sniffAttachment } from '@/lib/server/form101';
 import { ATTACH_LABEL } from '@/features/attendance/form101';
+import { checkFactor, factorRefusal, factorUnavailable } from '@/lib/server/link-factor';
 
 export const runtime = 'nodejs';
 
@@ -12,6 +13,7 @@ export const runtime = 'nodejs';
  * bucket, in the link's own folder; the answer is its path, which the signing POST names (and checks is really there). A photo
  * arrives resized by the page; the type is read from the file's first bytes, never from what the browser says.
  * 2.154.0: at most MAX_LINK_FILES (20) files in a link's folder.
+ * 2.157.0: the second factor's answer comes with the file (the form field `answer`) and is checked before anything is kept.
  */
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
@@ -23,6 +25,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   if ('error' in got) return got.error;
   let form: FormData;
   try { form = await req.formData(); } catch { return linkJson(400, { code: 'bad_request', message: 'הקובץ לא הגיע. נסו שוב.' }); }
+  const given = form.get('answer');
+  const answer = typeof given === 'string' && given.trim() ? given.trim().slice(0, 320) : null;
+  const check = await checkFactor(adminDb(), 'f101', hashToken(token), answer);
+  if ('error' in check) return factorUnavailable();
+  if (!check.legacy && check.answer.result !== 'ok') return factorRefusal(check.answer.result === 'ask' ? { ...check.answer, result: 'bad_answer' } : check.answer);
   const kind = String(form.get('kind') ?? '');
   const file = form.get('file');
   if (!(kind in ATTACH_LABEL) || !(file instanceof File)) return linkJson(400, { code: 'bad_request', message: 'הקובץ לא הגיע. נסו שוב.' });

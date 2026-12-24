@@ -53,13 +53,15 @@ export async function POST(req: Request) {
     });
     // ElevenLabs bills by character; the price per character depends on the plan (VOICE_USD_PER_1K_CHARS)
     const cost = PRICES.voicePer1k == null ? null : (text.length / 1000) * PRICES.voicePer1k;
-    await commitUsage(slot, { status: 'done', costUsd: cost ?? 0, meta: { provider: provider.id } });
-    void logGeneration({
+    // 2.157.0: the ledger row first (ai_spend_check sums ai_generations), then commit — which releases the spend hold; the other
+    // order left a moment with neither the hold nor the row, when a parallel call could pass the cap. logGeneration never throws.
+    await logGeneration({
       userId, contentId: await contentIdFrom(req, userId), type: 'voice', provider: provider.id,
       model: body.language === 'en' ? (process.env.ELEVENLABS_MODEL || 'eleven_multilingual_v2') : (process.env.ELEVENLABS_MODEL_HE || 'eleven_v3'),
       status: 'succeeded', inputUnits: text.length, durationSeconds: (out as any).durationSec ?? null,
       estimatedCostUsd: cost, latencyMs: Date.now() - started, meta: { voiceId: String(body.voiceId ?? ''), style: body.style ?? 'natural' },
     });
+    await commitUsage(slot, { status: 'done', costUsd: cost ?? 0, meta: { provider: provider.id } });
     return NextResponse.json(out);
   } catch (e: any) {
     const msg = e?.message ?? 'voice_error';

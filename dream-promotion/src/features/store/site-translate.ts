@@ -351,8 +351,10 @@ export function fillTheme(d: Draft, lang: Lang, values: Record<string, string>, 
 // ---- the run --------------------------------------------------------------------------------------------------------------------
 export type AskAnswer = { ok: true; translations: Record<string, string>; rejected: Record<string, string> } | { ok: false; code: string; message: string };
 /** an answer that stops the whole run (the rest would fail the same way) — the quota first */
-export const STOP_CODES = ['quota_exceeded', 'quota_unavailable', 'too_many_running', 'rate_limited', 'no_api_key', 'access_denied', 'unauthorized', 'ai_key_invalid', 'ai_no_credit', 'ai_model_missing'] as const;
+export const STOP_CODES = ['business_cap', 'platform_cap', 'quota_exceeded', 'quota_unavailable', 'too_many_running', 'rate_limited', 'no_api_key', 'access_denied', 'unauthorized', 'ai_key_invalid', 'ai_no_credit', 'ai_model_missing'] as const;
 export const STOP_HE: Record<string, string> = {
+  business_cap: 'נגמרה מכסת ה-AI של העסק לחודש הזה. מה שתורגם עד עכשיו נשמר — אפשר להמשיך בחודש הבא או אחרי הגדלת המכסה.',
+  platform_cap: 'שירות ה-AI עמוס כרגע, נסו שוב מאוחר יותר. מה שתורגם נשמר — התרגום ימשיך מאיפה שעצר.',
   quota_exceeded: 'מכסת ה-AI החודשית של העסק נגמרה. מה שתורגם עד עכשיו נשמר — אפשר להמשיך בחודש הבא או אחרי הגדלת המכסה.',
   quota_unavailable: 'לא ניתן לבדוק את מכסת ה-AI כרגע. מה שתורגם נשמר — נסו שוב בעוד רגע, והתרגום ימשיך מאיפה שעצר.',
   too_many_running: 'יותר מדי יצירות AI רצות עכשיו. מה שתורגם נשמר — נסו שוב בעוד רגע, והתרגום ימשיך מאיפה שעצר.',

@@ -1,5 +1,7 @@
 /** Turns provider error codes into something a marketer can act on. */
 export function videoErrorMessage(raw?: string, code?: string): { title: string; body: string } {
+  // 2.157.0: the monthly AI caps — the server's words, never a provider's
+  if (code === 'business_cap' || code === 'platform_cap') return { title: AI_CAP_MESSAGE[code], body: code === 'business_cap' ? 'המכסה מתחדשת בתחילת החודש. מנהל המערכת יכול להגדיל אותה.' : '' };
   const t = `${code ?? ''} ${raw ?? ''}`.toLowerCase();
   if (t.includes('quota_exceeded')) {
     return { title: 'הגעתם למכסת הווידאו החודשית', body: raw && !raw.startsWith('quota') ? raw : 'המכסה מתאפסת בתחילת החודש, או שאפשר להגדיל אותה במשתני הסביבה בשרת.' };
@@ -45,8 +47,25 @@ export function aiProviderCode(status?: number, message?: string): string {
   return 'ai_error';
 }
 
-export function aiErrorMessage(code?: string): string {
+/** 2.157.0 (migration 9200): the monthly AI caps — the server's words for them (lib/server/ai/spend.ts CAP_MESSAGE, the same) */
+export const AI_CAP_MESSAGE: Record<'business_cap' | 'platform_cap', string> = {
+  business_cap: 'נגמרה מכסת ה-AI של העסק לחודש הזה',
+  platform_cap: 'שירות ה-AI עמוס כרגע, נסו שוב מאוחר יותר',
+};
+export const isAiCapCode = (code: unknown): code is 'business_cap' | 'platform_cap' => code === 'business_cap' || code === 'platform_cap';
+
+/** Hebrew words the server sent (a refusal of ours — never a provider's English) */
+const hebrew = (m: unknown): m is string => typeof m === 'string' && /[\u0590-\u05FF]/.test(m);
+
+/**
+ * the words of a failed AI call, from its code. `serverMessage` — the server's own words: shown for the monthly caps
+ * (business_cap / platform_cap — 2.157.0) and the quota refusals when they are Hebrew, never a provider's text.
+ */
+export function aiErrorMessage(code?: string, serverMessage?: unknown): string {
   const t = (code ?? '').toLowerCase();
+  if (t === 'business_cap' || t === 'platform_cap') return hebrew(serverMessage) ? serverMessage : AI_CAP_MESSAGE[t];
+  if ((t === 'quota_unavailable' || t === 'quota_exceeded') && hebrew(serverMessage)) return serverMessage;
+  if (t === 'quota_unavailable') return 'לא ניתן לבדוק את המכסה כרגע. נסו שוב בעוד רגע.';
   if (t === 'ai_key_invalid') return 'מפתח ה-AI של המערכת לא תקין. פנו למנהל המערכת.';
   if (t === 'ai_no_credit') return 'נגמרה היתרה בחשבון ה-AI של המערכת. פנו למנהל המערכת.';
   if (t === 'ai_model_missing') return 'מודל ה-AI של המערכת לא זמין. פנו למנהל המערכת.';
