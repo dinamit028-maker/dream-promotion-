@@ -17,7 +17,11 @@ export const metadata: Metadata = {
   description: 'תארו את העסק, העלו תמונות, וקבלו פוסטים, רילסים, תוכנית שבועית וקמפיינים.',
   // home-screen app on iPhone (needed there for sale notifications)
   appleWebApp: { capable: true, title: 'Dream Promotion', statusBarStyle: 'black-translucent' },
-  icons: { icon: '/icons/icon-192.png', apple: '/icons/icon-180.png' },
+  icons: {
+    icon: [{ url: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' }],
+    // iPhone: the 180px icon, also at /apple-touch-icon.png (some iPhones ask there and never read the page)
+    apple: [{ url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
+  },
 };
 
 export const viewport: Viewport = {

@@ -198,5 +198,7 @@ button:disabled { cursor: not-allowed; }
 :root[data-theme='light'] .cal-hol { color: #5B2EE0; }
 /* today's date and a month's "+N": the app's colour; on the days' colours at night a lighter one, so it still reads (4.5:1) */
 .cal-accent { color: var(--primary); }
+/* today's square in the month view: a frame in the app's colour, kept when another day is chosen */
+.cal-today { box-shadow: inset 0 0 0 2px var(--primary); }
 :root:not([data-theme='light']) :is(.cal-fri, .cal-sat, .cal-chag) .cal-accent,
 :root:not([data-theme='light']) .cal-accent:is(.cal-fri, .cal-sat, .cal-chag) { color: #B59BFF; }

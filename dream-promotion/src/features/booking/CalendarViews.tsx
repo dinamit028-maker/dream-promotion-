@@ -245,10 +245,14 @@ export function MonthView({ date, onPick, ...p }: Base & { date: string; onPick:
             return (
               <button key={c.date} type="button" onClick={() => onPick(c.date)}
                 className={cx('flex min-h-[92px] min-w-0 flex-col justify-start overflow-hidden border-t border-line p-0.5 text-start sm:min-h-[110px] sm:p-1', i % 7 !== 0 && 'border-s',
-                  dayTone(c.date, chag), !c.inMonth && 'bg-surface-2 opacity-60', closed && 'cal-closed')}
+                  dayTone(c.date, chag), !c.inMonth && 'bg-surface-2 opacity-60', closed && 'cal-closed', c.date === p.today && 'cal-today')}
                 aria-label={`${formatIL(`${c.date}T12:00:00Z`, { weekday: 'long', day: 'numeric', month: 'long' })}${names(c.date) ? ` · ${names(c.date)}` : ''}: ${apptCount(list.length)}`}>
-                <span className={cx('mb-0.5 inline-block min-w-6 self-start rounded-full px-1 text-center text-xs font-bold',
-                  c.date === date ? 'bg-primary text-white' : c.date === p.today ? 'cal-accent' : 'text-ink-2')}>{Number(c.date.slice(8))}</span>
+                <span className="mb-0.5 flex items-center gap-1 self-start">
+                  <span className={cx('inline-block min-w-6 rounded-full px-1 text-center text-xs font-bold',
+                    c.date === date ? 'bg-primary text-white' : c.date === p.today ? 'cal-accent' : 'text-ink-2')}>{Number(c.date.slice(8))}</span>
+                  {/* today stays marked wherever the chosen day moves (a business asked: the month view must always show where today is) */}
+                  {c.date === p.today && <span className="cal-accent text-[10px] font-black leading-3 sm:text-[11px]">היום</span>}
+                </span>
                 <HolidayLine list={holidays.get(c.date) ?? []} wrap className="mb-0.5 px-0.5 text-[10px] leading-3 sm:text-[11px] sm:leading-4" />
                 {list.slice(0, 3).map((a) => (
                   <span key={a.id} className={cx('cal-appt mb-0.5 block truncate rounded px-1 text-[10.5px] font-bold sm:text-xs', `cal-${apptColor(p.staff, a.staffId)}`)}>
