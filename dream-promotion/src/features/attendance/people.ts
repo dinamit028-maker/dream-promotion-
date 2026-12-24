@@ -17,7 +17,7 @@ export interface PrivateDetails { employeeId: string; idNumber: string; payKind:
 export type AttRole = 'admin' | 'approver' | 'payroll' | 'viewer' | 'none';
 
 export const toEmployee = (r: any): Employee => ({
-  id: r.id, name: r.name, phone: r.phone ?? '', active: r.active !== false, token: r.token,
+  id: r.id, name: r.name, phone: r.phone ?? '', active: r.active !== false, token: r.token ?? '',   // '' = not shown to this person (2.156.0)
   code: r.employee_code ?? '', departmentId: r.department_id ?? null, title: r.title ?? '', trackId: r.track_id ?? null,
   startDate: r.start_date ?? null, endDate: r.end_date ?? null, createdAt: r.created_at, lastActiveAt: r.last_active_at ?? null, invitedAt: r.invited_at ?? null,
 });

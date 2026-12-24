@@ -14,6 +14,7 @@
 #  11. 8 paid orders of one new customer (her phone in 8 spellings) recorded at once (3600) → one lead, 8 sales
 #  12. 8 connections record the same paid order at once (3600) → one sale, one stock movement
 #  13. 8 connections take the last 3 treatments of a package, and 8 deduct one session (4200) → exactly 3, exactly one
+#      (the sessions as the server, client_session_add_as — 9100)
 #  14. payment links (4300): 8 links of ₪300 on one invoice of ₪1,180 at once → exactly 3; the provider's answer for one link
 #      8 times at once → paid once; 8 different transactions for one link at once → one pays it, 7 are logged as double
 #  15. plans and reminders (4400): 8 connections make a plan for one invoice at once → one plan (and with "replace", one in force);
@@ -260,7 +261,12 @@ q "insert into public.leads (id, user_id, business_id, name) values ('$PKL', '$U
      ('$PK3', '$B', '$U', '$PKL', 'שלושה אחרונים', 3, 0), ('$PK9', '$B', '$U', '$PKL', 'הרבה', 50, 0);
    insert into public.client_sessions (id, business_id, treatment_id, lead_id, notes) values ('$PKS', '$B', '$PKT', '$PKL', 'one');" >/dev/null
 # 8 sessions, each with its deduction, race for 3 treatments: a refused deduction takes its session with it
-for w in $(seq 8); do worker_script "$TMP/pkg-$w.sql" 1 "select public.client_session_add('$PKL', '$PKT', null, 'race-$w', '$PK3');"; done
+# 2.156 (9100): the browser no longer writes client_sessions — the server records a session through client_session_add_as
+for w in $(seq 8); do
+  printf 'begin;\n%s\nselect public.client_session_add_as(%s, %s, %s, %s, null, %s, %s);\ncommit;\n' \
+    "$SR" "'$U'" "'$B'" "'$PKL'" "'$PKT'" "'race-$w'" "'$PK3'" > "$TMP/pkg-$w.sql"
+  chmod 644 "$TMP/pkg-$w.sql"
+done
 run_parallel pkg
 r=$(q "select (select count(*) from public.client_package_uses where package_id = '$PK3' and returned_at is null) || ' ' ||
               (select count(*) from public.client_sessions where lead_id = '$PKL' and notes like 'race-%')")

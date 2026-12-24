@@ -42,8 +42,14 @@ rows() {
   echo "settings $(q "select md5(string_agg((to_jsonb(s) - 'exports_pdf_only' - 'employer_deductions_file' - 'employer_phone')::text, '|')) from public.timeclock_settings s")"
 }
 seen() {
+  # 9100 (2.156): the browser reads the hourly rate only through employees_pay() — the owner's path once it is there
+  local emps="select 'emps ' || count(*) || ' ' || string_agg(name || ':' || coalesce(hourly_rate::text, '-'), ',' order by name) from public.employees;"
+  if [ "$(q "select to_regprocedure('public.employees_pay()') is not null")" = t ]; then
+    emps="select 'emps ' || count(*) || ' ' || string_agg(e.name || ':' || coalesce(p.hourly_rate::text, '-'), ',' order by e.name)
+            from public.employees e left join public.employees_pay() p on p.id = e.id;"
+  fi
   q "begin; set local role authenticated; select set_config('request.jwt.claim.sub', '$O', true);
-     select 'emps ' || count(*) || ' ' || string_agg(name || ':' || coalesce(hourly_rate::text, '-'), ',' order by name) from public.employees;
+     $emps
      select 'shifts ' || count(*) || ' ' || count(*) filter (where clock_out is null) from public.time_entries;
      commit;" | grep -v '^$' | grep -v 'set_config\|^[0-9a-f-]*$'
 }

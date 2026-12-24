@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { failed } from '@/lib/server/fail';
 import { adminDb } from '@/lib/server/admin';
 import { requireAdmin } from '@/lib/server/admin-auth';
-import { accessOf, isSuperAdmin, type Access } from '@/lib/server/business';
+import { accessOf, isSuperAdmin, superAdminFlag, type Access } from '@/lib/server/business';
 import { likeExact, signedUpUser } from '@/lib/server/admin-users';
 import { israelToIso } from '@/lib/il-time';
 import { bizView, cleanEmail, emailOk, extendMonth, passwordProblem, todayIL, validSlug, weakPasswordError } from '@/features/admin/business-state';
@@ -265,7 +265,7 @@ export async function PATCH(req: Request) {
           await db.from('profiles').upsert({ id: uid, email }, { onConflict: 'id' });
         }
       }
-      if (await isSuperAdmin(uid)) return bad('מנהל-על לא מזמינים מכאן.');
+      if (await superAdminFlag(uid)) return bad('מנהל-על לא מזמינים מכאן.');   // the account, not a session (2.156.0)
       const refused = await joinOnly(db, id, uid, access);
       if (refused) return refused;
       const made = await createInvite(db, { business: id, user: uid, access, phone: phone || null, by: userId });
@@ -284,7 +284,7 @@ export async function PATCH(req: Request) {
       if (!uid) return bad('המשתמש לא נמצא');
       const { data: m } = await db.from('business_members').select('user_id').eq('business_id', id).eq('user_id', uid).maybeSingle();
       if (!m) return bad(`${email} לא חבר/ה בעסק הזה.`);
-      if (await isSuperAdmin(uid)) return bad('סיסמה של מנהל-על לא משנים מכאן.');
+      if (await superAdminFlag(uid)) return bad('סיסמה של מנהל-על לא משנים מכאן.');
       const { error } = await db.auth.admin.updateUserById(uid, { password });
       return error ? bad(weakPasswordError(error.message) ?? 'לא הצלחנו לשמור את הסיסמה. נסו שוב.') : NextResponse.json({ ok: true });
     }

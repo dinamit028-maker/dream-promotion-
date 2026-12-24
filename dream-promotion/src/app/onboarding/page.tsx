@@ -7,6 +7,7 @@ import { useAiReady } from '@/hooks/useAiReady';
 import { Button, Chip, Field, Input, Textarea } from '@/components/ui/primitives';
 import { AiUnavailable, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
+import { CodeGate } from '@/features/auth/CodeGate';
 
 const STEPS = [
   { t: 'ספרו לנו על העסק', s: 'כמה שורות, וה-AI כבר יבין את השפה שלכם.' },
@@ -18,7 +19,12 @@ const STEPS = [
 const GOALS = ['יותר פניות', 'יותר תורים', 'יותר עוקבים', 'יותר מכירות', 'מודעות למותג'];
 const TONES = ['מקצועי', 'יוקרתי', 'חברי', 'נועז', 'מינימלי', 'כיפי'];
 
-export default function Onboarding() {
+// 2.156.0: the wizard opens only once the code of two-step sign-in is in (an aal1 session that needs it — the code screen)
+export default function OnboardingPage() {
+  return <CodeGate><Onboarding /></CodeGate>;
+}
+
+function Onboarding() {
   const router = useRouter();
   const aiReady = useAiReady();
   const { brand, setBrand, setAnalysis, finishOnboarding } = useApp();

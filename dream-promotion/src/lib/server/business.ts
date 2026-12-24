@@ -1,4 +1,5 @@
 import { adminDb } from './admin';
+import { requestToken, superAdminSessionOk } from './mfa';
 
 /**
  * Multi-business access on the server (the service role bypasses RLS, so every route checks here).
@@ -18,9 +19,23 @@ export function businessIsActive(b: Pick<BusinessRow, 'status' | 'paid_until' | 
   return todayIL(now) <= last.toISOString().slice(0, 10);
 }
 
-export async function isSuperAdmin(userId: string): Promise<boolean> {
+/** Is this ACCOUNT a super admin (profiles.is_super_admin)? — the account's standing, not the session: for questions about
+ *  another person ("never invite a super admin"). Every permission check uses isSuperAdmin. */
+export async function superAdminFlag(userId: string): Promise<boolean> {
   const { data } = await adminDb().from('profiles').select('is_super_admin').eq('id', userId).maybeSingle();
   return Boolean(data?.is_super_admin);
+}
+
+/**
+ * May this user act as the super admin in this request?
+ * 2.156.0 (two-step sign-in, the database's is_super_admin() rule): the flag, and — when the request is the person's own
+ * session — no verified MFA factor, or a session that entered the code (aal2). An aal1 session of a super admin with a
+ * factor is an ordinary member here, as in the database. `token` = the request's bearer token; omitted → read from the
+ * request being served (next/headers). See lib/server/mfa.ts.
+ */
+export async function isSuperAdmin(userId: string, token?: string | null): Promise<boolean> {
+  if (!(await superAdminFlag(userId))) return false;
+  return superAdminSessionOk(userId, token === undefined ? await requestToken() : token);
 }
 
 export async function canUseBusiness(userId: string, businessId: string | null): Promise<boolean> {
@@ -65,8 +80,20 @@ export async function workBusiness(userId: string): Promise<string> {
 
 /** the business this user is working in now (their choice, else their first membership) */
 export async function businessOf(userId: string): Promise<string | null> {
-  const { data } = await adminDb().rpc('business_for_user', { uid: userId });
-  return (data as string | null) ?? null;
+  const db = adminDb();
+  const { data } = await db.rpc('business_for_user', { uid: userId });
+  const biz = (data as string | null) ?? null;
+  if (!biz) return null;
+  // 2.156.0: business_for_user trusts profiles.is_super_admin and answers current_business_id even where the person is not a
+  // member — that is taken only from a super admin who passes the two-step rule (isSuperAdmin). A flagged person who does
+  // not (aal1 with a verified factor) works in a business of their own, as anyone else (whom the function answers only so)
+  if (!(await superAdminFlag(userId)) || await isSuperAdmin(userId)) return biz;
+  const { data: row, error } = await db.from('business_members').select('business_id').eq('business_id', biz).eq('user_id', userId).maybeSingle();
+  if (error) { console.error('[business] businessOf membership failed', (error as { code?: string }).code ?? ''); return null; }
+  if (row) return biz;
+  const { data: first, error: e2 } = await db.from('business_members').select('business_id').eq('user_id', userId).limit(1);
+  if (e2) return null;
+  return ((first ?? []) as { business_id?: string }[])[0]?.business_id ?? null;
 }
 
 /**
@@ -104,6 +131,9 @@ export async function memberAccessRead(userId: string, businessId: string | null
     console.error('[business] memberAccess failed', (error as { code?: string }).code ?? '');
     return null;
   }
+  // 2.156.0: no row of a flagged super admin who did not pass the two-step rule (aal1 with a verified factor) — the
+  // narrowest access, never the legacy "no row = full" (business_for_user answers anyone else's memberships only)
+  if (!data && await superAdminFlag(userId)) return 'register';
   return accessOf((data as { access?: string } | null)?.access);
 }
 /** a cashier or a calendar member — everything a cashier may not do (the name is from before 2.109) */
@@ -118,7 +148,8 @@ export async function registerOnly(userId: string): Promise<boolean> {
 export const VIEW_ONLY = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות או לפרסם.' } as const;
 export type Role = 'owner' | 'editor' | 'viewer';
 /**
- * the role of a member in a business; the super admin, and a missing row, count as 'owner' (the other checks refuse them).
+ * the role of a member in a business; the super admin, and a missing row, count as 'owner' (the other checks refuse them) —
+ * 2.156.0: but a missing row of a flagged super admin who did not pass the two-step rule is 'viewer'.
  * 2.154.0: a database error (but a missing column, 42703) fails CLOSED — 'viewer', which writes nothing.
  */
 export async function memberRole(userId: string, businessId: string | null): Promise<Role> {
@@ -129,6 +160,7 @@ export async function memberRole(userId: string, businessId: string | null): Pro
     console.error('[business] memberRole failed', (error as { code?: string }).code ?? '');
     return 'viewer';
   }
+  if (!data && await superAdminFlag(userId)) return 'viewer';   // 2.156.0: as memberAccessRead — writes nothing
   const r = (data as { role?: string } | null)?.role;
   return r === 'viewer' ? 'viewer' : r === 'editor' ? 'editor' : 'owner';
 }

@@ -6,6 +6,11 @@
 --   super admin X (member of neither)
 -- Every check raises "CHECK FAILED: …" when the database does not behave.
 \set ON_ERROR_STOP 1
+-- 2.156 (migration 9100): the browser has no privilege on the client file's health tables any more — the server reads and writes
+-- them. Their row-level security stays as the second line; this file checks it with the privileges of before 9100 put back for
+-- this file only (taken again at its end).
+grant select, insert, update, delete on public.declarations, public.declaration_requests, public.client_photos,
+  public.client_treatments, public.client_sessions to authenticated;
 set client_min_messages = warning;
 
 create or replace function pg_temp.check(ok boolean, msg text) returns void language plpgsql as $$
@@ -501,3 +506,6 @@ select pg_temp.check(not has_function_privilege('authenticated', 'public.client_
 select pg_temp.check(not has_function_privilege('authenticated', 'public.client_files_allowed_for(uuid, uuid)', 'execute'), 'allowed_for: the server only');
 select pg_temp.check(not has_function_privilege('anon', 'public.client_file_view(text, uuid)', 'execute'), 'anon logs nothing');
 
+-- 9100: the privileges this file put back, taken again
+revoke all on public.declarations, public.declaration_requests, public.client_photos, public.client_treatments, public.client_sessions
+  from authenticated;

@@ -98,6 +98,9 @@ export class FakeSupabase {
   applyKitCalls = 0;
   /** 2.87: client_files_allowed() for the signed-in user (the owner: yes) */
   clientFiles = true;
+  /** 2.156: migration 20261224009100 is in the database (client_file_log_lead / client_session_add_as / _cancel_as,
+   *  employees_pay) — false: as before it (the card writes from the browser, the pay is read from the table) */
+  security9100 = true;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -2522,6 +2525,37 @@ export class FakeSupabase {
     }
     // 2.87: the client file's people (the owner here), and a session + its deduction in one step (all or nothing)
     if (fn === 'client_files_allowed') return { status: 200, body: this.clientFiles };
+    // 2.156 (migration 9100): the client file's server functions, for the service role — the same rules as the browser's
+    if (fn === 'client_files_allowed_for') return { status: 200, body: this.clientFiles };
+    if (/^(client_file_log_lead|client_session_add_as|client_session_cancel_as|employees_pay)$/.test(fn) && !this.security9100) {
+      return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+    }
+    if (fn === 'client_file_log_lead') {
+      if (!this.clientFiles || !this.t('leads').some((l) => l.id === args.p_lead)) return { status: 400, body: { code: '42501', message: 'not allowed' } };
+      const v: Row = { id: randomUUID(), business_id: args.p_business, user_id: args.p_user, lead_id: args.p_lead, object: 'client_file', object_id: args.p_lead, action: 'view', created_at: now() };
+      this.t('client_file_views').push(v);
+      return { status: 200, body: v.id };
+    }
+    if (fn === 'client_session_add_as') {
+      return this.rpc('client_session_add', { p_lead: args.p_lead, p_treatment: args.p_treatment, p_at: args.p_at, p_notes: args.p_notes, p_package: args.p_package, p_id: args.p_id });
+    }
+    if (fn === 'client_session_cancel_as') {
+      if (!this.clientFiles) return { status: 400, body: { code: '42501', message: 'not allowed' } };
+      const r = this.t('client_sessions').find((x) => x.id === args.p_session);
+      if (!r || r.cancelled_at) return { status: 200, body: false };
+      const patch: Row = { cancelled_at: now(), cancel_reason: args.p_reason ?? '' };
+      const e = this.beforeUpdate('client_sessions', r, patch);
+      if (e) return { status: 400, body: { code: 'P0001', message: e } };
+      const old = { ...r }; Object.assign(r, patch); this.afterUpdate('client_sessions', old, r);
+      return { status: 200, body: true };
+    }
+    if (fn === 'employees_pay') {
+      if (!this.attendanceTables) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+      const role = (this as any).attendanceRole ?? 'admin';
+      if (role !== 'admin' && role !== 'payroll') return { status: 200, body: [] };
+      return { status: 200, body: this.t('employees').map((e) => ({ id: e.id, hourly_rate: e.hourly_rate ?? null, commission_service_pct: e.commission_service_pct ?? 0,
+        commission_product_pct: e.commission_product_pct ?? 0, token: role === 'admin' ? e.token : null })) };
+    }
     if (fn === 'client_session_add') {
       if (!this.clientFiles) return { status: 400, body: { code: '42501', message: 'not allowed' } };
       // the id fixed on the device: a retry of the same call is the same session

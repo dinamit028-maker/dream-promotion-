@@ -22,14 +22,19 @@ import type { ModuleGroup } from './module-nav';
  */
 
 /** every screen the person may open now: a module's own menu first (when inside one), then the app's */
-export function useMenuEntries(o: { admin?: boolean; moduleName?: string; moduleGroups?: ModuleGroup[] } = {}): MenuEntry[] {
+export function useMenuEntries(o: { admin?: boolean; moduleName?: string; moduleGroups?: ModuleGroup[]; enabled?: boolean } = {}): MenuEntry[] {
   const multi = useLocations((x) => multiLocation(x.state));
   const [journal, setJournal] = useState(false);
+  // 2.156.0: `enabled` = false while the code screen of two-step sign-in is up — nothing is asked until the code is in
+  const enabled = o.enabled !== false;
   // the journal's screen exists once its migration is in the database (asked once an app open)
-  useEffect(() => { let alive = true; void journalReady().then((v) => { if (alive) setJournal(v); }); return () => { alive = false; }; }, []);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true; void journalReady().then((v) => { if (alive) setJournal(v); }); return () => { alive = false; };
+  }, [enabled]);
   // 2.123: "הנהלת חשבונות" — under the menu's own condition (ledger.ts showBooksArea; asked only with the whole of the money)
   const access = useApp((s) => s.access);
-  const area = useBooksArea(access === 'full');
+  const area = useBooksArea(access === 'full' && enabled);
   const books = showBooksArea({ ready: area.state != null, state: area.state, access });
   const { admin, moduleName, moduleGroups } = o;
   return useMemo(() => dedupe([...(moduleName && moduleGroups ? moduleEntries(moduleName, moduleGroups) : []), ...appEntries({ multi, admin, journal, books })]),

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from './admin';
+import { bearerOf, rememberVerified } from './jwt-claims';
 import { isSuperAdmin } from './business';
 
 /**
@@ -11,14 +12,16 @@ export function adminEmails(): string[] {
 }
 
 export async function adminFromRequest(req: Request): Promise<{ id: string; email: string } | null> {
-  const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const token = bearerOf(req.headers.get('authorization'));
   if (!token) return null;
   try {
     const { data } = await adminDb().auth.getUser(token);
     const email = data.user?.email?.toLowerCase();
     if (!data.user || !email) return null;
-    // the platform owner (profiles.is_super_admin — never settable from the browser) or ADMIN_EMAILS
-    if (!adminEmails().includes(email) && !(await isSuperAdmin(data.user.id))) return null;
+    rememberVerified(token, data.user.id);
+    // the platform owner (profiles.is_super_admin — never settable from the browser; 2.156.0: with the two-step rule,
+    // checked against this very token) or ADMIN_EMAILS
+    if (!adminEmails().includes(email) && !(await isSuperAdmin(data.user.id, token))) return null;
     return { id: data.user.id, email };
   } catch { return null; }
 }
@@ -36,6 +39,6 @@ export async function requireAdmin(req: Request) {
 export async function superAdminOnly(req: Request): Promise<string | Response> {
   const r = await requireAdmin(req);
   if (!r.admin) return r.denied ?? NextResponse.json({ code: 'forbidden' }, { status: 403 });
-  if (!(await isSuperAdmin(r.admin.id))) return NextResponse.json({ code: 'forbidden', message: 'מנהל-על בלבד' }, { status: 403 });
+  if (!(await isSuperAdmin(r.admin.id, bearerOf(req.headers.get('authorization'))))) return NextResponse.json({ code: 'forbidden', message: 'מנהל-על בלבד' }, { status: 403 });
   return r.admin.id;
 }
