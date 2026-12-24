@@ -80,20 +80,29 @@ export async function workBusiness(userId: string): Promise<string> {
 
 /** the business this user is working in now (their choice, else their first membership) */
 export async function businessOf(userId: string): Promise<string | null> {
+  return (await businessLookup(userId)).business;
+}
+
+/**
+ * businessOf, telling "no business" apart from "the lookup failed" (2.157.0 — the AI cap must not be skipped because the
+ * database did not answer): { business: null, error: false } — the person has no business; error: true — unknown (refuse).
+ */
+export async function businessLookup(userId: string): Promise<{ business: string | null; error: boolean }> {
   const db = adminDb();
-  const { data } = await db.rpc('business_for_user', { uid: userId });
+  const { data, error: rpcErr } = await db.rpc('business_for_user', { uid: userId });
+  if (rpcErr) { console.error('[business] business_for_user failed', (rpcErr as { code?: string }).code ?? ''); return { business: null, error: true }; }
   const biz = (data as string | null) ?? null;
-  if (!biz) return null;
+  if (!biz) return { business: null, error: false };
   // 2.156.0: business_for_user trusts profiles.is_super_admin and answers current_business_id even where the person is not a
   // member — that is taken only from a super admin who passes the two-step rule (isSuperAdmin). A flagged person who does
   // not (aal1 with a verified factor) works in a business of their own, as anyone else (whom the function answers only so)
-  if (!(await superAdminFlag(userId)) || await isSuperAdmin(userId)) return biz;
+  if (!(await superAdminFlag(userId)) || await isSuperAdmin(userId)) return { business: biz, error: false };
   const { data: row, error } = await db.from('business_members').select('business_id').eq('business_id', biz).eq('user_id', userId).maybeSingle();
-  if (error) { console.error('[business] businessOf membership failed', (error as { code?: string }).code ?? ''); return null; }
-  if (row) return biz;
+  if (error) { console.error('[business] businessOf membership failed', (error as { code?: string }).code ?? ''); return { business: null, error: true }; }
+  if (row) return { business: biz, error: false };
   const { data: first, error: e2 } = await db.from('business_members').select('business_id').eq('user_id', userId).limit(1);
-  if (e2) return null;
-  return ((first ?? []) as { business_id?: string }[])[0]?.business_id ?? null;
+  if (e2) return { business: null, error: true };
+  return { business: ((first ?? []) as { business_id?: string }[])[0]?.business_id ?? null, error: false };
 }
 
 /**

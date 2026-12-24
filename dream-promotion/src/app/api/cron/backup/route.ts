@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cronAllowed } from '@/lib/server/secret-check';
 import { adminDb } from '@/lib/server/admin';
-import { backupCron } from '@/lib/server/backup';
+import { backupCron, CRON_DEADLINE_MS } from '@/lib/server/backup';
 import { keepUnsavedOriginals } from '@/lib/server/doc-share';
 import { replayPending } from '@/lib/server/books';
 
@@ -18,6 +18,12 @@ export const maxDuration = 60;
  * are rendered again with "מקור" and kept (keepUnsavedOriginals, the accountant's answer 6 נוסף).
  * Then (2.121, up to 8 seconds): the books' sources that did not post are posted again (replayPending → gl_replay_pending, migration
  * 7100) — before the backup, so the night's copy has them; a database without it — skipped.
+ * 2.157.0 (migration 20261224009200): the books as before (sealed with BACKUP_ENC_KEY, AES-256-GCM; plain without it); with a
+ * valid key also the monthly personal run of each business (sealed only), the stored files (encrypted, small ones a few at a
+ * time, the rest the next day) and once a month a restore drill (lib/server/backup.ts). Without a valid key the personal data is
+ * never exported — the super admin is told (the daily alert). Never a failure because of the key.
+ * The time: everything (the originals and the books' replay included) ends by 45 seconds from the start; the closing steps (the
+ * expiry, the alert) are bounded after it (FINALLY_MS each) — well under the function's 60.
  * The answer carries counts only — never a business, a table's content or a path.
  */
 const allowed = (req: Request) => cronAllowed(req);
@@ -29,7 +35,9 @@ export async function GET(req: Request) {
     const originals = await keepUnsavedOriginals(db, start + 10_000).catch(() => ({ ready: false, kept: 0, failed: 0, left: 0 }));
     const books = await replayPending(db, Date.now() + 8_000).catch(() => ({ ready: false, posted: 0, failed: 0, skipped: 0, left: null, calls: 0 }));
     // the originals that could not be kept go into the same alert (counts only)
-    const r = await backupCron(db, Date.now(), start + 45_000, { originalsFailed: originals.failed });
+    // 2.157.0: 45 seconds in all (the function may run 60) — the tables, the monthly restore drill and the file copies; the
+    // closing steps after it are bounded (backup.ts FINALLY_MS)
+    const r = await backupCron(db, Date.now(), start + CRON_DEADLINE_MS, { originalsFailed: originals.failed });
     return NextResponse.json({ ...r, originals, books }, { status: r.ready ? 200 : 503 });
   } catch (e: any) {
     console.error('[cron/backup]', e?.name ?? 'error');

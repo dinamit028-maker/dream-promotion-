@@ -76,6 +76,8 @@ before(() => {
       if (fn === 'business_for_user') return { data: current[a.uid] ?? null, error: null };
       if (fn === 'client_files_allowed_for') return { data: allowed.has(`${a.p_user}:${a.p_business}`), error: null };
       if (fn === 'client_file_owner_for') return { data: owners.has(`${a.p_user}:${a.p_business}`), error: null };
+      // before migration 9200 (2.157.0): no second factor — /hc as before (tests/security-phase4-links.test.ts: with it)
+      if (fn.startsWith('link_factor')) return { data: null, error: { code: 'PGRST202', message: `Could not find the function public.${fn}` } };
       if (fn === 'client_file_log_view') { events.push(`log:${a.p_id}`); return { data: NOA, error: null }; }
       if (fn === 'client_file_purge') {
         if (!owners.has(`${a.p_user}:${a.p_business}`)) return { data: null, error: { message: 'not allowed' } };

@@ -7,13 +7,22 @@ import { Button, Card, Field, Input } from '@/components/ui/primitives';
 import { Spinner } from '@/components/ui/feedback';
 import { PASSWORD_RULE_HE, passwordProblem, weakPasswordError } from './business-state';
 import { JOIN_GONE } from './invite';
+import { FactorInput } from '@/features/links/FactorInput';
+import { answerOk, factorMessage, isFactorKind, type FactorKind } from '@/features/links/factor';
 
 /**
  * The invited person's page (2.114): /join/<token>. "כניסה" signs them in once (the server's one-time sign-in, turned into a
  * session here), then they choose their own password — a "new password" field with their email as the user name, so the phone
  * offers a strong one and saves it — and they go to their screens. Nothing is used before the tap (a preview reads the page).
+ * 2.157.0: the page never gets the email before the tap (it comes back with the sign-in); when the server asks (`factor`), "כניסה"
+ * needs the last 4 digits of the phone the invite was sent to (an invite is always sent to a phone — the super admin is asked
+ * for the number before it is made). A temporary failure of the server (503, 5xx, 429) is not "the link is gone": the page says
+ * so and offers to try again.
  */
-type Step = 'loading' | 'gone' | 'ready' | 'password' | 'done';
+type Step = 'loading' | 'gone' | 'retry' | 'ready' | 'password' | 'done';
+/** the words of a failure that is not about the link (the server or the network did not answer) */
+export const JOIN_TEMPORARY = 'שגיאה זמנית, נסו שוב';
+const temporary = (status: number) => status === 503 || status === 429 || status >= 500;
 
 export function JoinScreen({ token }: { token: string }) {
   const router = useRouter();
@@ -26,7 +35,10 @@ export function JoinScreen({ token }: { token: string }) {
   const [password, setPassword] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [factor, setFactor] = useState<FactorKind | null>(null);
+  const [answer, setAnswer] = useState('');
 
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
     (async () => {
@@ -34,23 +46,28 @@ export function JoinScreen({ token }: { token: string }) {
         const r = await fetch(`/api/join/${token}`, { cache: 'no-store' });
         const j = await r.json().catch(() => null);
         if (!live) return;
+        // the server could not check the link now (503 unavailable, a 5xx, too many requests): not "not found" — try again
+        if (!r.ok && temporary(r.status)) { setWhy(JOIN_TEMPORARY); setStep('retry'); return; }
         if (!r.ok) { setWhy(JOIN_GONE[j?.code] ?? JOIN_GONE.not_found); setStep('gone'); return; }
-        setBusiness(j.business ?? ''); setEmail(j.email ?? ''); setStep('ready');
-      } catch { if (live) { setWhy('אין חיבור לאינטרנט. נסו שוב.'); setStep('gone'); } }
+        setBusiness(j.business ?? ''); setFactor(isFactorKind(j.factor) ? j.factor : null); setStep('ready');
+      } catch { if (live) { setWhy('אין חיבור לאינטרנט. נסו שוב.'); setStep('retry'); } }
     })();
     return () => { live = false; };
-  }, [token]);
+  }, [token, attempt]);
 
   async function enter() {
+    if (factor && !answerOk(factor, answer)) { setError(factorMessage('bad_answer', null, factor)); return; }
     setBusy(true); setError(null);
     try {
-      const r = await fetch(`/api/join/${token}`, { method: 'POST', cache: 'no-store' });
+      const r = await fetch(`/api/join/${token}`, { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(factor ? { answer } : {}) });
       const j = await r.json().catch(() => null);
       if (!r.ok) {
-        if (r.status === 410 || r.status === 404) { setWhy(JOIN_GONE[j?.code] ?? JOIN_GONE.not_found); setStep('gone'); }
-        else setError(j?.message ?? 'לא הצלחנו להכניס אותך. נסו שוב.');
+        if (r.status === 410 || r.status === 404 || r.status === 423 || j?.code === 'no_factor') { setWhy(JOIN_GONE[j?.code] ?? j?.message ?? JOIN_GONE.not_found); setStep('gone'); }
+        else { if (j?.code === 'wrong') setAnswer(''); setError(j?.message ?? 'לא הצלחנו להכניס אותך. נסו שוב.'); }
         return;
       }
+      setEmail(j.email ?? '');
       const sb = supabase();
       await sb.auth.signOut({ scope: 'local' }).catch(() => undefined);   // another person's session on this phone — not theirs
       const { data, error } = await sb.auth.verifyOtp({ token_hash: j.tokenHash, type: 'magiclink' });
@@ -88,6 +105,11 @@ export function JoinScreen({ token }: { token: string }) {
         {head}
         {!isCloudConfigured && <p className="text-sm text-muted">החשבונות לא מוגדרים.</p>}
         {step === 'loading' && <p className="flex items-center gap-2 text-muted"><Spinner /> רגע…</p>}
+        {step === 'retry' && (<>
+          <h1 className="mb-2 font-display text-2xl font-extrabold">{why || JOIN_TEMPORARY}</h1>
+          <p className="mb-4 text-sm text-ink-2">הקישור עצמו בסדר — לא הצלחנו לבדוק אותו כרגע.</p>
+          <Button variant="primary" className="w-full" onClick={() => { setStep('loading'); setAttempt((n) => n + 1); }}>נסו שוב</Button>
+        </>)}
         {step === 'gone' && (<>
           <h1 className="mb-2 font-display text-2xl font-extrabold">הקישור לא פעיל</h1>
           <p className="mb-4 text-sm text-ink-2">{why}</p>
@@ -95,8 +117,13 @@ export function JoinScreen({ token }: { token: string }) {
         </>)}
         {step === 'ready' && (<>
           <h1 className="mb-2 font-display text-2xl font-extrabold">הוזמנת{business ? ` ל${business}` : ''}</h1>
-          <p className="mb-1 text-sm text-ink-2">החשבון שלך: <span dir="ltr" className="font-semibold">{email}</span></p>
-          <p className="mb-5 text-sm text-muted">לוחצים "כניסה", בוחרים סיסמה — והטלפון שומר אותה.</p>
+          <p className="mb-4 text-sm text-muted">לוחצים "כניסה", בוחרים סיסמה — והטלפון שומר אותה.</p>
+          {factor && (
+            <div className="mb-4">
+              <FactorInput factor={factor} value={answer} onChange={(v) => { setAnswer(v); setError(null); }} onEnter={() => void enter()} disabled={busy}
+                className="mt-2 w-full rounded-xl border border-line bg-surface px-4 py-3 text-center text-2xl tracking-[0.4em]" />
+            </div>
+          )}
           <Button variant="primary" className="w-full" disabled={busy} onClick={() => void enter()}>{busy ? <Spinner /> : null}כניסה</Button>
         </>)}
         {step === 'password' && (

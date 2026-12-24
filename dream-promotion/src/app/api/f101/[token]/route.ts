@@ -5,9 +5,10 @@ import { pushToUser } from '@/lib/server/push';
 import { signedPdfBytes } from '@/lib/server/sign-pdf';
 import { checkSignature, hashToken, isToken, sha256 } from '@/lib/server/declarations';
 import {
-  FORM101_BUCKET, FORM_CODE, buildForm101Pdf, employerOf, linkGone, linkJson, openRequest, pendingFolder, prefillSource,
+  FORM101_BUCKET, FORM_CODE, buildForm101Pdf, employerOf, formPage, linkGone, linkJson, openRequest, pageHead, pendingFolder,
 } from '@/lib/server/form101';
-import { ATTACH_LABEL, FORM, cleanForm, prefill, problems, type AttachKind } from '@/features/attendance/form101';
+import { ATTACH_LABEL, cleanForm, problems, type AttachKind } from '@/features/attendance/form101';
+import { askOf, checkFactor, factorRefusal, factorUnavailable } from '@/lib/server/link-factor';
 
 export const runtime = 'nodejs';
 
@@ -20,6 +21,10 @@ export const runtime = 'nodejs';
  *         problems, a real signature, the confirmation), the PDF drawn with the server's time, IP and browser and signed by the
  *         platform when it has a certificate, kept in the private bucket; the database gives it its version and closes the link
  *         (a second POST is refused); the attendance admins are told. The employee gets the PDF back once, in this answer.
+ * 2.157.0 (migration 20261224009200): a second factor. GET gives the employer's name, the year and the question (`factor` — the
+ * last 4 digits of the employee's phone), never the form's data; ./open { answer } gives the prefilled form only when
+ * link_factor_check answers 'ok' (the database marks the link opened). The signing POST and ./file carry the same answer and are
+ * checked again. 5 wrong answers lock the link. Before the migration — as before (GET prefilled, the link opened here).
  */
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
@@ -29,14 +34,13 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
   const got = await openRequest(hashToken(token), businessOpen);
   if ('error' in got) return got.error;
   const { r } = got;
-  const db = adminDb();
-  if (r.status === 'sent') await db.from('form101_requests').update({ status: 'opened' }).eq('id', r.id).eq('status', 'sent');
-  const [employer, src] = await Promise.all([employerOf(r.business_id), prefillSource(r.business_id, r.employee_id)]);
-  return linkJson(200, {
-    employer: employer.name, taxYear: r.tax_year, update: r.kind === 'update', expiresAt: r.expires_at,
-    form: { code: FORM.code, updated: FORM.updated, year: FORM.taxYear },
-    data: prefill(src.base, src.last, r.tax_year, src.lastYear),
-  });
+  const check = await checkFactor(adminDb(), 'f101', hashToken(token), null);
+  if ('error' in check) return factorUnavailable();
+  if (check.legacy) return formPage(r, true);
+  const ask = askOf(check.answer);
+  if (!ask) return factorRefusal(check.answer);
+  // the question only: nothing of the employee before the answer (./open)
+  return linkJson(200, { ...(await pageHead(r)), factor: ask.factor, attemptsLeft: ask.attemptsLeft });
 }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
@@ -49,6 +53,11 @@ export async function POST(req: Request, ctx: { params: Promise<{ token: string 
   const got = await openRequest(hashToken(token), businessOpen);
   if ('error' in got) return got.error;
   const { r } = got;
+  // 2.157.0: the second factor again (the answer the page kept from ./open) — nothing is written without 'ok'
+  const answer = typeof body?.answer === 'string' && body.answer.trim() ? body.answer.trim().slice(0, 320) : null;
+  const check = await checkFactor(adminDb(), 'f101', hashToken(token), answer);
+  if ('error' in check) return factorUnavailable();
+  if (!check.legacy && check.answer.result !== 'ok') return factorRefusal(check.answer.result === 'ask' ? { ...check.answer, result: 'bad_answer' } : check.answer);
 
   // ---- everything is checked before anything is written ----
   const data = cleanForm(body?.data);

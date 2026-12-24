@@ -7,7 +7,7 @@ import { INVITE_HOURS } from '@/features/admin/invite';
  * route writes it (`createInvite`), the public /api/join/<token> reads and takes it (`readInvite`, `takeInvite`). The token is
  * in the link only; the table keeps its sha-256.
  */
-const hashToken = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
+export const hashToken = (token: string) => createHash('sha256').update(token, 'utf8').digest('hex');
 
 export type InviteRow = {
   id: string; business_id: string; user_id: string; access: string; phone: string | null;

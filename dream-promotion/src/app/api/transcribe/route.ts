@@ -69,13 +69,15 @@ export async function POST(req: Request) {
     // ledger: audio length = end of the last word (Whisper reports no billable minutes per call)
     const audioSec = out.length ? out[out.length - 1].end : null;
     const estimate = PRICES.falWhisperPerMin != null && audioSec ? (audioSec / 60) * PRICES.falWhisperPerMin : null;
-    await commitUsage(slot, { status: 'done', costUsd: estimate ?? 0, meta: { provider: 'fal', audioSec } });
-    void logGeneration({
+    // 2.157.0: the ledger row first (ai_spend_check sums ai_generations), then commit — which releases the spend hold; the other
+    // order left a moment with neither the hold nor the row, when a parallel call could pass the cap. logGeneration never throws.
+    await logGeneration({
       userId, contentId: await contentIdFrom(req, userId), type: 'transcribe', provider: 'fal', model: AI_CONFIG.models.falWhisper,
       status: 'succeeded', durationSeconds: audioSec, outputUnits: out.length || text.split(/\s+/).length,
       estimatedCostUsd: estimate,
       latencyMs: Date.now() - started, meta: { source: body.url ? 'file' : 'mic' },
     });
+    await commitUsage(slot, { status: 'done', costUsd: estimate ?? 0, meta: { provider: 'fal', audioSec } });
     return NextResponse.json({ text, words: out });
   } catch (e: any) {
     const message = String(e?.body?.detail ? JSON.stringify(e.body.detail) : e?.message ?? e).slice(0, 400);

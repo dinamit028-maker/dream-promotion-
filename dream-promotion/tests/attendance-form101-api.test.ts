@@ -19,10 +19,13 @@ const DANA = '00000000-0000-4000-8000-0000000000e1', ZAR = '00000000-0000-4000-8
 const tables: Record<string, any[]> = {};
 const files = new Map<string, { bytes: Uint8Array; contentType: string }>();
 const current: Record<string, string> = { [OWN]: B1, [APPR]: B1, [PAY]: B1, [VIEW]: B1, [OTHER]: B2 };
+// 2.157.0: link_factor_set — 'missing' (before migration 9200), 'ok', or 'fail' (the link must then not be handed out)
+let factorSet: 'missing' | 'ok' | 'fail' = 'missing';
+const factorCalls: any[] = [];
 
 function reset() {
   for (const k of Object.keys(tables)) delete tables[k];
-  files.clear(); resetRateLimits();
+  files.clear(); resetRateLimits(); factorSet = 'missing'; factorCalls.length = 0;
   Object.assign(tables, {
     profiles: [OWN, APPR, PAY, VIEW, OTHER].map((id) => ({ id, is_super_admin: false, full_name: id === PAY ? 'רואה החשבון' : 'רונית' })),
     businesses: [{ id: B1, name: 'מסעדת הים', status: 'active', paid_until: null, grace_days: 0, modules: ['dream', 'attendance'] },
@@ -71,7 +74,10 @@ before(() => {
   (globalThis as any).__DP_TEST_ADMIN_DB__ = {
     from: (t: string) => fakeDb(tables, rules).from(t),
     auth: { getUser: async (t: string) => ({ data: { user: Object.keys(current).includes(t) ? { id: t } : null } }) },
-    rpc: async (fn: string, a: any) => (fn === 'business_for_user' ? { data: current[a.uid] ?? null, error: null } : { data: null, error: null }),
+    // before migration 9200 (2.157.0): no second factor (link_factor_*) — the routes as before (security-phase4-links.test.ts: with it)
+    rpc: async (fn: string, a: any) => (fn === 'business_for_user' ? { data: current[a.uid] ?? null, error: null }
+      : fn === 'link_factor_set' && factorSet !== 'missing' ? (factorCalls.push(a), { data: factorSet === 'ok' ? { ok: true, factor: 'phone4' } : { ok: false, reason: 'not_found_or_used' }, error: null })
+      : fn.startsWith('link_factor') ? { data: null, error: { code: 'PGRST202', message: `Could not find the function public.${fn}` } } : { data: null, error: null }),
     storage,
   };
 });
@@ -217,4 +223,73 @@ test('form 101 API: an expired or cancelled link takes nothing; the employer\'s 
   assert.equal((await boss(OWN, '', { action: 'employer', deductionsFile: '123', phone: '' })).status, 400);
   const ok = await boss(OWN, '', { action: 'employer', deductionsFile: '987654321', phone: '03-5555555' });
   assert.equal(ok.status, 200); assert.equal(ok.body.employer.deductionsFile, '987654321');
+});
+
+test('2.157.0: an employee with no phone — "to which number?" first (409, nothing made); the number typed is set on the link; a failure cancels it', async () => {
+  tables.employees[0].phone = '';
+  const asked = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026 });
+  assert.deepEqual([asked.status, asked.body.code, asked.body.path], [409, 'phone_needed', undefined]);
+  assert.match(asked.body.message, /לאיזה מספר נשלח הקישור/);
+  assert.equal(tables.form101_requests.length, 0, 'no link made before the number');
+  assert.equal((await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026, phone: '12' })).body.code, 'bad_phone');
+
+  factorSet = 'ok';
+  const logs: string[] = []; const w = console.warn, e = console.error, l = console.log;
+  console.warn = console.error = console.log = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  try {
+    const ok = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026, phone: '050-0000021' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.phone, '972500000021', 'the number to WhatsApp, back to the screen that typed it');
+    assert.equal(factorCalls.length, 1);
+    assert.deepEqual([factorCalls[0].p_kind, factorCalls[0].p_factor, factorCalls[0].p_value], ['f101', 'phone4', '972500000021']);
+    assert.equal(factorCalls[0].p_token_hash, tables.form101_requests[0].token_hash, 'set on the link just made, by its hash');
+
+    factorSet = 'fail';
+    const bad = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026, phone: '050-0000022' });
+    assert.deepEqual([bad.status, bad.body.code, bad.body.path], [500, 'factor_failed', undefined], 'the link is not handed out');
+    assert.equal(tables.form101_requests.at(-1).status, 'cancelled', 'and it stops at once');
+  } finally { console.warn = w; console.error = e; console.log = l; }
+  assert.ok(!logs.some((x) => /0000021|0000022/.test(x)), 'the phone is never logged');
+
+  // a phone on the card: the factor comes from the card (the database's trigger) — nothing typed is used
+  tables.employees[0].phone = '050-0000023'; factorSet = 'ok'; factorCalls.length = 0;
+  const card = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026, phone: '050-0000024' });
+  assert.equal(card.status, 200); assert.equal(card.body.phone, undefined); assert.equal(factorCalls.length, 0);
+});
+
+test('2.157.0: a card phone that is no phone ("אין", "12") — asked first on the screen and on the server; the number typed goes with the send', async () => {
+  // the server: the same rule (cardPhoneOk — 4 digits or more)
+  factorSet = 'ok';
+  for (const card of ['אין', '12']) {
+    tables.employees[0].phone = card; factorCalls.length = 0;
+    const asked = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026 });
+    assert.deepEqual([asked.status, asked.body.code], [409, 'phone_needed'], card);
+    const ok = await boss(OWN, '', { action: 'send', employeeId: DANA, kind: 'year', year: 2026, phone: '050-0000025' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(ok.body.phone, '972500000025');
+    assert.equal(factorCalls.length, 1, 'the number typed is set on the link');
+  }
+
+  // the screen (sendForm): "אין" / "12" on the card — PhoneNeeded before any request; with the number typed — it goes in the body
+  const { sendForm, isPhoneNeeded } = await import('../src/features/attendance/form101-api');
+  const g = globalThis as any;
+  const saved = { fetch: g.fetch, window: g.window };
+  const bodies: any[] = [];
+  g.window = { location: { origin: 'https://dash.example.test' }, open: () => null };
+  g.fetch = async (_u: string, init: any) => { bodies.push(JSON.parse(init.body)); return new Response(JSON.stringify({ path: '/f101/x', year: 2026, phone: '972500000026' }), { status: 200 }); };
+  try {
+    for (const phone of ['אין', '12', '']) {
+      const w = { closed: false, close() { this.closed = true; }, location: { href: '' } };
+      await assert.rejects(sendForm({ id: DANA, name: 'דנה', phone }, 'העסק', 'year', 2026, w as any), (e) => isPhoneNeeded(e), phone);
+      assert.equal(w.closed, true, 'the window opened in the tap is closed');
+    }
+    assert.equal(bodies.length, 0, 'no request without a number');
+    const w = { close() {}, location: { href: '' } };
+    assert.equal(await sendForm({ id: DANA, name: 'דנה', phone: '12' }, 'העסק', 'year', 2026, w as any, '050-0000026'), 'whatsapp');
+    assert.equal(bodies[0].phone, '050-0000026', 'the number typed is sent even though the card has "something"');
+    assert.match(w.location.href, /972500000026/);
+    // a real phone on the card — nothing typed, nothing sent
+    await sendForm({ id: DANA, name: 'דנה', phone: '050-0000027' }, 'העסק', 'year', 2026, { close() {}, location: { href: '' } } as any);
+    assert.equal(bodies[1].phone, undefined);
+  } finally { g.fetch = saved.fetch; g.window = saved.window; }
 });

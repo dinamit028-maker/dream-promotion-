@@ -23,9 +23,20 @@ const signIns: Record<string, { email: string; confirmed: boolean }> = {
 };
 const made: any[] = [];
 const links: string[] = [];
+// 2.157.0: link_factor_set — 'missing' (before migration 9200), 'ok', or 'fail' (the invite must then not be handed out)
+let factorSet: 'missing' | 'ok' | 'fail' = 'missing';
+const factorCalls: any[] = [];
 before(() => {
+  const base = fakeDb(tables);
   (globalThis as any).__DP_TEST_ADMIN_DB__ = {
-    ...fakeDb(tables),
+    ...base,
+    rpc: async (fn: string, a: any) => {
+      if (fn === 'link_factor_set' && factorSet !== 'missing') {
+        factorCalls.push(a);
+        return { data: factorSet === 'ok' ? { ok: true, factor: 'phone4' } : { ok: false, reason: 'bad_value' }, error: null };
+      }
+      return (base as any).rpc(fn, a);
+    },
     auth: {
       getUser: async (t: string) => ({ data: { user: signIns[t] ? { id: t, email: signIns[t].email } : null } }),
       admin: {
@@ -92,9 +103,11 @@ test('invite → join: one sign-in with no password, the hash only, once; a new 
   assert.equal((await route.GET(join(token), ctx(token))).status, 410, 'the old one is revoked');
   const t2 = tokenOf(j2.link);
 
-  // the page: the business and the email; reading uses nothing
+  // the page: the business — never the email (2.157.0: it comes back only with the tap); reading uses nothing
   const g = await route.GET(join(t2), ctx(t2));
-  assert.deepEqual((({ business, email }) => ({ business, email }))(await g.json()), { business: 'SaGabot', email: 'karin@x.com' });
+  const gj = await g.json();
+  assert.equal(gj.business, 'SaGabot');
+  assert.ok(!('email' in gj) && !JSON.stringify(gj).includes('karin@x.com'), 'GET never returns the email');
   assert.equal(links.length, 0, 'no sign-in before the tap');
   // the tap: a one-time sign-in, the link used, she works in SaGabot
   const p = await route.POST(join(t2, 'POST'), ctx(t2));
@@ -118,4 +131,36 @@ test('invite → join: one sign-in with no password, the hash only, once; a new 
 
   // never a super admin's account
   assert.match((await (await api.PATCH(admin('aviv', { ...body, email: 'aviv@x.com' }))).json()).message, /מנהל-על/);
+});
+
+test('2.157.0: an invite is made only with a phone — none: "to which number?" (409); the phone set on the link; a failure revokes it', async () => {
+  const api = await import('../src/app/api/admin/businesses/route');
+  const body = { id: 'sg', action: 'invite', email: 'noa@x.com', access: 'agenda' };
+  const before = tables.member_invites.length;
+  const asked = await api.PATCH(admin('aviv', { ...body, phone: '' }));
+  assert.equal(asked.status, 409);
+  const aj = await asked.json();
+  assert.equal(aj.code, 'phone_needed'); assert.match(aj.message, /לאיזה מספר נשלח הקישור/);
+  assert.equal(tables.member_invites.length, before, 'no invite made');
+
+  factorSet = 'ok';
+  const ok = await api.PATCH(admin('aviv', { ...body, phone: '050-0000041' }));
+  assert.equal(ok.status, 200);
+  const oj = await ok.json();
+  const token = tokenOf(oj.link);
+  assert.deepEqual([factorCalls[0].p_kind, factorCalls[0].p_factor, factorCalls[0].p_value, factorCalls[0].p_token_hash],
+    ['join', 'phone4', '972500000041', createHash('sha256').update(token).digest('hex')]);
+  assert.match(oj.whatsapp, /^https:\/\/wa\.me\/972500000041/);
+
+  factorSet = 'fail';
+  const err = console.error; const logs: string[] = []; console.error = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  let bad: Response;
+  try { bad = await api.PATCH(admin('aviv', { ...body, phone: '050-0000042' })); } finally { console.error = err; }
+  assert.equal(bad.status, 500);
+  const bj = await bad.json();
+  assert.deepEqual([bj.code, bj.link], ['factor_failed', undefined], 'not handed out');
+  const last = tables.member_invites.at(-1);
+  assert.ok(last.revoked_at, 'the invite that could not be secured is revoked');
+  assert.ok(!logs.some((x) => /0000042/.test(x)), 'the phone is never logged');
+  factorSet = 'missing';
 });

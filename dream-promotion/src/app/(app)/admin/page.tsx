@@ -7,6 +7,7 @@ import { cx } from '@/lib/utils';
 import { ConnectionsPanel } from '@/features/admin/ConnectionsPanel';
 import { BusinessesPanel } from '@/features/admin/BusinessesPanel';
 import { SiteImportPanel } from '@/features/admin/SiteImportPanel';
+import { BackupHealth } from '@/features/admin/BackupHealth';
 
 /**
  * Internal admin screen — costs, provider health and the provider benchmark.
@@ -167,6 +168,8 @@ export default function AdminPage() {
         </>
       )}
 
+      {/* 2.157.0: the backups' restore drill — the super admin's (the API checks again) */}
+      {tab === 'health' && superAdmin && <BackupHealth />}
       {tab === 'health' && report && (
         <Card>
           <strong className="block">אחוז הצלחה, זמן ועלות לתוצאה שימושית — לפי ספק ומודל</strong>

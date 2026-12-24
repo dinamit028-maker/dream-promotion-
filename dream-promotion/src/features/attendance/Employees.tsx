@@ -14,7 +14,7 @@ import { agorotOf, inviteLink, isAdmin, seesPrivate, shekels, trackSummary, vali
 import { employeeMonthHref } from './routes';
 import { xlsx } from './exports';
 import { taxYearOf, withoutForm } from './form101';
-import { isNotReady, loadYear, sendForm, type YearState } from './form101-api';
+import { isNotReady, loadYear, sendForm, type YearState, isPhoneNeeded } from './form101-api';
 import { saveFile, today, XLSX_TYPE } from './ui';
 
 /**
@@ -189,8 +189,12 @@ function EmployeeEditor({ value, onClose, onInvite, form101, year }: { value: Em
       if (!value && form101 && send101) {
         try {
           const how = await sendForm({ id, name: f.name, phone: f.phone }, att.businessName, 'year', year, w);
-          note = how === 'whatsapp' ? ' · טופס 101 נשלח' : ' · אין טלפון — ההודעה עם הקישור לטופס 101 הועתקה';
-        } catch (e) { note = ` · טופס 101 לא נשלח (${(e as Error).message}) — שולחים מתיק העובד/ת`; }
+          note = how === 'whatsapp' ? ' · טופס 101 נשלח' : ' · הדפדפן חסם את החלון — ההודעה עם הקישור לטופס 101 הועתקה';
+        } catch (e) {
+          // 2.157.0: no phone — the link is not made (it opens only with the phone's last 4 digits); from the employee's file the
+          // manager is asked to which number it goes
+          note = isPhoneNeeded(e) ? ' · אין טלפון — את טופס 101 שולחים מתיק העובד/ת (שם נשאל לאיזה מספר)' : ` · טופס 101 לא נשלח (${(e as Error).message}) — שולחים מתיק העובד/ת`;
+        }
       }
       await att.reload(); att.say(value ? 'נשמר' : `העובד/ת נוסף/ה${note}`); onClose();
     } catch (e) { w?.close(); setErr(attError(e)); } finally { setBusy(false); }

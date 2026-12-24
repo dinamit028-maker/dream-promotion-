@@ -19,12 +19,15 @@ const tables: Record<string, any[]> = {};
 const files = new Map<string, Uint8Array>();
 const downloads: string[] = [];
 let missingTable = '';
+// 2.157.0: link_factor_set — 'missing' (before migration 9200), 'ok', or 'fail' (the link must then not be handed out)
+let factorSet: 'missing' | 'ok' | 'fail' = 'missing';
+const factorCalls: any[] = [];
 const current: Record<string, string> = { [OWN]: B1, [AGENDA]: B1, [VIEWER]: B1, [OTHER]: B2 };
 
 const decl = (id: string, business: string, lead: string) => ({ id, business_id: business, lead_id: lead, template_id: TPL, pdf_path: `${business}/${lead}/declarations/${id}.pdf` });
 function reset() {
   for (const k of Object.keys(tables)) delete tables[k];
-  files.clear(); downloads.length = 0; missingTable = ''; resetRateLimits();
+  files.clear(); downloads.length = 0; missingTable = ''; resetRateLimits(); factorSet = 'missing'; factorCalls.length = 0;
   Object.assign(tables, {
     profiles: Object.keys(current).map((id) => ({ id, is_super_admin: false })),
     businesses: [{ id: B1, name: 'B1', status: 'active', paid_until: null, grace_days: 0 }, { id: B2, name: 'B2', status: 'active', paid_until: null, grace_days: 0 }],
@@ -52,6 +55,12 @@ before(() => {
     rpc: async (fn: string, a: any) => {
       if (fn === 'business_for_user') return { data: current[a.uid] ?? null, error: null };
       if (fn === 'client_files_allowed_for') return { data: current[a.p_user] === a.p_business, error: null };
+      // before migration 9200 (2.157.0): no second factor — the routes as before (tests/security-phase4-links.test.ts: with it)
+      if (fn === 'link_factor_set' && factorSet !== 'missing') {
+        factorCalls.push(a);
+        return { data: factorSet === 'ok' ? { ok: true, factor: 'phone4' } : null, error: factorSet === 'ok' ? null : { code: '57014', message: 'timeout' } };
+      }
+      if (fn.startsWith('link_factor')) return { data: null, error: { code: 'PGRST202', message: `Could not find the function public.${fn}` } };
       return { data: null, error: null };
     },
     storage: { from: () => ({ download: async (p: string) => { downloads.push(p); const f = files.get(p); return f ? { data: new Blob([Buffer.from(f)]), error: null } : { data: null, error: { message: 'no' } }; } }) },
@@ -59,9 +68,9 @@ before(() => {
 });
 beforeEach(reset);
 
-const copy = async (user: string, declarationId: unknown) => {
+const copy = async (user: string, declarationId: unknown, phone?: string) => {
   const { POST } = await import('../src/app/api/client-file/declarations/route');
-  const r = await POST(new Request('http://x/api/client-file/declarations', { method: 'POST', headers: { authorization: `Bearer ${user}` }, body: JSON.stringify({ action: 'copy', declarationId }) }));
+  const r = await POST(new Request('http://x/api/client-file/declarations', { method: 'POST', headers: { authorization: `Bearer ${user}` }, body: JSON.stringify({ action: 'copy', declarationId, ...(phone ? { phone } : {}) }) }));
   return { status: r.status, body: await r.json() };
 };
 const open = async (token: string, method: 'GET' | 'POST' = 'GET') => {
@@ -135,7 +144,10 @@ test('a link whose business, customer and declaration do not match shows nothing
 
 test('each link gives only its own customer\'s file; a new link leaves the earlier one working', async () => {
   const a = (await copy(OWN, D_NOA)).body.token;
-  const b = (await copy(OWN, D_DANA)).body.token;
+  // 2.157.0: Dana has no phone on the card — asked first (409 phone_needed), then sent with the number typed
+  const asked = await copy(OWN, D_DANA);
+  assert.deepEqual([asked.status, asked.body.code, asked.body.token], [409, 'phone_needed', undefined]);
+  const b = (await copy(OWN, D_DANA, '050-0000013')).body.token;
   const again = (await copy(OWN, D_NOA)).body.token;
   assert.notEqual(a, again);
   assert.match(String((await open(a, 'POST')).body), new RegExp(D_NOA));
@@ -177,4 +189,30 @@ test('the public copy has a limit of requests per address', async () => {
   for (let i = 0; i < PUBLIC_LIMITS.copyFile; i++) assert.equal((await open(T, 'POST')).status, 200);
   assert.equal((await open(T, 'POST')).status, 429);
   assert.equal((await open(T)).status, 200, 'the reading has its own count');
+});
+
+test('2.157.0: a customer with no phone — asked first; the number typed is the link\'s factor (and its WhatsApp); a failure — no link', async () => {
+  const asked = await copy(OWN, D_DANA);
+  assert.deepEqual([asked.status, asked.body.code], [409, 'phone_needed']);
+  assert.equal(tables.declaration_copy_links.length, 0, 'nothing made before the number');
+  assert.equal((await copy(OWN, D_DANA, 'abc')).body.code, 'bad_phone');
+  factorSet = 'ok';
+  const ok = await copy(OWN, D_DANA, '050-0000031');
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.equal(ok.body.phone, '972500000031', 'the WhatsApp goes to the number typed');
+  assert.deepEqual([factorCalls[0].p_kind, factorCalls[0].p_factor, factorCalls[0].p_value, factorCalls[0].p_token_hash],
+    ['hc', 'phone4', '972500000031', hashToken(ok.body.token)]);
+  factorSet = 'fail';
+  const err = console.error; const logs: string[] = []; console.error = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  let bad: Awaited<ReturnType<typeof copy>>;
+  try { bad = await copy(OWN, D_DANA, '050-0000032'); } finally { console.error = err; }
+  assert.deepEqual([bad.status, bad.body.code, bad.body.token], [500, 'factor_failed', undefined], 'not handed out');
+  assert.match(bad.body.message, /לא נשלח/);
+  const last = tables.declaration_copy_links.at(-1);
+  assert.ok(Date.parse(last.expires_at) <= Date.now() + 5, 'the link that could not be secured stops at once');
+  assert.ok(!logs.some((x) => /0000032/.test(x)), 'the phone is never logged');
+  // a phone on the card: nothing asked, nothing typed used
+  factorCalls.length = 0; factorSet = 'ok';
+  const noa = await copy(OWN, D_NOA, '050-0000033');
+  assert.equal(noa.status, 200); assert.equal(noa.body.phone, '050-0000011'); assert.equal(factorCalls.length, 0);
 });

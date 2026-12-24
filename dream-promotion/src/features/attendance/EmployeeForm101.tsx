@@ -6,7 +6,9 @@ import { Modal, Spinner } from '@/components/ui/feedback';
 import { formatIL } from '@/lib/il-time';
 import { useAtt } from './AttendanceLayout';
 import { ATTACH_LABEL, REQUEST_LABEL } from './form101';
-import { cancelLink, isNotReady, loadEmployeeForms, openFile, reviewForm, sendForm, uploadPaper, type EmployeeForms, type FormRow } from './form101-api';
+import { cancelLink, isNotReady, isPhoneNeeded, loadEmployeeForms, openFile, reviewForm, sendForm, uploadPaper, type EmployeeForms, type FormRow } from './form101-api';
+import { PhoneAsk } from '@/features/links/PhoneAsk';
+import { cardPhoneOk } from '@/features/links/factor';
 import { isAdmin, type Employee } from './people';
 import { attendanceHref } from './routes';
 import { Notice } from './ui';
@@ -27,6 +29,8 @@ export function EmployeeForm101({ employee }: { employee: Employee }) {
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<FormRow | null>(null);
+  // 2.157.0: no phone on the card — "to which number is it sent?" before the link is made (the kind waiting for the answer)
+  const [askPhone, setAskPhone] = useState<'year' | 'update' | null>(null);
 
   const load = useCallback(async () => {
     try { setData(await loadEmployeeForms(employee.id)); setErr(null); }
@@ -38,10 +42,22 @@ export function EmployeeForm101({ employee }: { employee: Employee }) {
     setBusy(true); setErr(null);
     try { await fn(); att.say(msg); await load(); } catch (e) { setErr((e as Error).message); } finally { setBusy(false); }
   }
-  const send = (kind: 'year' | 'update') => run(async () => {
-    const how = await sendForm(employee, att.businessName, kind, data?.thisYear);
-    if (how === 'copied') att.say('אין טלפון לעובד/ת — ההודעה עם הקישור הועתקה');
-  }, kind === 'update' ? 'קישור לעדכון פרטים נשלח' : 'טופס 101 נשלח');
+  const send = (kind: 'year' | 'update', sendTo?: string) => {
+    // no phone on the card: ask first (the WhatsApp window then opens in the tap of "שליחת הקישור")
+    if (!cardPhoneOk(employee.phone) && !sendTo) { setErr(null); setAskPhone(kind); return; }
+    const w = window.open('', '_blank');
+    return run(async () => {
+      try {
+        const how = await sendForm(employee, att.businessName, kind, data?.thisYear, w, sendTo);
+        if (how === 'copied') att.say('הדפדפן חסם את החלון — ההודעה עם הקישור הועתקה');
+      } catch (e) {
+        if (isPhoneNeeded(e)) { setAskPhone(kind); throw new Error('אין טלפון בכרטיס — כתבו לאיזה מספר נשלח הקישור.'); }
+        setAskPhone(null);   // the link was not made (or not secured): the error shows on the page
+        throw e;
+      }
+      setAskPhone(null);
+    }, kind === 'update' ? 'קישור לעדכון פרטים נשלח' : 'טופס 101 נשלח');
+  };
 
   if (notReady) return <Notice>טופס 101 יופיע כאן אחרי שמריצים את מיגרציה 20261025005900 ב-Supabase.</Notice>;
   if (!data) return err ? <Notice tone="warn">{err}</Notice> : <div className="flex justify-center py-10"><Spinner /></div>;
@@ -124,6 +140,8 @@ export function EmployeeForm101({ employee }: { employee: Employee }) {
         );
       })}
       {review && <ReviewDialog form={review} onClose={() => setReview(null)} onDone={async (note) => { await run(() => reviewForm(review.id, note), 'סומן כנבדק'); setReview(null); }} />}
+      <PhoneAsk open={askPhone !== null} busy={busy} onCancel={() => setAskPhone(null)} onSend={(phone) => { if (askPhone) void send(askPhone, phone); }}
+        note={`אין מספר טלפון בכרטיס של ${employee.name}. הטופס נפתח רק עם 4 הספרות האחרונות של המספר שאליו נשלח הקישור.`} />
     </div>
   );
 }

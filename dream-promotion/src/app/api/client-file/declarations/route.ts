@@ -2,6 +2,8 @@ import { adminDb } from '@/lib/server/admin';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { businessName, clientFileCaller, isClientFileOwner, notInstalled, NOT_READY, calendarLeads, leadOpenTo } from '@/lib/server/client-file';
 import { newToken } from '@/lib/server/declarations';
+import { cardPhoneOk, setLinkPhone } from '@/lib/server/link-phone';
+import { FACTOR_SET_FAILED, PHONE_NEEDED, sendPhone } from '@/features/links/factor';
 import { canApprove, cleanAcks, cleanFields, COPY_LINK_DAYS, declarationGap, firstName, flagged, LIMITS, type Field } from '@/features/client-file/declarations';
 import { CLIENT_BUCKET, PHOTO_LINK_SECONDS, isUuid } from '@/features/client-file/photos';
 
@@ -333,7 +335,10 @@ export async function POST(req: Request) {
     }
 
     // 2.147: a personal link to the copy of ONE signed declaration, for the customer's WhatsApp — the token once (only its
-    // hash is kept, migration 8900), COPY_LINK_DAYS days; the customer's phone comes from the card, never from the browser
+    // hash is kept, migration 8900), COPY_LINK_DAYS days; the customer's phone comes from the card, never from the browser.
+    // 2.157.0 (migration 9200): the phone is the link's second factor. No phone on the card: the staff are asked to which
+    // number it is sent (body.phone — 409 phone_needed before anything is made), and that number is set on the link
+    // (link_factor_set) right after it is made; if that fails the link is cancelled and not handed out. Never logged.
     if (action === 'copy') {
       if (!isUuid(body.declarationId)) return bad('הצהרה לא מוכרת.');
       const { data: d } = await db.from('declarations').select('id, lead_id, template_id, pdf_path').eq('id', body.declarationId).eq('business_id', business).maybeSingle();
@@ -341,16 +346,27 @@ export async function POST(req: Request) {
       if (!row || !row.pdf_path.startsWith(`${business}/${row.lead_id}/`)) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
       const lead = await ownLead(row.lead_id);
       if (!lead) return bad('ההצהרה לא נמצאה.', 'not_found', 404);
+      const onCard = cardPhoneOk(lead.phone);
+      const typed = onCard ? '' : sendPhone(body.phone);
+      if (!onCard && !typed) {
+        return body.phone ? bad('מספר הטלפון לא תקין.', 'bad_phone') : bad(PHONE_NEEDED.message, PHONE_NEEDED.code, 409);
+      }
       const { token, hash } = newToken();
       const now = Date.now();
+      const id = crypto.randomUUID();
       const { error } = await db.from('declaration_copy_links').insert({
-        id: crypto.randomUUID(), business_id: business, lead_id: lead.id, declaration_id: row.id, token_hash: hash,
+        id, business_id: business, lead_id: lead.id, declaration_id: row.id, token_hash: hash,
         created_by: userId, open_count: 0, created_at: new Date(now).toISOString(), expires_at: new Date(now + COPY_LINK_DAYS * 86_400_000).toISOString(),
       });
       if (notInstalled(error)) return bad('צריך להריץ את מיגרציה 20261222008900 כדי לשלוח העתק.', 'copy_not_ready', 409);
       if (error) return bad('לא הצלחנו להכין את הקישור להעתק — נסו שוב.', 'copy_failed', 500);
+      if (typed && (await setLinkPhone(db, 'hc', hash, typed)) === 'failed') {
+        // not handed out: the link stops at once (after created_at, as the check asks)
+        await db.from('declaration_copy_links').update({ expires_at: new Date(now + 1).toISOString() }).eq('id', id).eq('business_id', business);
+        return bad(FACTOR_SET_FAILED.message, FACTOR_SET_FAILED.code, 500);
+      }
       const { data: t } = await db.from('declaration_templates').select('title').eq('id', row.template_id).eq('business_id', business).maybeSingle();
-      return json(200, { token, phone: lead.phone, firstName: firstName(lead.name), business: await businessName(business), title: (t as { title: string } | null)?.title ?? 'הצהרת בריאות' });
+      return json(200, { token, phone: typed || lead.phone, firstName: firstName(lead.name), business: await businessName(business), title: (t as { title: string } | null)?.title ?? 'הצהרת בריאות' });
     }
 
     // 2.147: a copy link sent by mistake (an old number in the card) stops working at once: it expires now

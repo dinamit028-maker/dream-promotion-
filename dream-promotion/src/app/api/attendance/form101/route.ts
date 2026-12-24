@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { attendanceCaller } from '@/lib/server/attendance';
 import { newToken } from '@/lib/server/declarations';
+import { cardPhoneOk, setLinkPhone } from '@/lib/server/link-phone';
+import { FACTOR_SET_FAILED, PHONE_NEEDED, sendPhone } from '@/features/links/factor';
 import { ATTACH_TYPES, FORM101_BUCKET, MAX_FILE_BYTES, employerOf, form101Ready, sniffAttachment } from '@/lib/server/form101';
 import { LINK_DAYS, cleanForm, missingAttachments, taxYearOf, warnings, type AttachKind } from '@/features/attendance/form101';
 import { israelParts } from '@/lib/il-time';
@@ -16,7 +18,7 @@ export const dynamic = 'force-dynamic';
  *   GET  ?year=YYYY        every employee's state for the tax year (the yearly renewal)
  *   GET  ?file=<id>&part=pdf|paper|attachment&n=…   a short-lived link to the file (the bucket has no browser policy)
  *   GET  ?employer=1       חלק א as the form will show it
- *   POST {action:'send', employeeId, kind:'year'|'update', year?}   a new link (30 days) — the token once, in this answer
+ *   POST {action:'send', employeeId, kind:'year'|'update', year?}   a new link (LINK_DAYS — 7 days) — the token once, in this answer
  *   POST {action:'cancel', requestId}
  *   POST {action:'review', submissionId, note}
  *   POST multipart {action:'paper', submissionId, file}             a scan of the form signed by hand
@@ -102,12 +104,18 @@ export async function POST(req: Request) {
 
   if (body?.action === 'send') {
     if (!admin) return noAdmin();
-    const { data: emp } = await db.from('employees').select('id, active').eq('id', String(body.employeeId ?? '')).eq('business_id', c.businessId).maybeSingle();
+    const { data: emp } = await db.from('employees').select('id, active, phone').eq('id', String(body.employeeId ?? '')).eq('business_id', c.businessId).maybeSingle();
     if (!emp) return bad(404, 'not_found', 'העובד/ת לא נמצא/ה.');
     if ((emp as { active: boolean }).active === false) return bad(409, 'inactive', 'העובד/ת בארכיון.');
     const year = Number(body.year) || thisYear();
     if (year < 2020 || year > thisYear() + 1) return bad(400, 'bad_year', 'שנת מס לא תקינה.');
     const kind = body.kind === 'update' ? 'update' : 'year';
+    // 2.157.0 (migration 9200): the employee's phone is the link's second factor. None on the card: the manager is asked to
+    // which number it is sent (body.phone — 409 phone_needed before anything is made or cancelled); it is set on the link right
+    // after it is made (link_factor_set), and a link it could not be set on is cancelled, not handed out. Never logged.
+    const onCard = cardPhoneOk((emp as { phone?: string | null }).phone);
+    const typed = onCard ? '' : sendPhone(body.phone);
+    if (!onCard && !typed) return body.phone ? bad(400, 'bad_phone', 'מספר הטלפון לא תקין.') : bad(409, PHONE_NEEDED.code, PHONE_NEEDED.message);
     // one open link per employee and year: a new one cancels the one before it
     await db.from('form101_requests').update({ status: 'cancelled' }).eq('business_id', c.businessId).eq('employee_id', (emp as { id: string }).id)
       .eq('tax_year', year).in('status', ['sent', 'opened']);
@@ -117,7 +125,11 @@ export async function POST(req: Request) {
       expires_at: new Date(Date.now() + LINK_DAYS * 864e5).toISOString(), sent_by: c.userId,
     }).select('id').single();
     if (error || !row) return bad(500, 'server_error', 'הקישור לא נוצר. נסו שוב.');
-    return NextResponse.json({ ok: true, requestId: (row as { id: string }).id, path: `/f/${token}`, year, kind });
+    if (typed && (await setLinkPhone(db, 'f101', hash, typed)) === 'failed') {
+      await db.from('form101_requests').update({ status: 'cancelled' }).eq('id', (row as { id: string }).id).eq('business_id', c.businessId);
+      return bad(500, FACTOR_SET_FAILED.code, FACTOR_SET_FAILED.message);
+    }
+    return NextResponse.json({ ok: true, requestId: (row as { id: string }).id, path: `/f/${token}`, year, kind, ...(typed ? { phone: typed } : {}) });
   }
   if (body?.action === 'cancel') {
     if (!admin) return noAdmin();

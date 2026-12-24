@@ -34,6 +34,7 @@ import Link from 'next/link';
 import { SerialsPanel } from './SerialsPanel';
 import { SkuAuto, useItemsReady } from './SkuAuto';
 import { storeLangs } from '@/features/store/data';
+import { aiErrorText as storeAiErrorText } from '@/features/store/AiShort';
 import { LangTabs, TrFields } from '@/features/store/LangTabs';
 import { trStatus, withLang, type Lang } from '@/features/store/i18n';
 
@@ -65,10 +66,8 @@ const optRowsOf = (options: CatalogOption[]): OptRow[] => {
   const rows = [...options].sort((a, b) => a.position - b.position).map((o) => ({ position: o.position, name: o.name, values: o.choices.join(', ') }));
   return rows.length ? rows : [{ position: 1, name: '', values: '' }];
 };
-const aiErrorText = (e: any) => e?.code === 'no_api_key' ? 'ה-AI לא מוגדר בשרת (חסר ANTHROPIC_API_KEY).'
-  : e?.code === 'quota_exceeded' ? String(e?.message || 'הגעתם למכסת ה-AI החודשית.')
-  : e?.code === 'register_only' || e?.code === 'view_only' ? 'אין הרשאה לפעולה הזו.'
-  : 'ה-AI לא הצליח הפעם — נסו שוב.';
+// 2.157.0: one mapping for the store's AI buttons (store/AiShort.tsx) — the monthly caps show the server's words
+const aiErrorText = storeAiErrorText;
 
 function Section({ id, title, hint, children, sectionRef }: { id: string; title: string; hint?: ReactNode; children: ReactNode; sectionRef?: (el: HTMLElement | null) => void }) {
   return (

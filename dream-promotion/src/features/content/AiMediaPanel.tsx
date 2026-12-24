@@ -73,7 +73,7 @@ export function AiMediaPanel({
       }
       openReview(ids);
     } catch (e: any) {
-      setError(aiErrorMessage(e?.code));
+      setError(aiErrorMessage(e?.code, e?.message));
     } finally { setImaging(false); }
   }
 
