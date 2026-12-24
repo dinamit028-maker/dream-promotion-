@@ -243,11 +243,11 @@ export function MonthView({ date, onPick, ...p }: Base & { date: string; onPick:
             const chag = chagDay(holidays.get(c.date) ?? []);
             const closed = c.inMonth && closedDay(p.hours, p.closedDates, c.date, chag) && !list.length;
             return (
-              <button key={c.date} type="button" onClick={() => onPick(c.date)}
+              <button key={c.date} type="button" onClick={() => onPick(c.date)} aria-current={c.date === p.today ? 'date' : undefined}
                 className={cx('flex min-h-[92px] min-w-0 flex-col justify-start overflow-hidden border-t border-line p-0.5 text-start sm:min-h-[110px] sm:p-1', i % 7 !== 0 && 'border-s',
-                  dayTone(c.date, chag), !c.inMonth && 'bg-surface-2 opacity-60', closed && 'cal-closed', c.date === p.today && 'cal-today')}
+                  dayTone(c.date, chag), !c.inMonth && 'bg-surface-2', !c.inMonth && c.date !== p.today && 'opacity-60', closed && 'cal-closed', c.date === p.today && 'cal-today')}
                 aria-label={`${formatIL(`${c.date}T12:00:00Z`, { weekday: 'long', day: 'numeric', month: 'long' })}${names(c.date) ? ` · ${names(c.date)}` : ''}: ${apptCount(list.length)}`}>
-                <span className="mb-0.5 flex items-center gap-1 self-start">
+                <span className="mb-0.5 flex flex-wrap items-center gap-x-1 self-start">
                   <span className={cx('inline-block min-w-6 rounded-full px-1 text-center text-xs font-bold',
                     c.date === date ? 'bg-primary text-white' : c.date === p.today ? 'cal-accent' : 'text-ink-2')}>{Number(c.date.slice(8))}</span>
                   {/* today stays marked wherever the chosen day moves (a business asked: the month view must always show where today is) */}
