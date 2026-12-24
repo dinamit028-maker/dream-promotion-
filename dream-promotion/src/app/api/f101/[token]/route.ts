@@ -1,6 +1,6 @@
 import { adminDb } from '@/lib/server/admin';
 import { businessOpen } from '@/lib/server/business';
-import { clientAddress, MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, clientAddress, sharedRateLimited } from '@/lib/server/rate-limit';
 import { pushToUser } from '@/lib/server/push';
 import { signedPdfBytes } from '@/lib/server/sign-pdf';
 import { checkSignature, hashToken, isToken, sha256 } from '@/lib/server/declarations';
@@ -23,7 +23,7 @@ export const runtime = 'nodejs';
  */
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'form101-read', PUBLIC_LIMITS.form101Read, MINUTE);
+  const limited = await sharedRateLimited(req, 'form101-read', PUBLIC_LIMITS.form101Read, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return linkGone('not_found');
   const got = await openRequest(hashToken(token), businessOpen);
@@ -41,7 +41,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'form101-sign', PUBLIC_LIMITS.form101Sign, MINUTE);
+  const limited = await sharedRateLimited(req, 'form101-sign', PUBLIC_LIMITS.form101Sign, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return linkGone('not_found');
   let body: any;

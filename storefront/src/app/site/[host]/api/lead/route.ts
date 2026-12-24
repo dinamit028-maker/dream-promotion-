@@ -4,6 +4,7 @@ import { notifyLead } from '@/lib/dashboard';
 import { LEAD_ERRORS, LEAD_SENT, readLead } from '@/lib/leads';
 import { readJson, sameOrigin } from '@/lib/request';
 import { allowed } from '@/lib/shop';
+import { isBot } from '@/lib/bot';
 import { getSite, hostOf } from '@/lib/site';
 import { isFullStore } from '@/lib/types';
 
@@ -12,6 +13,10 @@ import { isFullStore } from '@/lib/types';
  * (sf_lead_request — a new contact, or a note on the card of the one with the same phone). Then the dashboard's server is told,
  * after the answer, so it routes the request to its department and person on WhatsApp (its cron does it if this call is lost).
  * The store comes from the host only; a form of another site is refused; a few requests per shopper in ten minutes.
+ * 2.155.0: a bot (Vercel BotID — only when switched on, see lib/bot.ts) gets the visible "reload the page" error and nothing
+ * is recorded. A real request is always recorded — a lead is never lost to a cap: the store's hourly cap (60) is the
+ * dashboard's, where the request is routed (routeSiteRequest — the storefront's call and the cron alike): over it, the
+ * request is still on the contact's card, only no WhatsApp, push or email goes out.
  */
 type Ctx = { params: Promise<{ host: string }> };
 const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -26,6 +31,7 @@ export async function POST(req: Request, { params }: Ctx) {
   const body = await readJson(req);
   if (!body) return fail('bad_request', 400);
   if (typeof body.website === 'string' && body.website.trim() !== '') return fail('bot');
+  if (await isBot()) return fail('bot');   // "reload the page and try again" — nothing recorded
   const read = readLead(body);
   if (!read.ok) return read.error === 'details' ? fail('details', 200, { fields: read.fields }) : fail('bad_request', 400);
   const i = read.input;

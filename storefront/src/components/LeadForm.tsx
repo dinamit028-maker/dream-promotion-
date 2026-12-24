@@ -3,7 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { formTopic, MODEL, topicsOf, type LeadField, type LeadKind } from '@/lib/leads';
 import { useHref, useLang, useT } from '@/lib/i18n/client';
 import { track } from '@/lib/track';
-import { netMessage, postJson } from './cart-client';
+import { FORM_TIMEOUT_MS, netMessage, postJson } from './cart-client';
 
 /** one id per filled form (a retry is the same request); crypto.randomUUID needs https, getRandomValues does not */
 function requestId(): string {
@@ -60,7 +60,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
     const r = await postJson('/api/lead', {
       kind, request: request.current, item, model: kind === 'contact' ? asked : '', page: window.location.pathname,
       name: v('name'), phone: v('phone'), email: v('email'), country: picked.country, qty: v('qty'), topic: picked.topic, notes: v('notes'), website: v('website'),
-    });
+    }, { timeoutMs: FORM_TIMEOUT_MS });
     setBusy(false);
     // 2.134: the words are the store's language — the server's codes, never its (Hebrew) message
     if (r.ok) { track('generate_lead', { form: kind }); setDone(t.sent[kind]); return; }

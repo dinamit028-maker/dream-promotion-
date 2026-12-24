@@ -55,11 +55,28 @@ export const STATE_HE: Record<BizState, string> = { active: 'פעיל', locked: 
 /** a URL-safe id for a new business (latin letters, digits, dashes — same check as the database) */
 export const validSlug = (s: string) => /^[a-z0-9][a-z0-9-]{1,40}$/.test(s);
 
-/** 2.109: a password the super admin types for another person — long enough, and not only one kind of character */
+/** 2.155.0: the rule, as the screens say it before the password is typed (AuthForm, JoinScreen) */
+export const PASSWORD_RULE_HE = '8 תווים לפחות, אותיות וגם מספרים';
+
+/** 2.109 (2.155.0: every password anyone sets — sign-up, reset, invite, super admin): long enough, and not only one kind of character */
 export function passwordProblem(p: string): string | null {
   if (p.length < 8) return 'סיסמה של 8 תווים לפחות.';
   if (p.length > 72) return 'סיסמה של עד 72 תווים.';
-  if (/^\d+$/.test(p) || /^[a-zA-Z]+$/.test(p)) return 'סיסמה עם אותיות וגם מספרים.';
+  // 2.155.0: at least one letter of any script (Hebrew too) and at least one digit — not only "not one kind of character"
+  if (!/\p{L}/u.test(p) || !/\d/.test(p)) return 'סיסמה עם אותיות וגם מספרים.';
+  return null;
+}
+
+/**
+ * 2.155.0: the sign-in service refused a password as known from leaks / too weak (Supabase: "Password is known to be weak
+ * and easy to guess…", "pwned", or below its own length rule) — the Hebrew to show; null = some other error. One wording
+ * for the sign-up form, the invite (JoinScreen) and the super admin's passwords.
+ */
+export function weakPasswordError(message: string | null | undefined): string | null {
+  const m = String(message ?? '').toLowerCase();
+  if (!m.includes('password')) return null;
+  if (m.includes('weak') || m.includes('pwned') || m.includes('leak') || m.includes('guess')) return 'הסיסמה הזו מופיעה ברשימות של סיסמאות שדלפו. בחרו סיסמה אחרת.';
+  if (m.includes('at least') || m.includes('characters') || m.includes('should contain') || m.includes('length')) return `הסיסמה צריכה להיות ${PASSWORD_RULE_HE}.`;
   return null;
 }
 

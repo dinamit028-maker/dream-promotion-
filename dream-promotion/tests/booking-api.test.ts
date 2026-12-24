@@ -42,8 +42,11 @@ test('booking API: card, free times, book, conflict, CRM', async () => {
   assert.equal(ok.status, 200, JSON.stringify(okJ)); assert.ok(okJ.whenHe);
   assert.equal(tables.appointments.length, 1);
   assert.equal(tables.appointments[0].lead_id, 'lead-1', 'matched the existing contact by phone (any format)');
-  assert.equal(tables.leads[0].status, 'נקבע תור', 'CRM stage moved to "appointment set"');
-  assert.match(tables.lead_activities[0].body, /נקבע תור אונליין: לייזר פנים/);
+  // 2.155.0: a public page cannot prove who typed the phone — the existing contact is only linked, never edited
+  assert.equal(tables.leads[0].status, 'מעוניין', 'the existing contact keeps its stage');
+  assert.equal(tables.leads[0].name, 'דנה', 'and its name (the visitor typed "דנה כהן")');
+  assert.equal(tables.lead_activities[0].body, '📅 נקבע תור אונליין · לייזר פנים', 'one fixed line on its card');
+  assert.equal(tables.appointments[0].name, 'דנה כהן', 'what the visitor typed stays on the appointment');
 
   const s2 = await (await slotsR.GET(new Request(`http://x/s?service=svc-1&date=${day}`), ctx)).json();
   assert.ok(!s2.slots.some((s: any) => ['09:30', '10:00', '10:30'].includes(s.time)), 'overlapping 45-min times are gone');
@@ -55,6 +58,8 @@ test('booking API: card, free times, book, conflict, CRM', async () => {
   assert.equal(fresh.status, 200);
   assert.equal(tables.leads.length, 2, 'a new phone creates a new contact');
   assert.equal(tables.leads[1].source, 'הזמנת תור אונליין');
+  assert.equal(tables.leads[1].status, 'נקבע תור', 'a new contact from the page: "appointment set", as before');
+  assert.match(tables.lead_activities.at(-1).body, /נקבע תור אונליין: לייזר פנים/, 'with the booking\'s summary, as before');
 });
 
 test('booking API: refuses bad input, bots, off-grid times and too many bookings', async () => {

@@ -1,28 +1,30 @@
 'use client';
 import { useState } from 'react';
-import { postJson } from '@/components/cart-client';
+import { FORM_TIMEOUT_MS, netMessage, postJson } from '@/components/cart-client';
 import { useT } from '@/lib/i18n/client';
 
 /** 2.145: "החשבון שלי" — email → a 6-digit code → the page reloads with the session cookie (the server lists the orders) */
-const WORDS: Record<string, 'badEmail' | 'rate' | 'wrong' | 'expired' | 'locked' | 'sendFailed' | 'unavailable'> = {
-  email: 'badEmail', rate: 'rate', wrong: 'wrong', expired: 'expired', locked: 'locked', send: 'sendFailed', unavailable: 'unavailable',
+const WORDS: Record<string, 'badEmail' | 'rate' | 'wrong' | 'expired' | 'locked' | 'sendFailed' | 'unavailable' | 'reload'> = {
+  email: 'badEmail', rate: 'rate', wrong: 'wrong', expired: 'expired', locked: 'locked', send: 'sendFailed', unavailable: 'unavailable', reload: 'reload',
 };
 
 export function AccountLogin() {
-  const t = useT().account;
+  const all = useT();
+  const t = all.account;
   const [email, setEmail] = useState('');
   const [code, setCode] = useState('');
   const [step, setStep] = useState<'email' | 'code'>('email');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
-  const fail = (e?: string) => setMsg(e && WORDS[e] ? t[WORDS[e]] : t.failed);
+  const fail = (e?: string) => setMsg(netMessage(e, all.net) ?? (e && WORDS[e] ? t[WORDS[e]] : t.failed));
 
   async function send(e?: React.FormEvent) {
     e?.preventDefault();
     if (busy) return;
     setBusy(true); setMsg('');
-    const r = await postJson('/api/account', { action: 'code', email });
+    // 2.155.0: its own address (BotID checks it), and never a spinner for ever
+    const r = await postJson('/api/account/code', { email }, { timeoutMs: FORM_TIMEOUT_MS });
     setBusy(false);
     if (!r.ok) return fail(r.error);
     setStep('code'); setCode('');

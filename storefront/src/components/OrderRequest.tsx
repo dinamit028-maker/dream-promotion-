@@ -2,7 +2,7 @@
 import { useState } from 'react';
 import { useT } from '@/lib/i18n/client';
 import { requestDoneText, requestText } from '@/lib/shop-messages';
-import { netMessage, postJson } from './cart-client';
+import { FORM_TIMEOUT_MS, netMessage, postJson } from './cart-client';
 
 /**
  * "ביטול / החזרה" — from the order's page (ref) or from /cancel (the order's number + email). The answer says what was
@@ -21,7 +21,7 @@ export function OrderRequest({ orderRef }: { orderRef?: string }) {
     const body: Record<string, unknown> = Object.fromEntries([...f.entries()].map(([k, v]) => [k, String(v)]));
     if (orderRef) body.ref = orderRef;
     setBusy(true); setError('');
-    const r = await postJson('/api/order-request', body);
+    const r = await postJson('/api/order-request', body, { timeoutMs: FORM_TIMEOUT_MS });
     setBusy(false);
     if (r.ok) setDone(requestDoneText(all, String(body.kind ?? '')));
     else setError(netMessage(r.error, all.net) ?? requestText(all, r.error));

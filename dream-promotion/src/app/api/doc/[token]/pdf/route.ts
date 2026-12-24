@@ -1,7 +1,7 @@
 import { UNAVAILABLE } from '@/lib/server/business';
 import { adminDb } from '@/lib/server/admin';
 import { documentPdf, headRefusal, keepDelivered, later, pdfHeaders, sharedDocument, shareRefusal } from '@/lib/server/doc-share';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 import { storefrontAllowed } from '@/lib/server/secret-check';
 
 export const runtime = 'nodejs';
@@ -18,7 +18,7 @@ export const maxDuration = 30;
  */
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'doc-pdf', PUBLIC_LIMITS.docPdf, MINUTE);
+  const limited = await sharedRateLimited(req, 'doc-pdf', PUBLIC_LIMITS.docPdf, MINUTE);
   if (limited) return limited;
   // 2.154.0: ?via=storefront counts only from the storefront's server (its secret header) — anyone else's is the plain PDF channel
   const via = new URL(req.url).searchParams.get('via') === 'storefront' && storefrontAllowed(req) ? 'storefront' : 'pdf';

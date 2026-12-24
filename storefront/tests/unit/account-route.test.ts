@@ -19,6 +19,7 @@ const fake = {
 };
 const logs: string[] = [];
 let POST: (req: Request, ctx: { params: Promise<{ host: string }> }) => Promise<Response>;
+let CODE: typeof POST;   // 2.155.0: the code request's own address (/api/account/code)
 
 before(async () => {
   const M: any = Module;
@@ -44,6 +45,7 @@ before(async () => {
   };
   for (const m of ['log', 'error', 'warn', 'info'] as const) (console as any)[m] = (...a: any[]) => { logs.push(a.map(String).join(' ')); };
   POST = (await import('../../src/app/site/[host]/api/account/route')).POST;
+  CODE = (await import('../../src/app/site/[host]/api/account/code/route')).POST;
 });
 beforeEach(() => {
   calls.accountCode = []; calls.accountVerify = []; calls.logout = []; calls.sent = []; calls.after = []; calls.cookie = undefined;
@@ -52,9 +54,21 @@ beforeEach(() => {
   logs.length = 0;
 });
 
-const post = (body: unknown, headers: Record<string, string> = {}) =>
-  POST(new Request('https://shop.example.test/api/account', { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
+// 2.155.0: {action: 'code'} goes to /api/account/code (its own address, checked by BotID) with the same body less the action
+const post = (body: unknown, headers: Record<string, string> = {}) => {
+  const code = typeof body === 'object' && body !== null && (body as any).action === 'code';
+  const { action: _a, ...rest } = code ? (body as any) : { action: undefined };
+  return (code ? CODE : POST)(new Request(`https://shop.example.test/api/account${code ? '/code' : ''}`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(code ? rest : body),
     headers: { host: 'shop.example.test', origin: 'https://shop.example.test', 'content-type': 'application/json', ...headers } }), { params: Promise.resolve({ host: 'shop.example.test' }) });
+};
+
+test('2.155.0: /api/account no longer sends a code (it moved to /api/account/code) — nothing is looked up', async () => {
+  const r = await POST(new Request('https://shop.example.test/api/account', { method: 'POST', body: JSON.stringify({ action: 'code', email: EMAIL }),
+    headers: { host: 'shop.example.test', origin: 'https://shop.example.test', 'content-type': 'application/json' } }), { params: Promise.resolve({ host: 'shop.example.test' }) });
+  assert.equal(r.status, 400);
+  assert.deepEqual(await r.json(), { ok: false, error: 'reload' });
+  assert.equal(calls.accountCode.length, 0);
+});
 
 test('a request from another origin, or with none, is refused (403) before anything is read', async () => {
   assert.equal((await post({ action: 'code', email: EMAIL }, { origin: 'https://evil.example.test' })).status, 403);

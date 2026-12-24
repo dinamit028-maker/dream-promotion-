@@ -203,3 +203,23 @@ test('the editor: a quote\'s "from" price, currency and minimum — checked, and
   assert.deepEqual(itemColumns(draftOf(row), [], { quote: true }).quote_from, itemColumnsOf(row, { quote: true }).quote_from);
   assert.equal(toCatalogItem({ id: 'j', name: 'x', price: 1 }).quoteMode, false, 'a row from before the migration: sold as before');
 });
+
+test('2.155.0: over the business\'s hourly cap the request is still routed (on the card, under "לידים") — only nothing is sent', async () => {
+  const seen: any[] = [];
+  const quietDb = fakeDb(tables, { onInsert: unique, rpc: { sf_rate_hit: (a: any) => { seen.push(a); return false; } } });
+  const prev = (globalThis as any).__DP_TEST_ADMIN_DB__;
+  (globalThis as any).__DP_TEST_ADMIN_DB__ = quietDb;
+  try {
+    const { routeSiteRequest } = await import('../src/lib/server/site-leads');
+    const r = await routeSiteRequest('r1');
+    assert.equal(r.status, 'routed'); assert.equal(r.quiet, true);
+    const lead = tables.leads.find((l) => l.id === 'lead-1')!;
+    assert.deepEqual([lead.department_id, lead.assigned_staff_id], ['pack', 'gal'], 'routed as always');
+    assert.ok(tables.site_requests.find((x) => x.id === 'r1')!.routed_at, 'claimed — the cron will not send it later');
+    assert.equal(wa.length, 0, 'no WhatsApp'); assert.equal(pushes.length, 0, 'no push');
+    assert.equal(tables.lead_notifications.length, 0);
+    assert.deepEqual([seen[0].p_key, seen[0].p_window, seen[0].p_max], [`lead-biz:${BIZ}`, 3600, 60]);
+    assert.equal((await routeSiteRequest('r1')).status, 'already', 'counted once: a retry is not asked again');
+    assert.equal(seen.length, 1);
+  } finally { (globalThis as any).__DP_TEST_ADMIN_DB__ = prev; }
+});

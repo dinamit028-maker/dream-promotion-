@@ -1,12 +1,14 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { attachToCrm, bookingLocation, busyBetween, depositsOpen, loadBusiness, rulesOf } from '@/lib/server/booking';
+import { attachToCrm, bookingLocation, busyBetween, depositsOpen, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
 import { appOrigin, sendPaylink } from '@/lib/server/paylinks';
 import { isFree, openDays } from '@/features/booking/slots';
 import { formatIL } from '@/lib/il-time';
 import { phoneDigits } from '@/features/crm/crm';
 import { UNAVAILABLE } from '@/lib/server/business';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { BUSINESS_CAPS, capAllows, MINUTE, PUBLIC_LIMITS, sharedRateLimited, windowLeft } from '@/lib/server/rate-limit';
+import { isBot } from '@/lib/server/bot-check';
+import { createHash } from 'node:crypto';
 
 export const runtime = 'nodejs';
 
@@ -17,10 +19,15 @@ export const runtime = 'nodejs';
  * A service with a deposit (migration 4300), at a business that takes payment links now: the booking's answer carries the
  * deposit's link (the customer's /pay page; also by email when one was given). The deposit is the service's, never the
  * browser's; a link that could not be made leaves the booking as it is (the owner can send one from the appointment).
+ * 2.155.0: the address limit is shared by every server instance (sharedRateLimited); a bot (Vercel BotID — only when
+ * switched on, BOTID=1 on Vercel) gets a visible 403 "reload the page and try again", nothing written; a phone books at most
+ * 5 times a day and a business takes at most 60 bookings an hour from its page (BUSINESS_CAPS, the database's counter —
+ * the phone first, so one phone's attempts never use up the business's hour) — over them, nothing is written. A contact that already has this phone is only
+ * linked: its stage and card stay as they are (attachToCrm).
  */
 export async function GET(req: Request, ctx: { params: Promise<{ slug: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'book-read', PUBLIC_LIMITS.bookRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'book-read', PUBLIC_LIMITS.bookRead, MINUTE);
   if (limited) return limited;
   const b = await loadBusiness(params.slug);
   if (!b) return NextResponse.json({ code: 'not_found' }, { status: 404 });
@@ -36,13 +43,15 @@ export async function GET(req: Request, ctx: { params: Promise<{ slug: string }>
 
 export async function POST(req: Request, ctx: { params: Promise<{ slug: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'book-post', PUBLIC_LIMITS.bookPost, MINUTE);
+  const limited = await sharedRateLimited(req, 'book-post', PUBLIC_LIMITS.bookPost, MINUTE);
   if (limited) return limited;
   const b = await loadBusiness(params.slug);
   if (!b) return NextResponse.json({ code: 'not_found', message: 'דף ההזמנות לא זמין' }, { status: 404 });
   if (b === 'locked') return NextResponse.json(UNAVAILABLE, { status: 403 });
   const body = await req.json().catch(() => ({}));
   if (body.website) return NextResponse.json({ ok: true }); // honeypot: bots fill hidden fields
+  // 2.155.0: a visible "reload" — a real visitor on a tab opened before the deploy is never told "booked" for nothing
+  if (await isBot()) return NextResponse.json({ code: 'reload', message: 'משהו השתבש. רעננו את הדף ונסו שוב.' }, { status: 403 });
   const name = String(body.name ?? '').trim().slice(0, 80);
   const phone = String(body.phone ?? '').trim().slice(0, 30);
   const email = String(body.email ?? '').trim().slice(0, 120);
@@ -61,15 +70,23 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   if (!isFree(start.toISOString(), service.minutes, rulesOf(s), busy)) {
     return NextResponse.json({ code: 'slot_taken', message: 'השעה הזו כבר לא פנויה. בחרו שעה אחרת.' }, { status: 409 });
   }
-  // a little protection: at most 3 upcoming bookings for the same phone at one business
-  const { data: mine } = await adminDb().from('appointments').select('phone').eq('business_id', businessId)
-    .in('status', ['booked', 'confirmed']).gt('start_at', new Date().toISOString()).limit(500);
-  if ((mine ?? []).filter((r: any) => phoneDigits(r.phone) === phoneDigits(phone)).length >= 3) {
-    return NextResponse.json({ code: 'too_many', message: 'יש כבר כמה תורים עתידיים למספר הזה. לשינוי — פנו לעסק.' }, { status: 429 });
+  // a little protection: at most 3 upcoming bookings for the same phone at one business (a query on this phone only)
+  const tooMany = () => NextResponse.json({ code: 'too_many', message: 'יש כבר כמה תורים עתידיים למספר הזה. לשינוי — פנו לעסק.' }, { status: 429 });
+  if (await upcomingForPhone(businessId, phone) >= 3) return tooMany();
+  // 2.155.0: one phone in a day, then the whole business in an hour — counted in the database, before anything is written
+  const phoneKey = createHash('sha256').update(phoneDigits(phone)).digest('hex').slice(0, 32);   // no phone is stored as is
+  if (!(await capAllows(`book-phone:${businessId}:${phoneKey}`, BUSINESS_CAPS.bookingsPerPhoneDay, 86_400))) {
+    return NextResponse.json({ code: 'too_many', message: 'נעשו היום כמה ניסיונות לקבוע תור עם המספר הזה. לתור נוסף — פנו ישירות לעסק.' },
+      { status: 429, headers: { 'Retry-After': String(windowLeft(86_400)) } });
+  }
+  if (!(await capAllows(`book-biz:${businessId}`, BUSINESS_CAPS.bookingsPerHour, 3600))) {
+    return NextResponse.json({ code: 'busy', message: 'יש כרגע עומס בקביעת תורים אונליין. נסו שוב מאוחר יותר, או פנו ישירות לעסק.' },
+      { status: 429, headers: { 'Retry-After': String(windowLeft(3600)) } });
   }
 
   const whenHe = formatIL(start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  const leadId = await attachToCrm(userId, businessId, { name, phone, email, summary: `נקבע תור אונליין: ${service.name} · ${whenHe}${note ? ` · "${note}"` : ''}` });
+  const leadId = await attachToCrm(userId, businessId, { name, phone, email, serviceName: service.name,
+    summary: `נקבע תור אונליין: ${service.name} · ${whenHe}${note ? ` · "${note}"` : ''}` });
   const ins = await adminDb().from('appointments').insert({
     user_id: userId, business_id: businessId, service_id: service.id, service_name: service.name, lead_id: leadId ?? null,
     name, phone, email, note, start_at: start.toISOString(), end_at: end.toISOString(), status: 'booked', source: 'public',

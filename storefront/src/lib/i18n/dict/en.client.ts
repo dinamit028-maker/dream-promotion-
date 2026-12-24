@@ -175,7 +175,7 @@ export const enClient: ClientDict = {
       coupon: 'There is a problem with the coupon.',
       zero_total: 'The amount to pay is 0. Please contact us to complete the order.',
       provider: 'We could not open the payment page. Please try again in a moment.',
-      bot: 'Something in the request was not right. Please try again.',
+      bot: 'Something in the request was not right. Please reload the page and try again.',
     },
   },
   orderRequest: {
@@ -199,7 +199,7 @@ export const enClient: ClientDict = {
       not_paid: 'A cancellation or a return can only be requested for a paid order. For questions, please contact us.',
       already: 'A request for this order was already received. We will get back to you.',
       rate: 'Too many requests. Please wait a few minutes and try again.',
-      bot: 'Something in the request was not right. Please try again.',
+      bot: 'Something in the request was not right. Please reload the page and try again.',
     },
   },
   quote: {
@@ -236,7 +236,7 @@ export const enClient: ClientDict = {
     },
     errors: {
       bad_request: 'Something went wrong. Please try again.',
-      bot: 'Something went wrong. Please try again.',
+      bot: 'Something went wrong. Please reload the page and try again.',
       rate: 'Too many requests in a short time. Please try again in a few minutes.',
       too_many: 'Too many requests in a short time. Please try again in a few minutes.',
       store: 'The site is not accepting requests right now.',
@@ -304,6 +304,8 @@ export const enClient: ClientDict = {
     sendFailed: 'We could not send the email. Try again in a few minutes.',
     unavailable: 'Accounts are not available in this store yet.',
     failed: 'Something went wrong. Try again.',
+    /** 2.155.0: the code request was not accepted (BotID) — reload and try again */
+    reload: 'Something in the request was not right. Please reload the page and try again.',
   },
   looks: {
     region: 'Looks carousel',
@@ -326,5 +328,7 @@ export const enClient: ClientDict = {
   net: {
     offline: 'No internet connection. Please try again.',
     error: 'Something went wrong. Please try again.',
+    /** 2.155.0: a protected form that waited 15 seconds (postJson timeoutMs) */
+    slow: 'This is taking too long. Please reload the page and try again.',
   },
 };

@@ -1,6 +1,6 @@
 import { adminDb } from '@/lib/server/admin';
 import { businessOpen, UNAVAILABLE } from '@/lib/server/business';
-import { clientAddress, MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, clientAddress, sharedRateLimited } from '@/lib/server/rate-limit';
 import { pushToUser } from '@/lib/server/push';
 import { signedPdfBytes } from '@/lib/server/sign-pdf';
 import { businessName } from '@/lib/server/client-file';
@@ -53,7 +53,7 @@ async function load(token: string): Promise<{ error: Response } | { r: RequestRo
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'declaration-read', PUBLIC_LIMITS.declarationRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'declaration-read', PUBLIC_LIMITS.declarationRead, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return gone('not_found');
   const got = await load(token);
@@ -72,7 +72,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const { token } = await ctx.params;
-  const limited = rateLimited(req, 'declaration-sign', PUBLIC_LIMITS.declarationSign, MINUTE);
+  const limited = await sharedRateLimited(req, 'declaration-sign', PUBLIC_LIMITS.declarationSign, MINUTE);
   if (limited) return limited;
   if (!isToken(token)) return gone('not_found');
   let body: any;

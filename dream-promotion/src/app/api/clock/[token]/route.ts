@@ -4,7 +4,7 @@ import { israelToIso, israelParts } from '@/lib/il-time';
 import { distanceMeters } from '@/features/timeclock/hours';
 import { LINK_NOT_VALID, isClockToken } from '@/features/timeclock/clock-app';
 import { UNAVAILABLE, businessOpen } from '@/lib/server/business';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, rateLimited, sharedRateLimited } from '@/lib/server/rate-limit';
 
 export const runtime = 'nodejs';
 
@@ -51,7 +51,7 @@ async function state(emp: any) {
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'clock-read', 300, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
+  const limited = await sharedRateLimited(req, 'clock-read', 300, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
   if (limited) return limited;
   const emp = await employeeOf(params.token);
   if (!emp) return NextResponse.json(NOT_FOUND, { status: 404 });
@@ -65,7 +65,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'clock-punch', 120, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
+  const limited = await sharedRateLimited(req, 'clock-punch', 120, MINUTE);   // 2.154.0: per address first (a flood of made-up links)
   if (limited) return limited;
   const emp = await employeeOf(params.token);
   if (!emp) return NextResponse.json(NOT_FOUND, { status: 404 });

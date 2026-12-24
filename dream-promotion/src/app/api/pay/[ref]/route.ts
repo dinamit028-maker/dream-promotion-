@@ -1,7 +1,7 @@
 import { UNAVAILABLE, businessOpen } from '@/lib/server/business';
 import { paylinkRefOk } from '@/lib/server/order-link';
 import { appOrigin, publicLink, storefrontPaylink } from '@/lib/server/paylinks';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 import { PAGE_ERRORS_HE } from '@/features/finance/paylinks';
 
 export const runtime = 'nodejs';
@@ -25,7 +25,7 @@ async function find(ref: string) {
 }
 
 export async function GET(req: Request, ctx: Ctx) {
-  const limited = rateLimited(req, 'pay-read', PUBLIC_LIMITS.payRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'pay-read', PUBLIC_LIMITS.payRead, MINUTE);
   if (limited) return limited;
   const v = await find((await ctx.params).ref);
   if (!v) return json(404, { code: 'not_found', message: PAGE_ERRORS_HE.not_found });
@@ -38,7 +38,7 @@ export async function POST(req: Request, ctx: Ctx) {
   const body = await req.json().catch(() => ({}));
   const action = body?.action === 'start' ? 'start' : body?.action === 'check' ? 'check' : null;
   if (!action) return json(400, { code: 'bad_request', message: 'בקשה לא תקינה.' });
-  const limited = rateLimited(req, action === 'start' ? 'pay-start' : 'pay-check', action === 'start' ? PUBLIC_LIMITS.payStart : PUBLIC_LIMITS.payCheck, MINUTE);
+  const limited = await sharedRateLimited(req, action === 'start' ? 'pay-start' : 'pay-check', action === 'start' ? PUBLIC_LIMITS.payStart : PUBLIC_LIMITS.payCheck, MINUTE);
   if (limited) return limited;
   const v = await find(ref);
   if (!v) return json(404, { code: 'not_found', message: PAGE_ERRORS_HE.not_found });

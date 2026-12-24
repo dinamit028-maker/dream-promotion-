@@ -5,7 +5,7 @@ import { pushConfigured, pushToUser } from '@/lib/server/push';
 import { computeLines } from '@/features/finance/compose';
 import { toQuote } from '@/features/finance/quotes';
 import { israelParts } from '@/lib/il-time';
-import { MINUTE, PUBLIC_LIMITS, rateLimited } from '@/lib/server/rate-limit';
+import { MINUTE, PUBLIC_LIMITS, sharedRateLimited } from '@/lib/server/rate-limit';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,7 +38,7 @@ function publicView(r: any) {
 
 export async function GET(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'quote-read', PUBLIC_LIMITS.quoteRead, MINUTE);
+  const limited = await sharedRateLimited(req, 'quote-read', PUBLIC_LIMITS.quoteRead, MINUTE);
   if (limited) return limited;
   const r = await find(params.token);
   if (!r) return NextResponse.json({ code: 'not_found' }, { status: 404 });
@@ -48,7 +48,7 @@ export async function GET(req: Request, ctx: { params: Promise<{ token: string }
 
 export async function POST(req: Request, ctx: { params: Promise<{ token: string }> }) {
   const params = await ctx.params;   // Next 15: the route's params arrive as a promise
-  const limited = rateLimited(req, 'quote-answer', PUBLIC_LIMITS.quoteAnswer, MINUTE);
+  const limited = await sharedRateLimited(req, 'quote-answer', PUBLIC_LIMITS.quoteAnswer, MINUTE);
   if (limited) return limited;
   const r = await find(params.token);
   if (!r) return NextResponse.json({ code: 'not_found' }, { status: 404 });

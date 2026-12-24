@@ -5,7 +5,7 @@ import { requireAdmin } from '@/lib/server/admin-auth';
 import { accessOf, isSuperAdmin, type Access } from '@/lib/server/business';
 import { likeExact, signedUpUser } from '@/lib/server/admin-users';
 import { israelToIso } from '@/lib/il-time';
-import { bizView, cleanEmail, emailOk, extendMonth, passwordProblem, todayIL, validSlug } from '@/features/admin/business-state';
+import { bizView, cleanEmail, emailOk, extendMonth, passwordProblem, todayIL, validSlug, weakPasswordError } from '@/features/admin/business-state';
 import { FIRST_OF, type Milestones } from '@/features/admin/milestones';
 import { inviteWhatsapp } from '@/features/admin/invite';
 import { phoneDigits } from '@/features/crm/crm';
@@ -224,7 +224,7 @@ export async function PATCH(req: Request) {
       const pending = await unconfirmedUser(db, email);
       if (pending) {
         const { error } = await db.auth.admin.updateUserById(pending, { password, email_confirm: true });
-        if (error) return bad('לא הצלחנו לשמור את הסיסמה. נסו שוב.');
+        if (error) return bad(weakPasswordError(error.message) ?? 'לא הצלחנו לשמור את הסיסמה. נסו שוב.');
         return joinBusiness(db, id, pending, accessOf(body.access));
       }
       const { data: made, error } = await db.auth.admin.createUser({ email, password, email_confirm: true });
@@ -232,6 +232,7 @@ export async function PATCH(req: Request) {
       if (error || !uid) {
         const m = error?.message ?? '';
         return bad(/invalid format|validate email/i.test(m) ? 'כתובת המייל לא תקינה — בדקו שאין בה רווח או תו מיותר.'
+          : weakPasswordError(m) ? weakPasswordError(m)!
           : /already|registered|exists/i.test(m) ? `${email} כבר רשום/ה — מוסיפים בלי "חשבון חדש".` : 'לא הצלחנו ליצור את המשתמש. נסו שוב.');
       }
       // the profile row comes from the sign-up trigger; it is written here too, in case the trigger is late
@@ -285,7 +286,7 @@ export async function PATCH(req: Request) {
       if (!m) return bad(`${email} לא חבר/ה בעסק הזה.`);
       if (await isSuperAdmin(uid)) return bad('סיסמה של מנהל-על לא משנים מכאן.');
       const { error } = await db.auth.admin.updateUserById(uid, { password });
-      return error ? bad('לא הצלחנו לשמור את הסיסמה. נסו שוב.') : NextResponse.json({ ok: true });
+      return error ? bad(weakPasswordError(error.message) ?? 'לא הצלחנו לשמור את הסיסמה. נסו שוב.') : NextResponse.json({ ok: true });
     }
     case 'remove_member': {
       const email = cleanEmail(body.email);

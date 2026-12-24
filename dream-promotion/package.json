@@ -1,6 +1,6 @@
 {
   "name": "dream-promotion",
-  "version": "2.154.0",
+  "version": "2.155.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -26,6 +26,7 @@
     "@signpdf/signpdf": "^3.3.0",
     "@supabase/supabase-js": "^2.117.1",
     "bidi-js": "^1.1.0",
+    "botid": "1.5.17",
     "ffmpeg-static": "^5.2.0",
     "framer-motion": "^11.3.0",
     "jsqr": "1.4.0",
