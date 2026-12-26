@@ -16,8 +16,11 @@
 --      punch the card — a 'record' card's only (a sale package has none: client_packages_services_record_check,
 --      package_services_sale) — set at creation, changeable while the card is active (not a money term); frozen once cancelled.
 --      Only the ids ADDED are checked against the business's services (one removed later may stay, or be taken off).
---      + services_set_at timestamptz (null for packages of before): set by the trigger to now() on insert and on every change
---      of the services — the punch never takes an appointment that ended before it (no punching backwards).
+--      + services_added jsonb not null default '{}': when each service was put on the card ({"<service id>": "<time>"}) —
+--      set by the trigger only: an id kept keeps its time, an id added gets now(), an id taken off goes. The punch takes an
+--      appointment only when ITS service was on the card before the appointment ended (no punching backwards, and adding
+--      a service never stops one already on the card).
+--      + services_set_at timestamptz (null for packages of before): the last change of the services (for the screens / audit).
 --      + client_treatment_id uuid (null): the client_treatments row the card's automatic sessions hang on (title = the card's
 --      name, its treatment type). Set only by the automatic punch (dp.package_punch), on the first punch. Not a foreign key on
 --      purpose: client_file_purge (4100) removes a client's treatments, and a key would stop it — a missing row is made again.
@@ -33,7 +36,7 @@
 --      outlives a purged client file (its session_id goes null), so "already punched" never forgets an appointment.
 --   3. client_session_edits (new, server only: RLS on, no policy, no browser privilege): who changed a session's tracking
 --      details and when, which fields, and the values before (prev_params / prev_notes — never to a browser). A purged client
---      file: client_session_edits_scrub() (service_role; the purge route right after the purge, and every punch run) empties
+--      file: client_session_edits_scrub() (service_role; the purge route right after the purge, and the punch once a day) empties
 --      the values before of every edit whose session is gone — who / when / which fields stay. client_file_signature_paths(
 --      user, business, lead) (owner, service_role): the tracking rows' signatures, for the purge route to remove the files.
 --   4. package_cards_allowed_for(user, business, lead) — the rule of the cards (record, services, counts): a member of the
@@ -59,8 +62,8 @@
 --      supabase/cron-package-punch.sql, not here). Appointments booked / confirmed / done, with a client and a service, ended
 --      10 minutes ago or more and less than 14 days ago, not punched (an active deduction or session of it, or one given back
 --      by hand), and only when a card can punch it now (the same conditions in the selection of 500 as in the pick): the
---      client's oldest active recorded card of the business that covers the service, its services set before the appointment
---      ended, not expired on the appointment's Israel date, with a treatment left → a
+--      client's oldest active recorded card of the business that covers the service, that service on it before the appointment
+--      ended (services_added), not expired on the appointment's Israel date, with a treatment left → a
 --      session (at = the appointment's start) and its deduction, in one go (4200's checks: client_package_uses_check). One run
 --      at a time (an advisory lock); the appointment is locked (for share) so a cancel waits for the punch, and then gives it back.
 --   7. z_appointment_package_giveback (AFTER UPDATE of status, start_at, service_id, lead_id on appointments; security definer,
@@ -106,6 +109,12 @@ alter table public.client_packages add column if not exists kind                
 alter table public.client_packages add column if not exists booking_service_ids uuid[] not null default '{}';
 alter table public.client_packages add column if not exists client_treatment_id uuid;
 alter table public.client_packages add column if not exists services_set_at     timestamptz;
+alter table public.client_packages add column if not exists services_added      jsonb not null default '{}';
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'client_packages_services_added_check' and conrelid = 'public.client_packages'::regclass) then
+    alter table public.client_packages add constraint client_packages_services_added_check check (jsonb_typeof(services_added) = 'object');
+  end if;
+end $$;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'client_packages_kind_check' and conrelid = 'public.client_packages'::regclass) then
     alter table public.client_packages add constraint client_packages_kind_check check (kind in ('sale', 'record'));
@@ -232,8 +241,12 @@ begin
   end if;
   if tg_op = 'INSERT' or new.booking_service_ids is distinct from old.booking_service_ids then
     new.services_set_at := now();
+    new.services_added := coalesce((select jsonb_object_agg(x::text,
+                                      coalesce(case when tg_op = 'UPDATE' then old.services_added -> (x::text) end, to_jsonb(now())))
+                                      from unnest(new.booking_service_ids) x), '{}'::jsonb);
   else
     new.services_set_at := old.services_set_at;
+    new.services_added := old.services_added;
   end if;
   return new;
 end $$;
@@ -565,7 +578,7 @@ grant execute on function public.client_session_details_as(uuid, uuid, uuid, jso
 -- ---- 3 (cont.). a purged client file: the previous values of its sessions' edits are emptied --------------------------------
 -- client_file_purge (4100 / supabase/client-file-purge.sql) removes the sessions; this empties prev_params / prev_notes of every
 -- edit whose session is gone (who / when / which fields stay). The purge route calls it right after the purge; the automatic
--- punch calls it on every run (every 5 minutes) as the safety net. Returns how many edits were emptied.
+-- punch calls it once a day (its 03:00 run, Israel time) as the safety net. Returns how many edits were emptied.
 create or replace function public.client_session_edits_scrub() returns int
 language plpgsql security definer set search_path = public as $$
 declare n int;
@@ -604,14 +617,17 @@ grant execute on function public.client_file_signature_paths(uuid, uuid, uuid) t
 --   already punched = an active deduction or an active session of the appointment, or one given back by hand (a person
 --   decided; only the system's give-back — appointment_release — opens it again). The deduction remembers it after a purge.
 --   a card: recorded, active, of the business and the client, covering the service, its services set BEFORE the appointment
---   ended (services_set_at — no punch backwards), not expired on the appointment's Israel date, a treatment left; oldest first.
+--   ended (services_added of its service — no punch backwards), not expired on the appointment's Israel date, a treatment left; oldest first.
 create or replace function public.package_auto_punch() returns int
 language plpgsql security definer set search_path = public as $$
 declare a record; c record; tid uuid; sid uuid; d date; n int := 0;
 begin
   -- one run at a time (pg_cron every 5 minutes; a run that is still working makes the next one wait for the one after)
   if not pg_try_advisory_xact_lock(hashtextextended('dp:package_auto_punch', 0)) then return 0; end if;
-  perform public.client_session_edits_scrub();
+  -- the safety net of the purge route's own call: once a day (the run of 03:00–03:04, Israel time)
+  if extract(hour from now() at time zone 'Asia/Jerusalem') = 3 and extract(minute from now() at time zone 'Asia/Jerusalem') < 5 then
+    perform public.client_session_edits_scrub();
+  end if;
   for a in
     select x.id, x.business_id, x.lead_id, x.service_id, x.start_at, x.end_at
       from public.appointments x
@@ -623,7 +639,7 @@ begin
                         where s.appointment_id = x.id and (s.cancelled_at is null or s.appointment_release is null))
        and exists (select 1 from public.client_packages p
                     where p.business_id = x.business_id and p.lead_id = x.lead_id and p.status = 'active' and p.kind = 'record'
-                      and x.service_id = any (p.booking_service_ids) and p.services_set_at < x.end_at
+                      and x.service_id = any (p.booking_service_ids) and (p.services_added ->> x.service_id::text)::timestamptz < x.end_at
                       and (p.valid_until is null or p.valid_until >= (x.start_at at time zone 'Asia/Jerusalem')::date)
                       and p.sessions_total > (select count(*) from public.client_package_uses u where u.package_id = p.id and u.returned_at is null))
      order by x.end_at, x.id
@@ -637,7 +653,7 @@ begin
       select p.id, p.name, p.treatment_type_id, p.client_treatment_id, p.sold_on into c
         from public.client_packages p
        where p.business_id = a.business_id and p.lead_id = a.lead_id and p.status = 'active' and p.kind = 'record'
-         and a.service_id = any (p.booking_service_ids) and p.services_set_at < a.end_at
+         and a.service_id = any (p.booking_service_ids) and (p.services_added ->> a.service_id::text)::timestamptz < a.end_at
          and (p.valid_until is null or p.valid_until >= d)
          and p.sessions_total > (select count(*) from public.client_package_uses u where u.package_id = p.id and u.returned_at is null)
        order by p.sold_on, p.created_at, p.id

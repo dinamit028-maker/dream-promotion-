@@ -141,13 +141,14 @@ async function main() {
   let current: any = null;
 
   type Who = 'owner' | 'karin';
-  async function open(who: Who, viewport: { width: number; height: number }) {
+  async function open(who: Who, viewport: { width: number; height: number }, theme: 'dark' | 'light' = 'dark') {
     const userId = who === 'owner' ? OWNER : KARIN, email = `${who}@example.test`;
     const fake = new FakeSupabase(tables, { businessId: BIZ, userId, email, today: TODAY });
     fake.packageCards9300 = true;
     const ctx = await browser.newContext({ viewport, deviceScaleFactor: 1, locale: 'he-IL', timezoneId: 'Asia/Jerusalem', hasTouch: true });
     contexts.push(ctx);
     await ctx.clock.setFixedTime(NOW);
+    await ctx.addInitScript((t: string) => localStorage.setItem('dp-theme', t), theme);
     await ctx.addInitScript(([k, v]: string[]) => { if (!localStorage.getItem(k)) localStorage.setItem(k, v); }, ['sb-sb-auth-token', JSON.stringify(session(userId, email))]);
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*', 'access-control-expose-headers': '*' };
     await ctx.route('http://sb.test/**', async (route: any) => {
@@ -375,6 +376,7 @@ async function main() {
       });
       console.log(`  # [scrollWidth, clientWidth] ${JSON.stringify(sizes)}`);
       await fits(owner, 'the client card with the tracking table');
+      assert.ok(sizes.tableBox[0] > sizes.tableBox[1] && sizes.tableBox[1] <= sizes.card[1], 'the table scrolls in its own box');
     });
 
     await step('owner, phone: the row sheet — a bad number refused, then areas / fluence / energy / hz / notes and a signature saved', async () => {
@@ -424,6 +426,34 @@ async function main() {
       await d.getByRole('heading', { name: /טיפול 1/ }).waitFor({ state: 'detached' }).catch(() => null);
       await owner.waitForTimeout(500);
       assert.deepEqual([s.params.hz, s.params.signature], [2, kept]);
+      // only the notes change in the sheet: the parameters and the signature stay
+      const before = { ...s.params };
+      await section(owner).getByRole('button', { name: /עריכת טיפול 1 / }).click();
+      await dialog(owner).getByLabel('הערות').fill('רק ההערה השתנתה');
+      await dialog(owner).getByRole('button', { name: 'שמירה' }).click();
+      await section(owner).getByRole('table').getByText('רק ההערה השתנתה').waitFor();
+      assert.deepEqual([s.notes, s.params], ['רק ההערה השתנתה', before]);
+      assert.ok(before.signature, 'the row was signed');
+      // and a request with notes only, or with one field only, does not erase the others
+      const post = (body: Row) => routes.sessions.POST(new Request(`${BASE}/api/client-file/packages/sessions`, { method: 'POST',
+        headers: { authorization: `Bearer ${session(OWNER, 'owner@example.test').access_token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: s.id, ...body }) })) as Promise<Response>;
+      assert.equal((await post({ notes: 'הערה בלבד' })).status, 200);
+      assert.deepEqual([s.notes, s.params], ['הערה בלבד', before]);
+      const one = await post({ params: { hz: 4 }, notes: 'הערה בלבד' });
+      assert.equal(one.status, 200);
+      assert.ok(!(await one.text()).includes('/signatures/'), 'no path in the answer');
+      assert.deepEqual(s.params, { ...before, hz: 4 });
+      // a field emptied in the sheet is cleared, the rest stays
+      await clientCard(owner);
+      await section(owner).getByRole('button', { name: 'מעקב טיפולים' }).first().click();
+      await section(owner).getByRole('button', { name: /עריכת טיפול 1 / }).click();
+      await dialog(owner).getByLabel('אנרגיה kJ').fill('');
+      await dialog(owner).getByRole('button', { name: 'שמירה' }).click();
+      await dialog(owner).getByRole('heading', { name: /טיפול 1/ }).waitFor({ state: 'detached' }).catch(() => null);
+      await owner.waitForTimeout(800);
+      const { energy: _gone, ...rest } = before;
+      assert.deepEqual(s.params, { ...rest, hz: 4 });
       await section(owner).getByRole('button', { name: /עריכת טיפול 1 / }).click();
       await dialog(owner).getByRole('button', { name: 'מחיקת החתימה' }).click();
       await dialog(owner).getByRole('button', { name: 'מחיקת החתימה' }).waitFor({ state: 'detached' });
@@ -514,6 +544,14 @@ async function main() {
         assert.equal(await dialog(p).getByLabel(/מחיר/).count(), who === 'owner' ? 1 : 0);
         await fits(p, `tablet new ${who}`);
         await shot(p, `tablet-${who}-new`);
+        if (who === 'owner') {
+          await clientCard(p);
+          await dialog(p).getByRole('button', { name: '+ רישום טיפול שבוצע' }).click();
+          await dialog(p).getByText(/הניקוב יורד ממנה לבד/).scrollIntoViewIfNeeded();
+          await fits(p, 'tablet double-punch warning');
+          await axe(p, '[role=dialog] [role=note]', 'tablet double-punch warning');
+          await shot(p, 'tablet-owner-double-punch');
+        }
         await sheet(p, '18:00');
         await dialog(p).getByText(/🎟️ לייזר רגליים: נשארו 5 מתוך 6 · ינוקב אחרי התור/).waitFor();
         await fits(p, `tablet appointment ${who}`);
@@ -552,17 +590,62 @@ async function main() {
       packages().push(older, newer);
       punch(older, A_PAST, '09:00');
       try {
-        const p = await open('owner', PHONE);
-        await sheet(p, '09:00');
-        const line = dialog(p).locator('p').filter({ hasText: '🎟️' });
-        await line.waitFor();
-        await p.waitForTimeout(800);
-        const text = await line.innerText();
-        await shot(p, 'phone-owner-appt-two-cards');
-        assert.equal(text, '🎟️ כרטיסייה ישנה: נשארו 0 מתוך 1 · נוקב');
+        for (const [vp, tag] of [[PHONE, 'phone'], [TABLET, 'tablet']] as const) {
+          const p = await open('owner', vp);
+          await sheet(p, '09:00');
+          const line = dialog(p).locator('p').filter({ hasText: '🎟️' });
+          await line.waitFor();
+          await p.waitForTimeout(800);
+          const text = await line.innerText();
+          await shot(p, `${tag}-owner-appt-two-cards`);
+          assert.equal(text, '🎟️ כרטיסייה ישנה: נשארו 0 מתוך 1 · נוקב', tag);
+        }
       } finally {
         packages().splice(0, packages().length, ...keep); tables.client_package_uses.splice(0, 99, ...uses); tables.client_sessions.splice(0, 99, ...sessions);
       }
+    });
+
+    await step('a sold package in the client card: counts only — no "שירותים" button and no services line', async () => {
+      const id = randomUUID();
+      packages().push({ id, business_id: BIZ, lead_id: NOA, item_id: null, name: 'חבילה שנמכרה', sessions_total: 3, price: 600, status: 'active',
+        sold_on: TODAY, valid_until: null, notes: '', treatment_type_id: null, document_id: null, kind: 'sale', booking_service_ids: [], created_at: new Date().toISOString() });
+      try {
+        for (const [vp, tag] of [[PHONE, 'phone'], [TABLET, 'tablet']] as const) {
+          const p = await open('owner', vp);
+          await clientCard(p);
+          const li = section(p).locator('li').filter({ hasText: 'חבילה שנמכרה' });
+          await li.getByText('נשארו 3 מתוך 3').waitFor();
+          await li.getByRole('button', { name: 'מעקב טיפולים' }).waitFor();
+          assert.equal(await li.getByRole('button', { name: 'שירותים' }).count(), 0, 'no services button on a sold package');
+          assert.equal(await li.getByText(/שירותים|יורד לבד|₪/).count(), 0, 'no services line and no money');
+          assert.equal(await section(p).locator('li').filter({ hasText: 'לייזר רגליים' }).first().getByRole('button', { name: 'שירותים' }).count(), 1, 'a recorded card keeps it');
+          await li.scrollIntoViewIfNeeded();
+          await fits(p, `${tag} sold package`);
+          await shot(p, `${tag}-owner-sale-package`);
+        }
+      } finally { packages().splice(packages().findIndex((x) => x.id === id), 1); }
+    });
+
+    await step('the light theme: no sideways scroll, and the new parts for axe (card, table, row sheet, warning)', async () => {
+      const p = await open('owner', PHONE, 'light');
+      await clientCard(p);
+      assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), 'light');
+      await dialog(p).getByRole('button', { name: '+ רישום טיפול שבוצע' }).click();
+      await dialog(p).getByText(/הניקוב יורד ממנה לבד/).scrollIntoViewIfNeeded();
+      await axe(p, '[role=dialog] [role=note]', 'light: double-punch warning');
+      await shot(p, 'phone-light-double-punch');
+      await clientCard(p);
+      await section(p).getByRole('button', { name: 'מעקב טיפולים' }).first().click();
+      await section(p).getByRole('table').scrollIntoViewIfNeeded();
+      await fits(p, 'light: the table');
+      await axe(p, 'section[aria-labelledby^="cards-"]', 'light: cards section with its table');
+      await shot(p, 'phone-light-table');
+      await section(p).getByRole('button', { name: /עריכת טיפול 1 / }).click();
+      await dialog(p).getByLabel('אזורי טיפול').waitFor();
+      await fits(p, 'light: the row sheet');
+      await axe(p, '[role=dialog]', 'light: row sheet');
+      await dialog(p).locator('canvas').scrollIntoViewIfNeeded();
+      await shot(p, 'phone-light-row');
     });
 
     await step('axe: no serious or critical violation in the new parts', async () => { assert.deepEqual(axeFound, []); });

@@ -95,6 +95,15 @@ $$;
 create or replace function pg_temp.used(p uuid) returns int language sql as $$
   select count(*)::int from public.client_package_uses u where u.package_id = p and u.returned_at is null;
 $$;
+-- as if the card's services had been set at `t` (the database sets now(); moved back here, bypassing the triggers)
+create or replace function pg_temp.backdate(p uuid, t timestamptz) returns void language plpgsql as $$
+begin
+  perform set_config('session_replication_role', 'replica', true);
+  update public.client_packages c set services_set_at = t,
+    services_added = coalesce((select jsonb_object_agg(x::text, to_jsonb(t)) from unnest(c.booking_service_ids) x), '{}')
+   where c.id = p;
+  perform set_config('session_replication_role', 'origin', true);
+end $$;
 create or replace function pg_temp.punched(appt uuid) returns int language sql as $$
   select count(*)::int from public.client_sessions s where s.appointment_id = appt and s.cancelled_at is null;
 $$;
@@ -114,7 +123,7 @@ insert into public.client_package_uses (business_id, package_id, lead_id, sessio
   (:'A', '00000000-0000-0000-0000-00009300d0a1', :'NOA', '00000000-0000-0000-0000-000093003001'),
   (:'B', '00000000-0000-0000-0000-00009300d0b1', :'MICH', '00000000-0000-0000-0000-000093003009');
 create or replace function pg_temp.snap() returns table (t text, r jsonb) language sql as $$
-  select 'pk', to_jsonb(p) - 'booking_service_ids' - 'kind' - 'client_treatment_id' - 'services_set_at' from public.client_packages p
+  select 'pk', to_jsonb(p) - 'booking_service_ids' - 'kind' - 'client_treatment_id' - 'services_set_at' - 'services_added' from public.client_packages p
    where p.business_id in ('00000000-0000-0000-0000-00009300b001', '00000000-0000-0000-0000-00009300b002')
   union all select 'use', to_jsonb(u) from public.client_package_uses u
    where u.business_id in ('00000000-0000-0000-0000-00009300b001', '00000000-0000-0000-0000-00009300b002')
@@ -279,10 +288,10 @@ select pg_temp.check((select count(*) = 1 from public.finance_audit_log where en
 -- services_set_at: set by the database on every change of the services, kept otherwise
 select pg_temp.as_(null, 'postgres');
 set local session_replication_role = replica;
-update public.client_packages set services_set_at = now() - interval '9 days',
-  booking_service_ids = array[:'S1', '00000000-0000-0000-0000-00009300e0ff']::uuid[]   -- a service removed since
+update public.client_packages set booking_service_ids = array[:'S1', '00000000-0000-0000-0000-00009300e0ff']::uuid[]   -- a service removed since
  where id = '00000000-0000-0000-0000-00009300d003';
 set local session_replication_role = origin;
+select pg_temp.backdate('00000000-0000-0000-0000-00009300d003', now() - interval '9 days');
 update public.client_packages set notes = 'הערה' where id = '00000000-0000-0000-0000-00009300d003';
 select pg_temp.check((select services_set_at = now() - interval '9 days' from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
   'another change: services_set_at kept');
@@ -291,8 +300,15 @@ select pg_temp.check(public.client_package_set_services_as(:'OA', :'A', '0000000
   array[:'S1', :'S2', '00000000-0000-0000-0000-00009300e0ff']::uuid[]) @> array[:'S2']::uuid[],
   'a removed service already on the card is tolerated when adding another');
 select pg_temp.as_(null, 'postgres');
-select pg_temp.check((select services_set_at = now() from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
-  'the services changed: services_set_at is now');
+select pg_temp.check((select services_set_at = now()
+    and (services_added ->> :'S1')::timestamptz = now() - interval '9 days' and (services_added ->> :'S2')::timestamptz = now()
+  from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
+  'the services changed: services_set_at is now; a service kept keeps its time, the one added gets now');
+select pg_temp.as_(null, 'postgres');
+update public.client_packages set notes = 'x', services_added = '{}', services_set_at = null where id = '00000000-0000-0000-0000-00009300d003';
+select pg_temp.check((select services_added ? :'S1' and services_set_at = now() from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
+  'services_added and services_set_at are the database''s: a write of them is ignored');
+select pg_temp.as_(null, 'service_role');
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check(public.client_package_set_services_as(:'OA', :'A', '00000000-0000-0000-0000-00009300d003', array[:'S1']::uuid[]) = array[:'S1']::uuid[],
   'a removed service taken off');
@@ -327,11 +343,9 @@ insert into public.client_packages (id, user_id, business_id, lead_id, name, ses
   ('00000000-0000-0000-0000-00009300d104', :'OA', :'A', :'DANA', 'אחת', 1, 0, 'record', array[:'S2']::uuid[], public.il_today() - 12, null),
   ('00000000-0000-0000-0000-00009300d109', :'OB', :'B', :'MICH', 'של ב', 2, 0, 'record', array[:'S9']::uuid[], public.il_today() - 12, null);
 -- (as if recorded on their sale day: the database sets services_set_at to now — moved back here, bypassing the triggers)
-set local session_replication_role = replica;
-update public.client_packages set services_set_at = sold_on::timestamp at time zone 'Asia/Jerusalem'
+select pg_temp.backdate(id, sold_on::timestamp at time zone 'Asia/Jerusalem') from public.client_packages
  where id in ('00000000-0000-0000-0000-00009300d101', '00000000-0000-0000-0000-00009300d102', '00000000-0000-0000-0000-00009300d103',
               '00000000-0000-0000-0000-00009300d104', '00000000-0000-0000-0000-00009300d109');
-set local session_replication_role = origin;
 select pg_temp.appt('00000000-0000-0000-0000-000093001001', :'A', :'MAYA', :'S1', interval '3 days', 'done', :'ST1');       -- punched: the oldest card
 select pg_temp.appt('00000000-0000-0000-0000-000093001002', :'A', :'MAYA', :'S3', interval '3 days 2 hours');               -- a service not covered
 select pg_temp.appt('00000000-0000-0000-0000-000093001003', :'A', :'MAYA', :'S1', interval '12 days');                      -- before both cards were sold
@@ -624,10 +638,8 @@ insert into public.lead_staff (id, business_id, name, phone, practitioner, color
 insert into public.client_packages (id, user_id, business_id, lead_id, name, sessions_total, price, kind, booking_service_ids, sold_on, valid_until) values
   ('00000000-0000-0000-0000-00009300d201', :'OA', :'A', :'LIA', 'פגה', 3, 0, 'record', array[:'S3']::uuid[], public.il_today() - 13, public.il_today() - 12),
   ('00000000-0000-0000-0000-00009300d202', :'OA', :'A', :'LIA', 'בתוקף', 3, 0, 'record', array[:'S1']::uuid[], public.il_today() - 13, null);
-set local session_replication_role = replica;
-update public.client_packages set services_set_at = now() - interval '13 days'
+select pg_temp.backdate(id, now() - interval '13 days') from public.client_packages
  where id in ('00000000-0000-0000-0000-00009300d201', '00000000-0000-0000-0000-00009300d202');
-set local session_replication_role = origin;
 insert into public.appointments (user_id, business_id, lead_id, service_id, name, start_at, end_at, status, staff_id)
 select :'OA', :'A', :'LIA', :'S3', 'ליה', now() - interval '11 days' + g * interval '15 minutes',
        now() - interval '11 days' + g * interval '15 minutes' + interval '10 minutes', 'done', :'ST2'
@@ -636,6 +648,24 @@ select pg_temp.appt('00000000-0000-0000-0000-000093001030', :'A', :'LIA', :'S1',
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check(public.package_auto_punch() = 1, 'the punchable one found behind 501 appointments of an expired card');
 select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001030') = 1, '... its own');
+
+-- ======================================================================================================================
+-- 10. a service added later: the services already on the card keep their time
+-- ======================================================================================================================
+\set ZOE  '00000000-0000-0000-0000-00009300c007'
+select pg_temp.as_(null, 'postgres');
+insert into public.leads (id, user_id, business_id, name, phone) values (:'ZOE', :'OA', :'A', 'זואי', '0500000007');
+insert into public.client_packages (id, user_id, business_id, lead_id, name, sessions_total, price, kind, booking_service_ids) values
+  ('00000000-0000-0000-0000-00009300d301', :'OA', :'A', :'ZOE', 'לייזר', 4, 0, 'record', array[:'S1']::uuid[]);
+select pg_temp.backdate('00000000-0000-0000-0000-00009300d301', now() - interval '5 days');
+select pg_temp.appt('00000000-0000-0000-0000-000093001041', :'A', :'ZOE', :'S1', interval '1 day 10 hours');   -- A, on the card
+select pg_temp.appt('00000000-0000-0000-0000-000093001042', :'A', :'ZOE', :'S2', interval '1 day 12 hours');   -- B, before B was added
+-- B is added before the next run
+select pg_temp.as_(null, 'service_role');
+select public.client_package_set_services_as(:'OA', :'A', '00000000-0000-0000-0000-00009300d301', array[:'S1', :'S2']::uuid[]);
+select public.package_auto_punch();
+select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001041') = 1, 'adding a service: the appointment of a service already on the card is still punched');
+select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001042') = 0, '... and one of the service added, which ended before it was added, is not');
 
 -- the old rows of both clinics, after everything: as they were
 select pg_temp.as_(null, 'postgres');

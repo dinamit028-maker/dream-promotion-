@@ -117,7 +117,7 @@ function ServicePick({ services, value, onChange }: { services: CardService[]; v
   return (
     <fieldset className="grid gap-1.5">
       <legend className="mb-1 text-sm font-bold">שירותים <span aria-hidden className="text-(--danger)">*</span></legend>
-      <p className="text-xs text-muted">תור של השירותים האלה יוריד ניקוב לבד אחרי שהסתיים. ביטול, &quot;לא הגיע/ה&quot; או הזזה — מחזירים אותו לבד.</p>
+      <p className="text-xs text-muted">תור של השירותים האלה יוריד ניקוב לבד אחרי שהסתיים. ביטול, &quot;לא הגיע/ה&quot; או הזזה — מחזירים אותו לבד. תור שכבר נגמר לפני השיוך לא מנוקב — רושמים אותו ידנית ב"רישום טיפול שבוצע".</p>
       {!shown.length ? <p className="text-sm text-muted">אין עדיין שירותים בעסק. מוסיפים שירות ביומן (&quot;+ שירות חדש&quot;).</p> : (
         <div className="grid gap-1.5 sm:grid-cols-2">
           {shown.map((s) => (
