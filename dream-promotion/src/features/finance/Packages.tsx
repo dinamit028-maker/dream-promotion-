@@ -8,7 +8,7 @@ import { useFinance } from './FinanceScreen';
 import { logEvent } from './api';
 import { LOAD_FAILED, LoadFailed, Note, Pill, Stat, download, ils, todayIL } from './ui';
 import {
-  PACKAGES_MIGRATION, STATE_HE, packageLine, packageState, packageWarnings, packagesCsv, packagesReport, termsText,
+  PACKAGES_MIGRATION, RECORD_ONLY_HE, STATE_HE, isRecord, missingDocument, packageLine, packageState, packageWarnings, packagesCsv, packagesReport, termsText,
   type CatalogPackage, type ClientPackage, type PackageState,
 } from './packages';
 import { PACKAGES_CHANGED, loadCatalogPackages, loadPackages, loadTreatmentTypes, type TreatmentType } from './packages-data';
@@ -113,12 +113,15 @@ export function Packages() {
                     {packageLine(p, today)}
                     {st !== 'active' && <Pill tone={TONE[st]}>{STATE_HE[st]}</Pill>}
                     {warn.map((w) => <Pill key={w.kind} tone="warn">{w.text}</Pill>)}
-                    {p.price > 0 && !p.documentId && <Pill tone="bad">המסמך לא הופק</Pill>}
+                    {isRecord(p) && <Pill>{RECORD_ONLY_HE}</Pill>}
+                    {missingDocument(p) && <Pill tone="bad">המסמך לא הופק</Pill>}
                   </span>
                 </span>
                 <span className="shrink-0 text-end tabular-nums">
-                  <strong className="block">{ils(p.price)}</strong>
-                  {p.price > 0 && <span className="text-xs text-muted">שולם {ils(p.paid)}</span>}
+                  {isRecord(p) ? <span className="text-xs text-muted">{p.price > 0 ? `${ils(p.price)} · ` : ''}{RECORD_ONLY_HE}</span> : <>
+                    <strong className="block">{ils(p.price)}</strong>
+                    {p.price > 0 && <span className="text-xs text-muted">שולם {ils(p.paid)}</span>}
+                  </>}
                 </span>
               </button>
             );

@@ -14,7 +14,7 @@ import { followKey } from './keys';
 import { CARD_KINDS, PAY_METHODS, type CardKind, type PayMethod } from './payments';
 import { Note, Pill, ils, todayIL } from './ui';
 import {
-  STATE_HE, cancelSuggestion, ddmmyyyy, packageLine, packageState, packageWarnings, sessionsLabel, usedValueA,
+  RECORD_ONLY_HE, STATE_HE, cancelSuggestion, isRecord, packageOwed, ddmmyyyy, packageLine, packageState, packageWarnings, sessionsLabel, usedValueA,
   type ClientPackage, type PackageUse,
 } from './packages';
 import { cancelPackage, giveBack, loadPackage, loadUses, packagesChanged, setPackageValidity } from './packages-data';
@@ -55,10 +55,10 @@ export function PackageView({ pkg: initial, onClose, onChanged, onOpenCard }: {
 
   const st = packageState(pkg, today);
   const warnings = packageWarnings(pkg, today);
-  const owed = pkg.docTotal != null && !pkg.docCancelled && (pkg.docType === 305 || pkg.docType === 300)
-    ? Math.max(0, Math.round((pkg.docTotal - pkg.credited - pkg.paid) * 100) / 100) : 0;
+  const owed = packageOwed(pkg);
+  const record = isRecord(pkg);
   // 2.88: the package's invoice paid by link (every link on that invoice, also one sent from the document itself)
-  const links = usePaylinks(pkg.documentId && (pkg.docType === 305 || pkg.docType === 300) ? { documentId: pkg.documentId } : null);
+  const links = usePaylinks(!record && pkg.documentId && (pkg.docType === 305 || pkg.docType === 300) ? { documentId: pkg.documentId } : null);
   const lead = useApp((s) => s.leads.find((l) => l.id === pkg.leadId));
 
   async function saveValidity() {
@@ -91,14 +91,16 @@ export function PackageView({ pkg: initial, onClose, onChanged, onOpenCard }: {
       <div className="grid gap-3">
         <div className="rounded-2xl bg-surface-2 p-3 text-sm">
           <p className="text-base font-bold">{packageLine(pkg, today)}</p>
-          <p className="mt-1 tabular-nums">{sessionsLabel(pkg.sessionsTotal)} · {ils(pkg.price)}
-            {pkg.used > 0 ? ` · נוצלו ${pkg.used} (שווי ${ils(usedValueA(pkg) / 100)})` : ''}</p>
+          {record ? <p className="mt-1 tabular-nums">{sessionsLabel(pkg.sessionsTotal)}{pkg.price > 0 ? ` · ${ils(pkg.price)} (לידיעה)` : ''}{pkg.used > 0 ? ` · נוצלו ${pkg.used}` : ''}</p>
+            : <p className="mt-1 tabular-nums">{sessionsLabel(pkg.sessionsTotal)} · {ils(pkg.price)}
+              {pkg.used > 0 ? ` · נוצלו ${pkg.used} (שווי ${ils(usedValueA(pkg) / 100)})` : ''}</p>}
           {pkg.notes && <p className="mt-1 whitespace-pre-wrap text-ink-2" dir="auto">{pkg.notes}</p>}
         </div>
 
         {/* the document and the money — always from the ledger */}
         <div className="grid gap-1.5 rounded-2xl border border-line p-3 text-sm">
-          {pkg.documentId && pkg.docType ? <>
+          {record ? <p className="text-muted"><strong>{RECORD_ONLY_HE}</strong> — הכרטיסייה שולמה מחוץ ל-Dream: בלי מסמך ובלי תשלום כאן. ניקוב יורד לבד אחרי תור של השירותים שלה.</p>
+          : pkg.documentId && pkg.docType ? <>
             <p className="flex flex-wrap items-center gap-2">
               <span>{DOC_LABEL[pkg.docType]} מס׳ {docNumberLabel(pkg)}{pkg.docCancelled ? ' (בוטל)' : ''}</span>
               <button type="button" className="text-xs font-semibold text-primary" onClick={() => void openDoc()}>פתיחת המסמך</button>

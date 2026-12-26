@@ -21,6 +21,7 @@ import { ClientPhotos } from '@/features/client-file/ClientPhotos';
 import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
 import { ClientTimeline } from '@/features/client-file/ClientTimeline';
 import { ClientSessions } from '@/features/client-file/ClientSessions';
+import { ClientCards } from '@/features/client-file/ClientCards';
 
 /** what the reply box says it answers in, per inbox channel */
 const REPLY_IN = { messenger: 'תשובה במסנג׳ר', fb: 'תשובה לתגובה בפייסבוק', ig: 'תשובה לתגובה באינסטגרם' } as const;
@@ -311,6 +312,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         {/* the client file: declarations and photos (owner and marked practitioners only — nothing is shown to anyone else) */}
         {isCloudConfigured && <ClientDeclarations leadId={lead.id} />}
         {isCloudConfigured && <ClientSessions leadId={lead.id} />}
+        {isCloudConfigured && <ClientCards leadId={lead.id} />}
         {isCloudConfigured && <ClientPhotos leadId={lead.id} />}
   
       </> : (
@@ -324,6 +326,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
             {/* the client file: declarations and photos (owner and marked practitioners only — nothing is shown to anyone else) */}
             {isCloudConfigured && <ClientDeclarations leadId={lead.id} />}
             {isCloudConfigured && <ClientSessions leadId={lead.id} />}
+            {isCloudConfigured && <ClientCards leadId={lead.id} />}
             {isCloudConfigured && <ClientPhotos leadId={lead.id} />}
       
           </div>
@@ -379,6 +382,7 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
       {/* the client file: declarations and photos (owner and marked practitioners only — nothing is shown to anyone else) */}
       {isCloudConfigured && <ClientDeclarations leadId={lead.id} />}
       {isCloudConfigured && <ClientSessions leadId={lead.id} />}
+      {isCloudConfigured && <ClientCards leadId={lead.id} />}
       {isCloudConfigured && <ClientPhotos leadId={lead.id} />}
 
       {posts.length > 0 && (

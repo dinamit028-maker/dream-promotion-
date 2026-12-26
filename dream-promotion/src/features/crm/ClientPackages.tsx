@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { israelParts } from '@/lib/il-time';
 import { ils } from '@/features/register/money';
 import { financeHref } from '@/features/finance/routes';
-import { packageLine, packageState, packageWarnings, type ClientPackage } from '@/features/finance/packages';
+import { RECORD_ONLY_HE, isRecord, missingDocument, packageLine, packageOwed, packageState, packageWarnings, type ClientPackage } from '@/features/finance/packages';
 import { PACKAGES_CHANGED, loadPackages } from '@/features/finance/packages-data';
 
 /**
@@ -43,16 +43,15 @@ export function ClientPackages({ leadId, embedded = false }: { leadId: string; e
         <ul className="grid gap-1.5">
           {shown.map((p) => {
             const warn = packageWarnings(p, today);
-            const owed = p.docTotal != null && !p.docCancelled && (p.docType === 305 || p.docType === 300)
-              ? Math.max(0, Math.round((p.docTotal - p.credited - p.paid) * 100) / 100) : 0;
+            const owed = packageOwed(p);
             return (
               <li key={p.id}>
                 <Link href={financeHref('packages', { open: p.id })} className="block rounded-xl bg-surface-2 px-3 py-2 text-sm hover:text-primary">
-                  <strong>{p.name}</strong>
+                  <strong>{p.name}</strong>{isRecord(p) && <span className="ms-1.5 text-xs text-muted">· {RECORD_ONLY_HE}</span>}
                   <span className="block text-xs text-ink-2">{packageLine(p, today)}</span>
                   {warn.map((w) => <span key={w.kind} className="block text-xs font-semibold text-amber-700 dark:text-amber-300">⚠️ {w.text}</span>)}
                   {owed > 0 && <span className="block text-xs text-muted">שולם {ils(p.paid)} מתוך {ils(p.price)} · נשאר לתשלום {ils(owed)}</span>}
-                  {p.price > 0 && !p.documentId && p.status === 'active' && <span className="block text-xs text-(--danger)">המסמך של החבילה לא הופק — לפרטים</span>}
+                  {missingDocument(p) && p.status === 'active' && <span className="block text-xs text-(--danger)">המסמך של החבילה לא הופק — לפרטים</span>}
                 </Link>
               </li>
             );
