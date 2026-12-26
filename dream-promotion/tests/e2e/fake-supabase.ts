@@ -2553,7 +2553,7 @@ export class FakeSupabase {
       return { status: 200, body: true };
     }
     // 2.158.0 (migration 9300): the punch cards, for the service role — counts only (never price / document / payments)
-    if (/^(client_package_cards_as|client_package_record_as|client_package_set_services_as|client_package_sessions_as|client_session_details_as)$/.test(fn) && !this.packageCards9300) {
+    if (/^(client_package_cards_as|client_package_record_as|client_package_set_services_as|client_package_sessions_as|client_session_details_as|appointment_card_as|client_file_signature_paths|client_session_edits_scrub)$/.test(fn) && !this.packageCards9300) {
       return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
     }
     if (fn === 'client_package_cards_as') {
@@ -2597,6 +2597,20 @@ export class FakeSupabase {
           returned_at: u.returned_at ?? null, return_reason: u.return_reason ?? '', auto: Boolean(s?.appointment_id), edited_at: null, edited_by: null };
       }) };
     }
+    if (fn === 'appointment_card_as') {
+      // the deductions of the appointment (on the deduction, or on its session), active first
+      const uses = this.t('client_package_uses').filter((u) => (u.appointment_id ?? this.t('client_sessions').find((x) => x.id === u.session_id)?.appointment_id) === args.p_appointment)
+        .sort((x, y) => Number(Boolean(x.returned_at)) - Number(Boolean(y.returned_at)));
+      return { status: 200, body: uses.map((u) => {
+        const p = this.packageStatus().find((x) => x.id === u.package_id);
+        return { package_id: u.package_id, name: p?.name ?? '', kind: p?.kind ?? 'sale', number: null, sessions_total: p?.sessions_total ?? 0, remaining: p?.remaining ?? 0,
+          used_at: u.used_at ?? now(), returned_at: u.returned_at ?? null, return_reason: u.return_reason ?? '' };
+      }) };
+    }
+    if (fn === 'client_file_signature_paths') {
+      return { status: 200, body: this.t('client_sessions').filter((x) => x.lead_id === args.p_lead && typeof x.params?.signature === 'string').map((x) => x.params.signature) };
+    }
+    if (fn === 'client_session_edits_scrub') return { status: 200, body: 0 };
     if (fn === 'client_session_details_as') {
       const s = this.t('client_sessions').find((x) => x.id === args.p_session);
       if (!s || !this.clientFiles) return { status: 400, body: { code: '42501', message: 'not allowed' } };

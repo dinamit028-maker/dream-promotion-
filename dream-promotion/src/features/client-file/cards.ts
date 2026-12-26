@@ -156,6 +156,7 @@ export const signaturePath = (business: string, lead: string, session: string, i
 export function cardError(e: unknown): string {
   const m = `${(e as any)?.message ?? e ?? ''} ${(e as any)?.code ?? ''}`;
   if (/not allowed|42501/.test(m)) return 'אין הרשאה לכרטיסיות של הלקוח/ה הזה/ו.';
+  if (/package_services_sale/.test(m)) return 'לחבילה שנמכרה אין שירותים — ניקוב לבד רק בכרטיסייה ברישום בלבד.';
   if (/package_services: up to/.test(m)) return `עד ${CARD_MAX_SERVICES} שירותים בכרטיסייה.`;
   if (/package_services/.test(m)) return 'אחד השירותים לא נמצא בעסק — רעננו ובחרו שוב.';
   if (/package_record_document/.test(m)) return 'כרטיסייה ברישום בלבד — אין לה מסמך.';

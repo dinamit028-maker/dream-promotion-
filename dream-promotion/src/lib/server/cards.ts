@@ -12,7 +12,7 @@ export const CARDS_NOT_READY = { code: 'not_ready', message: 'הכרטיסיות
 export const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 export const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
 export const missingFn = (e: { code?: string } | null | undefined) => Boolean(e && (e.code === 'PGRST202' || e.code === '42883'));
-const KNOWN = /package_services|package_record_document|package_cancelled|cancelled package does not change|package_id|package_price|session_params|session_cancelled|cancelled session does not change|client_packages_valid_check|sessions_total|btrim\(name\)/;
+const KNOWN = /package_services_sale|package_services|package_record_document|package_cancelled|cancelled package does not change|package_id|package_price|session_params|session_cancelled|cancelled session does not change|client_packages_valid_check|sessions_total|btrim\(name\)/;
 
 export function dbRefusal(where: string, e: { code?: string; message?: string } | null | undefined) {
   if (missingFn(e)) return json(404, CARDS_NOT_READY);

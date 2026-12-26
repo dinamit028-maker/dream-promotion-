@@ -131,6 +131,8 @@ const fileFolks = new Set([`${OWN}:${B1}`, `${CAL}:${B1}`, `${AGENDA}:${B1}`, `$
 const calls: { fn: string; args: any }[] = [];
 let installed = true;
 let failNext: { code?: string; message: string } | null = null;
+/** a refusal of one function only (the purge's steps) */
+const failOn: Record<string, { code?: string; message: string }> = {};
 const missing = { code: 'PGRST202', message: 'function not found' };
 
 const member = (u: string, b: string) => tables.business_members.find((m) => m.user_id === u && m.business_id === b);
@@ -145,6 +147,7 @@ const refuse = { data: null, error: { code: '42501', message: 'not allowed' } };
 function reset() {
   for (const k of Object.keys(tables)) delete tables[k];
   files.clear(); calls.length = 0; installed = true; failNext = null;
+  for (const k of Object.keys(failOn)) delete failOn[k];
   resetRateLimits();
   Object.assign(tables, {
     profiles: Object.keys(current).map((id) => ({ id, is_super_admin: false })),
@@ -159,7 +162,8 @@ function reset() {
     booking_services: [{ id: S_LASER, business_id: B1, name: 'לייזר רגליים', active: true, sort: 1, price: 300 }, { id: S_B2, business_id: B2, name: 'אחר', active: true, sort: 1 }],
     client_packages: [{ id: PKG, business_id: B1, lead_id: NOA, name: 'לייזר', kind: 'record', sessions_total: 6, price: 1500, status: 'active',
       valid_until: null, booking_service_ids: [S_LASER], sold_on: '2026-12-01', created_at: '2026-12-01T08:00:00Z' }],
-    client_package_uses: [{ id: 'u1', business_id: B1, package_id: PKG, lead_id: NOA, session_id: SES, used_at: '2026-12-20T10:00:00Z', returned_at: null }],
+    client_package_uses: [{ id: 'u1', business_id: B1, package_id: PKG, lead_id: NOA, session_id: SES, appointment_id: APPT, used_at: '2026-12-20T10:00:00Z', returned_at: null }],
+    client_session_edits: [],
     client_sessions: [{ id: SES, business_id: B1, lead_id: NOA, at: '2026-12-20T08:00:00Z', params: { areas: 'רגליים' }, notes: '', appointment_id: APPT, cancelled_at: null }],
     client_file_views: [],
   });
@@ -172,11 +176,23 @@ const cardRows = (b: string, lead: string) => tables.client_packages.filter((p) 
 });
 const rpc = async (fn: string, a: any) => {
   calls.push({ fn, args: a });
+  if (failOn[fn]) return { data: null, error: failOn[fn] };
   if (fn === 'business_for_user') return { data: current[a.uid] ?? null, error: null };
   if (fn === 'client_files_allowed_for') return { data: fileFolks.has(`${a.p_user}:${a.p_business}`), error: null };
   if (/^client_package|^client_session_details|^client_file_log_lead/.test(fn) && !installed) return { data: null, error: missing };
   if (failNext) { const e = failNext; failNext = null; return { data: null, error: e }; }
   if (fn === 'client_file_owner_for') return { data: member(a.p_user, a.p_business)?.role === 'owner', error: null };
+  if (fn === 'client_file_signature_paths') {
+    if (member(a.p_user, a.p_business)?.role !== 'owner') return refuse;
+    const mine = (p: unknown) => typeof p === 'string' && p.startsWith(`${a.p_business}/${a.p_lead}/`);
+    return { data: [...new Set([...tables.client_sessions.filter((x) => x.lead_id === a.p_lead).map((x) => x.params?.signature),
+      ...tables.client_session_edits.filter((e) => e.lead_id === a.p_lead).map((e) => e.prev_params?.signature)].filter(mine))], error: null };
+  }
+  if (fn === 'client_session_edits_scrub') {
+    let n = 0;
+    for (const e of tables.client_session_edits) if (!e.scrubbed_at && !tables.client_sessions.some((x) => x.id === e.session_id)) { e.prev_params = null; e.prev_notes = null; e.scrubbed_at = 'now'; n++; }
+    return { data: n, error: null };
+  }
   if (fn === 'client_file_purge') {
     tables.client_sessions = tables.client_sessions.filter((x) => !(x.business_id === a.p_business && x.lead_id === a.p_lead));
     return { data: { paths: [], counts: { photos: 0, declarations: 0, treatments: 0 } }, error: null };
@@ -211,6 +227,15 @@ const rpc = async (fn: string, a: any) => {
         params: s?.params ?? {}, notes: s?.notes ?? '', used_at: u.used_at, returned_at: u.returned_at, return_reason: '', auto: Boolean(s?.appointment_id) };
     }), error: null };
   }
+  if (fn === 'appointment_card_as') {
+    const ap = tables.appointments.find((x) => x.id === a.p_appointment && x.business_id === a.p_business);
+    if (!ap || !cardsAllowed(a.p_user, a.p_business, ap.lead_id)) return refuse;
+    return { data: tables.client_package_uses.filter((u) => u.appointment_id === a.p_appointment && u.business_id === a.p_business)
+      .sort((x, y) => Number(Boolean(x.returned_at)) - Number(Boolean(y.returned_at))).map((u) => {
+        const p = tables.client_packages.find((x) => x.id === u.package_id)!;
+        return { package_id: p.id, name: p.name, kind: p.kind, number: u.returned_at ? null : 1, sessions_total: p.sessions_total, remaining: 0, used_at: u.used_at, returned_at: u.returned_at, return_reason: '' };
+      }), error: null };
+  }
   if (fn === 'client_session_details_as') {
     const s = tables.client_sessions.find((x) => x.id === a.p_session && x.business_id === a.p_business);
     if (!s || !fileFolks.has(`${a.p_user}:${a.p_business}`) || member(a.p_user, a.p_business)?.role === 'viewer') return refuse;
@@ -220,7 +245,11 @@ const rpc = async (fn: string, a: any) => {
     if (a.p_params?.signature && !String(a.p_params.signature).startsWith(`${a.p_business}/${s.lead_id}/`)) {
       return { data: null, error: { code: '22023', message: 'session_params_value: signature is a file of this client' } };
     }
-    if (a.p_params) s.params = a.p_params;
+    if (a.p_params) {
+      // as the database: the whole object replaces the params, and the previous values are kept in the edits
+      tables.client_session_edits.push({ business_id: a.p_business, lead_id: s.lead_id, session_id: s.id, prev_params: s.params, prev_notes: s.notes });
+      s.params = a.p_params;
+    }
     if (a.p_notes != null) s.notes = a.p_notes;
     return { data: s.params, error: null };
   }
@@ -388,10 +417,61 @@ test('deleting the client file removes the tracking rows\u2019 signatures too (a
   assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 200, 'a second signature: the first one is only unlinked');
   files.set(`${B2}/${MICHAL}/signatures/x.png`, new Uint8Array([1]));
   assert.equal([...files.keys()].filter((p) => p.startsWith(`${B1}/${NOA}/signatures/`)).length, 2);
+  // a previous signature kept only in an edit (its file moved elsewhere in the client's folder): asked by name before the purge
+  const old = `${B1}/${NOA}/archive/old-signature.png`; // a folder the purge does not list
+  files.set(old, new Uint8Array([1]));
+  tables.client_session_edits.push({ business_id: B1, lead_id: NOA, session_id: SES, prev_params: { signature: old, hz: 3 }, prev_notes: 'x' });
+  const { POST } = await import('../src/app/api/client-file/purge/route');
+  const purge = () => POST(new Request('http://x/api/client-file/purge', { method: 'POST', headers: { authorization: `Bearer ${OWN}` },
+    body: JSON.stringify({ leadId: NOA, confirmName: 'נועה' }) }));
+  // the signatures cannot be asked: nothing is deleted, the purge is refused as a whole
+  failOn.client_file_signature_paths = { code: 'XX000', message: 'boom' };
+  const refused = await purge();
+  assert.equal(refused.status, 500); assert.equal((await refused.json()).code, 'purge_failed');
+  assert.ok(!calls.some((c) => c.fn === 'client_file_purge'), 'the purge did not run');
+  assert.equal(tables.client_sessions.length, 1); assert.ok(files.has(old));
+  delete failOn.client_file_signature_paths;
+  const order = calls.length;
+  const r = await purge();
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  const fns = calls.slice(order).map((c) => c.fn).filter((f) => /signature_paths|client_file_purge|edits_scrub/.test(f));
+  assert.deepEqual(fns, ['client_file_signature_paths', 'client_file_purge', 'client_session_edits_scrub'], 'asked before, scrubbed right after');
+  assert.deepEqual([...files.keys()].filter((p) => p.startsWith(`${B1}/${NOA}/`)), [], 'the signatures folder is empty, the edit\u2019s signature gone too');
+  assert.deepEqual([tables.client_session_edits[0].prev_params, tables.client_session_edits[0].prev_notes], [null, null], 'the previous values emptied');
+  assert.ok(files.has(`${B2}/${MICHAL}/signatures/x.png`), 'another business\u2019s client untouched');
+});
+
+test('the scrub failing after the purge: the purge is still done and answered as done (the automatic punch scrubs again)', async () => {
+  reset();
+  failOn.client_session_edits_scrub = { code: 'XX000', message: 'boom' };
   const { POST } = await import('../src/app/api/client-file/purge/route');
   const r = await POST(new Request('http://x/api/client-file/purge', { method: 'POST', headers: { authorization: `Bearer ${OWN}` },
     body: JSON.stringify({ leadId: NOA, confirmName: 'נועה' }) }));
-  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
-  assert.deepEqual([...files.keys()].filter((p) => p.startsWith(`${B1}/${NOA}/`)), [], 'the signatures folder is empty');
-  assert.ok(files.has(`${B2}/${MICHAL}/signatures/x.png`), 'another business\u2019s client untouched');
+  assert.equal(r.status, 200);
+  assert.equal(tables.client_sessions.length, 0);
+});
+
+test('saving a tracking row: the database replaces the params, so the route sends the whole row', async () => {
+  reset();
+  const png = await stroke();
+  assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 200);
+  const path = tables.client_sessions[0].params.signature;
+  assert.equal((await rows(OWN, '/api/client-file/packages/sessions', 'POST', { sessionId: SES, params: { areas: 'רגליים', fluence: 12.5, energy: 8, hz: 3 }, notes: '' })).status, 200);
+  // notes only (no params): nothing of the row erased
+  const n = await rows(OWN, '/api/client-file/packages/sessions', 'POST', { sessionId: SES, notes: 'עור אדום' });
+  assert.equal(n.status, 200); assert.equal(n.body.signed, true);
+  assert.deepEqual(tables.client_sessions[0].params, { areas: 'רגליים', fluence: 12.5, energy: 8, hz: 3, signature: path });
+  assert.equal(tables.client_sessions[0].notes, 'עור אדום');
+  // one field sent: the others (and the signature) are kept; a field sent empty is cleared
+  await rows(OWN, '/api/client-file/packages/sessions', 'POST', { sessionId: SES, params: { hz: 2 }, notes: null });
+  assert.deepEqual(tables.client_sessions[0].params, { areas: 'רגליים', fluence: 12.5, energy: 8, hz: 2, signature: path });
+  await rows(OWN, '/api/client-file/packages/sessions', 'POST', { sessionId: SES, params: { areas: 'רגליים', fluence: null, energy: 8, hz: 2 }, notes: null });
+  assert.deepEqual(tables.client_sessions[0].params, { areas: 'רגליים', energy: 8, hz: 2, signature: path });
+  // a signature path from the browser is never taken
+  await rows(OWN, '/api/client-file/packages/sessions', 'POST', { sessionId: SES, params: { signature: `${B1}/${NOA}/x.png` }, notes: null });
+  assert.equal(tables.client_sessions[0].params.signature, path);
+});
+
+test('a sold package has no services: the refusal in Hebrew', () => {
+  assert.match(cardError({ code: '23514', message: 'package_services_sale: services punch a recorded card only' }), /חבילה שנמכרה/);
 });

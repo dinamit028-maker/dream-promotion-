@@ -13,8 +13,8 @@ export const runtime = 'nodejs';
  * 2.158.0 — "🎟️ כרטיסיות" of the client card (migration 20261226009300), on the server: the business is the one the user works
  * in NOW (workBusiness), the member is the session's — the database's package_cards_allowed_for decides again in every _as
  * function. Counts only: never a price, a document or a payment (the price is typed only by a member with money access).
- *   GET   ?lead=<id>[&appointment=<id>] → { cards, services, money[, punched, punchedPackage] } (punched: that appointment has a
- *         punch now — punchedPackage: the card it was taken from)
+ *   GET   ?lead=<id>[&appointment=<id>] → { cards, services, money[, punched, punchedPackage, punchedNumber] } (punched: that appointment
+ *         has a punch now — punchedPackage: the card it was taken from, punchedNumber: which treatment of it)
  *   POST  { id, leadId, name, sessions, serviceIds, validUntil, notes, price } → client_package_record_as → { id, cards }
  *         (the id is fixed on the device: a retry is the same card)
  *   PATCH { packageId, serviceIds }    → client_package_set_services_as → { serviceIds }
@@ -50,19 +50,16 @@ export async function GET(req: Request) {
   if (s.error) return failed('client-cards', s.error);
   const services = ((s.data ?? []) as any[]).map((r) => ({ id: String(r.id), name: String(r.name ?? ''), active: r.active !== false }));
   const body: Record<string, unknown> = { cards: c.cards, services, money: caller.money };
-  // the appointment sheet: has this appointment a punch now (only the automatic punch links one)
+  // the appointment sheet: the card this appointment was punched from (appointment_card_as — the deduction remembers its
+  // appointment, also after a client-file purge; active first). No answer → no "נוקב" (the cards are still shown).
   const appt = url.searchParams.get('appointment');
   if (isUuid(appt)) {
-    const { data, error } = await db.from('client_sessions').select('id').eq('business_id', caller.business).eq('lead_id', lead)
-      .eq('appointment_id', appt).is('cancelled_at', null).limit(1);
-    const sid = !error ? ((data ?? []) as { id: string }[])[0]?.id ?? null : null;
-    body.punched = Boolean(sid);
-    body.punchedPackage = null;
-    if (sid) {
-      const { data: u } = await db.from('client_package_uses').select('package_id').eq('business_id', caller.business).eq('session_id', sid)
-        .is('returned_at', null).limit(1);
-      body.punchedPackage = ((u ?? []) as { package_id: string }[])[0]?.package_id ?? null;
-    }
+    const { data, error } = await db.rpc('appointment_card_as', { p_user: caller.userId, p_business: caller.business, p_appointment: appt });
+    const first = !error ? ((data ?? []) as { package_id: string; number: number | null; returned_at: string | null }[])[0] : undefined;
+    const live = Boolean(first && !first.returned_at);
+    body.punched = live;
+    body.punchedPackage = live ? first!.package_id : null;
+    body.punchedNumber = live ? first!.number ?? null : null;
   }
   return json(200, body);
 }

@@ -14,6 +14,9 @@ export const runtime = 'nodejs';
  *   GET  ?package=<id>                                   → { rows } (a signature is only `signed`: its path stays here)
  *   POST { sessionId, params: { areas, fluence, energy, hz }, notes } → client_session_details_as → { params }
  *        The signature is kept as it is (it is set and opened only by ../signature).
+ *        client_session_details_as REPLACES the params (a key not sent is erased), so the full row is sent from here: a field
+ *        the request names (null / '' = cleared) or else the stored one, and the stored signature; no params at all → params
+ *        null (unchanged — only the notes).
  */
 const FIELDS = ['areas', 'fluence', 'energy', 'hz'] as const;
 
@@ -45,11 +48,17 @@ export async function POST(req: Request) {
   const row = s as { lead_id?: string; params?: Record<string, unknown> | null } | null;
   if (!row?.lead_id || !(await leadOpenTo(caller, row.lead_id))) return bad('הטיפול לא נמצא.', 'not_found', 404);
   // only the four fields of the form come from the browser; the signature already kept stays (never a path from the browser)
-  const asked = b?.params && typeof b.params === 'object' ? b.params : {};
-  const params: Record<string, unknown> = {};
-  for (const k of FIELDS) if (asked[k] !== undefined && asked[k] !== '') params[k] = asked[k];
-  const kept = row.params?.signature;
-  if (typeof kept === 'string' && kept) params.signature = kept;
+  const stored = (row.params ?? {}) as Record<string, unknown>;
+  let params: Record<string, unknown> | null = null;
+  if (b?.params && typeof b.params === 'object' && !Array.isArray(b.params)) {
+    const asked = b.params as Record<string, unknown>;
+    params = {};
+    for (const k of FIELDS) {
+      const v = Object.prototype.hasOwnProperty.call(asked, k) ? asked[k] : stored[k];
+      if (v !== undefined && v !== null && v !== '') params[k] = v;
+    }
+    if (typeof stored.signature === 'string' && stored.signature) params.signature = stored.signature;
+  }
   const notes = b?.notes == null ? null : String(b.notes).slice(0, ROW_MAX_NOTES);
   const { data, error } = await db.rpc('client_session_details_as', {
     p_user: caller.userId, p_business: caller.business, p_session: b.sessionId, p_params: params, p_notes: notes,

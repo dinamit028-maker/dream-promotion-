@@ -19,7 +19,7 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<Got<T>> {
 }
 
 export const loadCards = (leadId: string, appointmentId?: string) =>
-  call<{ cards: Card[]; services: CardService[]; money: boolean; punched?: boolean; punchedPackage?: string | null }>(
+  call<{ cards: Card[]; services: CardService[]; money: boolean; punched?: boolean; punchedPackage?: string | null; punchedNumber?: number | null }>(
     `/api/client-file/packages?lead=${encodeURIComponent(leadId)}${appointmentId ? `&appointment=${encodeURIComponent(appointmentId)}` : ''}`);
 
 export const recordCard = (c: { id: string; leadId: string; name: string; sessions: string; serviceIds: string[]; validUntil: string; notes: string; price: string | null }) =>
@@ -30,8 +30,11 @@ export const setCardServices = (packageId: string, serviceIds: string[]) =>
 
 export const loadCardRows = (packageId: string) => call<{ rows: CardRow[] }>(`/api/client-file/packages/sessions?package=${encodeURIComponent(packageId)}`);
 
+/** the whole row every time (a cleared field is sent as null): the database replaces the params */
 export const saveCardRow = (sessionId: string, params: RowParams, notes: string) =>
-  call<{ params: RowParams; signed: boolean }>('/api/client-file/packages/sessions', { method: 'POST', body: JSON.stringify({ sessionId, params, notes }) });
+  call<{ params: RowParams; signed: boolean }>('/api/client-file/packages/sessions', { method: 'POST', body: JSON.stringify({
+    sessionId, params: { areas: params.areas ?? null, fluence: params.fluence ?? null, energy: params.energy ?? null, hz: params.hz ?? null }, notes,
+  }) });
 
 export const signRow = (sessionId: string, png: string) =>
   call<{ signed: boolean }>('/api/client-file/packages/signature', { method: 'POST', body: JSON.stringify({ action: 'save', sessionId, png }) });
