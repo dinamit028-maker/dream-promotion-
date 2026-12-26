@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Field, Input, Textarea } from '@/components/ui/primitives';
 import { CloseButton, Modal, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
@@ -64,11 +64,11 @@ export function ClientCards({ leadId }: { leadId: string }) {
       {!list.length ? (
         <p className="text-xs text-muted">{cards.length ? 'אין כרטיסייה פעילה.' : 'אין כרטיסיות. סדרה ששולמה (למשל 6 טיפולי לייזר) נרשמת כאן — ותור של השירות מוריד ניקוב לבד אחרי שהסתיים.'}</p>
       ) : (
-        <ul className="grid gap-2">
+        <ul className="grid min-w-0 gap-2">
           {list.map((c) => {
             const names = c.serviceIds.map((id) => serviceName.get(id)).filter(Boolean) as string[];
             return (
-              <li key={c.id} className="rounded-xl bg-surface-2 p-3 text-sm">
+              <li key={c.id} className="min-w-0 rounded-xl bg-surface-2 p-3 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <strong className="block" dir="auto">{c.name}</strong>
@@ -76,19 +76,20 @@ export function ClientCards({ leadId }: { leadId: string }) {
                   </div>
                   {c.state !== 'active' && (
                     <span className={cx('shrink-0 rounded-full px-2.5 py-0.5 text-xs font-bold',
-                      c.state === 'cancelled' ? 'bg-(--danger)/10 text-(--danger)' : 'bg-amber-500/15 text-amber-800 dark:text-amber-200')}>{CARD_STATE_HE[c.state]}</span>
+                      c.state === 'cancelled' ? 'bg-(--danger)/10 text-(--danger)' : 'bg-warn/10 text-warn')}>{CARD_STATE_HE[c.state]}</span>
                   )}
                 </div>
                 <p className="mt-1 text-xs text-ink-2">
                   {c.validUntil ? `בתוקף עד ${dmy(c.validUntil)}` : 'בלי הגבלת תוקף'}
                   {c.kind === 'record' ? ' · רישום בלבד' : ''}
                 </p>
-                <p className="mt-0.5 text-xs text-muted">{names.length ? `יורד לבד אחרי תור של: ${names.join(', ')}` : 'לא משויכים שירותים — לא יורד ניקוב לבד.'}</p>
+                {/* services (and the auto punch) belong to recorded cards only — a sold package shows counts only */}
+                {c.kind === 'record' && <p className="mt-0.5 text-xs text-muted">{names.length ? `יורד לבד אחרי תור של: ${names.join(', ')}` : 'לא משויכים שירותים — לא יורד ניקוב לבד.'}</p>}
                 <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1">
-                  <button type="button" className="min-h-9 text-xs font-semibold text-primary" aria-expanded={open === c.id} onClick={() => setOpen((x) => (x === c.id ? null : c.id))}>
+                  <button type="button" className="min-h-9 text-xs font-semibold text-primary-text" aria-expanded={open === c.id} onClick={() => setOpen((x) => (x === c.id ? null : c.id))}>
                     {open === c.id ? 'סגירת מעקב הטיפולים' : 'מעקב טיפולים'}
                   </button>
-                  {c.status === 'active' && <button type="button" className="min-h-9 text-xs font-semibold text-ink-2 hover:text-primary" onClick={() => setDialog({ kind: 'services', card: c })}>שירותים</button>}
+                  {c.status === 'active' && c.kind === 'record' && <button type="button" className="min-h-9 text-xs font-semibold text-ink-2 hover:text-primary" onClick={() => setDialog({ kind: 'services', card: c })}>שירותים</button>}
                 </div>
                 {open === c.id && <CardTable card={c} onChanged={() => void load()} />}
               </li>
@@ -181,7 +182,8 @@ function AddCard({ leadId, services, money, onClose, onDone }: {
 }
 
 function EditServices({ card, services, onClose, onDone }: { card: Card; services: CardService[]; onClose: () => void; onDone: () => void }) {
-  const [ids, setIds] = useState<string[]>(card.serviceIds);
+  // a service deleted from the business since is dropped (not shown, not saved back)
+  const [ids, setIds] = useState<string[]>(() => card.serviceIds.filter((id) => services.some((s) => s.id === id)));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   async function save() {
@@ -222,8 +224,8 @@ function CardTable({ card, onChanged }: { card: Card; onChanged: () => void }) {
   if (!rows.length) return <p className="mt-2 text-xs text-muted">עוד לא ירד ניקוב. אחרי תור של השירות — השורה מופיעה כאן, עם התאריך והמטפל/ת.</p>;
   const n = (v: number | undefined) => (v == null ? '' : String(v));
   return (
-    <div className="mt-2">
-      <div className="-mx-3 overflow-x-auto px-3">
+    <div className="mt-2 min-w-0">
+      <div className="-mx-3 max-w-[calc(100%+1.5rem)] overflow-x-auto px-3">
         <table className="w-full min-w-[640px] border-collapse text-xs">
           <caption className="sr-only">מעקב טיפולים — {card.name}</caption>
           <thead>
@@ -242,7 +244,7 @@ function CardTable({ card, onChanged }: { card: Card; onChanged: () => void }) {
                   </td>
                   <td className={cx('px-1.5 py-2 tabular-nums', r.returnedAt && 'line-through')}>
                     {rowDay(r.at)}
-                    {r.auto && <span className="ms-1 rounded-full bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary">אוטומטי</span>}
+                    {r.auto && <span className="ms-1 rounded-full bg-primary-soft px-1.5 py-0.5 text-[10px] font-bold text-primary-text">אוטומטי</span>}
                   </td>
                   <td className="px-1.5 py-2" dir="auto">{r.staffName}</td>
                   <td className="px-1.5 py-2" dir="auto">{r.params.areas ?? ''}</td>
@@ -270,6 +272,8 @@ function RowSheet({ card, row, onClose, onDone }: { card: Card; row: CardRow; on
   const [signed, setSigned] = useState(row.signed);
   const [shownSig, setShownSig] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // a double tap before the button greys out is still one save (one signature file)
+  const saving = useRef(false);
   const [errors, setErrors] = useState<string[]>([]);
   const set = (k: keyof RowDraft) => (e: React.ChangeEvent<HTMLInputElement>) => setDraft((d) => ({ ...d, [k]: e.target.value }));
   const sessionId = row.sessionId!;
@@ -277,7 +281,8 @@ function RowSheet({ card, row, onClose, onDone }: { card: Card; row: CardRow; on
   async function save() {
     const p = rowParams(draft);
     if (!p.ok) { setErrors(p.problems); return; }
-    setBusy(true); setErrors([]);
+    if (saving.current) return;
+    saving.current = true; setBusy(true); setErrors([]);
     try {
       const r = await saveCardRow(sessionId, p.params, notes.slice(0, ROW_MAX_NOTES));
       if (!r.ok) { setErrors([r.error]); return; }
@@ -286,7 +291,7 @@ function RowSheet({ card, row, onClose, onDone }: { card: Card; row: CardRow; on
         if (!s.ok) { setErrors([`הפרטים נשמרו, אבל החתימה לא: ${s.error}`]); return; }
       }
       onDone();
-    } finally { setBusy(false); }
+    } finally { saving.current = false; setBusy(false); }
   }
   async function clearSig() {
     if (!window.confirm('למחוק את החתימה מהשורה?')) return;
@@ -331,7 +336,7 @@ function RowSheet({ card, row, onClose, onDone }: { card: Card; row: CardRow; on
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {shownSig && <img src={shownSig} alt="החתימה של המטופל/ת" className="mb-2 h-24 w-auto rounded-xl border border-line bg-white" />}
           <p className="mb-1 text-xs text-muted">{signed ? 'חתימה חדשה מחליפה את הקודמת.' : 'המטופל/ת חותם/ת באצבע על המסך.'}</p>
-          <SignaturePad value={pad} onChange={setPad} invalid={false} />
+          <SignaturePad value={pad} onChange={setPad} invalid={false} clearClassName="mt-1 min-h-9 text-sm font-semibold text-ink-2 underline" />
         </div>
         {errors.length > 0 && <div role="alert" className="text-sm text-(--danger)">{errors.map((e) => <p key={e}>{e}</p>)}</div>}
         <div className="flex flex-wrap gap-2">

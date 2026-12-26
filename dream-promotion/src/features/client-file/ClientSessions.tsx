@@ -297,7 +297,7 @@ function AddSession({ leadId, treatments, types, packages, onClose, onDone }: {
         <Field label="הערות (לא חובה)"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={MAX_SESSION_NOTES} className="min-h-16" placeholder="אזור, פרמטרים, איך הלך" /></Field>
         <PackagePick offered={offered} others={others} value={pkg} onChange={(id) => { setPkg(id); setPicked(true); }} today={today} />
         {doublePunch.length > 0 && (
-          <p role="note" className="rounded-xl bg-amber-500/15 px-3 py-2 text-sm text-amber-900 dark:text-amber-100">
+          <p role="note" className="rounded-xl bg-warn/10 px-3 py-2 text-sm text-warn">
             ⚠️ ללקוח/ה יש היום תור של שירות שהכרטיסייה &quot;{chosen?.name}&quot; מכסה — הניקוב יורד ממנה לבד אחרי שהתור מסתיים. רישום וניכוי כאן ינקבו פעמיים. אפשר לבחור &quot;בלי ניכוי מחבילה&quot;.
           </p>
         )}

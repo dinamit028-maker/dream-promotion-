@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { israelParts } from '@/lib/il-time';
 import { ils } from '@/features/register/money';
 import { financeHref } from '@/features/finance/routes';
-import { RECORD_ONLY_HE, isRecord, missingDocument, packageLine, packageOwed, packageState, packageWarnings, type ClientPackage } from '@/features/finance/packages';
+import { isRecord, missingDocument, packageLine, packageOwed, packageState, packageWarnings, type ClientPackage } from '@/features/finance/packages';
 import { PACKAGES_CHANGED, loadPackages } from '@/features/finance/packages-data';
 
 /**
@@ -19,7 +19,8 @@ export function ClientPackages({ leadId, embedded = false }: { leadId: string; e
   const [all, setAll] = useState(false);
   const load = useCallback(async () => {
     const r = await loadPackages(leadId);
-    setList(r.ok ? r.data : []);
+    // a recorded card (2.158.0) is shown once, in "🎟️ כרטיסיות" — not here too (the finance packages list keeps it, "רישום בלבד")
+    setList(r.ok ? r.data.filter((p) => !isRecord(p)) : []);
   }, [leadId]);
   useEffect(() => { setList(null); setAll(false); void load(); }, [load]);
   useEffect(() => {
@@ -47,7 +48,7 @@ export function ClientPackages({ leadId, embedded = false }: { leadId: string; e
             return (
               <li key={p.id}>
                 <Link href={financeHref('packages', { open: p.id })} className="block rounded-xl bg-surface-2 px-3 py-2 text-sm hover:text-primary">
-                  <strong>{p.name}</strong>{isRecord(p) && <span className="ms-1.5 text-xs text-muted">· {RECORD_ONLY_HE}</span>}
+                  <strong>{p.name}</strong>
                   <span className="block text-xs text-ink-2">{packageLine(p, today)}</span>
                   {warn.map((w) => <span key={w.kind} className="block text-xs font-semibold text-amber-700 dark:text-amber-300">⚠️ {w.text}</span>)}
                   {owed > 0 && <span className="block text-xs text-muted">שולם {ils(p.paid)} מתוך {ils(p.price)} · נשאר לתשלום {ils(owed)}</span>}

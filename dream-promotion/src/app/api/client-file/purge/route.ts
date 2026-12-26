@@ -39,7 +39,8 @@ export async function POST(req: Request) {
   const storage = db.storage.from(CLIENT_BUCKET);
   const folder = `${business}/${l.id}`;
   const names = new Set((r.paths ?? []).filter((p) => inLead(p, business, l.id)));
-  for (const sub of [folder, `${folder}/incoming`, `${folder}/declarations`]) {
+  // 2.158.0: and the signatures of the punch cards' tracking rows (kept in signatures/, never removed before)
+  for (const sub of [folder, `${folder}/incoming`, `${folder}/declarations`, `${folder}/signatures`]) {
     const { data: listed } = await storage.list(sub, { limit: 1000 });
     for (const o of (listed ?? []) as { name: string; id?: string | null }[]) if (o.id !== null) names.add(`${sub}/${o.name}`);
   }

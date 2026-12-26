@@ -92,7 +92,7 @@ test('cards: the manual double punch — a recorded card covering an appointment
   ];
   const rec = { kind: 'record', serviceIds: ['s-laser'], status: 'active' };
   assert.deepEqual(autoPunchToday(rec, appts, '2026-12-26').map((a) => a.id), ['a1', 'a5']);
-  assert.deepEqual(autoPunchToday({ ...rec, kind: 'sale' }, appts, '2026-12-26'), [], 'a sale is never punched by itself (as sold)');
+  assert.deepEqual(autoPunchToday({ ...rec, kind: 'sale', serviceIds: [] }, appts, '2026-12-26'), [], 'no services, no auto punch');
   assert.deepEqual(autoPunchToday({ ...rec, status: 'cancelled' }, appts, '2026-12-26'), []);
   assert.deepEqual(autoPunchToday(null, appts, '2026-12-26'), []);
 });
@@ -176,6 +176,11 @@ const rpc = async (fn: string, a: any) => {
   if (fn === 'client_files_allowed_for') return { data: fileFolks.has(`${a.p_user}:${a.p_business}`), error: null };
   if (/^client_package|^client_session_details|^client_file_log_lead/.test(fn) && !installed) return { data: null, error: missing };
   if (failNext) { const e = failNext; failNext = null; return { data: null, error: e }; }
+  if (fn === 'client_file_owner_for') return { data: member(a.p_user, a.p_business)?.role === 'owner', error: null };
+  if (fn === 'client_file_purge') {
+    tables.client_sessions = tables.client_sessions.filter((x) => !(x.business_id === a.p_business && x.lead_id === a.p_lead));
+    return { data: { paths: [], counts: { photos: 0, declarations: 0, treatments: 0 } }, error: null };
+  }
   if (fn === 'client_file_log_lead') {
     if (!fileFolks.has(`${a.p_user}:${a.p_business}`)) return refuse;
     tables.client_file_views.push({ user_id: a.p_user, business_id: a.p_business, lead_id: a.p_lead });
@@ -227,6 +232,9 @@ const storage = {
     return {
       upload: async (path: string, bytes: Uint8Array) => { files.set(path, new Uint8Array(bytes)); return { data: { path }, error: null }; },
       remove: async (paths: string[]) => { for (const p of paths) files.delete(p); return { data: [], error: null }; },
+      // one level, as Storage lists a folder (a sub-folder comes back with id null)
+      list: async (folder: string) => ({ data: [...files.keys()].filter((p) => p.startsWith(`${folder}/`) && !p.slice(folder.length + 1).includes('/'))
+        .map((p) => ({ name: p.slice(folder.length + 1), id: p })), error: null }),
       createSignedUrl: async (path: string, ttl: number) => ({ data: { signedUrl: `https://sb.test/sign/${path}?ttl=${ttl}` }, error: null }),
     };
   },
@@ -271,6 +279,7 @@ test('cards route: who sees the cards — counts only, the business of the serve
   assert.equal(own.body.cards[0].remaining, 5);
   assert.equal(own.body.money, true);
   assert.equal(own.body.punched, true, 'the appointment has its punch');
+  assert.equal(own.body.punchedPackage, PKG, 'and the card it was taken from');
   assert.deepEqual(own.body.services.map((s: any) => s.id), [S_LASER], 'the services of this business only');
   assert.ok(!JSON.stringify(own.body).includes('1500') && !('price' in own.body.services[0]), 'no price of the card or the service');
   const cal = await cards(CAL, `/api/client-file/packages?lead=${NOA}`);
@@ -360,13 +369,29 @@ test('tracking rows: the client file\'s people, the opening logged, the signatur
   const tap = `data:image/png;base64,${(await sharp({ create: { width: 20, height: 20, channels: 4, background: '#ffffff' } }).png().toBuffer()).toString('base64')}`;
   assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png: tap })).status, 400);
   assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 200);
-  assert.ok(!files.has(path), 'the replaced signature is removed');
-  assert.equal(files.size, 1);
+  assert.ok(files.has(path), 'the replaced signature is only unlinked — the purge removes the folder');
+  assert.equal(files.size, 2);
+  assert.notEqual(tables.client_sessions[0].params.signature, path);
   const cleared = await sig(OWN, { action: 'clear', sessionId: SES });
-  assert.equal(cleared.status, 200); assert.equal(files.size, 0);
+  assert.equal(cleared.status, 200); assert.equal(files.size, 2, 'clearing removes no file');
   assert.equal(tables.client_sessions[0].params.signature, undefined);
   assert.equal((await sig(STAFF, { action: 'save', sessionId: SES, png })).status, 403, 'not the client file\'s');
   assert.equal((await sig(OTHER, { action: 'open', sessionId: SES })).status, 404);
   tables.client_sessions[0].cancelled_at = '2026-12-21T00:00:00Z';
   assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 400, 'a returned punch does not change');
+});
+
+test('deleting the client file removes the tracking rows\u2019 signatures too (also the replaced ones, kept until then)', async () => {
+  reset();
+  const png = await stroke();
+  assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 200);
+  assert.equal((await sig(OWN, { action: 'save', sessionId: SES, png })).status, 200, 'a second signature: the first one is only unlinked');
+  files.set(`${B2}/${MICHAL}/signatures/x.png`, new Uint8Array([1]));
+  assert.equal([...files.keys()].filter((p) => p.startsWith(`${B1}/${NOA}/signatures/`)).length, 2);
+  const { POST } = await import('../src/app/api/client-file/purge/route');
+  const r = await POST(new Request('http://x/api/client-file/purge', { method: 'POST', headers: { authorization: `Bearer ${OWN}` },
+    body: JSON.stringify({ leadId: NOA, confirmName: 'נועה' }) }));
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  assert.deepEqual([...files.keys()].filter((p) => p.startsWith(`${B1}/${NOA}/`)), [], 'the signatures folder is empty');
+  assert.ok(files.has(`${B2}/${MICHAL}/signatures/x.png`), 'another business\u2019s client untouched');
 });

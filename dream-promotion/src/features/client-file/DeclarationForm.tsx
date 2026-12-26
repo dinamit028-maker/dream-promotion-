@@ -113,7 +113,11 @@ export function Control({ fieldKey, labelId, label, required, type, options, pla
 }
 
 /** a finger (or mouse) signature on a canvas; the value is a PNG data URL — empty until a stroke is drawn */
-export function SignaturePad({ value, onChange, invalid }: { value: string; onChange: (v: string) => void; invalid: boolean }) {
+export function SignaturePad({ value, onChange, invalid, clearClassName = 'mt-1 text-sm font-semibold text-zinc-600 underline' }: {
+  value: string; onChange: (v: string) => void; invalid: boolean;
+  /** the "נקה" button's look — the public declaration page keeps its default; a dark in-app sheet passes theme colors */
+  clearClassName?: string;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const last = useRef<{ x: number; y: number } | null>(null);
@@ -154,7 +158,7 @@ export function SignaturePad({ value, onChange, invalid }: { value: string; onCh
           last.current = p;
         }}
         onPointerUp={finish} onPointerCancel={finish} onPointerLeave={finish} />
-      <button type="button" className="mt-1 text-sm font-semibold text-zinc-600 underline" onClick={() => onChange('')}>נקה</button>
+      <button type="button" className={clearClassName} onClick={() => onChange('')}>נקה</button>
     </div>
   );
 }

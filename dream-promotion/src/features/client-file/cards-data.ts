@@ -19,7 +19,7 @@ async function call<T>(url: string, init: RequestInit = {}): Promise<Got<T>> {
 }
 
 export const loadCards = (leadId: string, appointmentId?: string) =>
-  call<{ cards: Card[]; services: CardService[]; money: boolean; punched?: boolean }>(
+  call<{ cards: Card[]; services: CardService[]; money: boolean; punched?: boolean; punchedPackage?: string | null }>(
     `/api/client-file/packages?lead=${encodeURIComponent(leadId)}${appointmentId ? `&appointment=${encodeURIComponent(appointmentId)}` : ''}`);
 
 export const recordCard = (c: { id: string; leadId: string; name: string; sessions: string; serviceIds: string[]; validUntil: string; notes: string; price: string | null }) =>

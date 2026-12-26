@@ -183,7 +183,8 @@ export interface DayAppointment { id: string; serviceId: string | null; start: s
  * itself after the appointment ends — a session taken from the card by hand too would punch it twice. A warning, not a block.
  */
 export function autoPunchToday(pkg: { kind?: string; serviceIds?: string[]; status?: string } | null | undefined, appts: DayAppointment[], today: string): DayAppointment[] {
-  if (!pkg || pkg.kind !== 'record' || pkg.status === 'cancelled' || !pkg.serviceIds?.length) return [];
+  // any card with services counts (the database keeps services on recorded cards only)
+  if (!pkg || pkg.status === 'cancelled' || !pkg.serviceIds?.length) return [];
   return appts.filter((a) => a.serviceId && pkg.serviceIds!.includes(a.serviceId) && ['booked', 'confirmed', 'done'].includes(a.status)
     && israelParts(new Date(a.start)).date === today);
 }

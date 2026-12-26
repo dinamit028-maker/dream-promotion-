@@ -14,8 +14,11 @@ export const runtime = 'nodejs';
  * <business>/<lead>/signatures/<session>-<id>.png — the only place client_session_params_clean accepts ("a file of this
  * client"). The path never reaches the browser.
  *   POST { action: 'save', sessionId, png }  → a real stroke (checkSignature, as a declaration's), kept, then the row's
- *        params with it (client_session_details_as — the rest unchanged); the signature it replaced is removed → { signed }
- *   POST { action: 'clear', sessionId }      → the row without a signature (the file removed after) → { signed: false }
+ *        params with it (client_session_details_as — the rest unchanged) → { signed }
+ *   POST { action: 'clear', sessionId }      → the row without a signature → { signed: false }
+ *   A replaced or cleared signature's file is only unlinked from the row, never removed here (two saves at once can't leave
+ *   a row pointing at a deleted file); the client file's purge removes the whole signatures/ folder. Only a file just uploaded
+ *   whose row update failed (linked nowhere) is removed.
  *   POST { action: 'open', sessionId }       → the opening written in the log FIRST, then a signed link for 5 minutes → { url }
  */
 export async function POST(req: Request) {
@@ -66,8 +69,6 @@ export async function POST(req: Request) {
       if (path) await storage.remove([path]);
       return dbRefusal('client-card-signature', error);
     }
-    // the one it replaced (or cleared) — not kept
-    if (kept && kept !== path) await storage.remove([kept]);
     return json(200, { signed: Boolean(path) });
   } catch (e) {
     return failed('client-card-signature', e);

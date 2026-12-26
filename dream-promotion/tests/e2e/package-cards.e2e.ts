@@ -428,7 +428,8 @@ async function main() {
       await dialog(owner).getByRole('button', { name: 'מחיקת החתימה' }).click();
       await dialog(owner).getByRole('button', { name: 'מחיקת החתימה' }).waitFor({ state: 'detached' });
       assert.equal(s.params.signature, undefined);
-      assert.ok(!stored.has(`client-files/${kept}`), 'the file was removed');
+      // 2.158.0 review: deleting only unlinks it from the row — the file stays until the client file's purge removes the folder
+      assert.ok(stored.has(`client-files/${kept}`), 'the file is kept (unlinked), for the purge');
     });
 
     const karin = await open('karin', PHONE);
