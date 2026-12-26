@@ -127,18 +127,18 @@ export async function attachToCrm(userId: string, businessId: string,
       body: existing ? existingLeadNote(p.serviceName) : p.summary }).select('id').single()
       .then((r: any) => (r?.data?.id as string | undefined) ?? null, () => null);
   }
-  return { id: lead?.id as string | undefined, created: !existing && Boolean(lead?.id), activityId };
+  return { id: lead?.id as string | undefined, activityId };
 }
 
 /**
- * 2.160.0: the appointment was not written after all (taken a moment ago, the service lost its length, an error) — what
- * attachToCrm wrote for it is taken back: its line on the card, and the contact itself only when it was created for this booking
- * (an existing contact is never touched). Best effort: a failure here is logged, the visitor gets the booking's answer.
+ * 2.160.0: the service lost its length between the page's read and the insert (the database refused it — 9500), so no
+ * appointment was written: only the "נקבע תור אונליין" line attachToCrm put on the card for it is taken back. A contact is
+ * NEVER removed — even one created for this booking: another booking at the same moment may already be linked to it.
+ * Best effort: a failure is logged (its code only — no personal data), the visitor gets the booking's answer.
  */
-export async function undoAttachToCrm(businessId: string, a: { id?: string; created: boolean; activityId: string | null }) {
-  const db = adminDb();
-  try {
-    if (a.activityId) await db.from('lead_activities').delete().eq('id', a.activityId).eq('business_id', businessId);
-    if (a.created && a.id) await db.from('leads').delete().eq('id', a.id).eq('business_id', businessId);
-  } catch (e: any) { console.error('[book] undo crm', e?.message ?? e); }
+export async function undoCrmNote(businessId: string, activityId: string | null) {
+  if (!activityId) return;
+  const { error } = await adminDb().from('lead_activities').delete().eq('id', activityId).eq('business_id', businessId)
+    .then((r: any) => r, (e: any) => ({ error: e }));
+  if (error) console.error('[book] undo crm', error.code ?? 'error');
 }

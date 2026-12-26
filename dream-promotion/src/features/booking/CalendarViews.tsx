@@ -276,7 +276,7 @@ export function MonthView({ date, onPick, ...p }: Base & { date: string; onPick:
           return (
             <button key={a.id} type="button" onClick={() => p.onOpen(a)} className="flex w-full items-center gap-2.5 border-b border-dashed border-line py-2 text-start text-sm last:border-0">
               <span className={cx('cal-dot h-8 w-1 shrink-0 rounded', `cal-${apptColor(p.staff, a.staffId)}`)} />
-              <span className="w-[86px] shrink-0 text-xs tabular-nums text-muted">{timeOf(a.start)}–{timeOf(a.end)}{mark(a)}</span>
+              <span className="w-[86px] shrink-0 text-xs tabular-nums text-muted"><span dir="ltr">{timeOf(a.start)}–{timeOf(a.end)}</span>{mark(a)}</span>
               <span className="min-w-0 flex-1 truncate"><b>{a.name}</b>{a.serviceName ? ` · ${a.serviceName}` : ''}</span>
               {(withStaff || s) && <span className={cx('cal-appt shrink-0 rounded-full px-2 py-0.5 text-xs font-bold', `cal-${apptColor(p.staff, a.staffId)}`)}>{s ? s.name.split(' ')[0] : 'לשיבוץ'}</span>}
             </button>

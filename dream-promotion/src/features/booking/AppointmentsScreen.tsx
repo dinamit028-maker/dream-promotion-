@@ -882,12 +882,13 @@ function NewAppointment({ open, onClose, services, allServices, settings, busy, 
   /**
    * The start picked (a chip, typed, or cleared) — the end is set here, in the same click (no effect a render later): a service
    * with a length — start + it, unless the end was set by hand (2.110: it stays); 2.160.0, no length — the length picked is the
-   * truth, so the end always moves with the start (start + the length; none picked yet — no end).
+   * truth, so the end always moves with the start (start + the length; none picked yet — no end). A start cleared (another day,
+   * practitioner or location) keeps an end set by hand for a service with a length — the next start keeps it, as before 2.160.0.
    */
   const startAt = (t: string) => {
     setTime(t);
     if (noLength) setEndTime(t && pickedLen ? defaultEnd(t, pickedLen) : '');
-    else if (!endTouched || !t) setEndTime(t && service?.minutes ? defaultEnd(t, service.minutes) : '');
+    else if (!endTouched) setEndTime(t && service?.minutes ? defaultEnd(t, service.minutes) : '');   // set by hand — kept, as before
   };
   /** 2.160.0: a length picked for a service with no length — the end follows from the start chosen (if any) */
   const pickLength = (m: number) => { setPickedLen(m); setEndTouched(false); setEndTime(time ? defaultEnd(time, m) : ''); };

@@ -120,7 +120,7 @@ export function AppointmentSheet({ appt, staff, ready, version, extras, onClose,
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <Button variant="primary" onClick={save} disabled={saving || Boolean(problem)}>{saving ? 'שומר…' : 'שמירת השינוי'}</Button>
           <Button variant="ghost" onClick={reset}>ביטול השינוי</Button>
-          <span className="text-xs text-muted">{shortDay(day || dayOf(appt.start))} · {time}–{endTime}{problem ? ` · ${problem}` : ''}</span>
+          <span className="text-xs text-muted">{shortDay(day || dayOf(appt.start))} · <span dir="ltr">{time}–{endTime}</span>{problem ? ` · ${problem}` : ''}</span>
         </div>
       )}
       {err && <p className="mb-3 rounded-2xl bg-warn/10 p-3 text-sm text-warn">{err}</p>}

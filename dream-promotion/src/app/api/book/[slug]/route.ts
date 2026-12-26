@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { attachToCrm, undoAttachToCrm, bookingLocation, busyBetween, depositsOpen, hasLength, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
+import { attachToCrm, undoCrmNote, bookingLocation, busyBetween, depositsOpen, hasLength, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
 import { appOrigin, sendPaylink } from '@/lib/server/paylinks';
 import { isFree, openDays } from '@/features/booking/slots';
 import { formatIL } from '@/lib/il-time';
@@ -98,10 +98,10 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
     ...(where ? { location_id: where } : {}),
   }).select('id').single();
   if (ins.error) {
-    // not booked: what was written on the card for it is taken back (a contact created for it, its line) — 2.160.0
-    await undoAttachToCrm(businessId, crm);
-    // the owner cleared the service's length between the read and the insert (the database refuses it — 9500)
+    // 2.160.0: the owner cleared the service's length between the read and the insert (the database refuses it — 9500):
+    // the card's "נקבע תור אונליין" line is taken back (the contact stays). Any other failure — as before, nothing undone
     if (ins.error.code === '22023' || /service_no_length/.test(ins.error.message ?? '')) {
+      await undoCrmNote(businessId, crm.activityId);
       return NextResponse.json({ code: 'no_length', message: 'את השירות הזה כבר לא קובעים אונליין. בחרו שירות אחר.' }, { status: 409 });
     }
     if (ins.error.code === '23P01') return NextResponse.json({ code: 'slot_taken', message: 'השעה הזו נתפסה הרגע. בחרו שעה אחרת.' }, { status: 409 });

@@ -98,11 +98,14 @@ const tables: Record<string, any[]> = {
     { id: 'svc-free', user_id: OWNER, name: 'ייעוץ', minutes: null, price: null, active: true, sort: 1 },
     // its length is cleared by the owner between the page's read and the insert — the database refuses (9500, 22023)
     { id: 'svc-race', user_id: OWNER, name: 'מדידה', minutes: 30, price: null, active: true, sort: 2 },
+    // taken by another booking a moment before the insert (23P01 — the exclusion constraint)
+    { id: 'svc-clash', user_id: OWNER, name: 'שיחה', minutes: 30, price: null, active: true, sort: 3 },
   ],
   appointments: [], leads: [], lead_activities: [],
 };
-const raced = (t: string, r: any) => t === 'appointments' && r.service_id === 'svc-race' && r.source === 'public'
-  ? { code: '22023', message: 'service_no_length' } : null;
+const raced = (t: string, r: any) => t !== 'appointments' ? null
+  : r.service_id === 'svc-race' && r.source === 'public' ? { code: '22023', message: 'service_no_length' }
+  : r.service_id === 'svc-clash' ? { code: '23P01', message: 'conflicting key value violates exclusion constraint "appointments_no_overlap"' } : null;
 before(() => { (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb(tables, { onInsert: raced }); });
 const ctx = { params: Promise.resolve({ slug: 'sagaboot' }) };
 const day = israelParts(Date.now() + 2 * 864e5).date;
@@ -111,7 +114,7 @@ test('the public page: a service with no length is not offered, its times and it
   const card = await import('../src/app/api/book/[slug]/route');
   const slotsR = await import('../src/app/api/book/[slug]/slots/route');
   const g = await (await card.GET(new Request('http://x'), ctx)).json();
-  assert.deepEqual(g.services.map((s: any) => s.id), ['svc-len', 'svc-race'], 'only the services with a length');
+  assert.deepEqual(g.services.map((s: any) => s.id), ['svc-len', 'svc-race', 'svc-clash'], 'only the services with a length');
   assert.ok(g.services.every((s: any) => typeof s.minutes === 'number' && s.minutes >= 5));
 
   const none = await slotsR.GET(new Request(`http://x/s?service=svc-free&date=${day}`), ctx);
@@ -128,7 +131,7 @@ test('the public page: a service with no length is not offered, its times and it
   assert.equal(tables.lead_activities.length, 0, 'no line on a card');
 });
 
-test('the public page: a length cleared a moment before the insert — 409 no_length, and nothing left on the card', async () => {
+test('the public page: a length cleared a moment before the insert — 409 no_length; the contact stays, its note is taken back', async () => {
   const card = await import('../src/app/api/book/[slug]/route');
   const slotsR = await import('../src/app/api/book/[slug]/slots/route');
   const ok = await (await slotsR.GET(new Request(`http://x/s?service=svc-race&date=${day}`), ctx)).json();
@@ -139,12 +142,25 @@ test('the public page: a length cleared a moment before the insert — 409 no_le
   assert.equal(j.code, 'no_length');
   assert.match(j.message, /בחרו שירות אחר/);
   assert.equal(tables.appointments.length, 0, 'no appointment');
-  assert.equal(tables.leads.length, 0, 'the contact created for it is taken back');
-  assert.equal(tables.lead_activities.length, 0, 'and its "נקבע תור אונליין" line');
-  // an existing contact: only the line goes, the contact stays as it was
-  tables.leads.push({ id: 'lead-x', user_id: OWNER, name: 'רותם', phone: '052-7778899', status: 'מעוניין' });
+  // a contact is never removed — even one created for this booking (another booking may be linked to it already)
+  assert.deepEqual(tables.leads.map((l) => l.phone), ['052-7778899'], 'the contact created for it stays');
+  assert.equal(tables.lead_activities.length, 0, 'without a "נקבע תור אונליין" note');
+  // again, the same phone — the existing contact: linked, untouched, still no note
   const again = await post('052-7778899');
   assert.equal(again.status, 409);
-  assert.deepEqual(tables.leads.map((l) => [l.id, l.status]), [['lead-x', 'מעוניין']], 'the existing contact is untouched');
-  assert.equal(tables.lead_activities.length, 0, 'no line left on its card');
+  assert.equal(tables.leads.length, 1, 'no second contact');
+  assert.equal(tables.lead_activities.length, 0, 'no note left on its card');
+  tables.leads.length = 0;
+});
+
+test('the public page: taken a moment ago (23P01 at the insert) — as before 2.160.0, nothing undone', async () => {
+  const card = await import('../src/app/api/book/[slug]/route');
+  const slotsR = await import('../src/app/api/book/[slug]/slots/route');
+  const ok = await (await slotsR.GET(new Request(`http://x/s?service=svc-clash&date=${day}`), ctx)).json();
+  const r = await card.POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ serviceId: 'svc-clash', start: ok.slots[0].start, name: 'שני', phone: '053-1112233' }) }), ctx);
+  assert.equal(r.status, 409);
+  assert.equal((await r.json()).code, 'slot_taken');
+  assert.equal(tables.appointments.length, 0);
+  assert.deepEqual(tables.leads.map((l) => l.phone), ['053-1112233'], 'the contact stays');
+  assert.equal(tables.lead_activities.length, 1, 'and its note — unchanged behaviour');
 });
