@@ -53,7 +53,8 @@ export async function POST(req: Request) {
     if (sc.error) {
       logFail('client-file-purge-ledger', sc.error);
       return bad('לא הצלחנו להוריד את השם מהרישומים של הצוות (סגירת יום) — תיק הלקוח לא נמחק. נסו שוב.', 'ledger_scrub_failed', sc.error.code === '42501' ? 403 : 500);
-    }    scrubbed = true;
+    }
+    scrubbed = true;
   }
 
   const { data, error } = await db.rpc('client_file_purge', { p_user: userId, p_business: business, p_lead: l.id });

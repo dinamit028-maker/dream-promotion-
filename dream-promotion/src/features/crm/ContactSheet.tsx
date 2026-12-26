@@ -22,7 +22,7 @@ import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
 import { ClientTimeline } from '@/features/client-file/ClientTimeline';
 import { ClientSessions } from '@/features/client-file/ClientSessions';
 import { ClientCards } from '@/features/client-file/ClientCards';
-import { DELETE_SCRUB_HINT, DELETE_SCRUB_LABEL, ScrubCheckbox, deleteContact, deleteRouteReady, ledgerOwner } from '@/features/staff-ledger/ScrubChoice';
+import { DELETE_SCRUB_HINT, DELETE_SCRUB_LABEL, ScrubCheckbox, deleteContact, deleteOutcome, deleteRouteReady, ledgerOwner } from '@/features/staff-ledger/ScrubChoice';
 import { isBusinessOwner } from '@/features/finance/plans-data';
 
 /** what the reply box says it answers in, per inbox channel */
@@ -541,10 +541,10 @@ function DeleteContact({ id, name, className, onDelete, onDeleted }: {
   const question = `למחוק את ${name} וכל ההיסטוריה שלו/ה?`;
   async function viaServer(scrub: boolean, box: boolean) {
     setAsk({ box, scrub, busy: true, error: null });
-    const r = await deleteContact(id, scrub);
-    if (r.ok) { onDeleted(); return; }
-    if (r.code === 'not_ready' && !scrub) { setAsk(null); onDelete(); return; }   // 9410 not there after all: as before
-    setAsk({ box, scrub, busy: false, error: `${r.error}${r.code === 'client_has_journal' || r.code === 'client_has_records' ? '' : ' איש הקשר לא נמחק.'}` });
+    const o = deleteOutcome(await deleteContact(id, scrub), scrub);
+    if (o === 'done') { onDeleted(); return; }
+    if (o === 'fallback') { setAsk(null); onDelete(); return; }   // 9410 not there after all: as before
+    setAsk({ box, scrub, busy: false, error: o.error });
   }
   async function start() {
     const [server, ledger] = await Promise.all([deleteRouteReady(), ledgerOwner()]);

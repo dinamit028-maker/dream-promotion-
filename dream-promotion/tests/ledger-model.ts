@@ -7,7 +7,7 @@
  */
 type Row = Record<string, any>;
 export type LedgerTables = Record<string, Row[]>;
-export type Answer = { data: any; error: { code: string; message: string } | null };
+export type Answer = { data: any; error: { code: string; message: string; hint?: string } | null };
 
 const refuse: Answer = { data: null, error: { code: '42501', message: 'not allowed' } };
 const no = (code: string, message: string): Answer => ({ data: null, error: { code, message } });
@@ -260,7 +260,9 @@ export function clientDeleteRpc(tb: LedgerTables, a: Row, ledger: boolean): Answ
   if (!a.p_lead || !lead) return no('22023', 'client_not_found');
   if (a.p_scrub && !ledger) return no('22023', 'ledger_missing');
   if (t(tb, 'journal_entries').some((x) => x.lead_id === a.p_lead)) return no('22023', 'client_has_journal');
-  if (RECORD_TABLES.some((k) => t(tb, k).some((x) => x.lead_id === a.p_lead))) return no('22023', 'client_has_records');
+  const held = RECORD_TABLES.find((k) => t(tb, k).some((x) => x.lead_id === a.p_lead));
+  // as the SQL: the table and the constraint in the hint (the route reads it; it never reaches the browser)
+  if (held) return { data: null, error: { code: '22023', message: 'client_has_records', hint: `the client still has rows in ${held} (${held}_lead_id_fkey) — remove or move them first; nothing was changed` } };
   const n = a.p_scrub ? scrub(tb, a.p_business, a.p_lead, true) : 0;
   tb.leads = t(tb, 'leads').filter((l) => l !== lead);
   tb.lead_activities = t(tb, 'lead_activities').filter((x) => x.lead_id !== a.p_lead);

@@ -64,6 +64,11 @@ export async function POST(req: Request) {
   if (error.code === '42501') return bad('רק בעלי העסק מוחקים לקוח/ה.', 'owner_only', 403);
   const head = String(error.message ?? '').split(':')[0].trim();
   const known = error.code === '22023' ? DELETE_REFUSALS[head] : undefined;
+  // a punch card or a recurring plan is not removed by the client file's purge — another message (the hint, with the table and
+  // the constraint, never reaches the browser)
+  if (known && head === 'client_has_records' && /client_packages|recurring_plans/.test(String((error as { hint?: string }).hint ?? ''))) {
+    return bad('יש ללקוח/ה כרטיסייה או חיוב חוזר — אי אפשר למחוק את איש הקשר', head, known.status);
+  }
   if (known) return bad(known.message, head, known.status);
   return failed(W, error, head === 'ledger_missing' ? 'ledger_missing' : 'error', 500);
 }

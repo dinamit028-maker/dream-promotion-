@@ -448,6 +448,15 @@ test('route /api/leads/delete: the owner deletes (with "from everyone" — the l
     assert.equal(rec.status, 409); assert.match(rec.body.message, /קודם מוחקים את התיק/);
     assert.equal(tables.staff_ledger_lines[0].client_name, 'נועה בדיקה', 'the scrub was undone with the refusal');
     tables.client_sessions = [];
+    // a punch card / a recurring plan — the purge does not remove them: its own message; the hint (table, constraint) never sent
+    for (const k of ['client_packages', 'recurring_plans']) {
+      tables[k] = [{ id: 'k', business_id: B1, lead_id: NOA }];
+      const held = await del(OWN, { id: NOA, scrubLedger: true });
+      assert.equal(held.status, 409); assert.equal(held.body.code, 'client_has_records');
+      assert.equal(held.body.message, 'יש ללקוח/ה כרטיסייה או חיוב חוזר — אי אפשר למחוק את איש הקשר', k);
+      assert.ok(!JSON.stringify(held.body).includes(k) && !('hint' in held.body), 'no table name to the browser');
+      tables[k] = [];
+    }
     tables.journal_entries = [{ id: 'j', business_id: B1, lead_id: NOA }];
     assert.match((await del(OWN, { id: NOA })).body.message, /פקודות יומן/);
     tables.journal_entries = [];
@@ -481,4 +490,19 @@ test('route /api/leads/delete: not ticked keeps the name; before 9410 "not ready
   const r = await del(OWN, { id: NOA });
   assert.equal(r.status, 200); assert.equal(lastArgs('client_delete_as').p_scrub, false);
   assert.equal(tables.staff_ledger_lines[0].client_name, 'נועה בדיקה', 'the staff keep the name');
+});
+
+test('the contact sheet and the answer of /api/leads/delete: not found = already deleted; not ready = as before; else stays', async () => {
+  const { deleteOutcome } = await import('../src/features/staff-ledger/ScrubChoice');
+  assert.equal(deleteOutcome({ ok: true }, true), 'done');
+  // a lost answer, then a retry: the card is already gone — off the screen and closed, never an error
+  assert.equal(deleteOutcome({ ok: false, code: 'client_not_found', error: 'איש הקשר לא נמצא — רעננו את המסך.' }, true), 'done');
+  assert.equal(deleteOutcome({ ok: false, code: 'not_ready', error: 'x' }, false), 'fallback');
+  assert.deepEqual(deleteOutcome({ ok: false, code: 'not_ready', error: 'לא הופעל' }, true), { error: 'לא הופעל איש הקשר לא נמחק.' }, 'never a browser deletion that skips the asked scrub');
+  assert.deepEqual(deleteOutcome({ ok: false, code: 'client_has_records', error: 'יש ללקוח/ה כרטיסייה או חיוב חוזר — אי אפשר למחוק את איש הקשר' }, false),
+    { error: 'יש ללקוח/ה כרטיסייה או חיוב חוזר — אי אפשר למחוק את איש הקשר' });
+  assert.deepEqual(deleteOutcome({ ok: false, code: 'error', error: 'הפעולה נכשלה. נסו שוב.' }, true), { error: 'הפעולה נכשלה. נסו שוב. איש הקשר לא נמחק.' });
+  // the route: a card that is not (or no longer) in the business → 404 client_not_found (what the sheet takes as done)
+  const gone = await del(OWN, { id: '11111111-1111-4111-8111-111111111111' });
+  assert.equal(gone.status, 404); assert.equal(gone.body.code, 'client_not_found');
 });

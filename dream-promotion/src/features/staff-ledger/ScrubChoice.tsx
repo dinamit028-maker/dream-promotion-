@@ -84,3 +84,14 @@ export async function deleteContact(id: string, scrubLedger: boolean): Promise<{
     return r.ok ? { ok: true } : { ok: false, code: String(j?.code ?? ''), error: String(j?.message ?? 'הפעולה נכשלה. נסו שוב.') };
   } catch { return { ok: false, code: 'offline', error: 'אין חיבור כרגע — נסו שוב.' }; }
 }
+
+/**
+ * what the screen does with the server's answer to a contact's deletion: 'done' — off the screen and closed (also "not found":
+ * already deleted, e.g. a lost answer and a retry); 'fallback' — 9410 not there after all, the browser's deletion as before
+ * (only without the scrub); otherwise the message, nothing removed
+ */
+export function deleteOutcome(r: { ok: true } | { ok: false; code: string; error: string }, scrub: boolean): 'done' | 'fallback' | { error: string } {
+  if (r.ok || r.code === 'client_not_found') return 'done';
+  if (r.code === 'not_ready' && !scrub) return 'fallback';
+  return { error: `${r.error}${r.code === 'client_has_journal' || r.code === 'client_has_records' ? '' : ' איש הקשר לא נמחק.'}` };
+}

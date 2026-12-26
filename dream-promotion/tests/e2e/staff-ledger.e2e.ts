@@ -540,11 +540,11 @@ async function main() {
       const roni = lines().filter((x) => x.appointment_id === A11 || x.appointment_id === A13);
       assert.ok(roni.length >= 2 && roni.every((x) => x.client_name === 'לקוח/ה שנמחק/ה' && x.lead_id === null), JSON.stringify(roni.map((x) => x.client_name)));
       assert.ok((tables.appointments as Row[]).filter((x) => x.id === A11 || x.id === A13).every((x) => x.name === 'לקוח/ה שנמחק/ה' && x.phone === ''), 'the calendar too');
-      // Noa has a punch card (a record keeps the card): refused, nothing removed — the error in the box
+      // Noa has a punch card (the purge does not remove it): refused with its own message, nothing removed — the error in the box
       c = await card(/נועה בדיקה/);
       const nbox = c.getByRole('group', { name: 'אישור מחיקה' });
       await nbox.getByRole('button', { name: 'מחיקה' }).click();
-      await nbox.getByText(/קודם מוחקים את התיק/).waitFor();
+      await nbox.getByText('יש ללקוח/ה כרטיסייה או חיוב חוזר — אי אפשר למחוק את איש הקשר').waitFor();
       assert.ok(tables.leads.some((l: Row) => l.id === NOA));
       // the card gone (as after a purge): not ticked — deleted, her name stays in the staff's lines
       const keep = { packages: tables.client_packages, uses: tables.client_package_uses };
