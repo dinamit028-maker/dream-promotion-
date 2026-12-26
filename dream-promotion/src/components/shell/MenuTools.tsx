@@ -9,6 +9,7 @@ import { multiLocation } from '@/features/locations/locations';
 import { journalReady } from '@/features/finance/journal-data';
 import { useBooksArea } from '@/features/finance/ledger-data';
 import { showBooksArea } from '@/features/finance/ledger';
+import { useMailInvoicesReady } from '@/features/finance/mail-invoices-data';
 import { useApp } from '@/lib/store';
 import { appEntries, dedupe, moduleEntries, searchMenu, type MenuEntry } from './menu-search';
 import { favoriteEntries } from './favorites';
@@ -36,9 +37,11 @@ export function useMenuEntries(o: { admin?: boolean; moduleName?: string; module
   const access = useApp((s) => s.access);
   const area = useBooksArea(access === 'full' && enabled);
   const books = showBooksArea({ ready: area.state != null, state: area.state, access });
+  // 2.161.0: "חשבוניות מהמייל" — once migration 9600 is in the database, for whoever sees the money
+  const mail = useMailInvoicesReady(access === 'full' && enabled) === true;
   const { admin, moduleName, moduleGroups } = o;
-  return useMemo(() => dedupe([...(moduleName && moduleGroups ? moduleEntries(moduleName, moduleGroups) : []), ...appEntries({ multi, admin, journal, books })]),
-    [multi, admin, journal, books, moduleName, moduleGroups]);
+  return useMemo(() => dedupe([...(moduleName && moduleGroups ? moduleEntries(moduleName, moduleGroups) : []), ...appEntries({ multi, admin, journal, books, mail })]),
+    [multi, admin, journal, books, mail, moduleName, moduleGroups]);
 }
 
 /** ☆ next to a screen: on — in the favorites (a filled star, always shown); off — shown on hover / focus, or always (`always`) */

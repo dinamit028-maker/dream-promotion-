@@ -337,7 +337,10 @@ update public.backup_runs set keep_until = (public.il_today() + interval '12 mon
 alter table public.backup_runs enable trigger backup_runs_guard;
 
 -- the files
-select pg_temp.check(public.backup_file_buckets() = array['client-files', 'form101-files', 'attendance-files', 'delivered-documents', 'finance-files']::text[], 'the buckets');
+-- 9600 adds 'mail-invoices' at the end (mail-invoices.check.sql checks it); 9200's five stay first, in the same order
+select pg_temp.check((public.backup_file_buckets())[1:5] = array['client-files', 'form101-files', 'attendance-files', 'delivered-documents', 'finance-files']::text[]
+  and (cardinality(public.backup_file_buckets()) = 5
+       or (cardinality(public.backup_file_buckets()) = 6 and (public.backup_file_buckets())[6] = 'mail-invoices')), 'the buckets');
 select pg_temp.check((select array_agg(x->>'name' order by x->>'name') from jsonb_array_elements(public.backup_files_due('00000000-0000-0000-0000-00000092a0b0')) x)
   = array['00000000-0000-0000-0000-00000092a0b0/00000000-0000-0000-0000-00000092a0d1/p1.webp',
           '00000000-0000-0000-0000-00000092a0b0/00000000-0000-0000-0000-00000092a0e5/f.pdf',

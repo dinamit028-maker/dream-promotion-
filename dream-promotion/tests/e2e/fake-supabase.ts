@@ -32,6 +32,7 @@ import { firstCharge, onOrAfter } from '../../src/features/finance/recurring';
 import { MANUAL_KEY, partyKey } from '../../src/features/finance/statements';
 import { booksScreensRpc } from './fake-books';
 import { LEDGER_FUNCTIONS, clientDeleteRpc, ledgerRpc } from '../ledger-model';
+import { MAIL_FUNCTIONS, mailRpc } from '../mail-invoices-model';
 import { ATT_FUNCTION_ONLY, ATT_TABLES, F101_TABLES, attDefaults, attendanceRpc, form101AfterInsert, form101Insert, form101Update } from './fake-attendance';
 
 type Row = Record<string, any>;
@@ -116,6 +117,10 @@ export class FakeSupabase {
    *  deletes nothing (0 rows, no error). false: as before it. On by default: 9500 ran on the live database (26.12.2026) before
    *  2.160.0 was merged (the screens are built for it). */
   servicesCleanup9500 = true;
+  /** 2.161.0: migration 20261228009600 is in the database ("חשבוניות מהמייל": mail_invoice_* — tests/mail-invoices-model.ts; the three
+   *  tables read only — every write through the functions) — false (the default): as before it (no such tables or functions: the
+   *  finance menu has no "חשבוניות מהמייל") */
+  mailInvoices9600 = false;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -2564,6 +2569,12 @@ export class FakeSupabase {
       const old = { ...r }; Object.assign(r, patch); this.afterUpdate('client_sessions', old, r);
       return { status: 200, body: true };
     }
+    // 2.161.0 (migration 9600): "חשבוניות מהמייל", for the service role — as the SQL reads (tests/mail-invoices-model.ts)
+    if (MAIL_FUNCTIONS.test(fn)) {
+      if (!this.mailInvoices9600) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+      const r = mailRpc(this.tables, fn, args, () => this.opts.clock?.() ?? Date.now());
+      return r.error ? { status: 400, body: r.error } : { status: 200, body: r.data };
+    }
     // 2.159.0 (migration 9400): "סגירת יום", for the service role — as the SQL reads (tests/ledger-model.ts)
     if (LEDGER_FUNCTIONS.test(fn)) {
       if (!this.staffLedger9400) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
@@ -2981,6 +2992,11 @@ export class FakeSupabase {
     if (!m) return json(404, { message: 'not found' });
     const table = m[1];
     if (/^recurring_/.test(table) && !this.recurringTables) return json(404, { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` });
+    // 2.161.0 (9600): the mail's invoices — none before the migration; after it read only (written by the functions)
+    if (/^mail_invoice_/.test(table)) {
+      if (!this.mailInvoices9600) return json(404, { code: 'PGRST205', message: `Could not find the table 'public.${table}' in the schema cache` });
+      if (method !== 'GET' && method !== 'HEAD') return json(403, { code: '42501', message: `permission denied for table ${table}` });
+    }
     if (table === 'receivables') this.tables.receivables = this.receivables();
     // 2.119 (6900): the view and the deliveries — none before the migration; the deliveries are written by the functions only
     if (['document_allocation_status', 'document_deliveries', 'document_delivery_files'].includes(table)) {

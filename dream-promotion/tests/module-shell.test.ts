@@ -13,7 +13,7 @@ import { proxy, config as proxyConfig } from '../src/proxy';
 test('every finance screen has its own address, and back', () => {
   assert.deepEqual(FINANCE_SECTIONS.map((s) => s.path), [
     '/finance', '/finance/documents', '/finance/income', '/finance/receivables', '/finance/quotes', '/finance/packages', '/finance/recurring',
-    '/finance/expenses', '/finance/cash', '/finance/bank', '/finance/reports', '/finance/accountant', '/finance/journal', '/finance/books', '/finance/settings',
+    '/finance/expenses', '/finance/mail-invoices', '/finance/cash', '/finance/bank', '/finance/reports', '/finance/accountant', '/finance/journal', '/finance/books', '/finance/settings',
   ]);
   for (const s of FINANCE_SECTIONS) {
     assert.equal(financeHref(s.id), s.path);
@@ -69,10 +69,14 @@ test('the proxy sends an old link on (307) and lets everything else through', ()
 test('the module menu: every screen exactly once, in the agreed groups; the bottom bar and the "+"', () => {
   // 2.95: the desks' group (קופות ובנק) joins the menu only once the business turned them on; 2.96: the journal once migration 5100
   // is in the database; 2.123: the books' area when it is shown — with all three, every screen is there once
-  const links = financeGroups({ cash: true, journal: true, books: true }).flatMap((g) => g.links.map((l) => l.href));
-  assert.deepEqual([...links].sort(), FINANCE_SECTIONS.map((s) => s.path).sort(), 'all 15 screens');
+  // 2.161.0: "חשבוניות מהמייל" under the expenses once migration 9600 is in the database — with all four, every screen once
+  const links = financeGroups({ cash: true, journal: true, books: true, mail: true }).flatMap((g) => g.links.map((l) => l.href));
+  assert.deepEqual([...links].sort(), FINANCE_SECTIONS.map((s) => s.path).sort(), 'all 16 screens');
   assert.equal(new Set(links).size, links.length, 'none twice');
   assert.deepEqual(financeGroups({ cash: false }), FINANCE_MODULE.groups, 'off: the menu as it was');
+  assert.deepEqual(financeGroups({ cash: false, mail: true }).find((g) => g.id === 'expenses')?.links.map((l) => [l.label, l.href]),
+    [['הוצאות', '/finance/expenses'], ['חשבוניות מהמייל', '/finance/mail-invoices']], 'mail: after the expenses');
+  assert.ok(!financeGroups({ cash: true, journal: true, books: true }).flatMap((g) => g.links).some((l) => l.href === '/finance/mail-invoices'), 'not before the migration');
   assert.deepEqual(financeGroups({ cash: true }).map((g) => g.id), ['lobby', 'income', 'expenses', 'cash', 'reports', 'settings'], 'on: after the expenses');
   assert.deepEqual(CASH_GROUP.links.map((l) => [l.label, l.href]), [['קופות והפקדות', '/finance/cash'], ['התאמת בנק', '/finance/bank']]);
   assert.deepEqual(FINANCE_MODULE.groups.map((g) => [g.label, g.links.map((l) => l.label)]), [

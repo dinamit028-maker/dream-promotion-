@@ -4,7 +4,7 @@
  * card) are moved to the new address by src/proxy.ts with legacyFinanceRedirect().
  * Pure functions only: the proxy runs before every /finance request.
  */
-export type FinanceSection = 'overview' | 'documents' | 'income' | 'receivables' | 'quotes' | 'packages' | 'recurring' | 'expenses' | 'cash' | 'bank' | 'reports'
+export type FinanceSection = 'overview' | 'documents' | 'income' | 'receivables' | 'quotes' | 'packages' | 'recurring' | 'expenses' | 'mail' | 'cash' | 'bank' | 'reports'
   | 'accountant' | 'journal' | 'books' | 'settings';
 
 export const FINANCE_SECTIONS: readonly { id: FinanceSection; path: string; label: string }[] = [
@@ -16,6 +16,8 @@ export const FINANCE_SECTIONS: readonly { id: FinanceSection; path: string; labe
   { id: 'packages', path: '/finance/packages', label: 'חבילות' },
   { id: 'recurring', path: '/finance/recurring', label: 'חיובים חוזרים' },
   { id: 'expenses', path: '/finance/expenses', label: 'הוצאות' },
+  // 2.161.0: in the menu once migration 20261228009600 is in the database (module.ts, MAIL_LINK; mail-invoices-data.ts)
+  { id: 'mail', path: '/finance/mail-invoices', label: 'חשבוניות מהמייל' },
   // 2.95 (T9): in the menu once the business turned the desks on (module.ts, CASH_GROUP)
   { id: 'cash', path: '/finance/cash', label: 'קופות והפקדות' },
   { id: 'bank', path: '/finance/bank', label: 'התאמת בנק' },
