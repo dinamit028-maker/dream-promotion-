@@ -27,7 +27,11 @@
  *   Hoshana Raba on the phone, the list (Hanukkah); Friday, Saturday and a holiday in a colour each in every view — open for
  *   appointments like any day (one booked on a Saturday with no hours, in the usual hours); the three colours are not offered to
  *   a practitioner (and refused); "סגירה בחגים" adds the coming year's festival days to the closed days (the ones there stay),
- *   saved with the hours — the calendar still books them.
+ *   saved with the hours — the calendar still books them;
+ *   2.160.0 — "סידור השירותים": a service with no length ("ללא משך") — added, given a length and back; a new appointment of it
+ *   picks the length first (no free hours, no end and no booking before); "כבר יש שירות דומה" in "שירותים" and in "+ שירות חדש"
+ *   ("להשתמש בקיים"); only the owner sees "מחיקה" (Gal and Karin do not), a delete the database refused is said, and the
+ *   deleted service's appointment keeps its name.
  * The names of the customers are invented; the practitioners are the business's own (docs/STATUS.md, "4תה").
  *
  * Run: npx -y tsx tests/e2e/calendar.e2e.ts   (starts `next dev` on port 3237; needs the preinstalled Chromium)
@@ -1028,6 +1032,153 @@ async function main() {
       assert.equal(await b.page.getByRole('button', { name: 'הוספה ליומן' }).count(), 0);
     });
     await b.ctx.close();
+
+    // ------------------------------------- 2.160.0 — "סידור השירותים": no length, only the owner deletes, a similar name --
+    const svcTables = plain(true);
+    const svcRow = (fake: FakeSupabase, name: string) => (fake.tables.booking_services as Row[]).find((x) => x.name === name);
+    /** a service's card in "שירותים" — the innermost block with its name and the button */
+    const svcCard = (p: any, name: string, button: string) => p.locator('div', { has: p.getByText(name, { exact: true }) })
+      .filter({ has: p.getByRole('button', { name: button, exact: true }) }).last();
+    const o = await open(PHONE, svcTables, owner);
+    current = o.page;
+    await step('2.160.0 — the owner\'s services: "ללא משך", a similar name said, only the owner deletes (a delete that removed nothing is said)', async () => {
+      await tick('13:10');
+      await goto(o.page, '/appointments');
+      await block(o.page, /^11:00–12:00 שירה מ\./).waitFor({ timeout: 120_000 });
+      await o.page.getByRole('button', { name: 'שירותים', exact: true }).click();
+      await o.page.getByText('המשך הוא ברירת המחדל של תור חדש').waitFor();
+      assert.equal(await o.page.getByRole('button', { name: 'מחיקה', exact: true }).count(), 5, 'the owner: "מחיקה" on every service');
+      // a name like one that is there
+      await o.page.getByLabel('שם הטיפול').fill('  לייזר-פנים ');
+      await o.page.getByRole('status').filter({ hasText: 'כבר יש שירות דומה: לייזר פנים' }).waitFor();
+      await o.page.getByRole('button', { name: 'הוספה בכל זאת', exact: true }).waitFor();
+      // text the number field cannot read ("4e" — validity.badInput, its value '') is refused, never saved as "ללא משך"
+      await o.page.getByLabel('שם הטיפול').fill('בדיקה');
+      await o.page.getByLabel('משך (דקות)').fill('');
+      await o.page.getByLabel('משך (דקות)').pressSequentially('4e');
+      await o.page.getByText('משך של 5 עד 480 דקות.').waitFor();
+      assert.equal(await o.page.getByRole('button', { name: 'הוספה', exact: true }).isDisabled(), true, 'not added');
+      assert.equal(await o.page.getByRole('button', { name: 'ללא משך', exact: true }).getAttribute('aria-pressed'), 'false');
+      // "ללא משך": the length left empty
+      await o.page.getByLabel('שם הטיפול').fill('ייעוץ');
+      assert.equal(await o.page.getByText(/כבר יש שירות דומה/).count(), 0, 'nothing like "ייעוץ"');
+      await o.page.getByRole('button', { name: 'ללא משך', exact: true }).click();
+      assert.equal(await o.page.getByLabel('משך (דקות)').inputValue(), '', 'the length emptied');
+      assert.equal(await o.page.getByLabel('משך (דקות)').evaluate((e: any) => e.validity.badInput), false, 'the unreadable "4e" cleared from the screen too');
+      assert.equal(await o.page.getByLabel('משך (דקות)').getAttribute('placeholder'), 'ללא משך');
+      await o.page.getByRole('button', { name: 'הוספה', exact: true }).click();
+      await svcCard(o.page, 'ייעוץ', 'עריכה').getByText('ללא משך', { exact: true }).waitFor();
+      assert.equal(svcRow(o.fake, 'ייעוץ')!.minutes, null, 'saved with no length');
+      // a length given back, and taken away again, in "עריכה"
+      await svcCard(o.page, 'ייעוץ', 'עריכה').getByRole('button', { name: 'עריכה', exact: true }).click();
+      const form = o.page.locator('form').filter({ has: o.page.getByRole('button', { name: 'שמירה' }) }).first();
+      await form.getByLabel('משך (דקות)').fill('20');
+      await form.getByRole('button', { name: 'שמירה' }).click();
+      await svcCard(o.page, 'ייעוץ', 'עריכה').getByText('20 דק׳', { exact: true }).waitFor();
+      assert.equal(svcRow(o.fake, 'ייעוץ')!.minutes, 20);
+      await svcCard(o.page, 'ייעוץ', 'עריכה').getByRole('button', { name: 'עריכה', exact: true }).click();
+      await form.getByLabel('משך (דקות)').fill('');
+      await form.getByRole('button', { name: 'שמירה' }).click();
+      await svcCard(o.page, 'ייעוץ', 'עריכה').getByText('ללא משך', { exact: true }).waitFor();
+      assert.equal(svcRow(o.fake, 'ייעוץ')!.minutes, null);
+      await fits(o.page, 'the services');
+      await shot(o.page, 'svc-1-services-phone.png', false);
+      // the database deletes nothing for one who is not the owner any more (9500's RLS): the screen says so, the service stays
+      const me = (o.fake.tables.business_members as Row[]).find((x) => x.user_id === OWNER)!;
+      me.role = 'editor';
+      await svcCard(o.page, 'קרבון', 'מחיקה').getByRole('button', { name: 'מחיקה', exact: true }).click();
+      await o.page.getByText('השירות לא נמחק — רק בעלי העסק יכולים למחוק שירות. אפשר להסתיר אותו.').waitFor();
+      assert.ok(svcRow(o.fake, 'קרבון'), 'still there');
+      me.role = 'owner';
+      // deleted by the owner: gone; its appointment keeps the service's name
+      await svcCard(o.page, 'לייזר פנים', 'מחיקה').getByRole('button', { name: 'מחיקה', exact: true }).click();
+      await o.page.getByText('לייזר פנים', { exact: true }).waitFor({ state: 'detached' });
+      assert.equal(svcRow(o.fake, 'לייזר פנים'), undefined, 'deleted');
+      assert.equal(appt(o.fake, 'עדי ק.').service_name, 'לייזר פנים', 'the appointment keeps its service\'s name');
+      assert.equal(appt(o.fake, 'עדי ק.').service_id, null, 'on delete set null');
+      // deleted already (another device) — the owner is told the list is old, not "only the owner"
+      o.fake.tables.booking_services = (o.fake.tables.booking_services as Row[]).filter((x) => x.name !== 'קרבון');
+      await svcCard(o.page, 'קרבון', 'מחיקה').getByRole('button', { name: 'מחיקה', exact: true }).click();
+      await o.page.getByText('השירות כבר לא קיים — רעננו את הדף.').waitFor();
+    });
+
+    await step('2.160.0 — a new appointment of a service with no length: "להשתמש בקיים", the length picked first, nothing booked without it', async () => {
+      await o.page.getByRole('button', { name: 'יומן תורים', exact: true }).click();
+      await o.page.getByRole('button', { name: 'תור חדש', exact: true }).click();   // the big + of the bottom menu
+      const d = dialog(o.page);
+      await d.getByRole('heading', { name: 'תור חדש' }).waitFor();
+      // "+ שירות חדש" with the name of one that is there: use it
+      await d.getByRole('button', { name: '+ שירות חדש' }).click();
+      const ns = d.getByRole('group', { name: 'שירות חדש' });
+      await ns.getByLabel('שם השירות').fill('ייעוץ ');
+      await ns.getByText('כבר יש שירות דומה: ייעוץ').waitFor();
+      await ns.getByRole('button', { name: 'להוסיף בכל זאת', exact: true }).waitFor();
+      await ns.getByRole('button', { name: 'להשתמש בקיים', exact: true }).click();
+      await ns.waitFor({ state: 'detached' });
+      const consult = svcRow(o.fake, 'ייעוץ')!;
+      assert.equal(await d.getByLabel('שירות').inputValue(), consult.id, 'the existing one chosen');
+      assert.equal((o.fake.tables.booking_services as Row[]).filter((x) => x.name.trim() === 'ייעוץ').length, 1, 'no second one');
+      assert.ok((await d.getByLabel('שירות').locator('option:checked').innerText()).includes('ייעוץ · ללא משך'));
+      // no length yet: no free hours, no end, not booked
+      await d.getByText('בחרו משך כדי לראות את השעות הפנויות.').waitFor();
+      await d.getByLabel('או שעה אחרת').fill('19:00');
+      assert.equal(await d.getByLabel('סיום').inputValue(), '', 'no end until a length is picked');
+      await d.getByText(/לשירות הזה אין משך קבוע \(ללא משך\) — בחרו כמה זמן התור/).waitFor();
+      await d.locator('input[list="crm-names"]').fill('נועה ד.');
+      await d.getByLabel('טלפון').fill('052-1234567');
+      assert.equal(await d.getByRole('button', { name: 'קביעת התור' }).isDisabled(), true, 'not booked without a length');
+      await shot(o.page, 'svc-2-new-appt-no-length-phone.png', false);
+      // "שעה": the end follows, and the free hours are an hour long
+      await d.getByRole('group', { name: 'משך התור' }).getByRole('button', { name: 'שעה', exact: true }).click();
+      assert.equal(await d.getByLabel('סיום').inputValue(), '20:00');
+      await d.getByText('כמה זמן: שעה').waitFor();
+      await d.getByRole('button', { name: '18:30', exact: true }).waitFor();
+      assert.equal(await d.getByRole('button', { name: '19:30', exact: true }).count(), 0, 'an hour from 19:30 is past the opening hours');
+      await shot(o.page, 'svc-3-new-appt-length-picked-phone.png', false);
+      await d.getByRole('button', { name: 'קביעת התור' }).click();
+      await d.waitFor({ state: 'detached' });
+      const a = appt(o.fake, 'נועה ד.');
+      assert.deepEqual([a.service_name, israelTime(a.start_at), israelTime(a.end_at)], ['ייעוץ', '19:00', '20:00'], 'booked for the length picked');
+    });
+    await o.ctx.close();
+
+    const od = await open(DESK, svcTables, owner);
+    current = od.page;
+    await step('2.160.0 — on the computer: the services and a new appointment with no length', async () => {
+      await goto(od.page, '/appointments');
+      await block(od.page, /^11:00–12:00 שירה מ\./).waitFor({ timeout: 120_000 });
+      await od.page.getByRole('button', { name: 'שירותים', exact: true }).click();
+      await svcCard(od.page, 'ייעוץ', 'עריכה').getByText('ללא משך', { exact: true }).waitFor();
+      await od.page.getByLabel('שם הטיפול').fill('מיקרו בליידינג');
+      await od.page.getByText('כבר יש שירות דומה: מיקרובליידינג').waitFor();
+      await shot(od.page, 'svc-4-services-desktop.png', false);
+      await od.page.getByLabel('שם הטיפול').fill('');
+      await od.page.getByRole('button', { name: 'יומן תורים', exact: true }).click();
+      await od.page.getByRole('button', { name: '+ תור', exact: true }).click();
+      const d = dialog(od.page);
+      await d.getByLabel('שירות').selectOption({ label: 'ייעוץ · ללא משך' });
+      await d.getByRole('group', { name: 'משך התור' }).getByRole('button', { name: 'חצי שעה', exact: true }).click();
+      await d.getByText('כמה זמן: חצי שעה').waitFor();
+      await d.getByRole('button', { name: '17:00', exact: true }).click();
+      for (let i = 0; i < 25 && await d.getByLabel('סיום').inputValue() !== '17:30'; i++) await od.page.waitForTimeout(200);
+      assert.equal(await d.getByLabel('סיום').inputValue(), '17:30',
+        `the end by the length picked (the hour: ${await d.getByLabel('או שעה אחרת').inputValue()}, 17:00 pressed: ${await d.getByRole('button', { name: '17:00', exact: true }).getAttribute('aria-pressed')})`);
+      await shot(od.page, 'svc-5-new-appt-no-length-desktop.png', false);
+      await od.page.keyboard.press('Escape');
+    });
+    await od.ctx.close();
+
+    const gs = await open(PHONE, svcTables, gal);
+    current = gs.page;
+    await step('2.160.0 — Gal (full access, not the owner): the prices, no "מחיקה"', async () => {
+      await goto(gs.page, '/appointments');
+      await block(gs.page, /^11:00–12:00 שירה מ\./).waitFor({ timeout: 120_000 });
+      await gs.page.getByRole('button', { name: 'שירותים', exact: true }).click();
+      await svcCard(gs.page, 'ייעוץ', 'עריכה').getByText('ללא משך', { exact: true }).waitFor();
+      assert.ok(await gs.page.getByText(/₪1200/).count() > 0, 'she sees the prices');
+      assert.equal(await gs.page.getByRole('button', { name: 'מחיקה', exact: true }).count(), 0, 'only the owner deletes');
+    });
+    await gs.ctx.close();
 
     assert.deepEqual(errors, [], `page errors: ${errors.join(' · ')}`);
   } finally {

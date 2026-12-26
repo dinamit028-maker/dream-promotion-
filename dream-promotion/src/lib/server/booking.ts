@@ -3,6 +3,9 @@ import { businessOpen } from './business';
 import type { Busy, SlotRules } from '@/features/booking/slots';
 import { phoneDigits } from '@/features/crm/crm';
 
+/** a length the public page can book: 5 to 480 whole minutes (a service with none — null — is not offered) */
+export const hasLength = (m: unknown) => m != null && m !== '' && Number.isInteger(Number(m)) && Number(m) >= 5 && Number(m) <= 480;
+
 /** Server side of the public booking page — only what a customer may see, nothing private.
  *  null = no such page; 'locked' = the business is locked (the page says the service is unavailable). */
 export async function loadBusiness(slug: string) {
@@ -15,9 +18,12 @@ export async function loadBusiness(slug: string) {
   // a service's deposit comes with migration 4300 — before it, the services read as they did
   let res = await list('id, name, minutes, price, deposit');
   if (res.error) res = await list('id, name, minutes, price');
-  const services = ((res.data ?? []) as any[]).map((x) => ({ id: x.id as string, name: x.name as string, minutes: Number(x.minutes), price: x.price == null ? null : Number(x.price),
+  // 2.160.0 (migration 9500): a service without a length ("ללא משך") is booked only in the dashboard, where the length is
+  // chosen — the page never offers it, and its times and booking refuse it (not found); the database refuses it too
+  const noLength = ((res.data ?? []) as any[]).filter((x) => !hasLength(x.minutes)).map((x) => String(x.id));
+  const services = ((res.data ?? []) as any[]).filter((x) => hasLength(x.minutes)).map((x) => ({ id: x.id as string, name: x.name as string, minutes: Number(x.minutes), price: x.price == null ? null : Number(x.price),
     deposit: x.deposit == null ? null : Number(x.deposit) }));
-  return { settings: s as any, services };
+  return { settings: s as any, services, noLength };
 }
 
 /**
@@ -115,9 +121,24 @@ export async function attachToCrm(userId: string, businessId: string,
       lead = (await db.from('leads').insert({ user_id: userId, business_id: businessId, name: p.name, phone: p.phone, source: 'הזמנת תור אונליין', status: 'נקבע תור' }).select('id').single()).data;
     }
   }
+  let activityId: string | null = null;
   if (lead?.id) {
-    await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting',
-      body: existing ? existingLeadNote(p.serviceName) : p.summary }).then(() => {}, () => {});
+    activityId = await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting',
+      body: existing ? existingLeadNote(p.serviceName) : p.summary }).select('id').single()
+      .then((r: any) => (r?.data?.id as string | undefined) ?? null, () => null);
   }
-  return lead?.id as string | undefined;
+  return { id: lead?.id as string | undefined, activityId };
+}
+
+/**
+ * 2.160.0: the service lost its length between the page's read and the insert (the database refused it — 9500), so no
+ * appointment was written: only the "נקבע תור אונליין" line attachToCrm put on the card for it is taken back. A contact is
+ * NEVER removed — even one created for this booking: another booking at the same moment may already be linked to it.
+ * Best effort: a failure is logged (its code only — no personal data), the visitor gets the booking's answer.
+ */
+export async function undoCrmNote(businessId: string, activityId: string | null) {
+  if (!activityId) return;
+  const { error } = await adminDb().from('lead_activities').delete().eq('id', activityId).eq('business_id', businessId)
+    .then((r: any) => r, (e: any) => ({ error: e }));
+  if (error) console.error('[book] undo crm', error.code ?? 'error');
 }

@@ -29,6 +29,28 @@ export function apptRange(day: string, start: string, end: string): { start: str
 /** a treatment's default length: 5 minutes to 8 hours (booking_services_minutes_check) */
 export const lengthProblem = (m: number) => (!Number.isInteger(m) || m < 5 || m > 480 ? 'משך של 5 עד 480 דקות.' : null);
 
+/**
+ * 2.160.0 (migration 20261227009500): a treatment may have no length — "ללא משך": the length is chosen when the appointment is
+ * booked (never on the public booking page). The field of the length: empty = no length; else 5 to 480 minutes.
+ */
+export const NO_LENGTH = 'ללא משך';
+export function lengthInput(raw: string): { minutes: number | null; problem: string | null } {
+  const t = String(raw ?? '').trim();
+  if (!t) return { minutes: null, problem: null };
+  const m = Number(t);
+  return { minutes: m, problem: lengthProblem(m) };
+}
+/**
+ * A number field with text it cannot read ("45 דק" — Firefox keeps it, `validity.badInput`) reads as '' — that must never pass as
+ * "ללא משך": the field's value is kept as BAD_LENGTH (lengthInput → "משך של 5 עד 480 דקות."), and shown as '' (the browser's own
+ * value then — React writes nothing, the typed text stays for the user to fix).
+ */
+export const BAD_LENGTH = 'bad-input';
+export const lengthFieldValue = (el: { value: string; validity?: { badInput?: boolean } }) => (el.validity?.badInput ? BAD_LENGTH : el.value);
+export const shownLength = (raw: string) => (raw === BAD_LENGTH ? '' : raw);
+/** a treatment's length as shown: "45 דק׳", or "ללא משך" */
+export const serviceLength = (m: number | null | undefined) => (m == null ? NO_LENGTH : `${m} דק׳`);
+
 /** 2.110: "how long" — tapped, the end moves to the start plus it (11:00 + שעה וחצי → 12:30) */
 export const DURATIONS = [15, 30, 40, 45, 60, 75, 90, 120, 150, 180] as const;
 export function durationLabel(m: number): string {

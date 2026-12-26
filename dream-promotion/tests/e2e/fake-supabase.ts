@@ -111,6 +111,11 @@ export class FakeSupabase {
   /** 2.159.0: migration 20261227009410 is in the database (client_delete_as — the owner deletes a client card by the server, in
    *  one go) — false (the default): as before it (the screen deletes from the browser) */
   clientDelete9410 = false;
+  /** 2.160.0: migration 20261227009500 is in the database — booking_services_owner_delete (RESTRICTIVE): a service is deleted
+   *  only by a member with role owner and access full (leads_owner_only); anyone else — a user with no member row too —
+   *  deletes nothing (0 rows, no error). false: as before it. On by default: 9500 ran on the live database (26.12.2026) before
+   *  2.160.0 was merged (the screens are built for it). */
+  servicesCleanup9500 = true;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -3124,8 +3129,14 @@ export class FakeSupabase {
       return ret(hit);
     }
     if (method === 'DELETE') {
-      const hit = rows.filter((r) => filtersOf(url).every((f) => f(r)));
+      let hit = rows.filter((r) => filtersOf(url).every((f) => f(r)));
+      if (table === 'booking_services' && this.servicesCleanup9500) {
+        const m = this.t('business_members').find((x) => x.user_id === this.opts.userId && (x.business_id ?? this.opts.businessId) === this.opts.businessId);
+        if (!(m?.role === 'owner' && (m?.access ?? 'full') === 'full')) hit = [];
+      }
       this.tables[table] = all.filter((r) => !hit.includes(r));
+      // appointments.service_id references booking_services on delete set null — the appointment keeps its service_name
+      if (table === 'booking_services') for (const a of this.t('appointments')) if (hit.some((h) => h.id === a.service_id)) a.service_id = null;
       if (table === 'catalog_variants') for (const id of new Set(hit.map((r) => r.item_id))) this.hasVariants(id);
       return prefer.includes('return=representation') ? ret(hit) : { status: 204 };
     }
