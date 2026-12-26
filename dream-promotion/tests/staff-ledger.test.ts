@@ -14,6 +14,7 @@ import { GENERIC_FAIL } from '../src/lib/server/fail';
 import {
   amountProblem, dayLabel, isDay, isMonth, ledgerRefusal, lineProblems, linesOf, methodHe, monthLabel, notHeld, reasonProblem, shiftDay,
   shiftMonth, showLedger, toAgorot, toDay, toMe, toMonth, toShekels, totalsOf, usedMethods, LEDGER_NOT_ALLOWED,
+  isReceiver, ownerLabelProblem, receiverName, toLine, OWNER_LABEL_DEFAULT,
 } from '../src/features/staff-ledger/ledger';
 
 // ---- the pure rules ---------------------------------------------------------------------------------------------------------
@@ -178,7 +179,7 @@ const lastArgs = (fn: string) => calls.filter((c) => c.fn === fn).at(-1)!.args;
 test('route: who sees "סגירת יום" — the owner all, Karin her own, nobody else; before 9400 nothing', async () => {
   const own = await get(OWN, 'me=1');
   assert.equal(own.status, 200);
-  assert.deepEqual(own.body, { enabled: true, isOwner: true, dayFee: 35000, staff: [{ id: S_KARIN, name: 'קרין בדיקה' }] });
+  assert.deepEqual(own.body, { enabled: true, isOwner: true, dayFee: 35000, staff: [{ id: S_KARIN, name: 'קרין בדיקה' }], ownerLabel: OWNER_LABEL_DEFAULT });
   assert.equal(lastArgs('staff_ledger_me_as').p_business, B1, 'the server\'s business');
   const karin = await get(KARIN, 'me=1');
   assert.equal(karin.body.enabled, true); assert.equal(karin.body.isOwner, false); assert.deepEqual(karin.body.staff.map((s: any) => s.id), [S_KARIN]);
@@ -298,4 +299,87 @@ test('route: the settings (owner only), unknown actions, the database\'s own tex
   installed = false;
   assert.equal((await post(OWN, { action: 'day.set', staff: S_KARIN, day: TODAY, worked: true })).body.code, 'not_ready');
   assert.equal((await post(CASH, { action: 'day.set', staff: S_KARIN, day: TODAY, worked: true })).status, 403, 'a cashier: refused before the database');
+});
+
+// ---- 2.159.0: who received the money (the practitioner or the owner), the owner's name, "delete from everyone" ---------------
+test('ledger: who received — the practitioner unless "owner"; totals split per receiver; the owner\'s name 1–40', () => {
+  assert.equal(isReceiver('staff'), true); assert.equal(isReceiver('owner'), true); assert.equal(isReceiver('sagit'), false);
+  assert.equal(toLine({ id: 'x', amount: 1, method: 'cash' }).receivedBy, 'staff', 'a line from before the column: the practitioner\'s');
+  assert.equal(toLine({ id: 'x', amount: 1, method: 'cash', received_by: 'owner' }).receivedBy, 'owner');
+  const t = totalsOf([
+    { amount: 20000, method: 'paybox', cancelledAt: null, receivedBy: 'owner' },
+    { amount: 80000, method: 'cash', cancelledAt: null, receivedBy: 'staff' },
+    { amount: 5000, method: 'cash', cancelledAt: null },
+    { amount: 9900, method: 'bit', cancelledAt: '2026-12-26T10:00:00Z', receivedBy: 'owner' },
+  ]);
+  assert.equal(t.total, 105000); assert.equal(t.count, 3);
+  assert.equal(t.byReceiver.owner.total, 20000); assert.equal(t.byReceiver.owner.byMethod.paybox, 20000); assert.equal(t.byReceiver.owner.count, 1);
+  assert.equal(t.byReceiver.staff.total, 85000); assert.equal(t.byReceiver.staff.byMethod.cash, 85000);
+  assert.equal(t.byReceiver.staff.total + t.byReceiver.owner.total, t.total, 'the two sides make the whole');
+  assert.equal(receiverName('owner', 'קרין', ''), OWNER_LABEL_DEFAULT); assert.equal(receiverName('owner', 'קרין', 'שגית'), 'שגית');
+  assert.equal(receiverName('staff', 'קרין', 'שגית'), 'קרין');
+  assert.equal(ownerLabelProblem('שגית'), null); assert.notEqual(ownerLabelProblem(' '), null); assert.notEqual(ownerLabelProblem('א'.repeat(41)), null);
+  assert.equal(toMe({ enabled: true, staff: [] }).ownerLabel, OWNER_LABEL_DEFAULT);
+  assert.equal(toDay({ owner_label: 'שגית', lines: [] }).ownerLabel, 'שגית');
+  assert.match(ledgerRefusal({ code: '22023', message: 'ledger_received_by: staff or owner' })!, /מי קיבל/);
+  assert.match(ledgerRefusal({ code: '22023', message: 'ledger_owner_label: 1 to 40 characters' })!, /40/);
+});
+
+test('route: a line to the owner — receivedBy staff by default, "owner" when chosen, anything else 400; the split totals', async () => {
+  const add = (p: Record<string, unknown>) => post(KARIN, { action: 'line.add', staff: S_KARIN, day: TODAY, appointmentId: A1, leadId: NOA, client: '', note: '', ...p });
+  assert.equal((await add({ id: L1, amount: '800', method: 'cash' })).status, 200);
+  assert.equal(lastArgs('staff_ledger_line_add_as').p_received_by, 'staff', 'nothing sent — the practitioner');
+  assert.equal((await add({ id: L2, amount: '200', method: 'paybox', receivedBy: 'owner' })).status, 200, 'the same appointment: 200 to Sagit');
+  assert.equal(lastArgs('staff_ledger_line_add_as').p_received_by, 'owner');
+  for (const bad of ['sagit', '', 1, true]) {
+    const r = await add({ id: L3, amount: '10', method: 'cash', receivedBy: bad });
+    assert.equal(r.status, 400, String(bad)); assert.match(r.body.message, /מי קיבל/);
+  }
+  const day = (await get(OWN, `staff=${S_KARIN}&day=${TODAY}`)).body.day;
+  assert.deepEqual(day.lines.map((l: any) => l.receivedBy), ['staff', 'owner']);
+  assert.equal(day.ownerLabel, OWNER_LABEL_DEFAULT);
+  const m = (await get(KARIN, `staff=${S_KARIN}&month=2026-12`)).body.month;
+  assert.equal(m.totals.byReceiver.staff.total, 80000); assert.equal(m.totals.byReceiver.owner.total, 20000); assert.equal(m.totals.total, 100000);
+  assert.deepEqual(m.lines.map((l: any) => l.receivedBy), ['staff', 'owner']);
+});
+
+test('route: the owner\'s name in the settings — trimmed, 1–40, the owner only; shown to Karin', async () => {
+  assert.equal((await post(OWN, { action: 'settings', dayFee: '350', staffIds: [S_KARIN], ownerLabel: '  שגית  ' })).status, 200);
+  assert.equal(lastArgs('staff_ledger_settings_as').p_owner_label, 'שגית');
+  assert.equal((await get(KARIN, 'me=1')).body.ownerLabel, 'שגית');
+  assert.equal((await get(KARIN, `staff=${S_KARIN}&day=${TODAY}`)).body.day.ownerLabel, 'שגית');
+  assert.equal((await post(OWN, { action: 'settings', dayFee: '350', staffIds: [S_KARIN] })).status, 200);
+  assert.equal(lastArgs('staff_ledger_settings_as').p_owner_label, null, 'not sent — kept');
+  assert.equal(tables.staff_ledger_settings[0].owner_label, 'שגית');
+  for (const bad of [' ', 'א'.repeat(41), 5]) {
+    assert.equal((await post(OWN, { action: 'settings', dayFee: '350', staffIds: [S_KARIN], ownerLabel: bad })).status, 400, String(bad));
+  }
+  assert.equal((await post(KARIN, { action: 'settings', dayFee: '350', staffIds: [S_KARIN], ownerLabel: 'קרין' })).status, 403);
+  // the database's own check, if the screen's is passed
+  failNext = { code: '22023', message: 'ledger_owner_label: 1 to 40 characters' };
+  const db = await post(OWN, { action: 'settings', dayFee: '350', staffIds: [S_KARIN], ownerLabel: 'שגית' });
+  assert.equal(db.status, 400); assert.match(db.body.message, /40/);
+});
+
+test('route: "delete from everyone" — the owner takes the client\'s name off the lines (also an approved month); nobody else', async () => {
+  await post(KARIN, { action: 'line.add', id: L1, staff: S_KARIN, day: TODAY, appointmentId: A1, leadId: NOA, client: '', amount: '120', method: 'cash', note: '' });
+  await post(KARIN, { action: 'line.add', id: L2, staff: S_KARIN, day: TODAY, appointmentId: null, leadId: null, client: 'מזדמנת', amount: '50', method: 'cash', note: '' });
+  await post(OWN, { action: 'month.approve', staff: S_KARIN, month: '2026-12' });
+  for (const who of [KARIN, CAL2, AGENDA]) {
+    assert.equal((await post(who, { action: 'client.scrub', leadId: NOA })).status, 403, who);
+  }
+  const other = await post(OTHER, { action: 'client.scrub', leadId: NOA });
+  assert.equal(other.body.count, 0, 'another business\'s owner: her own business is asked — nothing of ours changes');
+  assert.equal((await post(CASH, { action: 'client.scrub', leadId: NOA })).status, 403, 'a cashier: refused before the database');
+  assert.equal((await post(VIEW, { action: 'client.scrub', leadId: NOA })).status, 403);
+  assert.equal(tables.staff_ledger_lines.find((l) => l.id === L1).client_name, 'נועה בדיקה', 'nothing changed by a refusal');
+  assert.equal((await post(OWN, { action: 'client.scrub', leadId: 'x' })).status, 400);
+  const r = await post(OWN, { action: 'client.scrub', leadId: NOA });
+  assert.equal(r.status, 200); assert.equal(r.body.count, 1);
+  assert.equal(lastArgs('staff_ledger_client_scrub_as').p_business, B1, 'the server\'s business');
+  assert.equal(tables.staff_ledger_lines.find((l) => l.id === L1).client_name, 'לקוח/ה שנמחק/ה', 'also in an approved month');
+  assert.equal(tables.staff_ledger_lines.find((l) => l.id === L2).client_name, 'מזדמנת', 'another client untouched');
+  assert.equal((await post(OWN, { action: 'client.scrub', leadId: NOA })).body.count, 0, 'again: nothing left');
+  installed = false;
+  assert.equal((await post(OWN, { action: 'client.scrub', leadId: NOA })).body.code, 'not_ready');
 });

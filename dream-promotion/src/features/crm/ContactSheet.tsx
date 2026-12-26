@@ -22,6 +22,8 @@ import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
 import { ClientTimeline } from '@/features/client-file/ClientTimeline';
 import { ClientSessions } from '@/features/client-file/ClientSessions';
 import { ClientCards } from '@/features/client-file/ClientCards';
+import { ScrubCheckbox, ledgerOwner } from '@/features/staff-ledger/ScrubChoice';
+import { scrubLedgerClient } from '@/features/staff-ledger/ledger-data';
 
 /** what the reply box says it answers in, per inbox channel */
 const REPLY_IN = { messenger: 'תשובה במסנג׳ר', fb: 'תשובה לתגובה בפייסבוק', ig: 'תשובה לתגובה באינסטגרם' } as const;
@@ -346,10 +348,8 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
-          {!calendarOnly && <button type="button" className="min-h-11 text-xs text-(--danger) hover:underline"
-            onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
-            מחיקת איש הקשר
-          </button>}
+          {!calendarOnly && <DeleteContact className="min-h-11 text-xs text-(--danger) hover:underline" id={lead.id} name={lead.name}
+            onDelete={() => { deleteLead(lead.id); onClose(); }} />}
         </div>
       </details>
       </> : <>
@@ -499,10 +499,8 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
-          {!calendarOnly && <button type="button" className="text-xs text-(--danger) hover:underline"
-            onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
-            מחיקת איש הקשר
-          </button>}
+          {!calendarOnly && <DeleteContact className="text-xs text-(--danger) hover:underline" id={lead.id} name={lead.name}
+            onDelete={() => { deleteLead(lead.id); onClose(); }} />}
         </div>
       </details>
       </>}
@@ -517,4 +515,40 @@ function DeptLine({ departmentId }: { departmentId: string | null }) {
   if (!view || view.departments.length === 0) return null;
   const d = view.departments.find((x) => x.id === departmentId);
   return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? `${d.name}${d.active ? '' : ' (הוסרה)'}` : 'בלי מחלקה'}</p>;
+}
+
+/**
+ * "מחיקת איש הקשר" — the browser's confirmation as before; 2.159.0: for the owner of a business with "סגירת יום" on, a small
+ * confirmation with "למחוק גם מהרישומים של הצוות" (unchecked): ticked — the name is taken off the staff's lines first, and a
+ * failure stops the deletion (never half of it)
+ */
+function DeleteContact({ id, name, className, onDelete }: { id: string; name: string; className: string; onDelete: () => void }) {
+  const [ask, setAsk] = useState<{ scrub: boolean; busy: boolean; error: string | null } | null>(null);
+  const question = `למחוק את ${name} וכל ההיסטוריה שלו/ה?`;
+  async function start() {
+    if (await ledgerOwner()) { setAsk({ scrub: false, busy: false, error: null }); return; }
+    if (window.confirm(question)) onDelete();
+  }
+  async function go() {
+    if (!ask) return;
+    if (ask.scrub) {
+      setAsk({ ...ask, busy: true, error: null });
+      const r = await scrubLedgerClient(id);
+      if (!r.ok) { setAsk({ ...ask, busy: false, error: `${r.error} איש הקשר לא נמחק.` }); return; }
+    }
+    onDelete();
+  }
+  if (!ask) return <button type="button" className={className} onClick={() => void start()}>מחיקת איש הקשר</button>;
+  return (
+    <div role="group" aria-label="אישור מחיקה" className="w-full rounded-xl bg-(--warn-soft) p-3 text-sm">
+      <p className="mb-2 font-semibold">{question}</p>
+      <ScrubCheckbox checked={ask.scrub} disabled={ask.busy} onChange={(on) => setAsk({ ...ask, scrub: on })} />
+      <p className="mb-2 text-xs text-ink-2">בלי הסימון — השם נשאר ברישומים של סגירת היום של הצוות.</p>
+      {ask.error && <p role="alert" className="mb-2 text-(--danger)">{ask.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" className="bg-red-600 shadow-none" disabled={ask.busy} onClick={() => void go()}>{ask.busy ? <Spinner /> : 'מחיקה'}</Button>
+        <Button variant="ghost" disabled={ask.busy} onClick={() => setAsk(null)}>ביטול</Button>
+      </div>
+    </div>
+  );
 }

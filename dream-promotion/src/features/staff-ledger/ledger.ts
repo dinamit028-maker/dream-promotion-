@@ -82,7 +82,7 @@ export const dm = (day: string) => (isDay(day) ? `${Number(day.slice(8, 10))}.${
 
 // ---- the shapes (what the database answers, read defensively) ---------------------------------------------------------------
 export interface LedgerStaff { id: string; name: string }
-export interface LedgerMe { enabled: boolean; isOwner: boolean; dayFee: number; staff: LedgerStaff[] }
+export interface LedgerMe { enabled: boolean; isOwner: boolean; dayFee: number; staff: LedgerStaff[]; ownerLabel: string }
 export interface LedgerAppt {
   id: string; start: string; end: string; status: string; leadId: string | null; client: string; service: string;
   /** the punch card this appointment was punched from ("סדרה") — empty: none */
@@ -91,17 +91,38 @@ export interface LedgerAppt {
 export interface LedgerLine {
   id: string; appointmentId: string | null; leadId: string | null; client: string; amount: number; method: LedgerMethod | string;
   note: string; createdAt: string; cancelledAt: string | null; cancelReason: string;
+  /** who received the money: the practitioner, or the business owner (2.159.0 — a client may pay part to each) */
+  receivedBy: LedgerReceiver;
 }
 export interface LedgerDay {
   /** the fee kept on the day's row (null: no row yet — the settings' fee is the one a new day gets) */
   worked: boolean; dayFee: number | null; note: string; appointments: LedgerAppt[]; lines: LedgerLine[]; locked: boolean;
+  ownerLabel: string;
 }
 export interface LedgerPunch { date: string; client: string; card: string }
 export interface LedgerMonth {
   days: { date: string; fee: number }[]; count: number; fees: number; totals: Totals; lines: (LedgerLine & { date: string })[];
-  punches: LedgerPunch[]; approved: boolean; approvedAt: string | null; locked: boolean;
+  punches: LedgerPunch[]; approved: boolean; approvedAt: string | null; locked: boolean; ownerLabel: string;
 }
-export type Totals = { byMethod: Record<LedgerMethod, number>; total: number };
+export type Sums = { byMethod: Record<LedgerMethod, number>; total: number; count: number };
+export type Totals = Sums & { byReceiver: Record<LedgerReceiver, Sums> };
+
+// ---- who received the money ------------------------------------------------------------------------------------------------
+export type LedgerReceiver = 'staff' | 'owner';
+export const LEDGER_RECEIVERS: LedgerReceiver[] = ['staff', 'owner'];
+export const isReceiver = (v: unknown): v is LedgerReceiver => v === 'staff' || v === 'owner';
+/** the owner's name in the record when she set none (staff_ledger_settings.owner_label) */
+export const OWNER_LABEL_DEFAULT = 'בעלת העסק';
+export const OWNER_LABEL_MAX = 40;
+/** the name shown for a receiver: the practitioner's name, or the owner's label */
+export const receiverName = (r: LedgerReceiver, staffName: string, ownerLabel: string) =>
+  (r === 'owner' ? ownerLabel || OWNER_LABEL_DEFAULT : staffName || 'המטפלת');
+export function ownerLabelProblem(s: string): string | null {
+  const t = String(s ?? '').trim();
+  if (!t || t.length > OWNER_LABEL_MAX) return `השם: 1 עד ${OWNER_LABEL_MAX} תווים.`;
+  return null;
+}
+const labelOf = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : OWNER_LABEL_DEFAULT);
 
 const str = (v: unknown) => (v == null ? '' : String(v));
 const arr = (v: unknown): any[] => (Array.isArray(v) ? v : []);
@@ -112,7 +133,7 @@ export function toMe(v: unknown): LedgerMe {
   const r = one(v);
   return {
     enabled: r.enabled === true, isOwner: r.is_owner === true, dayFee: agOf(r.day_fee),
-    staff: arr(r.staff).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id),
+    staff: arr(r.staff).map((s) => ({ id: str(s.id), name: str(s.name) })).filter((s) => s.id), ownerLabel: labelOf(r.owner_label),
   };
 }
 export function toLine(r: any): LedgerLine {
@@ -120,6 +141,8 @@ export function toLine(r: any): LedgerLine {
     id: str(r.id), appointmentId: r.appointment_id ? str(r.appointment_id) : null, leadId: r.lead_id ? str(r.lead_id) : null,
     client: str(r.client_name), amount: agOf(r.amount), method: str(r.method), note: str(r.note), createdAt: str(r.created_at),
     cancelledAt: r.cancelled_at ? str(r.cancelled_at) : null, cancelReason: str(r.cancel_reason),
+    // a line from before the column: the practitioner's (as the database's default)
+    receivedBy: r.received_by === 'owner' ? 'owner' : 'staff',
   };
 }
 export function toDay(v: unknown): LedgerDay {
@@ -131,7 +154,7 @@ export function toDay(v: unknown): LedgerDay {
       client: str(a.client_name ?? a.name), service: str(a.service_name),
       card: str(a.card && typeof a.card === 'object' ? a.card.name : a.card_name ?? a.card),
     })).sort((a, b) => a.start.localeCompare(b.start)),
-    lines: arr(r.lines).map(toLine), locked: r.locked === true,
+    lines: arr(r.lines).map(toLine), locked: r.locked === true, ownerLabel: labelOf(r.owner_label),
   };
 }
 export function toMonth(v: unknown): LedgerMonth {
@@ -146,23 +169,23 @@ export function toMonth(v: unknown): LedgerMonth {
     days, count: days.length, fees: days.reduce((a, d) => a + d.fee, 0), totals: totalsOf(lines), lines: lines.sort((a, b) => a.date.localeCompare(b.date) || a.createdAt.localeCompare(b.createdAt)),
     punches: arr(r.punches).map((p) => ({ date: str(p.date ?? p.day), client: str(p.client_name ?? p.client), card: str(p.card_name ?? p.card) }))
       .sort((a, b) => a.date.localeCompare(b.date)),
-    approved, approvedAt, locked: approved,
+    approved, approvedAt, locked: approved, ownerLabel: labelOf(r.owner_label),
   };
 }
 
 // ---- the sums ------------------------------------------------------------------------------------------------------------
-/** the active lines' money by method (cancelled lines never count) — agorot */
-export function totalsOf(lines: Pick<LedgerLine, 'amount' | 'method' | 'cancelledAt'>[]): Totals {
-  const byMethod = Object.fromEntries(LEDGER_METHODS.map((m) => [m.id, 0])) as Record<LedgerMethod, number>;
-  let total = 0;
+const emptySums = (): Sums => ({ byMethod: Object.fromEntries(LEDGER_METHODS.map((m) => [m.id, 0])) as Record<LedgerMethod, number>, total: 0, count: 0 });
+/** the active lines' money by method, and by who received it (cancelled lines never count) — agorot */
+export function totalsOf(lines: (Pick<LedgerLine, 'amount' | 'method' | 'cancelledAt'> & { receivedBy?: LedgerReceiver })[]): Totals {
+  const all = emptySums(), byReceiver = { staff: emptySums(), owner: emptySums() };
   for (const l of lines) {
     if (l.cancelledAt || !isLedgerMethod(l.method)) continue;
-    byMethod[l.method] += l.amount; total += l.amount;
+    for (const t of [all, byReceiver[l.receivedBy === 'owner' ? 'owner' : 'staff']]) { t.byMethod[l.method] += l.amount; t.total += l.amount; t.count++; }
   }
-  return { byMethod, total };
+  return { ...all, byReceiver };
 }
 /** the methods to show in a summary: those with money (none at all → none) */
-export const usedMethods = (t: Totals) => LEDGER_METHODS.filter((m) => t.byMethod[m.id] > 0);
+export const usedMethods = (t: Sums) => LEDGER_METHODS.filter((m) => t.byMethod[m.id] > 0);
 /** an appointment's lines (active first, each kind by the time written) */
 export const linesOf = (lines: LedgerLine[], appointmentId: string | null) =>
   lines.filter((l) => l.appointmentId === appointmentId).sort((a, b) => Number(Boolean(a.cancelledAt)) - Number(Boolean(b.cancelledAt)) || a.createdAt.localeCompare(b.createdAt));
@@ -176,13 +199,14 @@ export const daysCount = (n: number) => (n === 1 ? 'יום אחד' : `${n} ימ�
 export const showLedger = (me: LedgerMe | null | undefined) => Boolean(me?.enabled && me.staff.length > 0);
 
 // ---- a new line ------------------------------------------------------------------------------------------------------------
-export interface LineDraft { appointmentId: string | null; client: string; amount: string; method: string; note: string }
+export interface LineDraft { appointmentId: string | null; client: string; amount: string; method: string; note: string; receivedBy?: string }
 /** what is missing before a line is written, in Hebrew (the database checks again) */
 export function lineProblems(d: LineDraft): string[] {
   const e: string[] = [];
   const a = amountProblem(d.amount);
   if (a) e.push(a);
   if (!isLedgerMethod(d.method)) e.push('בחרו איך שולם (מזומן / ביט / פייבוקס / אשראי / העברה).');
+  if (d.receivedBy !== undefined && !isReceiver(d.receivedBy)) e.push('בחרו מי קיבל/ה את הכסף.');
   const name = d.client.trim();
   if (!d.appointmentId && !name) e.push('כתבו את שם הלקוח/ה.');
   if (name.length > LEDGER_MAX_NAME) e.push(`השם עד ${LEDGER_MAX_NAME} תווים.`);
@@ -200,6 +224,8 @@ export function reasonProblem(reason: string, required: boolean): string | null 
 // ---- the database's refusals, in Hebrew -----------------------------------------------------------------------------------
 export const LEDGER_NOT_ALLOWED = 'אין הרשאה — סגירת יום פתוחה רק לבעלי העסק ולמטפלת עצמה.';
 const REFUSALS: [RegExp, string][] = [
+  [/received_by/, 'בחרו מי קיבל/ה את הכסף.'],
+  [/owner_label/, `השם: 1 עד ${OWNER_LABEL_MAX} תווים.`],
   [/not_approved/, 'החודש לא אושר — אין מה לפתוח.'],
   [/day_not_worked/, 'סמנו קודם "עבדתי היום" — דמי יום נרשמים רק ליום עבודה.'],
   [/month_future/, 'אי אפשר לאשר חודש שעוד לא הגיע.'],

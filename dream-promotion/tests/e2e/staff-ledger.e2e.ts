@@ -28,6 +28,7 @@ const KARIN = 'a0000000-0000-4000-8000-0000000000d2';
 const DANA = 'a0000000-0000-4000-8000-0000000000d3';
 const NOA = 'd0000000-0000-4000-8000-0000000000d1';
 const RONI = 'd0000000-0000-4000-8000-0000000000d2';
+const MAYA = 'd0000000-0000-4000-8000-0000000000d3';
 const S_KARIN = 'c0000000-0000-4000-8000-0000000000d2';
 const S_DANA = 'c0000000-0000-4000-8000-0000000000d3';
 const LEGS = 'e0000000-0000-4000-8000-0000000000d1';
@@ -63,7 +64,8 @@ function seed(): Tables {
     appointments: [appt(A9, NOA, 'נועה בדיקה', '0500000021', 'לייזר רגליים', '09:00', '10:00', 'done'), appt(A11, RONI, 'רוני בדיקה', '0500000022', 'טיפול פנים', '11:00', '12:00', 'done'),
       appt(A13, RONI, 'רוני בדיקה', '0500000022', 'לייזר רגליים', '13:00', '14:00', 'no_show'), appt(AD, NOA, 'נועה בדיקה', '0500000021', 'לייזר רגליים', '15:00', '16:00', 'done', S_DANA)],
     leads: [{ ...base, id: NOA, name: 'נועה בדיקה', phone: '0500000021', source: 'ידני', status: 'נסגר', date: '2026-01-01', tags: [], value: 0, notes: '' },
-      { ...base, id: RONI, name: 'רוני בדיקה', phone: '0500000022', source: 'ידני', status: 'נסגר', date: '2026-01-01', tags: [], value: 0, notes: '' }],
+      { ...base, id: RONI, name: 'רוני בדיקה', phone: '0500000022', source: 'ידני', status: 'נסגר', date: '2026-01-01', tags: [], value: 0, notes: '' },
+      { ...base, id: MAYA, name: 'מאיה בדיקה', phone: '0500000023', source: 'ידני', status: 'נסגר', date: '2026-01-01', tags: [], value: 0, notes: '' }],
     staff_ledger_settings: [{ business_id: BIZ, enabled: true, day_fee: 350, staff_ids: [S_KARIN] }],
     staff_ledger_days: [], staff_ledger_lines: [], staff_ledger_months: [],
     client_packages: [{ id: PKG, business_id: BIZ, lead_id: NOA, name: 'לייזר רגליים 6', kind: 'record', sessions_total: 6, price: 0, status: 'active', sold_on: TODAY, booking_service_ids: [LEGS], created_at: '2026-01-01T00:00:00Z' }],
@@ -238,11 +240,12 @@ async function main() {
     await ledger(p).getByRole('checkbox', { name: 'עבדתי היום' }).waitFor();
   };
   const apptRow = (p: any, hm: string) => ledger(p).locator('li').filter({ hasText: hm }).first();
-  const addAmount = async (p: any, row: any, amount: string, method: string, note = '') => {
+  const addAmount = async (p: any, row: any, amount: string, method: string, note = '', receiver = '') => {
     await row.getByRole('button', { name: '+ סכום' }).click();
     const d = dialog(p);
     await d.getByLabel('סכום ₪').fill(amount);
     await d.getByRole('radio', { name: method }).click();
+    if (receiver) await d.getByRole('radiogroup', { name: 'מי קיבל/ה?' }).getByRole('radio', { name: receiver }).click();
     if (note) await d.getByLabel('הערה (לא חובה)').fill(note);
     await d.getByRole('button', { name: 'רישום' }).click();
     await d.waitFor({ state: 'detached' });
@@ -296,13 +299,21 @@ async function main() {
       await d.getByRole('button', { name: 'רישום' }).click();
       await d.getByText(/בלי פסיק של אלפים/).waitFor();
       await d.getByText(/בחרו איך שולם/).waitFor();
+      // who received the money: always on screen, the practitioner by default
+      const got = d.getByRole('radiogroup', { name: 'מי קיבל/ה?' });
+      assert.equal(await got.getByRole('radio', { name: 'קרין בדיקה' }).getAttribute('aria-checked'), 'true');
+      assert.equal(await got.getByRole('radio', { name: 'בעלת העסק' }).getAttribute('aria-checked'), 'false');
       await fits(owner, 'the amount sheet');
       await shot(owner, 'phone-owner-sheet-errors', false);
       await d.getByRole('button', { name: 'ביטול' }).click();
       await addAmount(owner, apptRow(owner, '09:00'), '600', 'אשראי');
-      await addAmount(owner, apptRow(owner, '09:00'), '160,5', 'מזומן', '200 ₪ לשגית');
-      assert.deepEqual(lines().map((x) => [x.amount, x.method]), [[600, 'credit'], [160.5, 'cash']]);
+      await addAmount(owner, apptRow(owner, '09:00'), '160,5', 'מזומן', 'מחצית במזומן');
+      // the same client paid part to the owner: a line to her
+      await addAmount(owner, apptRow(owner, '09:00'), '200', 'פייבוקס', '', 'בעלת העסק');
+      assert.deepEqual(lines().map((x) => [x.amount, x.method, x.received_by]), [[600, 'credit', 'staff'], [160.5, 'cash', 'staff'], [200, 'paybox', 'owner']]);
       await apptRow(owner, '09:00').getByText('₪160.50').waitFor();
+      await apptRow(owner, '09:00').getByText('בעלת העסק', { exact: true }).waitFor();   // the receiver's tag on the line
+      assert.equal(await apptRow(owner, '09:00').getByText('קרין בדיקה', { exact: true }).count(), 2, 'her two lines carry her name');
       await addAmount(owner, apptRow(owner, '11:00'), '120', 'ביט');
 
       await l.getByRole('button', { name: '+ שורה' }).click();
@@ -314,7 +325,7 @@ async function main() {
       await dialog(owner).getByRole('button', { name: 'רישום' }).click();
       await dialog(owner).waitFor({ state: 'detached' });
       await l.getByText(/לקוחה מזדמנת/).waitFor();
-      assert.equal(lines().length, 4);
+      assert.equal(lines().length, 5);
     });
 
     await step('owner, phone: a line cancelled with a reason, the fee of the day changed, the totals', async () => {
@@ -331,10 +342,15 @@ async function main() {
       await dialog(owner).waitFor({ state: 'detached' });
       await l.getByText('₪400').first().waitFor();
       const box = l.locator('div').filter({ has: owner.getByRole('heading', { name: 'סה״כ היום' }) }).last();
-      await box.getByText('₪1,010.50').waitFor();   // 600 + 160.5 + 250; the cancelled 120 not counted
+      await box.getByText('₪1,210.50').waitFor();   // 600 + 160.5 + 250 + 200; the cancelled 120 not counted
       assert.equal(await box.getByText('ביט').count(), 0, 'a method with no money is not listed');
+      // who received what: Karin 1,010.50 (credit, cash, paybox of the walk-in), the owner 200 (paybox)
+      const hers = box.getByRole('group', { name: 'קרין בדיקה קיבלה' }), mine = box.getByRole('group', { name: 'בעלת העסק קיבלה' });
+      await hers.getByText('₪1,010.50').waitFor();
+      await mine.getByText('₪200').first().waitFor();
+      assert.deepEqual((await mine.locator('dt').allInnerTexts()).map((x: string) => x.trim()), ['בעלת העסק קיבלה', 'פייבוקס']);
       // numbers are never reversed: the amount reads left to right
-      assert.equal(await box.getByText('₪1,010.50').evaluate((e: Element) => e.getAttribute('dir')), 'ltr');
+      assert.equal(await box.getByText('₪1,210.50').evaluate((e: Element) => e.getAttribute('dir')), 'ltr');
       await fits(owner, 'owner day, full');
       await shot(owner, 'phone-owner-day');
       await axe(owner, 'section[aria-labelledby="ledger-title"]', 'dark phone: owner day');
@@ -347,7 +363,9 @@ async function main() {
       const l = ledger(p);
       await l.getByRole('heading', { name: 'סיכום החודש' }).waitFor();
       await l.getByText('יום אחד').waitFor();
-      await l.getByText('₪1,010.50').first().waitFor();
+      await l.getByText('₪1,210.50').first().waitFor();
+      await l.getByRole('group', { name: 'בעלת העסק קיבלה' }).getByText('₪200').first().waitFor();
+      await l.getByRole('group', { name: 'קרין בדיקה קיבלה' }).getByText('₪1,010.50').waitFor();
       await l.getByText('לייזר רגליים 6').waitFor();
       await l.getByText('בוטלה: נרשם בטעות').waitFor();
       await fits(p, 'tablet month');
@@ -401,9 +419,35 @@ async function main() {
       const k = await open('karin', PHONE);
       await openLedger(k);
       await addAmount(k, apptRow(k, '11:00'), '120', 'העברה');
-      assert.equal(lines().filter((x) => !x.cancelled_at).length, 4);
+      assert.equal(lines().filter((x) => !x.cancelled_at).length, 5);
       await fits(k, 'karin day');
       await shot(k, 'phone-karin-day');
+    });
+
+    await step('owner: her own name in the settings — shown by the lines and the totals, for Karin too', async () => {
+      const p = await open('owner', PHONE);
+      await openLedger(p);
+      await ledger(p).getByRole('button', { name: 'הגדרות סגירת יום' }).click();
+      const name = ledger(p).getByLabel('השם שלך בסגירת היום');
+      assert.equal(await name.inputValue(), 'בעלת העסק');
+      await name.fill(' ');
+      await ledger(p).getByRole('button', { name: 'שמירת ההגדרות' }).click();
+      await ledger(p).getByText(/השם: 1 עד 40 תווים/).waitFor();
+      await name.fill('שגית בדיקה');
+      await fits(p, 'the settings');
+      await shot(p, 'phone-owner-settings');
+      await ledger(p).getByRole('button', { name: 'שמירת ההגדרות' }).click();
+      await p.getByText(/ההגדרות נשמרו/).waitFor();
+      assert.equal(tables.staff_ledger_settings[0].owner_label, 'שגית בדיקה');
+      const k = await open('karin', PHONE);
+      await openLedger(k);
+      await apptRow(k, '09:00').getByText('שגית בדיקה', { exact: true }).waitFor();
+      await ledger(k).getByRole('group', { name: 'שגית בדיקה קיבלה' }).getByText('₪200').first().waitFor();
+      await apptRow(k, '09:00').getByRole('button', { name: '+ סכום' }).click();
+      await dialog(k).getByRole('radio', { name: 'שגית בדיקה' }).waitFor();
+      await dialog(k).getByRole('button', { name: 'ביטול' }).click();
+      await fits(k, 'karin day with the owner\'s name');
+      await shot(k, 'phone-karin-day-receivers');
     });
 
     await step('light theme: the day, the sheet and the month for axe', async () => {
@@ -426,6 +470,64 @@ async function main() {
       await openLedger(t);
       await axe(t, 'section[aria-labelledby="ledger-title"]', 'light tablet: owner day');
       await shot(t, 'tablet-light-owner-day');
+    });
+
+    await step('deleting a client (owner): the name stays in the staff\'s lines — unless "delete from everyone"; a failed scrub stops it', async () => {
+      const p = await open('owner', PHONE);
+      const card = async (who: RegExp) => {
+        await goto(p, '/leads');
+        await p.getByRole('button', { name: who }).first().click({ timeout: 120_000 });
+        const c = dialog(p);
+        await c.getByText('פרטים', { exact: true }).click();
+        await c.getByRole('button', { name: 'מחיקת איש הקשר' }).click();
+        return c;
+      };
+      // the scrub fails → nothing deleted, the error shown
+      await p.route(`${BASE}/api/staff-ledger`, (r: any) => (r.request().method() === 'POST' && String(r.request().postData()).includes('client.scrub')
+        ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'failed', message: 'הפעולה נכשלה. נסו שוב.' }) }) : r.fallback()));
+      let c = await card(/רוני בדיקה/);
+      const box = c.getByRole('group', { name: 'אישור מחיקה' });
+      const scrub = box.getByRole('checkbox', { name: 'למחוק גם מהרישומים של הצוות (סגירת יום)' });
+      assert.equal(await scrub.isChecked(), false, 'unchecked by default');
+      await scrub.check();
+      // the card's own older fields (date / time of the follow-up) are not this change's: only the new box is measured
+      for (const h of [await scrub.evaluate((e: Element) => e.closest('label')!.getBoundingClientRect().height),
+        ...await box.getByRole('button').evaluateAll((bs: Element[]) => bs.map((b) => b.getBoundingClientRect().height))]) assert.ok(h >= 43.5, `a small target: ${h}`);
+      assert.equal(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), true, 'no sideways scroll');
+      await box.getByRole('button', { name: 'ביטול' }).scrollIntoViewIfNeeded();
+      await shot(p, 'phone-owner-delete-scrub', false);
+      await axe(p, '[role=group][aria-label="אישור מחיקה"]', 'dark phone: delete confirmation');   // the card's own dialog (unnamed, older) is not this change's
+      await box.getByRole('button', { name: 'מחיקה' }).click();
+      await box.getByText(/איש הקשר לא נמחק/).waitFor();
+      assert.ok(tables.leads.some((l: Row) => l.id === RONI), 'not deleted half');
+      await p.unroute(`${BASE}/api/staff-ledger`);
+      // ticked: the name off the lines first, then the deletion
+      await box.getByRole('button', { name: 'מחיקה' }).click();
+      await c.waitFor({ state: 'detached' });
+      await p.waitForTimeout(800);
+      assert.ok(!tables.leads.some((l: Row) => l.id === RONI), 'Roni deleted');
+      const roni = lines().filter((x) => x.appointment_id === A11 || x.appointment_id === A13);
+      assert.ok(roni.length >= 2 && roni.every((x) => x.client_name === 'לקוח/ה שנמחק/ה' && x.lead_id === null), JSON.stringify(roni.map((x) => x.client_name)));
+      // not ticked: Noa deleted, her name stays in the staff's lines
+      c = await card(/נועה בדיקה/);
+      await c.getByRole('group', { name: 'אישור מחיקה' }).getByRole('button', { name: 'מחיקה' }).click();
+      await c.waitFor({ state: 'detached' });
+      await p.waitForTimeout(800);
+      assert.ok(!tables.leads.some((l: Row) => l.id === NOA));
+      assert.ok(lines().filter((x) => x.appointment_id === A9).every((x) => x.client_name === 'נועה בדיקה'), 'the staff keep her name');
+      // a business without "סגירת יום": the browser's confirmation as before, no box
+      tables.staff_ledger_settings[0].enabled = false;
+      const q = await open('owner', PHONE);
+      const asked: string[] = [];
+      q.on('dialog', (d: any) => asked.push(d.message()));
+      await goto(q, '/leads');
+      await q.getByRole('button', { name: /מאיה בדיקה/ }).first().click({ timeout: 120_000 });
+      await dialog(q).getByText('פרטים', { exact: true }).click();
+      await dialog(q).getByRole('button', { name: 'מחיקת איש הקשר' }).click();
+      await dialog(q).waitFor({ state: 'detached' });
+      assert.deepEqual(asked, ['למחוק את מאיה בדיקה וכל ההיסטוריה שלו/ה?']);
+      assert.equal(await q.getByRole('group', { name: 'אישור מחיקה' }).count(), 0);
+      tables.staff_ledger_settings[0].enabled = true;
     });
 
     await step('the month label and the totals are of this month', async () => {

@@ -19,7 +19,7 @@ const cents = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Mat
 let seq = 0;
 const uid = () => `00000000-0000-4000-9000-${String(++seq).padStart(12, '0')}`;
 
-export const LEDGER_FUNCTIONS = /^staff_ledger_(me|day|day_set|day_fee|line_add|line_cancel|month|month_approve|month_reopen|settings)_as$/;
+export const LEDGER_FUNCTIONS = /^staff_ledger_(me|day|day_set|day_fee|line_add|line_cancel|month|month_approve|month_reopen|settings|client_scrub)_as$/;
 
 export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, now = () => new Date().toISOString()): Answer {
   const settings = () => t(tb, 'staff_ledger_settings').find((g) => g.business_id === a.p_business);
@@ -42,7 +42,7 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     return Boolean(m?.approved_at && !(m.reopened_at && m.reopened_at >= m.approved_at));
   };
   const lineJson = (l: Row) => ({ id: l.id, day: l.day, appointment_id: l.appointment_id, lead_id: l.lead_id, client_name: l.client_name,
-    amount: l.amount, method: l.method, note: l.note, created_by: l.created_by, created_at: l.created_at, cancelled: Boolean(l.cancelled_at),
+    amount: l.amount, method: l.method, received_by: l.received_by ?? 'staff', note: l.note, created_by: l.created_by, created_at: l.created_at, cancelled: Boolean(l.cancelled_at),
     cancelled_at: l.cancelled_at ?? null, cancelled_by: l.cancelled_by ?? null, cancel_reason: l.cancel_reason ?? null });
   const dayRow = (staff: string, day: string) => t(tb, 'staff_ledger_days').find((d) => d.business_id === a.p_business && d.staff_id === staff && d.day === day);
   const dayJson = (staff: string, day: string) => {
@@ -52,9 +52,14 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
   };
   const totals = (lines: Row[]) => {
     const live = lines.filter((l) => !l.cancelled_at);
-    const sum = (m?: string) => money(live.filter((l) => !m || l.method === m).reduce((s, l) => s + Number(l.amount), 0));
-    return { cash: sum('cash'), bit: sum('bit'), paybox: sum('paybox'), credit: sum('credit'), transfer: sum('transfer'), total: sum(), count: live.length };
+        const of = (ls: Row[]) => {
+      const sum = (m?: string) => money(ls.filter((l) => !m || l.method === m).reduce((s, l) => s + Number(l.amount), 0));
+      return { cash: sum('cash'), bit: sum('bit'), paybox: sum('paybox'), credit: sum('credit'), transfer: sum('transfer'), total: sum(), count: ls.length };
+    };
+    const by = (r: string) => live.filter((l) => (l.received_by ?? 'staff') === r);
+    return { ...of(live), by_receiver: { staff: of(by('staff')), owner: of(by('owner')) } };
   };
+  const label = () => settings()?.owner_label ?? 'בעלת העסק';
   const approval = (staff: string, m0: string) => {
     const m = months().find((x) => x.business_id === a.p_business && x.staff_id === staff && x.month === m0);
     return { month: m0, locked: locked(staff, m0), approved_at: m?.approved_at ?? null, reopened_at: m?.reopened_at ?? null, reopen_reason: m?.reopen_reason ?? null };
@@ -75,12 +80,12 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
 
   if (fn === 'staff_ledger_me_as') {
     const g = settings();
-    const off = { enabled: false, is_owner: false, day_fee: null, staff: [] };
+    const off = { enabled: false, is_owner: false, day_fee: null, owner_label: null, staff: [] };
     if (!g?.enabled || !a.p_user) return ok(off);
     const staff = t(tb, 'lead_staff').filter((s) => s.business_id === a.p_business && s.active !== false && g.staff_ids.includes(s.id) && role(s.id))
       .map((s) => ({ id: s.id, name: s.name })).sort((x, y) => x.name.localeCompare(y.name));
     if (!isOwner() && !staff.length) return ok(off);
-    return ok({ enabled: true, is_owner: isOwner(), day_fee: g.day_fee, staff });
+    return ok({ enabled: true, is_owner: isOwner(), day_fee: g.day_fee, owner_label: label(), staff });
   }
   if (fn === 'staff_ledger_day_as') {
     const who = role(a.p_staff);
@@ -91,7 +96,7 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
         client_name: leadName(x.lead_id) || x.name, service_name: x.service_name || svc?.name || '', card: cardOf(x.id) };
     });
     const lines = linesOf(a.p_staff, a.p_day, a.p_day);
-    return ok({ staff_id: a.p_staff, date: a.p_day, role: who, locked: locked(a.p_staff, a.p_day), day: dayJson(a.p_staff, a.p_day),
+    return ok({ staff_id: a.p_staff, staff_name: t(tb, 'lead_staff').find((s) => s.id === a.p_staff)?.name ?? null, date: a.p_day, role: who, owner_label: label(), locked: locked(a.p_staff, a.p_day), day: dayJson(a.p_staff, a.p_day),
       appointments, lines: lines.map(lineJson), totals: totals(lines) });
   }
   if (fn === 'staff_ledger_day_set_as') {
@@ -127,6 +132,8 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     if (a.p_day > today) return no('22023', 'ledger_day_future: not a day after today');
     if (!cents(a.p_amount) || a.p_amount <= 0 || a.p_amount > 1000000) return no('22023', 'ledger_amount: more than 0, up to 1,000,000, to the agora');
     if (!['cash', 'bit', 'paybox', 'credit', 'transfer'].includes(a.p_method)) return no('22023', 'ledger_method: cash, bit, paybox, credit or transfer');
+    const rb = a.p_received_by ?? 'staff';
+    if (rb !== 'staff' && rb !== 'owner') return no('22023', 'ledger_received_by: staff or owner');
     let lead = a.p_lead ?? null, aname: string | null = null;
     if (a.p_appointment) {
       const x = t(tb, 'appointments').find((y) => y.id === a.p_appointment && y.business_id === a.p_business && y.staff_id === a.p_staff && ilDay(y.start_at) === a.p_day);
@@ -140,7 +147,7 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     if (!cname) return no('22023', 'ledger_client_name: the client\'s name (up to 120 characters)');
     if (locked(a.p_staff, a.p_day)) return no('55000', 'ledger_month_locked: the month was approved');
     t(tb, 'staff_ledger_lines').push({ id: a.p_id, business_id: a.p_business, staff_id: a.p_staff, day: a.p_day, appointment_id: a.p_appointment ?? null,
-      lead_id: lead, client_name: cname, amount: a.p_amount, method: a.p_method, note: String(a.p_note ?? '').trim(), created_by: a.p_user, created_at: now(), cancelled_at: null });
+      lead_id: lead, client_name: cname, amount: a.p_amount, method: a.p_method, received_by: rb, note: String(a.p_note ?? '').trim(), created_by: a.p_user, created_at: now(), cancelled_at: null });
     return ok(a.p_id);
   }
   if (fn === 'staff_ledger_line_cancel_as') {
@@ -164,7 +171,7 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
       return c ? [{ date: ilDay(x.start_at), appointment_id: x.id, start_at: x.start_at, lead_id: x.lead_id, client_name: leadName(x.lead_id) || x.name,
         service_name: x.service_name ?? '', package_id: c.package_id, card_name: c.name }] : [];
     });
-    return ok({ staff_id: a.p_staff, month: m0, role: who, days, days_count: days.length, day_fees_total: money(days.reduce((s, d) => s + Number(d.day_fee), 0)),
+    return ok({ staff_id: a.p_staff, month: m0, role: who, owner_label: label(), days, days_count: days.length, day_fees_total: money(days.reduce((s, d) => s + Number(d.day_fee), 0)),
       totals: totals(lines), lines: lines.map(lineJson), punches, approval: approval(a.p_staff, m0) });
   }
   if (fn === 'staff_ledger_month_approve_as') {
@@ -196,8 +203,22 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
       if (!fine || a.p_staff_ids.length > 50) return no('22023', 'ledger_staff: only an active practitioner of the business');
       g.staff_ids = [...new Set(a.p_staff_ids as string[])].sort();
     }
+    let lbl: string | null = null;
+    if (a.p_owner_label != null) {
+      lbl = String(a.p_owner_label).trim();
+      if (lbl.length < 1 || lbl.length > 40) return no('22023', 'ledger_owner_label: 1 to 40 characters');
+    }
     if (a.p_day_fee != null) g.day_fee = a.p_day_fee;
-    return ok({ enabled: g.enabled, day_fee: g.day_fee, staff_ids: g.staff_ids });
+    if (lbl !== null) g.owner_label = lbl;
+    return ok({ enabled: g.enabled, day_fee: g.day_fee, owner_label: label(), staff_ids: g.staff_ids });
+  }
+  if (fn === 'staff_ledger_client_scrub_as') {
+    // the owner (role owner + access full) only — also when the feature is off, and after the lead is gone; locked months too
+    const m = member();
+    if (!a.p_user || !a.p_lead || !m || m.role !== 'owner' || (m.access ?? 'full') !== 'full') return refuse;
+    const hit = t(tb, 'staff_ledger_lines').filter((l) => l.business_id === a.p_business && l.lead_id === a.p_lead);
+    for (const l of hit) Object.assign(l, { client_name: 'לקוח/ה שנמחק/ה', lead_id: null });
+    return ok(hit.length);
   }
   return no('PGRST202', `Could not find the function public.${fn}`);
 }

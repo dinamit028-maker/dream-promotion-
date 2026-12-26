@@ -3,7 +3,7 @@ import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { bad, json, ledgerDbRefusal, staffLedgerCaller } from '@/lib/server/staff-ledger';
 import { isUuid } from '@/features/client-file/photos';
 import {
-  LEDGER_MAX_FEE, LEDGER_MAX_NAME, LEDGER_MAX_NOTE, LEDGER_MAX_STAFF, amountProblem, isDay, isLedgerMethod, isMonth, lineProblems, reasonProblem,
+  LEDGER_MAX_FEE, LEDGER_MAX_NAME, LEDGER_MAX_NOTE, LEDGER_MAX_STAFF, amountProblem, isDay, isLedgerMethod, isMonth, isReceiver, lineProblems, ownerLabelProblem, reasonProblem,
   toAgorot, toDay, toMe, toMonth, toShekels,
 } from '@/features/staff-ledger/ledger';
 
@@ -17,9 +17,9 @@ export const runtime = 'nodejs';
  *   GET  ?staff=<id>&day=<date>   → { day }                                       (staff_ledger_day_as)
  *   GET  ?staff=<id>&month=<YYYY-MM> → { month }                                  (staff_ledger_month_as)
  *   POST { action, … }: day.set { staff, day, worked, reason } · day.fee { staff, day, fee, reason } (owner) ·
- *        line.add { id, staff, day, appointmentId, leadId, client, amount, method, note } (the id fixed on the device) ·
+ *        line.add { id, staff, day, appointmentId, leadId, client, amount, method, note, receivedBy: 'staff' | 'owner' (default staff) } (the id fixed on the device) ·
  *        line.cancel { id, reason } · month.approve { staff, month } · month.reopen { staff, month, reason } (owner) ·
- *        settings { dayFee, staffIds } (owner)
+ *        settings { dayFee, staffIds, ownerLabel? } (owner) · client.scrub { leadId } (owner — the client's name off the lines)
  */
 const W = 'staff-ledger';
 
@@ -104,10 +104,14 @@ export async function POST(req: Request) {
     const draft = { appointmentId, client: String(b?.client ?? ''), amount: String(b?.amount ?? ''), method: String(b?.method ?? ''), note: String(b?.note ?? '') };
     const problems = lineProblems(draft);
     if (problems.length) return bad(problems[0]);
+    // who received the money: the practitioner unless said otherwise — anything else is refused, never guessed
+    const receivedBy = b?.receivedBy == null ? 'staff' : b.receivedBy;
+    if (!isReceiver(receivedBy)) return bad('בחרו מי קיבל/ה את הכסף.');
     const { data, error } = await db.rpc('staff_ledger_line_add_as', {
       ...base, p_id: b.id, p_staff: b.staff, p_day: b.day, p_appointment: appointmentId, p_lead: leadId,
       p_client_name: text(draft.client, LEDGER_MAX_NAME) || null, p_amount: toShekels(toAgorot(draft.amount)!),
       p_method: isLedgerMethod(draft.method) ? draft.method : null, p_note: text(draft.note, LEDGER_MAX_NOTE),
+      p_received_by: receivedBy,
     });
     return done(error, { id: String(data ?? b.id) });
   }
@@ -135,8 +139,24 @@ export async function POST(req: Request) {
     if (p) return bad(p);
     const ids = b?.staffIds;
     if (!Array.isArray(ids) || ids.length > LEDGER_MAX_STAFF || !ids.every(isUuid)) return bad('המטפלות לא תקינות — רעננו ובחרו שוב.');
-    const { error } = await db.rpc('staff_ledger_settings_as', { ...base, p_day_fee: toShekels(toAgorot(b.dayFee)!), p_staff_ids: [...new Set(ids as string[])] });
+    let ownerLabel: string | null = null;
+    if (b?.ownerLabel != null) {
+      if (typeof b.ownerLabel !== 'string') return bad(ownerLabelProblem('')!);
+      const op = ownerLabelProblem(b.ownerLabel);
+      if (op) return bad(op);
+      ownerLabel = b.ownerLabel.trim();
+    }
+    const { error } = await db.rpc('staff_ledger_settings_as', {
+      ...base, p_day_fee: toShekels(toAgorot(b.dayFee)!), p_staff_ids: [...new Set(ids as string[])], p_owner_label: ownerLabel,
+    });
     return done(error);
+  }
+  if (action === 'client.scrub') {
+    // "delete from everyone": the client's name off the staff's lines (also in approved months) — the owner only (the database
+    // decides: 42501 for anyone else); called before the client is deleted, so a failure stops the deletion
+    if (!isUuid(b?.leadId)) return bad('הלקוח/ה לא נמצא/ה — רעננו ונסו שוב.');
+    const { data, error } = await db.rpc('staff_ledger_client_scrub_as', { ...base, p_lead: b.leadId });
+    return done(error, { count: Number(data ?? 0) });
   }
   return bad('בקשה לא תקינה.');
 }

@@ -6,8 +6,8 @@ import { cx } from '@/lib/utils';
 import { israelParts } from '@/lib/il-time';
 import {
   APPT_STATUS_HE, LEDGER_MAX_FEE, LEDGER_MAX_NAME, LEDGER_MAX_NOTE, LEDGER_MAX_REASON, LEDGER_METHODS, amountProblem, dayLabel, daysCount, dm, ilsAg,
-  isDay, lineProblems, linesOf, methodHe, monthLabel, monthOf, notHeld, reasonProblem, shiftDay, shiftMonth, totalsOf, usedMethods,
-  type LedgerAppt, type LedgerDay, type LedgerLine, type LedgerMe, type LedgerMonth, type Totals,
+  isDay, LEDGER_RECEIVERS, OWNER_LABEL_MAX, lineProblems, linesOf, methodHe, monthLabel, monthOf, notHeld, ownerLabelProblem, reasonProblem, receiverName,
+  shiftDay, shiftMonth, totalsOf, usedMethods, type LedgerAppt, type LedgerReceiver, type LedgerDay, type LedgerLine, type LedgerMe, type LedgerMonth, type Totals,
 } from './ledger';
 import {
   addLine, approveMonth, cancelLine, loadLedgerDay, loadLedgerMonth, reopenMonth, saveLedgerSettings, setDayFee, setWorked,
@@ -23,6 +23,17 @@ import {
 const hm = (iso: string) => (iso ? israelParts(new Date(iso)).time : '');
 /** a number / an amount inside a Hebrew line: kept left-to-right */
 const Ltr = ({ children, className }: { children: ReactNode; className?: string }) => <span dir="ltr" className={cx('tabular-nums', className)}>{children}</span>;
+/** the two sides' names: the practitioner's, and the owner's label (2.159.0 — who received the money) */
+type Who = { staff: string; owner: string };
+const nameOf = (r: LedgerReceiver, who: Who) => receiverName(r, who.staff, who.owner);
+/** who received a line — a small tag with the name */
+function ReceiverTag({ r, who }: { r: LedgerReceiver; who: Who }) {
+  return (
+    <span className={cx('ms-1.5 inline-block rounded-full border border-line px-2 py-0.5 text-xs font-semibold', r === 'owner' ? 'text-primary-text' : 'text-ink-2')} dir="auto">
+      {nameOf(r, who)}
+    </span>
+  );
+}
 
 export function StaffLedger({ me, practitioners }: { me: LedgerMe; practitioners: { id: string; name: string }[] }) {
   const today = israelParts(Date.now()).date;
@@ -54,8 +65,8 @@ export function StaffLedger({ me, practitioners }: { me: LedgerMe; practitioners
         </Field></div>
       )}
       {flash && <p role="status" className="rounded-xl bg-(--ok-soft) px-3 py-2 text-sm font-semibold text-ok">✓ {flash}</p>}
-      {staff && mode === 'day' && <DayLedger key={`${staff}:${day}`} staff={staff} day={day} today={today} me={me} onDay={setDay} say={say} />}
-      {staff && mode === 'month' && <MonthLedger key={`${staff}:${month}`} staff={staff} month={month} today={today} me={me} onMonth={setMonth}
+      {staff && mode === 'day' && <DayLedger key={`${staff}:${day}`} staff={staff} staffName={name} day={day} today={today} me={me} onDay={setDay} say={say} />}
+      {staff && mode === 'month' && <MonthLedger key={`${staff}:${month}`} staff={staff} staffName={name} month={month} today={today} me={me} onMonth={setMonth}
         onDay={(d) => { setDay(d); setMode('day'); }} say={say} />}
       {me.isOwner && (
         <div>
@@ -70,8 +81,8 @@ export function StaffLedger({ me, practitioners }: { me: LedgerMe; practitioners
 }
 
 // ---------------------------------------------------------------------------------------------------------------- a day --
-function DayLedger({ staff, day, today, me, onDay, say }: {
-  staff: string; day: string; today: string; me: LedgerMe; onDay: (d: string) => void; say: (m: string) => void;
+function DayLedger({ staff, staffName, day, today, me, onDay, say }: {
+  staff: string; staffName: string; day: string; today: string; me: LedgerMe; onDay: (d: string) => void; say: (m: string) => void;
 }) {
   const [data, setData] = useState<LedgerDay | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,6 +97,7 @@ function DayLedger({ staff, day, today, me, onDay, say }: {
 
   const totals = useMemo(() => totalsOf(data?.lines ?? []), [data]);
   const fee = data?.dayFee ?? me.dayFee;
+  const who: Who = { staff: staffName, owner: data?.ownerLabel ?? me.ownerLabel };
   async function work(on: boolean, reason = '') {
     // shown at once (the tap answers the finger); put back if the database refused
     setBusy(true); setData((d) => (d ? { ...d, worked: on } : d));
@@ -142,7 +154,7 @@ function DayLedger({ staff, day, today, me, onDay, say }: {
                     </div>
                     {!data.locked && <Button variant="soft" onClick={() => setSheet({ kind: 'add', appt: a })}>+ סכום</Button>}
                   </div>
-                  <Lines lines={linesOf(data.lines, a.id)} locked={data.locked} onCancel={(l) => setSheet({ kind: 'cancel', line: l })} />
+                  <Lines lines={linesOf(data.lines, a.id)} who={who} locked={data.locked} onCancel={(l) => setSheet({ kind: 'cancel', line: l })} />
                 </li>
               );
             })}
@@ -156,15 +168,15 @@ function DayLedger({ staff, day, today, me, onDay, say }: {
           </div>
           {(() => {
             const extra = linesOf(data.lines, null);
-            return extra.length ? <div className="rounded-2xl border border-line bg-surface p-3"><Lines lines={extra} locked={data.locked} showClient onCancel={(l) => setSheet({ kind: 'cancel', line: l })} /></div>
+            return extra.length ? <div className="rounded-2xl border border-line bg-surface p-3"><Lines lines={extra} who={who} locked={data.locked} showClient onCancel={(l) => setSheet({ kind: 'cancel', line: l })} /></div>
               : <p className="text-sm text-muted">מישהו התקשר ובא בלי תור? &quot;+ שורה&quot; עם השם.</p>;
           })()}
         </div>
 
-        <TotalsBox totals={totals} title="סה״כ היום" />
+        <TotalsBox totals={totals} who={who} title="סה״כ היום" />
       </>)}
 
-      {sheet?.kind === 'add' && data && <AddLine staff={staff} day={day} appt={sheet.appt} onClose={() => setSheet(null)}
+      {sheet?.kind === 'add' && data && <AddLine staff={staff} day={day} appt={sheet.appt} who={who} onClose={() => setSheet(null)}
         onDone={() => { setSheet(null); say('השורה נרשמה'); void load(); }} />}
       {sheet?.kind === 'cancel' && <CancelLine line={sheet.line} onClose={() => setSheet(null)} onDone={() => { setSheet(null); say('השורה בוטלה'); void load(); }} />}
       {sheet?.kind === 'fee' && data && <FeeSheet staff={staff} day={day} fee={fee} onClose={() => setSheet(null)} onDone={() => { setSheet(null); say('דמי היום עודכנו'); void load(); }} />}
@@ -180,7 +192,7 @@ function LockedNote() {
   return <p role="note" className="rounded-xl bg-(--warn-soft) px-3 py-2 text-sm font-semibold text-warn">🔒 החודש אושר ונעול — אפשר רק לצפות.</p>;
 }
 
-function Lines({ lines, locked, showClient, onCancel }: { lines: LedgerLine[]; locked: boolean; showClient?: boolean; onCancel: (l: LedgerLine) => void }) {
+function Lines({ lines, who, locked, showClient, onCancel }: { lines: LedgerLine[]; who: Who; locked: boolean; showClient?: boolean; onCancel: (l: LedgerLine) => void }) {
   if (!lines.length) return null;
   return (
     <ul className={cx('grid gap-1.5', !showClient && 'mt-2 border-t border-dashed border-line pt-2')}>
@@ -189,13 +201,14 @@ function Lines({ lines, locked, showClient, onCancel }: { lines: LedgerLine[]; l
           <span className="min-w-0">
             <Ltr className={cx('font-bold', l.cancelledAt && 'line-through')}>{ilsAg(l.amount)}</Ltr>
             <span className="ms-1.5">{methodHe(l.method)}</span>
+            <ReceiverTag r={l.receivedBy} who={who} />
             {showClient && l.client && <span className="ms-1.5" dir="auto">· {l.client}</span>}
             {l.note && <span className="ms-1.5 text-ink-2" dir="auto">· {l.note}</span>}
             {l.cancelledAt && <span className="ms-1.5 block text-xs">בוטלה{l.cancelReason ? `: ${l.cancelReason}` : ''}</span>}
           </span>
           {!l.cancelledAt && !locked && (
             <button type="button" className="min-h-11 px-2 text-sm font-semibold text-(--danger)" onClick={() => onCancel(l)}
-              aria-label={`ביטול השורה ${ilsAg(l.amount)} ${methodHe(l.method)}`}>ביטול</button>
+              aria-label={`ביטול השורה ${ilsAg(l.amount)} ${methodHe(l.method)} — ${nameOf(l.receivedBy, who)}`}>ביטול</button>
           )}
         </li>
       ))}
@@ -203,19 +216,34 @@ function Lines({ lines, locked, showClient, onCancel }: { lines: LedgerLine[]; l
   );
 }
 
-function TotalsBox({ totals, title, extra }: { totals: Totals; title: string; extra?: ReactNode }) {
-  const used = usedMethods(totals);
+function TotalsBox({ totals, who, title, extra }: { totals: Totals; who: Who; title: string; extra?: ReactNode }) {
   return (
     <div className="rounded-2xl border border-line bg-surface-2 p-3">
       <h4 className="mb-2 text-sm font-bold">{title}</h4>
       {extra}
-      {!used.length ? <p className="text-sm text-muted">עוד לא נרשם כסף.</p> : (
-        <dl className="grid gap-1 text-sm">
-          {used.map((m) => (
-            <div key={m.id} className="flex justify-between gap-2"><dt>{m.label}</dt><dd><Ltr className="font-semibold">{ilsAg(totals.byMethod[m.id])}</Ltr></dd></div>
-          ))}
-          <div className="mt-1 flex justify-between gap-2 border-t border-line pt-1.5 text-base font-extrabold"><dt>סה״כ שנלקח</dt><dd><Ltr>{ilsAg(totals.total)}</Ltr></dd></div>
-        </dl>
+      {!totals.count ? <p className="text-sm text-muted">עוד לא נרשם כסף.</p> : (
+        <div className="grid gap-2 text-sm">
+          {/* who received what — the practitioner, then the owner: the day's tracking of the money (both, even ₪0) */}
+          {LEDGER_RECEIVERS.map((r) => {
+            const t = totals.byReceiver[r];
+            return (
+              <div key={r} role="group" aria-label={`${nameOf(r, who)} קיבלה`} className="rounded-xl border border-line bg-surface p-2">
+                <dl className="grid gap-1">
+                  <div className="flex justify-between gap-2 font-bold"><dt dir="auto">{nameOf(r, who)} קיבלה</dt><dd><Ltr>{ilsAg(t.total)}</Ltr></dd></div>
+                  {usedMethods(t).map((m) => (
+                    <div key={m.id} className="flex justify-between gap-2 text-ink-2"><dt>{m.label}</dt><dd><Ltr>{ilsAg(t.byMethod[m.id])}</Ltr></dd></div>
+                  ))}
+                </dl>
+              </div>
+            );
+          })}
+          <dl className="grid gap-1">
+            {usedMethods(totals).map((m) => (
+              <div key={m.id} className="flex justify-between gap-2"><dt>{m.label}</dt><dd><Ltr className="font-semibold">{ilsAg(totals.byMethod[m.id])}</Ltr></dd></div>
+            ))}
+            <div className="mt-1 flex justify-between gap-2 border-t border-line pt-1.5 text-base font-extrabold"><dt>סה״כ שנלקח</dt><dd><Ltr>{ilsAg(totals.total)}</Ltr></dd></div>
+          </dl>
+        </div>
       )}
     </div>
   );
@@ -231,21 +259,23 @@ function SheetHead({ id, title, onClose }: { id: string; title: string; onClose:
   );
 }
 
-function AddLine({ staff, day, appt, onClose, onDone }: { staff: string; day: string; appt: LedgerAppt | null; onClose: () => void; onDone: () => void }) {
+function AddLine({ staff, day, appt, who, onClose, onDone }: { staff: string; day: string; appt: LedgerAppt | null; who: Who; onClose: () => void; onDone: () => void }) {
   // the line's id, fixed when the sheet opens: a retry after an answer lost on the way back is the same line
   const [id] = useState(() => crypto.randomUUID());
   const [client, setClient] = useState('');
   const [amount, setAmount] = useState('');
   const [method, setMethod] = useState('');
   const [note, setNote] = useState('');
+  // who received the money — the practitioner unless chosen otherwise; the choice is always on screen
+  const [receivedBy, setReceivedBy] = useState<LedgerReceiver>('staff');
   const [busy, setBusy] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   async function save() {
-    const draft = { appointmentId: appt?.id ?? null, client: appt ? appt.client : client, amount, method, note };
+    const draft = { appointmentId: appt?.id ?? null, client: appt ? appt.client : client, amount, method, note, receivedBy };
     const p = lineProblems(draft);
     if (p.length) { setErrors(p); return; }
     setBusy(true); setErrors([]);
-    const r = await addLine({ id, staff, day, appointmentId: appt?.id ?? null, leadId: appt?.leadId ?? null, client: draft.client.trim(), amount: amount.trim(), method, note: note.trim() });
+    const r = await addLine({ id, staff, day, appointmentId: appt?.id ?? null, leadId: appt?.leadId ?? null, client: draft.client.trim(), amount: amount.trim(), method, note: note.trim(), receivedBy });
     setBusy(false);
     if (!r.ok) { setErrors([r.error]); return; }
     onDone();
@@ -265,7 +295,15 @@ function AddLine({ staff, day, appt, onClose, onDone }: { staff: string; day: st
             ))}
           </div>
         </fieldset>
-        <Field label="הערה (לא חובה)"><Input value={note} maxLength={LEDGER_MAX_NOTE} onChange={(e) => setNote(e.target.value)} dir="auto" placeholder="למשל: 200 ₪ לשגית" /></Field>
+        <fieldset className="mb-4">
+          <legend className="mb-2 text-sm font-semibold text-ink-2">מי קיבל/ה?</legend>
+          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="מי קיבל/ה?">
+            {LEDGER_RECEIVERS.map((r) => (
+              <Chip key={r} role="radio" aria-checked={receivedBy === r} on={receivedBy === r} onClick={() => setReceivedBy(r)}><span dir="auto">{nameOf(r, who)}</span></Chip>
+            ))}
+          </div>
+        </fieldset>
+        <Field label="הערה (לא חובה)"><Input value={note} maxLength={LEDGER_MAX_NOTE} onChange={(e) => setNote(e.target.value)} dir="auto" /></Field>
         {errors.length > 0 && <div role="alert" className="mb-2 text-sm text-(--danger)">{errors.map((e) => <p key={e}>{e}</p>)}</div>}
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" disabled={busy} onClick={() => void save()}>{busy ? <Spinner /> : 'רישום'}</Button>
@@ -342,8 +380,8 @@ function FeeSheet({ staff, day, fee, onClose, onDone }: { staff: string; day: st
 }
 
 // ---------------------------------------------------------------------------------------------------------------- a month --
-function MonthLedger({ staff, month, today, me, onMonth, onDay, say }: {
-  staff: string; month: string; today: string; me: LedgerMe; onMonth: (m: string) => void; onDay: (d: string) => void; say: (m: string) => void;
+function MonthLedger({ staff, staffName, month, today, me, onMonth, onDay, say }: {
+  staff: string; staffName: string; month: string; today: string; me: LedgerMe; onMonth: (m: string) => void; onDay: (d: string) => void; say: (m: string) => void;
 }) {
   const [data, setData] = useState<LedgerMonth | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -356,6 +394,7 @@ function MonthLedger({ staff, month, today, me, onMonth, onDay, say }: {
   }, [staff, month]);
   useEffect(() => { void load(); }, [load]);
   const thisMonth = monthOf(today);
+  const who: Who = { staff: staffName, owner: data?.ownerLabel ?? me.ownerLabel };
   async function approve() {
     if (!window.confirm(`לאשר את ${monthLabel(month)}? אחרי האישור החודש נעול — תיקון רק בפתיחה מחדש עם סיבה.`)) return;
     setBusy(true);
@@ -374,10 +413,10 @@ function MonthLedger({ staff, month, today, me, onMonth, onDay, say }: {
       {error && <p role="alert" className="rounded-xl bg-(--warn-soft) px-3 py-2 text-sm text-warn">{error}</p>}
       {!data ? (!error && <div className="py-6 text-center"><Spinner /></div>) : (<>
         {data.locked && <LockedNote />}
-        <TotalsBox totals={data.totals} title="סיכום החודש" extra={(
+        <TotalsBox totals={data.totals} who={who} title="סיכום החודש" extra={(
           <dl className="mb-2 grid gap-1 border-b border-line pb-2 text-sm">
             <div className="flex justify-between gap-2"><dt>ימי עבודה</dt><dd>{daysCount(data.count)}</dd></div>
-            <div className="flex justify-between gap-2 font-semibold"><dt>דמי יום (לבעלת העסק)</dt><dd><Ltr>{ilsAg(data.fees)}</Ltr></dd></div>
+            <div className="flex justify-between gap-2 font-semibold"><dt dir="auto">דמי יום (ל{who.owner})</dt><dd><Ltr>{ilsAg(data.fees)}</Ltr></dd></div>
           </dl>
         )} />
 
@@ -393,7 +432,7 @@ function MonthLedger({ staff, month, today, me, onMonth, onDay, say }: {
             <span className="min-w-0"><span className="me-2"><Ltr className="text-ink-2">{dm(l.date)}</Ltr></span><span dir="auto">{l.client || 'לקוח/ה'}</span>
               {l.note && <span className="text-ink-2" dir="auto"> · {l.note}</span>}
               {l.cancelledAt && <span className="block text-xs">בוטלה{l.cancelReason ? `: ${l.cancelReason}` : ''}</span>}</span>
-            <span><Ltr className={cx('font-semibold', l.cancelledAt && 'line-through')}>{ilsAg(l.amount)}</Ltr> {methodHe(l.method)}</span>
+            <span><Ltr className={cx('font-semibold', l.cancelledAt && 'line-through')}>{ilsAg(l.amount)}</Ltr> {methodHe(l.method)}<ReceiverTag r={l.receivedBy} who={who} /></span>
           </li>
         ))} />
 
@@ -432,6 +471,7 @@ function Block({ title, empty, items }: { title: string; empty: string; items: R
 function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practitioners: { id: string; name: string }[]; onSaved: () => void }) {
   const [fee, setFee] = useState(String(me.dayFee / 100));
   const [ids, setIds] = useState<string[]>(() => me.staff.map((s) => s.id));
+  const [label, setLabel] = useState(me.ownerLabel);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const list = useMemo(() => {
@@ -442,8 +482,10 @@ function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practiti
   async function save() {
     const p = amountProblem(fee, { zero: true, max: LEDGER_MAX_FEE });
     if (p) { setError(p); return; }
+    const lp = ownerLabelProblem(label);
+    if (lp) { setError(lp); return; }
     setBusy(true); setError(null);
-    const r = await saveLedgerSettings(fee.trim(), ids);
+    const r = await saveLedgerSettings(fee.trim(), ids, label.trim());
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
     onSaved();
@@ -451,6 +493,10 @@ function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practiti
   return (
     <div className="mt-2 grid gap-1 rounded-2xl border border-line bg-surface p-3">
       <Field label="דמי יום ₪ (ברירת מחדל ליום חדש)"><Input value={fee} onChange={(e) => setFee(e.target.value)} inputMode="decimal" dir="ltr" className="text-start" /></Field>
+      <Field label="השם שלך בסגירת היום">
+        <Input value={label} maxLength={OWNER_LABEL_MAX} onChange={(e) => setLabel(e.target.value)} dir="auto" autoComplete="off" aria-describedby="ledger-owner-label-hint" />
+      </Field>
+      <p id="ledger-owner-label-hint" className="-mt-2 mb-3 text-xs text-ink-2">כך יופיע השם ליד כסף שאת/ה קיבלת (למשל: שגית).</p>
       <fieldset className="mb-3">
         <legend className="mb-2 text-sm font-semibold text-ink-2">מי רושמת סגירת יום</legend>
         <div className="grid gap-1.5 sm:grid-cols-2">
