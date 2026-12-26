@@ -13,7 +13,11 @@
 --   1. client_packages (4200) + kind text not null default 'sale' ('sale' | 'record'): a 'record' card never has a document
 --      (refused when its "package:<id>" document is issued or linked), its price may be 0. Every existing package stays 'sale'.
 --      + booking_service_ids uuid[] not null default '{}': the booking services (of the same business) whose appointments
---      punch the card — set at creation, changeable while the card is active (not a money term); frozen once cancelled.
+--      punch the card — a 'record' card's only (a sale package has none: client_packages_services_record_check,
+--      package_services_sale) — set at creation, changeable while the card is active (not a money term); frozen once cancelled.
+--      Only the ids ADDED are checked against the business's services (one removed later may stay, or be taken off).
+--      + services_set_at timestamptz (null for packages of before): set by the trigger to now() on insert and on every change
+--      of the services — the punch never takes an appointment that ended before it (no punching backwards).
 --      + client_treatment_id uuid (null): the client_treatments row the card's automatic sessions hang on (title = the card's
 --      name, its treatment type). Set only by the automatic punch (dp.package_punch), on the first punch. Not a foreign key on
 --      purpose: client_file_purge (4100) removes a client's treatments, and a key would stop it — a missing row is made again.
@@ -24,12 +28,19 @@
 --      and its appointment is never punched again (a person decided). Unique: one active session per appointment
 --      (client_sessions_appointment_uq). Not a foreign key, for the same reason as above (and an appointment may be removed).
 --      Trigger b_client_sessions_appointment guards the two columns.
+--      client_package_uses (4200) + the same two columns (appointment_id set by the punch, appointment_release by the
+--      give-back; trigger c_client_package_uses_appointment; unique: one active deduction per appointment). The deduction
+--      outlives a purged client file (its session_id goes null), so "already punched" never forgets an appointment.
 --   3. client_session_edits (new, server only: RLS on, no policy, no browser privilege): who changed a session's tracking
---      details and when, and which fields — never the values (it outlives a purged client file, as client_file_views).
+--      details and when, which fields, and the values before (prev_params / prev_notes — never to a browser). A purged client
+--      file: client_session_edits_scrub() (service_role; the purge route right after the purge, and every punch run) empties
+--      the values before of every edit whose session is gone — who / when / which fields stay. client_file_signature_paths(
+--      user, business, lead) (owner, service_role): the tracking rows' signatures, for the purge route to remove the files.
 --   4. package_cards_allowed_for(user, business, lead) — the rule of the cards (record, services, counts): a member of the
 --      active business, not a viewer, with access 'full' or 'calendar', or 'agenda' for a client with an appointment in the
 --      business or one she opened herself (6600's leads rule). Never a cashier, never another business, never a non-member.
---   5. functions (security definer, search_path = public). The server's (service_role only, 9100's pattern — p_user from the
+--   5. functions (security definer, search_path = public). A price is kept only from a member with access 'full' (who sees the
+--      money); anyone else's is stored as 0. The server's (service_role only, 9100's pattern — p_user from the
 --      session, p_business from workBusiness; the member is the actor of the audit log):
 --        client_package_record_as(user, business, id, lead, name, sessions, service_ids, valid_until, notes, price)  → uuid
 --        client_package_set_services_as(user, business, package, service_ids)                                    → uuid[]
@@ -46,14 +57,20 @@
 --      (a path in client-files: <business>/<lead>/…, ≤ 300). Unknown key = refused; null / '' = not kept.
 --   6. package_auto_punch() → int (service_role / the database owner only; pg_cron every 5 minutes —
 --      supabase/cron-package-punch.sql, not here). Appointments booked / confirmed / done, with a client and a service, ended
---      10 minutes ago or more and less than 14 days ago, not punched: the client's oldest active card of the business that
---      covers the service, not expired on the appointment's Israel date, sold on or before it, with a treatment left → a
+--      10 minutes ago or more and less than 14 days ago, not punched (an active deduction or session of it, or one given back
+--      by hand), and only when a card can punch it now (the same conditions in the selection of 500 as in the pick): the
+--      client's oldest active recorded card of the business that covers the service, its services set before the appointment
+--      ended, not expired on the appointment's Israel date, with a treatment left → a
 --      session (at = the appointment's start) and its deduction, in one go (4200's checks: client_package_uses_check). One run
 --      at a time (an advisory lock); the appointment is locked (for share) so a cancel waits for the punch, and then gives it back.
 --   7. z_appointment_package_giveback (AFTER UPDATE of status, start_at, service_id, lead_id on appointments; security definer,
 --      whoever changes the appointment — the owner, a calendar member, the booking page): the appointment's active session is
 --      cancelled — "התור בוטל" / "לא הגיע/ה" / "הלקוח/ה בתור שונה" / "השירות שונה" / "התור הוזז" (moved to after now) — and
---      4200's client_sessions_cancelled gives the punch back. A moved appointment is punched again after it ends.
+--      4200's client_sessions_cancelled gives the punch back; a deduction whose session is gone (purged) is returned directly,
+--      with the same reason. A moved appointment is punched again after it ends. A time corrected inside the past: no
+--      give-back — the active session's time follows the appointment.
+--      appointment_card_as(user, business, appointment) / appointment_card(appointment): the card that punched an appointment
+--      (the appointment sheet) — no money, no health data; the cards' rule on the appointment's client.
 --   8. client_package_status (4200's view): the same columns, and kind, booking_service_ids, client_treatment_id at the end
 --      (the money screens leave 'record' out of the unpaid warnings by kind).
 --
@@ -62,7 +79,8 @@
 --   view client_package_status — 3 columns added at the end (create or replace view keeps every existing column as it is)
 -- Running 4200 again after this one brings both old versions back (then run this one again).
 -- Runs after 4100, 4200, 5700, 6600 and 9100 — it stops at the top, changing nothing, without them.
--- Additions only, idempotent: three nullable / defaulted columns on client_packages, two nullable on client_sessions, one
+-- Additions only, idempotent: four nullable / defaulted columns on client_packages, two nullable on client_sessions and on
+-- client_package_uses, one
 -- table, indexes, triggers, functions. No row is changed (the new columns take their default). No statement removes a row or
 -- an object; the rollback notes at the end are in words only (the Supabase MCP can apply the file).
 -- ============================================================================================================================
@@ -87,6 +105,7 @@ end $$;
 alter table public.client_packages add column if not exists kind                text   not null default 'sale';
 alter table public.client_packages add column if not exists booking_service_ids uuid[] not null default '{}';
 alter table public.client_packages add column if not exists client_treatment_id uuid;
+alter table public.client_packages add column if not exists services_set_at     timestamptz;
 do $$ begin
   if not exists (select 1 from pg_constraint where conname = 'client_packages_kind_check' and conrelid = 'public.client_packages'::regclass) then
     alter table public.client_packages add constraint client_packages_kind_check check (kind in ('sale', 'record'));
@@ -97,6 +116,11 @@ do $$ begin
   end if;
   if not exists (select 1 from pg_constraint where conname = 'client_packages_record_check' and conrelid = 'public.client_packages'::regclass) then
     alter table public.client_packages add constraint client_packages_record_check check (kind <> 'record' or document_id is null);
+  end if;
+  -- services only on a recorded card: a sale package stays exactly as before
+  if not exists (select 1 from pg_constraint where conname = 'client_packages_services_record_check' and conrelid = 'public.client_packages'::regclass) then
+    alter table public.client_packages add constraint client_packages_services_record_check
+      check (kind = 'record' or booking_service_ids = '{}');
   end if;
 end $$;
 create index if not exists client_packages_cards_idx on public.client_packages (business_id, lead_id, sold_on)
@@ -116,11 +140,29 @@ end $$;
 create unique index if not exists client_sessions_appointment_uq on public.client_sessions (appointment_id)
   where cancelled_at is null and appointment_id is not null;
 create index if not exists client_sessions_appointment_idx on public.client_sessions (appointment_id) where appointment_id is not null;
+-- the deduction too knows its appointment: it outlives a purged client file (its session_id goes null, 4200), so "already
+-- punched" never forgets. Set only by the automatic punch; appointment_release — only by the give-back (as on the session).
+alter table public.client_package_uses add column if not exists appointment_id      uuid;
+alter table public.client_package_uses add column if not exists appointment_release text;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'client_package_uses_appointment_check' and conrelid = 'public.client_package_uses'::regclass) then
+    alter table public.client_package_uses add constraint client_package_uses_appointment_check
+      check (appointment_release is null
+             or (appointment_release in ('cancelled', 'no_show', 'moved', 'service', 'client')
+                 and appointment_id is not null and returned_at is not null));
+  end if;
+end $$;
+create unique index if not exists client_package_uses_appointment_uq on public.client_package_uses (appointment_id)
+  where returned_at is null and appointment_id is not null;
+create index if not exists client_package_uses_appointment_idx on public.client_package_uses (appointment_id) where appointment_id is not null;
 -- the punch looks for ended appointments with a client and a service
 create index if not exists appointments_punch_idx on public.appointments (end_at)
   where lead_id is not null and service_id is not null and status in ('booked', 'confirmed', 'done');
 
--- ---- 3. who changed a session's tracking details (server only, no values) ------------------------------------------------------
+-- ---- 3. who changed a session's tracking details, and the values before (server only) ---------------------------------------
+-- prev_params / prev_notes: the row as it was before the change (medical: never to a browser). A purged client file takes the
+-- session away; client_session_edits_scrub() then empties prev_* of its edits (no foreign key on purpose — a key would stop the
+-- purge, and its removing action cannot be written here). who / when / which fields stay, as client_file_views.
 create table if not exists public.client_session_edits (
   id          uuid primary key default gen_random_uuid(),
   business_id uuid not null,
@@ -128,9 +170,16 @@ create table if not exists public.client_session_edits (
   session_id  uuid not null,
   user_id     uuid,
   at          timestamptz not null default clock_timestamp(),
-  fields      text[] not null default '{}'
+  fields      text[] not null default '{}',
+  prev_params jsonb,
+  prev_notes  text,
+  scrubbed_at timestamptz
 );
+alter table public.client_session_edits add column if not exists prev_params jsonb;
+alter table public.client_session_edits add column if not exists prev_notes  text;
+alter table public.client_session_edits add column if not exists scrubbed_at timestamptz;
 create index if not exists client_session_edits_session_idx on public.client_session_edits (session_id, at desc);
+create index if not exists client_session_edits_open_idx on public.client_session_edits (session_id) where scrubbed_at is null;
 create index if not exists client_session_edits_business_idx on public.client_session_edits (business_id, lead_id, at desc);
 alter table public.client_session_edits enable row level security;
 revoke all on public.client_session_edits from public, anon, authenticated, service_role;
@@ -159,20 +208,32 @@ begin
       raise exception 'a card''s treatment is set by the automatic punch only' using errcode = '23514';
     end if;
   end if;
-  -- the services: of this business, each once; changed only while the card is active
+  -- the services: of this business, each once; only on a recorded card; changed only while the card is active. Only the ids
+  -- ADDED must exist (one already on the card whose service was removed later is tolerated, and may be taken off).
+  -- services_set_at: when the services were set — the punch never takes an appointment that ended before it
   if tg_op = 'INSERT' or new.booking_service_ids is distinct from old.booking_service_ids then
     if tg_op = 'UPDATE' and old.status <> 'active' then
       raise exception 'a cancelled package does not change' using errcode = '23514';
     end if;
     new.booking_service_ids := coalesce(array(select distinct x from unnest(new.booking_service_ids) x where x is not null order by x), '{}');
+    if new.kind <> 'record' and cardinality(new.booking_service_ids) > 0 then
+      raise exception 'package_services_sale: services punch a recorded card only' using errcode = '23514';
+    end if;
     if cardinality(new.booking_service_ids) > 50 then
       raise exception 'package_services: up to 50 services' using errcode = '23514';
     end if;
-    select count(*) into n from public.booking_services s
-     where s.business_id = new.business_id and s.id = any (new.booking_service_ids);
-    if n <> cardinality(new.booking_service_ids) then
+    select count(*) into n
+      from (select x from unnest(new.booking_service_ids) x
+            except select y from unnest(case when tg_op = 'UPDATE' then old.booking_service_ids else '{}'::uuid[] end) y) added
+     where not exists (select 1 from public.booking_services s where s.business_id = new.business_id and s.id = added.x);
+    if n > 0 then
       raise exception 'package_services: a service of this business only' using errcode = '23503';
     end if;
+  end if;
+  if tg_op = 'INSERT' or new.booking_service_ids is distinct from old.booking_service_ids then
+    new.services_set_at := now();
+  else
+    new.services_set_at := old.services_set_at;
   end if;
   return new;
 end $$;
@@ -234,6 +295,34 @@ revoke execute on function public.client_sessions_appointment_check() from publi
 create or replace trigger b_client_sessions_appointment before insert or update on public.client_sessions
   for each row execute function public.client_sessions_appointment_check();
 
+-- the same two columns on a deduction (4200's client_package_uses_check does not know them). Reads no row: not security definer.
+create or replace function public.client_package_uses_appointment_check() returns trigger
+language plpgsql set search_path = public as $$
+begin
+  if tg_op = 'INSERT' then
+    if new.appointment_release is not null then
+      raise exception 'appointment_link: a new deduction is not released' using errcode = '23514';
+    end if;
+    if new.appointment_id is not null and coalesce(current_setting('dp.package_punch', true), '') <> 'on' then
+      raise exception 'appointment_link: only the automatic punch links a deduction to an appointment' using errcode = '42501';
+    end if;
+    return new;
+  end if;
+  if new.appointment_id is distinct from old.appointment_id then
+    raise exception 'appointment_link: a deduction keeps its appointment' using errcode = '23514';
+  end if;
+  if new.appointment_release is distinct from old.appointment_release
+     and (old.appointment_release is not null or new.returned_at is null
+          or coalesce(current_setting('dp.package_giveback', true), '') <> 'on') then
+    raise exception 'appointment_link: released only when its appointment changes' using errcode = '23514';
+  end if;
+  return new;
+end $$;
+revoke execute on function public.client_package_uses_appointment_check() from public, anon, authenticated;
+-- "c_": after 4200's b_client_package_uses_check
+create or replace trigger c_client_package_uses_appointment before insert or update on public.client_package_uses
+  for each row execute function public.client_package_uses_appointment_check();
+
 -- ---- 4. who works with the cards ------------------------------------------------------------------------------------------------
 create or replace function public.package_cards_allowed_for(p_user uuid, p_business uuid, p_lead uuid) returns boolean
 language sql stable security definer set search_path = public as $$
@@ -255,13 +344,19 @@ grant execute on function public.package_cards_allowed_for(uuid, uuid, uuid) to 
 create or replace function public.client_package_record_as(p_user uuid, p_business uuid, p_id uuid, p_lead uuid, p_name text,
   p_sessions int, p_service_ids uuid[], p_valid_until date, p_notes text, p_price numeric default null) returns uuid
 language plpgsql security definer set search_path = public as $$
-declare got record; acting constant boolean := auth.uid() is distinct from p_user;
+declare got record; acting constant boolean := auth.uid() is distinct from p_user; price numeric := 0;
   old_sub text := current_setting('request.jwt.claim.sub', true); old_claims text := current_setting('request.jwt.claims', true);
 begin
   if not public.package_cards_allowed_for(p_user, p_business, p_lead) then raise exception 'not allowed' using errcode = '42501'; end if;
   if p_id is null then raise exception 'package_id: the card''s id is fixed on the device' using errcode = '22023'; end if;
-  if p_price is not null and (p_price < 0 or p_price > 999999999999.99) then
-    raise exception 'package_price: a price from 0' using errcode = '22023';
+  -- a price only from a member who sees the money (access 'full' — as the money tables: finance_business_ids() and
+  -- my_access() <> 'register'); a calendar member's price is not kept (0), whatever was sent
+  if exists (select 1 from public.business_members m
+              where m.business_id = p_business and m.user_id = p_user and m.access = 'full' and m.role <> 'viewer') then
+    if p_price is not null and (p_price < 0 or p_price > 999999999999.99) then
+      raise exception 'package_price: a price from 0' using errcode = '22023';
+    end if;
+    price := round(coalesce(p_price, 0), 2);
   end if;
   select c.business_id, c.lead_id, c.kind into got from public.client_packages c where c.id = p_id;
   if found then
@@ -275,7 +370,7 @@ begin
   end if;
   insert into public.client_packages (id, business_id, user_id, lead_id, item_id, name, treatment_type_id, sessions_total, price,
                                       valid_until, notes, kind, booking_service_ids)
-  values (p_id, p_business, p_user, p_lead, null, btrim(coalesce(p_name, '')), null, p_sessions, round(coalesce(p_price, 0), 2),
+  values (p_id, p_business, p_user, p_lead, null, btrim(coalesce(p_name, '')), null, p_sessions, price,
           p_valid_until, btrim(coalesce(p_notes, '')), 'record', coalesce(p_service_ids, '{}'))
   on conflict (id) do nothing;
   if acting then
@@ -306,10 +401,11 @@ language plpgsql security definer set search_path = public as $$
 declare c record; out_ids uuid[]; acting constant boolean := auth.uid() is distinct from p_user;
   old_sub text := current_setting('request.jwt.claim.sub', true); old_claims text := current_setting('request.jwt.claims', true);
 begin
-  select x.id, x.lead_id, x.status into c from public.client_packages x where x.id = p_package and x.business_id = p_business for update;
+  select x.id, x.lead_id, x.status, x.kind into c from public.client_packages x where x.id = p_package and x.business_id = p_business for update;
   if not found or not public.package_cards_allowed_for(p_user, p_business, c.lead_id) then
     raise exception 'not allowed' using errcode = '42501';
   end if;
+  if c.kind <> 'record' then raise exception 'package_services_sale: services punch a recorded card only' using errcode = '23514'; end if;
   if c.status <> 'active' then raise exception 'package_cancelled: a cancelled package does not change' using errcode = '23514'; end if;
   if acting then
     perform set_config('request.jwt.claim.sub', p_user::text, true),
@@ -383,14 +479,14 @@ begin
   -- the client file's rule, and the opening is logged before anything is read (9100) — it refuses with 'not allowed'
   perform public.client_file_log_lead(p_user, p_business, lead);
   return query
-  select u.id, u.session_id, s.appointment_id, coalesce(s.at, u.used_at),
+  select u.id, u.session_id, coalesce(u.appointment_id, s.appointment_id), coalesce(s.at, u.used_at),
          case when u.returned_at is null
               then (row_number() over (partition by (u.returned_at is null) order by coalesce(s.at, u.used_at), u.used_at, u.id))::int end,
          a.staff_id, st.name, coalesce(s.params, '{}'::jsonb), coalesce(s.notes, ''), u.used_at, u.returned_at, u.return_reason,
-         (s.appointment_id is not null), e.at, e.user_id
+         (coalesce(u.appointment_id, s.appointment_id) is not null), e.at, e.user_id
     from public.client_package_uses u
     left join public.client_sessions s on s.id = u.session_id and s.business_id = p_business
-    left join public.appointments a on a.id = s.appointment_id and a.business_id = p_business
+    left join public.appointments a on a.id = coalesce(u.appointment_id, s.appointment_id) and a.business_id = p_business
     left join public.lead_staff st on st.id = a.staff_id and st.business_id = p_business
     left join lateral (select x.at, x.user_id from public.client_session_edits x
                         where x.session_id = u.session_id and x.business_id = p_business
@@ -459,31 +555,77 @@ begin
   if nn is distinct from s.notes then changed := changed || 'notes'::text; end if;
   if cardinality(changed) = 0 then return np; end if;
   update public.client_sessions set params = np, notes = nn where id = p_session and business_id = p_business;
-  insert into public.client_session_edits (business_id, lead_id, session_id, user_id, fields)
-  values (p_business, s.lead_id, p_session, p_user, changed);
+  insert into public.client_session_edits (business_id, lead_id, session_id, user_id, fields, prev_params, prev_notes)
+  values (p_business, s.lead_id, p_session, p_user, changed, s.params, s.notes);
   return np;
 end $$;
 revoke execute on function public.client_session_details_as(uuid, uuid, uuid, jsonb, text) from public, anon, authenticated;
 grant execute on function public.client_session_details_as(uuid, uuid, uuid, jsonb, text) to service_role;
 
+-- ---- 3 (cont.). a purged client file: the previous values of its sessions' edits are emptied --------------------------------
+-- client_file_purge (4100 / supabase/client-file-purge.sql) removes the sessions; this empties prev_params / prev_notes of every
+-- edit whose session is gone (who / when / which fields stay). The purge route calls it right after the purge; the automatic
+-- punch calls it on every run (every 5 minutes) as the safety net. Returns how many edits were emptied.
+create or replace function public.client_session_edits_scrub() returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  update public.client_session_edits e set prev_params = null, prev_notes = null, scrubbed_at = now()
+   where e.scrubbed_at is null and not exists (select 1 from public.client_sessions s where s.id = e.session_id);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.client_session_edits_scrub() from public, anon, authenticated;
+grant execute on function public.client_session_edits_scrub() to service_role;
+
+-- the tracking rows' signatures of one client (the current ones and the previous ones kept in the edits), for the purge route
+-- to remove from "client-files" — called BEFORE client_file_purge (which does not return them). The owner only, as the purge.
+create or replace function public.client_file_signature_paths(p_user uuid, p_business uuid, p_lead uuid) returns text[]
+language plpgsql stable security definer set search_path = public as $$
+declare out_p text[];
+begin
+  if not public.client_file_owner_for(p_user, p_business)
+     or not exists (select 1 from public.leads l where l.id = p_lead and l.business_id = p_business) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  select coalesce(array_agg(distinct x.p order by x.p), '{}') into out_p from (
+    select s.params ->> 'signature' as p from public.client_sessions s where s.business_id = p_business and s.lead_id = p_lead
+    union all
+    select e.prev_params ->> 'signature' from public.client_session_edits e where e.business_id = p_business and e.lead_id = p_lead) x
+   where x.p is not null and x.p like p_business::text || '/' || p_lead::text || '/%' and x.p !~ '\.\.';
+  return out_p;
+end $$;
+revoke execute on function public.client_file_signature_paths(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.client_file_signature_paths(uuid, uuid, uuid) to service_role;
+
 -- ---- 6. the automatic punch ----------------------------------------------------------------------------------------------------------
+-- An appointment is taken only when a card can punch it NOW (the same conditions in the selection as in the pick), so the
+-- 500 of a run are never filled with appointments nothing will punch.
+--   already punched = an active deduction or an active session of the appointment, or one given back by hand (a person
+--   decided; only the system's give-back — appointment_release — opens it again). The deduction remembers it after a purge.
+--   a card: recorded, active, of the business and the client, covering the service, its services set BEFORE the appointment
+--   ended (services_set_at — no punch backwards), not expired on the appointment's Israel date, a treatment left; oldest first.
 create or replace function public.package_auto_punch() returns int
 language plpgsql security definer set search_path = public as $$
 declare a record; c record; tid uuid; sid uuid; d date; n int := 0;
 begin
   -- one run at a time (pg_cron every 5 minutes; a run that is still working makes the next one wait for the one after)
   if not pg_try_advisory_xact_lock(hashtextextended('dp:package_auto_punch', 0)) then return 0; end if;
+  perform public.client_session_edits_scrub();
   for a in
-    select x.id, x.business_id, x.lead_id, x.service_id, x.start_at
+    select x.id, x.business_id, x.lead_id, x.service_id, x.start_at, x.end_at
       from public.appointments x
      where x.status in ('booked', 'confirmed', 'done') and x.lead_id is not null and x.service_id is not null
        and x.end_at <= now() - interval '10 minutes' and x.end_at > now() - interval '14 days'
-       -- not punched: no active session, and none cancelled by hand (a person decided; only the system's give-back re-opens it)
+       and not exists (select 1 from public.client_package_uses u
+                        where u.appointment_id = x.id and (u.returned_at is null or u.appointment_release is null))
        and not exists (select 1 from public.client_sessions s
                         where s.appointment_id = x.id and (s.cancelled_at is null or s.appointment_release is null))
        and exists (select 1 from public.client_packages p
-                    where p.business_id = x.business_id and p.lead_id = x.lead_id and p.status = 'active'
-                      and x.service_id = any (p.booking_service_ids))
+                    where p.business_id = x.business_id and p.lead_id = x.lead_id and p.status = 'active' and p.kind = 'record'
+                      and x.service_id = any (p.booking_service_ids) and p.services_set_at < x.end_at
+                      and (p.valid_until is null or p.valid_until >= (x.start_at at time zone 'Asia/Jerusalem')::date)
+                      and p.sessions_total > (select count(*) from public.client_package_uses u where u.package_id = p.id and u.returned_at is null))
      order by x.end_at, x.id
      limit 500
      -- a change of the appointment (cancel, move) waits for this punch, and then gives it back; one being changed now is
@@ -494,9 +636,9 @@ begin
     begin
       select p.id, p.name, p.treatment_type_id, p.client_treatment_id, p.sold_on into c
         from public.client_packages p
-       where p.business_id = a.business_id and p.lead_id = a.lead_id and p.status = 'active'
-         and a.service_id = any (p.booking_service_ids)
-         and p.sold_on <= d and (p.valid_until is null or p.valid_until >= d)
+       where p.business_id = a.business_id and p.lead_id = a.lead_id and p.status = 'active' and p.kind = 'record'
+         and a.service_id = any (p.booking_service_ids) and p.services_set_at < a.end_at
+         and (p.valid_until is null or p.valid_until >= d)
          and p.sessions_total > (select count(*) from public.client_package_uses u where u.package_id = p.id and u.returned_at is null)
        order by p.sold_on, p.created_at, p.id
        limit 1
@@ -514,8 +656,8 @@ begin
         sid := gen_random_uuid();
         insert into public.client_sessions (id, business_id, treatment_id, lead_id, at, by_user, notes, appointment_id)
         values (sid, a.business_id, tid, a.lead_id, a.start_at, null, '', a.id);
-        insert into public.client_package_uses (business_id, package_id, lead_id, session_id, user_id)
-        values (a.business_id, c.id, a.lead_id, sid, null);
+        insert into public.client_package_uses (business_id, package_id, lead_id, session_id, user_id, appointment_id)
+        values (a.business_id, c.id, a.lead_id, sid, null, a.id);
         perform set_config('dp.package_punch', '', true);
         n := n + 1;
       end if;
@@ -530,22 +672,43 @@ revoke execute on function public.package_auto_punch() from public, anon, authen
 grant execute on function public.package_auto_punch() to service_role;
 
 -- ---- 7. the give-back: the appointment changed -------------------------------------------------------------------------------------
+--   cancelled / no-show / another client / another service / moved to after now → the active session is cancelled (4200's
+--   client_sessions_cancelled returns its deduction), and a deduction whose session is gone (a purged client file) is returned
+--   directly, with the same reason. Both carry appointment_release: the punch may come again when the appointment qualifies.
+--   A time corrected inside the past: no give-back — the active session's time follows the appointment.
 create or replace function public.appointment_package_giveback() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare why text; rel text;
+declare why text; rel text; ids uuid[];
 begin
   if new.status is distinct from old.status and new.status = 'cancelled' then why := 'התור בוטל'; rel := 'cancelled';
   elsif new.status is distinct from old.status and new.status = 'no_show' then why := 'לא הגיע/ה'; rel := 'no_show';
   elsif new.lead_id is distinct from old.lead_id then why := 'הלקוח/ה בתור שונה'; rel := 'client';
   elsif new.service_id is distinct from old.service_id then why := 'השירות שונה'; rel := 'service';
   elsif new.start_at is distinct from old.start_at and new.start_at > now() then why := 'התור הוזז'; rel := 'moved';
-  else return null;
+  else
+    if new.start_at is distinct from old.start_at then
+      update public.client_sessions set at = new.start_at
+       where appointment_id = new.id and cancelled_at is null and at is distinct from new.start_at;
+    end if;
+    return null;
   end if;
-  if not exists (select 1 from public.client_sessions s where s.appointment_id = new.id and s.cancelled_at is null) then return null; end if;
+  if not exists (select 1 from public.client_sessions s where s.appointment_id = new.id and s.cancelled_at is null)
+     and not exists (select 1 from public.client_package_uses u where u.appointment_id = new.id and u.returned_at is null) then
+    return null;
+  end if;
   perform set_config('dp.package_giveback', 'on', true);
-  -- 4200's client_sessions_cancelled gives the deduction back ("הטיפול בוטל: …")
-  update public.client_sessions set cancelled_at = now(), cancel_reason = why, appointment_release = rel
-   where appointment_id = new.id and cancelled_at is null;
+  with s as (
+    update public.client_sessions set cancelled_at = now(), cancel_reason = why, appointment_release = rel
+     where appointment_id = new.id and cancelled_at is null
+    returning id)
+  select coalesce(array_agg(id), '{}') into ids from s;
+  -- (4200's trigger has returned their deductions by now — at the end of the statement above)
+  update public.client_package_uses set appointment_release = rel
+   where appointment_id = new.id and session_id = any (ids) and returned_at is not null and appointment_release is null;
+  -- a deduction still active: its session is gone (a purged client file) — returned here
+  update public.client_package_uses
+     set returned_at = now(), return_reason = left('הטיפול בוטל: ' || why, 300), appointment_release = rel
+   where appointment_id = new.id and returned_at is null;
   perform set_config('dp.package_giveback', '', true);
   return null;
 end $$;
@@ -555,6 +718,49 @@ create or replace trigger z_appointment_package_giveback after update of status,
   when (old.status is distinct from new.status or old.start_at is distinct from new.start_at
         or old.service_id is distinct from new.service_id or old.lead_id is distinct from new.lead_id)
   execute function public.appointment_package_giveback();
+
+-- ---- 7 (cont.). the card that punched an appointment — for the appointment's sheet (no health data, no money) ------------------
+--   one row per deduction of the appointment (the active one first): the card, its kind, the punch's number on the card (1..n
+--   among its active deductions, by time; null when given back), the card's total and what is left, when, and why given back
+create or replace function public.appointment_card_as(p_user uuid, p_business uuid, p_appointment uuid)
+returns table (package_id uuid, name text, kind text, number int, sessions_total int, remaining int, used_at timestamptz,
+               returned_at timestamptz, return_reason text)
+language plpgsql stable security definer set search_path = public as $$
+#variable_conflict use_column
+declare lead uuid;
+begin
+  select a.lead_id into lead from public.appointments a where a.id = p_appointment and a.business_id = p_business;
+  if not found or (lead is not null and not public.package_cards_allowed_for(p_user, p_business, lead))
+     or (lead is null and not exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
+                                       and m.role <> 'viewer' and m.access in ('full', 'calendar', 'agenda'))) then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  return query
+  select p.id, p.name, p.kind,
+         case when u.returned_at is null then
+           (select count(*)::int from public.client_package_uses v left join public.client_sessions vs on vs.id = v.session_id
+             where v.package_id = p.id and v.returned_at is null
+               and (coalesce(vs.at, v.used_at), v.used_at, v.id) <= (coalesce(us.at, u.used_at), u.used_at, u.id)) end,
+         p.sessions_total,
+         (p.sessions_total - (select count(*) from public.client_package_uses v where v.package_id = p.id and v.returned_at is null))::int,
+         u.used_at, u.returned_at, u.return_reason
+    from public.client_package_uses u
+    join public.client_packages p on p.id = u.package_id and p.business_id = p_business
+    left join public.client_sessions us on us.id = u.session_id
+   where u.appointment_id = p_appointment and u.business_id = p_business
+   order by (u.returned_at is null) desc, u.used_at desc, u.id;
+end $$;
+revoke execute on function public.appointment_card_as(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.appointment_card_as(uuid, uuid, uuid) to service_role;
+
+create or replace function public.appointment_card(p_appointment uuid)
+returns table (package_id uuid, name text, kind text, number int, sessions_total int, remaining int, used_at timestamptz,
+               returned_at timestamptz, return_reason text)
+language sql stable security definer set search_path = public as $$
+  select * from public.appointment_card_as(auth.uid(), public.current_business_id(), p_appointment);
+$$;
+revoke execute on function public.appointment_card(uuid) from public, anon;
+grant execute on function public.appointment_card(uuid) to authenticated;
 
 -- ---- 8. 4200's view, with the kind, the services and the card's treatment at the end ------------------------------------------------
 create or replace view public.client_package_status with (security_invoker = true) as

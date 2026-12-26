@@ -114,7 +114,7 @@ insert into public.client_package_uses (business_id, package_id, lead_id, sessio
   (:'A', '00000000-0000-0000-0000-00009300d0a1', :'NOA', '00000000-0000-0000-0000-000093003001'),
   (:'B', '00000000-0000-0000-0000-00009300d0b1', :'MICH', '00000000-0000-0000-0000-000093003009');
 create or replace function pg_temp.snap() returns table (t text, r jsonb) language sql as $$
-  select 'pk', to_jsonb(p) - 'booking_service_ids' - 'kind' - 'client_treatment_id' from public.client_packages p
+  select 'pk', to_jsonb(p) - 'booking_service_ids' - 'kind' - 'client_treatment_id' - 'services_set_at' from public.client_packages p
    where p.business_id in ('00000000-0000-0000-0000-00009300b001', '00000000-0000-0000-0000-00009300b002')
   union all select 'use', to_jsonb(u) from public.client_package_uses u
    where u.business_id in ('00000000-0000-0000-0000-00009300b001', '00000000-0000-0000-0000-00009300b002')
@@ -164,6 +164,13 @@ select pg_temp.check((select (a.action, a.actor_id::text, a.actor_kind, a.detail
 select pg_temp.as_(:'GAL');
 select public.client_package_record('00000000-0000-0000-0000-00009300d003', :'DANA', 'כרטיסיה', 4, array[:'S1']::uuid[], null, '', null);
 select pg_temp.check(pg_temp.used('00000000-0000-0000-0000-00009300d003') = 0, 'Gal records a card');
+-- a price only from who sees the money: Gal's is not kept (and a bad one is not even looked at)
+select public.client_package_record('00000000-0000-0000-0000-00009300d00a', :'DANA', 'עם מחיר', 2, '{}', null, '', 300);
+select public.client_package_record('00000000-0000-0000-0000-00009300d00b', :'DANA', 'מחיר רע', 2, '{}', null, '', -5);
+select pg_temp.as_(null, 'postgres');
+select pg_temp.check((select bool_and(price = 0) and count(*) = 2 from public.client_packages
+  where id in ('00000000-0000-0000-0000-00009300d00a', '00000000-0000-0000-0000-00009300d00b')),
+  'Gal (calendar): the price she sent is not kept');
 -- Karin ("יומן בלבד"): a client of the calendar, or one she opened herself — never another
 select pg_temp.as_(:'KAR');
 select pg_temp.refused_with(format($$select public.client_package_record(gen_random_uuid(), %L, 'x', 2, '{}', null, '', null)$$, :'DANA'),
@@ -197,6 +204,13 @@ select pg_temp.as_(null, 'service_role');
 select public.client_package_record_as(:'GAL', :'A', '00000000-0000-0000-0000-00009300d006', :'NOA', 'מהשרת', 2, '{}', null, '', null);
 select pg_temp.check((select a.actor_id::text = :'GAL' and a.actor_kind = 'member' from public.finance_audit_log a
   where a.entity_id = '00000000-0000-0000-0000-00009300d006' and a.action = 'package.sold'), 'from the server: Gal named as who recorded');
+select public.client_package_record_as(:'GAL', :'A', '00000000-0000-0000-0000-00009300d00c', :'NOA', 'מהשרת עם מחיר', 2, '{}', null, '', 250);
+select public.client_package_record_as(:'OA', :'A', '00000000-0000-0000-0000-00009300d00d', :'NOA', 'של הבעלים', 2, '{}', null, '', 250);
+select pg_temp.as_(null, 'postgres');
+select pg_temp.check((select string_agg(price::text, ',' order by id) = '0.00,250.00' from public.client_packages
+  where id in ('00000000-0000-0000-0000-00009300d00c', '00000000-0000-0000-0000-00009300d00d')),
+  'from the server: the price kept for the owner only, not for Gal');
+select pg_temp.as_(null, 'service_role');
 select pg_temp.check(auth.uid() is null, 'the server''s own identity put back after the call');
 select pg_temp.refused_with(format($$select public.client_package_record_as(%L, %L, gen_random_uuid(), %L, 'x', 1, '{}', null, '', null)$$, :'KA', :'A', :'NOA'),
   'not allowed', 'the server for a cashier: refused');
@@ -234,6 +248,17 @@ insert into public.client_packages (id, user_id, lead_id, name, sessions_total, 
 select pg_temp.issue('package:00000000-0000-0000-0000-00009300d007', :'DANA', 500);
 select pg_temp.check((select kind = 'sale' and document_id is not null and paid = 500 and doc_type = 320 and remaining = 3
   from public.client_package_status where id = '00000000-0000-0000-0000-00009300d007'), 'a sale package: its document linked and paid, as before');
+-- services: a recorded card's only
+select pg_temp.refused_with(format($$select public.client_package_set_services('00000000-0000-0000-0000-00009300d007', array[%L]::uuid[])$$, :'S1'),
+  'package_services_sale', 'a sale package gets no services');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.refused_with(format($$select public.client_package_set_services_as(%L, %L, '00000000-0000-0000-0000-00009300d007', array[%L]::uuid[])$$, :'OA', :'A', :'S1'),
+  'package_services_sale', 'a sale package gets no services (the server)');
+select pg_temp.as_(null, 'postgres');
+select pg_temp.refused_with(format($$insert into public.client_packages (user_id, business_id, lead_id, name, sessions_total, price, booking_service_ids)
+  values (%L, %L, %L, 'x', 2, 100, array[%L]::uuid[])$$, :'OA', :'A', :'DANA', :'S1'), 'package_services_sale', 'a sale package is sold without services');
+select pg_temp.check((select booking_service_ids = '{}' from public.client_packages where id = '00000000-0000-0000-0000-00009300d007'), 'the sale package: no services');
+select pg_temp.as_(:'OA');
 select pg_temp.check((select kind = 'record' and document_id is null and paid = 0 from public.client_package_status
   where id = '00000000-0000-0000-0000-00009300d002'), 'the money view tells the kind (the screens leave a recorded card out of "unpaid")');
 
@@ -251,9 +276,32 @@ select pg_temp.refused_with(format($$select public.client_package_set_services('
   'package_cancelled', 'a cancelled card''s services do not change');
 select pg_temp.check((select count(*) = 1 from public.finance_audit_log where entity_id = '00000000-0000-0000-0000-00009300d004' and action = 'package.services'),
   'package.services in the audit log');
+-- services_set_at: set by the database on every change of the services, kept otherwise
+select pg_temp.as_(null, 'postgres');
+set local session_replication_role = replica;
+update public.client_packages set services_set_at = now() - interval '9 days',
+  booking_service_ids = array[:'S1', '00000000-0000-0000-0000-00009300e0ff']::uuid[]   -- a service removed since
+ where id = '00000000-0000-0000-0000-00009300d003';
+set local session_replication_role = origin;
+update public.client_packages set notes = 'הערה' where id = '00000000-0000-0000-0000-00009300d003';
+select pg_temp.check((select services_set_at = now() - interval '9 days' from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
+  'another change: services_set_at kept');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.client_package_set_services_as(:'OA', :'A', '00000000-0000-0000-0000-00009300d003',
+  array[:'S1', :'S2', '00000000-0000-0000-0000-00009300e0ff']::uuid[]) @> array[:'S2']::uuid[],
+  'a removed service already on the card is tolerated when adding another');
+select pg_temp.as_(null, 'postgres');
+select pg_temp.check((select services_set_at = now() from public.client_packages where id = '00000000-0000-0000-0000-00009300d003'),
+  'the services changed: services_set_at is now');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.client_package_set_services_as(:'OA', :'A', '00000000-0000-0000-0000-00009300d003', array[:'S1']::uuid[]) = array[:'S1']::uuid[],
+  'a removed service taken off');
+select pg_temp.refused_with(format($$select public.client_package_set_services_as(%L, %L, '00000000-0000-0000-0000-00009300d003',
+  array[%L, '00000000-0000-0000-0000-00009300e0ff']::uuid[])$$, :'OA', :'A', :'S1'), 'package_services', 'a removed service is not added again');
+select pg_temp.as_(:'OA');
 -- the counts: Gal sees the sale package too — without its price, document or payments
 select pg_temp.as_(:'GAL');
-select pg_temp.check((select count(*) = 3 and bool_or(kind = 'sale') from public.client_package_cards(:'DANA')),
+select pg_temp.check((select count(*) = 5 and bool_or(kind = 'sale') from public.client_package_cards(:'DANA')),
   'Gal: Dana''s cards, the sale package among them');
 select pg_temp.check((select (sessions_total, used, remaining, state) = (3, 0, 3, 'active') from public.client_package_cards(:'DANA')
   where id = '00000000-0000-0000-0000-00009300d007'), 'the counts of a card');
@@ -278,6 +326,12 @@ insert into public.client_packages (id, user_id, business_id, lead_id, name, ses
   ('00000000-0000-0000-0000-00009300d103', :'OA', :'A', :'RONI', 'פגה', 3, 0, 'record', array[:'S1']::uuid[], public.il_today() - 12, public.il_today() - 4),
   ('00000000-0000-0000-0000-00009300d104', :'OA', :'A', :'DANA', 'אחת', 1, 0, 'record', array[:'S2']::uuid[], public.il_today() - 12, null),
   ('00000000-0000-0000-0000-00009300d109', :'OB', :'B', :'MICH', 'של ב', 2, 0, 'record', array[:'S9']::uuid[], public.il_today() - 12, null);
+-- (as if recorded on their sale day: the database sets services_set_at to now — moved back here, bypassing the triggers)
+set local session_replication_role = replica;
+update public.client_packages set services_set_at = sold_on::timestamp at time zone 'Asia/Jerusalem'
+ where id in ('00000000-0000-0000-0000-00009300d101', '00000000-0000-0000-0000-00009300d102', '00000000-0000-0000-0000-00009300d103',
+              '00000000-0000-0000-0000-00009300d104', '00000000-0000-0000-0000-00009300d109');
+set local session_replication_role = origin;
 select pg_temp.appt('00000000-0000-0000-0000-000093001001', :'A', :'MAYA', :'S1', interval '3 days', 'done', :'ST1');       -- punched: the oldest card
 select pg_temp.appt('00000000-0000-0000-0000-000093001002', :'A', :'MAYA', :'S3', interval '3 days 2 hours');               -- a service not covered
 select pg_temp.appt('00000000-0000-0000-0000-000093001003', :'A', :'MAYA', :'S1', interval '12 days');                      -- before both cards were sold
@@ -290,6 +344,7 @@ select pg_temp.appt('00000000-0000-0000-0000-000093001009', :'A', :'DANA', :'S2'
 select pg_temp.appt('00000000-0000-0000-0000-000093001010', :'A', :'DANA', :'S2', interval '3 days 4 hours');               -- used up
 select pg_temp.appt('00000000-0000-0000-0000-000093001019', :'B', :'MICH', :'S9', interval '1 day');                        -- clinic B's own
 select pg_temp.appt('00000000-0000-0000-0000-000093001020', :'A', :'MAYA', :'S1', interval '20 days');                      -- older than 14 days
+select pg_temp.appt('00000000-0000-0000-0000-000093001011', :'A', :'NOA', :'S1', interval '2 days 5 hours');                -- Noa's card: its services set today
 
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check(public.package_auto_punch() = 5, 'the punch: five appointments punched');
@@ -305,7 +360,9 @@ select pg_temp.check(pg_temp.used('00000000-0000-0000-0000-00009300d101') = 2 an
 select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001002') + pg_temp.punched('00000000-0000-0000-0000-000093001003')
   + pg_temp.punched('00000000-0000-0000-0000-000093001004') + pg_temp.punched('00000000-0000-0000-0000-000093001006')
   + pg_temp.punched('00000000-0000-0000-0000-000093001020') = 0,
-  'not punched: a service not covered, before the sale, not over 10 minutes, cancelled, older than 14 days');
+  'not punched: a service not covered, before the services were set, not over 10 minutes, cancelled, older than 14 days');
+select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001011') = 0,
+  'a card recorded today (its services set now) does not punch an appointment that ended before');
 select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001007') = 1 and pg_temp.punched('00000000-0000-0000-0000-000093001008') = 0,
   'an expired card: the appointment of its valid days only');
 select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001009') = 1 and pg_temp.punched('00000000-0000-0000-0000-000093001010') = 0,
@@ -330,6 +387,18 @@ select pg_temp.refused_with($$update public.client_sessions set appointment_id =
   'keeps its appointment', 'a session keeps its appointment');
 select pg_temp.refused_with($$update public.client_sessions set appointment_release = 'moved' where appointment_id = '00000000-0000-0000-0000-000093001001'$$,
   'released only', 'released only by the give-back');
+-- the deduction knows its appointment too, set by the punch only
+select pg_temp.check((select count(*) = 1 from public.client_package_uses where appointment_id = '00000000-0000-0000-0000-000093001001' and returned_at is null),
+  'the deduction carries its appointment');
+select pg_temp.refused_with($$update public.client_package_uses set appointment_id = null where appointment_id = '00000000-0000-0000-0000-000093001001'$$,
+  'keeps its appointment', 'a deduction keeps its appointment');
+select pg_temp.refused_with($$update public.client_package_uses set appointment_release = 'moved' where appointment_id = '00000000-0000-0000-0000-000093001001'$$,
+  'released only', 'a deduction released only by the give-back');
+insert into public.client_sessions (id, business_id, treatment_id, lead_id, at, notes) values
+  ('00000000-0000-0000-0000-000093003002', :'A', '00000000-0000-0000-0000-000093002001', :'NOA', now() - interval '1 day', '');
+select pg_temp.refused_with(format($$insert into public.client_package_uses (business_id, package_id, lead_id, session_id, appointment_id)
+  values (%L, '00000000-0000-0000-0000-00009300d0a1', %L, '00000000-0000-0000-0000-000093003002', '00000000-0000-0000-0000-000093001002')$$, :'A', :'NOA'),
+  'only the automatic punch', 'only the punch links a deduction to an appointment');
 
 -- ======================================================================================================================
 -- 4. the give-back: cancelled / no-show / moved / another service — whoever changes the appointment
@@ -380,6 +449,8 @@ select pg_temp.as_(null, 'postgres');
 select pg_temp.check((select string_agg(cancel_reason, ',' order by appointment_id) = 'השירות שונה,השירות שונה' from public.client_sessions
   where appointment_id in ('00000000-0000-0000-0000-000093001023', '00000000-0000-0000-0000-000093001024')), 'another service: given back');
 select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001022') = 1, 'a time corrected inside the past keeps the punch');
+select pg_temp.check((select s.at = a.start_at from public.client_sessions s join public.appointments a on a.id = s.appointment_id
+  where s.appointment_id = '00000000-0000-0000-0000-000093001022' and s.cancelled_at is null), '... and the session''s time follows the appointment');
 -- the moved one is over again (as if a week went by): punched again; another covered service — punched again; not covered — not
 update public.appointments set start_at = now() - interval '3 hours', end_at = now() - interval '150 minutes'
  where id = '00000000-0000-0000-0000-000093001021';
@@ -417,7 +488,8 @@ select pg_temp.check(public.client_session_details_as(:'OA', :'A', (select id fr
   'the tracking row saved (trimmed)');
 select pg_temp.check((select notes = 'טופל' from public.client_sessions where id = (select id from one_session)), 'its notes');
 select pg_temp.check((select user_id::text = :'OA' and fields = array['areas', 'energy', 'fluence', 'hz', 'signature', 'notes']
-  from public.client_session_edits where session_id = (select id from one_session)), 'who and when, which fields — no values');
+    and prev_params = '{}'::jsonb and prev_notes = ''
+  from public.client_session_edits where session_id = (select id from one_session)), 'who and when, which fields, and the values before');
 select pg_temp.refused_with(format($$select public.client_session_details_as(%L, %L, %L, '{"color": "red"}', null)$$, :'OA', :'A', (select id from one_session)),
   'session_params_key', 'an unknown field is refused');
 select pg_temp.refused_with(format($$select public.client_session_details_as(%L, %L, %L, '{"fluence": 1000.5}', null)$$, :'OA', :'A', (select id from one_session)),
@@ -440,6 +512,11 @@ select pg_temp.refused_with(format($$select public.client_session_details_as(%L,
 select pg_temp.check(public.client_session_details_as(:'GAL', :'A', (select id from one_session), null, 'גל') ? 'fluence', 'Gal: notes only, the params kept');
 select pg_temp.check(not (public.client_session_details_as(:'KAR', :'A', (select id from one_session), '{"hz": null, "fluence": 10}', null) ? 'hz'),
   'Karin (a calendar client): a field cleared');
+-- (the row is sent whole: what is not sent is cleared)
+select pg_temp.check((select prev_params ->> 'fluence' = '12.5' and prev_params ->> 'hz' = '2' and prev_notes = 'גל'
+    and fields = array['areas', 'energy', 'fluence', 'hz', 'signature']
+  from public.client_session_edits where session_id = (select id from one_session) order by at desc, id desc limit 1),
+  'the last change: the values before it');
 -- who may not
 select pg_temp.refused_with(format($$select public.client_session_details_as(%L, %L, %L, '{}', null)$$, :'ED', :'A', (select id from one_session)),
   'not allowed', 'a full editor not marked for the client file: no health data');
@@ -472,6 +549,93 @@ select pg_temp.refused_with(format($$select * from public.client_package_session
   'not allowed', 'another business: no sessions');
 select pg_temp.refused_with(format($$select * from public.client_package_sessions_as(%L, %L, '00000000-0000-0000-0000-00009300d008')$$, :'KAR', :'A'),
   'not allowed', 'Karin: Tal is not in the calendar');
+
+-- ======================================================================================================================
+-- 7. the appointment's card (the appointment sheet)
+-- ======================================================================================================================
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select package_id = '00000000-0000-0000-0000-00009300d101' and returned_at is not null and number is null
+    and return_reason = 'הטיפול בוטל: התור בוטל'
+  from public.appointment_card_as(:'GAL', :'A', '00000000-0000-0000-0000-000093001001') limit 1), 'a cancelled appointment: its card, the punch returned');
+select pg_temp.check((select package_id in ('00000000-0000-0000-0000-00009300d101', '00000000-0000-0000-0000-00009300d102')
+    and returned_at is null and number between 1 and 3 and kind = 'record'
+    and remaining = sessions_total - pg_temp.used(package_id)
+    and number = (select n from (select v.id, row_number() over (order by coalesce(vs.at, v.used_at), v.used_at, v.id) n
+                                   from public.client_package_uses v left join public.client_sessions vs on vs.id = v.session_id
+                                  where v.package_id = c.package_id and v.returned_at is null) z
+                   where z.id = (select u.id from public.client_package_uses u
+                                  where u.appointment_id = '00000000-0000-0000-0000-000093001025' and u.returned_at is null))
+  from public.appointment_card_as(:'GAL', :'A', '00000000-0000-0000-0000-000093001025') c), 'a punched appointment: the card, the punch''s number');
+select pg_temp.as_(:'GAL');
+select pg_temp.check((select count(*) = 1 from public.appointment_card('00000000-0000-0000-0000-000093001025')), 'Gal, from the browser');
+select pg_temp.check((select bool_and(a not in ('price', 'document_id', 'paid', 'params', 'notes')) from pg_proc p, unnest(p.proargnames) a
+  where p.oid = 'public.appointment_card(uuid)'::regprocedure), 'no money, no health data');
+select pg_temp.as_(:'KAR');
+select pg_temp.check((select count(*) = 1 from public.appointment_card('00000000-0000-0000-0000-000093001009')),
+  'Karin: an appointment of the calendar (Dana is in it now)');
+select pg_temp.as_(:'VA');
+select pg_temp.refused_with($$select * from public.appointment_card('00000000-0000-0000-0000-000093001025')$$, 'not allowed', 'a viewer: no');
+select pg_temp.as_(:'KA');
+select pg_temp.refused_with($$select * from public.appointment_card('00000000-0000-0000-0000-000093001025')$$, 'not allowed', 'a cashier: no');
+select pg_temp.as_(:'OB');
+select pg_temp.refused_with($$select * from public.appointment_card('00000000-0000-0000-0000-000093001025')$$, 'not allowed', 'another business: no');
+
+-- ======================================================================================================================
+-- 8. a purged client file: the punch never comes again, the give-back still returns it; the previous values emptied
+-- ======================================================================================================================
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.client_file_signature_paths(:'OA', :'A', :'MAYA') = array[:'A' || '/' || :'MAYA' || '/sig.png'],
+  'the signatures of the tracking rows, for the purge route (before the purge)');
+select pg_temp.refused_with(format($$select public.client_file_signature_paths(%L, %L, %L)$$, :'GAL', :'A', :'MAYA'), 'not allowed',
+  'the signatures: the owner only');
+select pg_temp.refused_with(format($$select public.client_file_signature_paths(%L, %L, %L)$$, :'OB', :'B', :'MAYA'), 'not allowed',
+  'the signatures: not another business''s client');
+select public.client_file_purge(:'OA', :'A', :'MAYA');
+select pg_temp.check((select count(*) = 0 from public.client_sessions where lead_id = :'MAYA'), 'Maya''s client file purged');
+select pg_temp.check((select count(*) > 0 and bool_and(session_id is null) from public.client_package_uses
+  where appointment_id = '00000000-0000-0000-0000-000093001025' and returned_at is null), 'the deduction stays, without its session');
+select pg_temp.check(public.client_session_edits_scrub() >= 2, 'the previous values of the purged sessions emptied');
+select pg_temp.check((select count(*) > 0 and bool_and(prev_params is null and prev_notes is null and scrubbed_at is not null)
+  from public.client_session_edits where lead_id = :'MAYA'), '... who and when kept');
+select pg_temp.check(public.client_session_edits_scrub() = 0, 'the scrub again: nothing');
+select public.package_auto_punch();
+select pg_temp.check((select count(*) = 1 from public.client_package_uses where appointment_id = '00000000-0000-0000-0000-000093001025' and returned_at is null)
+  and (select count(*) = 0 from public.client_sessions where appointment_id = '00000000-0000-0000-0000-000093001025'),
+  'after the purge: not punched again');
+update public.appointments set status = 'cancelled' where id = '00000000-0000-0000-0000-000093001025';
+select pg_temp.check((select returned_at is not null and return_reason = 'הטיפול בוטל: התור בוטל' and appointment_release = 'cancelled'
+  from public.client_package_uses where appointment_id = '00000000-0000-0000-0000-000093001025'), 'cancelled after the purge: the punch returned');
+update public.appointments set status = 'done' where id = '00000000-0000-0000-0000-000093001025';
+select public.package_auto_punch();
+select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001025') = 1
+  and (select count(*) = 1 from public.client_package_uses where appointment_id = '00000000-0000-0000-0000-000093001025' and returned_at is null),
+  'restored: punched again, under a new treatment of the card');
+select pg_temp.check((select count(*) = 1 from public.client_package_uses where appointment_id = '00000000-0000-0000-0000-000093001001'
+  and returned_at is not null and appointment_release = 'cancelled'), 'a give-back marks the deduction too');
+
+-- ======================================================================================================================
+-- 9. a run takes only appointments a card can punch now: 501 that cannot never hide one that can
+-- ======================================================================================================================
+\set LIA  '00000000-0000-0000-0000-00009300c006'
+\set ST2  '00000000-0000-0000-0000-00009300f002'
+select pg_temp.as_(null, 'postgres');
+insert into public.leads (id, user_id, business_id, name, phone) values (:'LIA', :'OA', :'A', 'ליה', '0500000006');
+insert into public.lead_staff (id, business_id, name, phone, practitioner, color) values (:'ST2', :'A', 'מטפלת ב', null, true, 'blue');
+insert into public.client_packages (id, user_id, business_id, lead_id, name, sessions_total, price, kind, booking_service_ids, sold_on, valid_until) values
+  ('00000000-0000-0000-0000-00009300d201', :'OA', :'A', :'LIA', 'פגה', 3, 0, 'record', array[:'S3']::uuid[], public.il_today() - 13, public.il_today() - 12),
+  ('00000000-0000-0000-0000-00009300d202', :'OA', :'A', :'LIA', 'בתוקף', 3, 0, 'record', array[:'S1']::uuid[], public.il_today() - 13, null);
+set local session_replication_role = replica;
+update public.client_packages set services_set_at = now() - interval '13 days'
+ where id in ('00000000-0000-0000-0000-00009300d201', '00000000-0000-0000-0000-00009300d202');
+set local session_replication_role = origin;
+insert into public.appointments (user_id, business_id, lead_id, service_id, name, start_at, end_at, status, staff_id)
+select :'OA', :'A', :'LIA', :'S3', 'ליה', now() - interval '11 days' + g * interval '15 minutes',
+       now() - interval '11 days' + g * interval '15 minutes' + interval '10 minutes', 'done', :'ST2'
+  from generate_series(0, 500) g;
+select pg_temp.appt('00000000-0000-0000-0000-000093001030', :'A', :'LIA', :'S1', interval '1 day', 'done', :'ST2');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.package_auto_punch() = 1, 'the punchable one found behind 501 appointments of an expired card');
+select pg_temp.check(pg_temp.punched('00000000-0000-0000-0000-000093001030') = 1, '... its own');
 
 -- the old rows of both clinics, after everything: as they were
 select pg_temp.as_(null, 'postgres');
