@@ -5,6 +5,7 @@
  * the same answers. Also a service-role client for the routes (`mailServerDb`): REST / RPC through FakeSupabase.handle, and the
  * bucket mail-invoices kept here with its bytes (upload, download, remove, a signed link).
  */
+import { GMAIL_LINK_SQL } from '../src/features/mail-invoices/mail-invoices';
 import { randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 
@@ -24,7 +25,7 @@ const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u00
 let seq = 0;
 const code10 = () => { let c = ''; while (c.length < 10) c += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]; return c; };
 
-export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_ai_finish|file_edit_as|file_reread_as)$/;
+export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as)$/;
 
 export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now()): Answer {
   const iso = () => new Date(now()).toISOString();
@@ -44,10 +45,12 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
   const newInbox = (b: string, u: string) => {
     let c = code10(); while (inboxes().some((x) => x.code === c)) c = code10();
     inboxes().push({ id: randomUUID(), business_id: b, code: c, active: true, created_by: u, created_at: iso(), replaced_at: null,
-      gmail_confirm_code: null, gmail_confirm_url: null, gmail_confirm_at: null });
+      gmail_confirm_code: null, gmail_confirm_url: null, gmail_confirm_verified: null, gmail_confirm_at: null });
     return c;
   };
-  const msgJson = (m: Row, created: boolean) => ({ id: m.id, business_id: m.business_id, status: m.status, reason: m.reason, files_count: m.files_count, created, stored: true });
+  const msgJson = (m: Row, created: boolean) => ({ id: m.id, business_id: m.business_id, status: m.status, reason: m.reason, files_count: m.files_count,
+    processing_until: m.processing_until ?? null, created, stored: true });
+  const lease = () => new Date(now() + 90_000).toISOString();
   const count = (m: Row) => { m.files_count = Math.min(1000, files().filter((f) => f.message_id === m.id).length + m.duplicate_file_ids.length); };
   const dayStart = () => `${ilDay(now())}`, monthStart = () => ilMonth(now());
   switch (fn) {
@@ -65,20 +68,24 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
     case 'mail_invoice_inbox_as': {
       if (role(a.p_user, a.p_business) !== 'owner') return refuse;
       const r = inboxes().find((i) => i.business_id === a.p_business && i.active);
-      return ok(r ? { id: r.id, code: r.code, created_at: r.created_at, gmail_confirm_code: r.gmail_confirm_code, gmail_confirm_url: r.gmail_confirm_url, gmail_confirm_at: r.gmail_confirm_at } : null);
+      return ok(r ? { id: r.id, code: r.code, created_at: r.created_at, gmail_confirm_code: r.gmail_confirm_code, gmail_confirm_url: r.gmail_confirm_url,
+        gmail_confirm_verified: r.gmail_confirm_verified, gmail_confirm_at: r.gmail_confirm_at } : null);
     }
     case 'mail_invoice_inbox_lookup': {
       const c = String(a.p_code ?? '').trim().toLowerCase();
       return ok(inboxes().filter((i) => i.code === c && i.active && active(i.business_id)).map((i) => ({ inbox_id: i.id, business_id: i.business_id })));
     }
     case 'mail_invoice_gmail_confirm_save': {
+      // as the migration: the link only of a verified mail, on mail / mail-settings.google.com, path /mail/vf-
+      const v = a.p_verified === true;
       let c = String(a.p_code ?? '').trim() || null, u = String(a.p_url ?? '').trim() || null;
       if (c && !/^[0-9]{4,20}$/.test(c)) c = null;
-      if (u && (u.length > 2000 || !/^https:\/\/([a-z0-9-]+\.)*google\.com(:443)?(\/\S*)?$/i.test(u))) u = null;
+      if (u && (!v || u.length > 2000 || !new RegExp(GMAIL_LINK_SQL.replace('[^[:space:]]', '\\S')).test(u))) u = null;
       if (!c && !u) return ok(false);
       const i = inboxes().find((x) => x.id === a.p_inbox && x.active);
       if (!i) return ok(false);
-      i.gmail_confirm_code = c ?? i.gmail_confirm_code; i.gmail_confirm_url = u ?? i.gmail_confirm_url; i.gmail_confirm_at = iso();
+      if ((i.gmail_confirm_code || i.gmail_confirm_url) && i.gmail_confirm_at > new Date(now() - 864e5).toISOString() && !(v && !i.gmail_confirm_verified)) return ok(false);
+      Object.assign(i, { gmail_confirm_code: c, gmail_confirm_url: u, gmail_confirm_verified: v, gmail_confirm_at: iso() });
       return ok(true);
     }
     case 'mail_invoice_message_register': {
@@ -87,15 +94,19 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const ib = inboxes().find((x) => x.id === a.p_inbox);
       if (!ib) return no('P0002', 'mail_inbox: no such address');
       const m0 = msgs().find((x) => x.business_id === ib.business_id && x.provider_email_id === pid);
-      if (m0) return ok(msgJson(m0, false));
+      if (m0) {
+        // another call's lease ran out (the server stopped): this call takes it over
+        if (m0.status === 'processing' && m0.processing_until <= iso()) { m0.processing_until = lease(); return ok({ ...msgJson(m0, false), retake: true }); }
+        return ok(msgJson(m0, false));
+      }
       if (!ib.active || !active(ib.business_id)) return no('P0002', 'mail_inbox: the address does not receive');
       const mails = msgs().filter((x) => x.business_id === ib.business_id && ilDay(x.created_at) >= dayStart()).length;
       if (mails >= 400) return ok({ id: null, business_id: ib.business_id, status: 'failed', reason: 'limit', files_count: 0, created: false, stored: false });
       const fcount = files().filter((x) => x.business_id === ib.business_id && ilMonth(x.created_at) >= monthStart()).length;
       const limited = mails >= 300 || fcount >= 3000;
       const m = { id: randomUUID(), business_id: ib.business_id, inbox_id: ib.id, provider_email_id: pid, from_addr: clean(a.p_from, 320), subject: clean(a.p_subject, 300),
-        received_at: a.p_received_at ?? iso(), files_count: 0, status: limited ? 'failed' : 'received', reason: limited ? 'limit' : null, duplicate_file_ids: [] as string[],
-        created_at: iso(), updated_at: iso() };
+        received_at: a.p_received_at ?? iso(), files_count: 0, status: limited ? 'failed' : 'processing', reason: limited ? 'limit' : null, duplicate_file_ids: [] as string[],
+        processing_until: limited ? null : lease(), retry_attempts: 0, skipped_files: 0, created_at: iso(), updated_at: iso() };
       msgs().push(m);
       return ok(msgJson(m, true));
     }
@@ -108,8 +119,53 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!m) return no('P0002', 'mail_message: no such mail');
       if (m.status === 'failed' && m.reason === 'limit') return ok(msgJson(m, false));
       if (a.p_status === 'no_file' && (files().some((f) => f.message_id === m.id) || m.duplicate_file_ids.length)) return no('22023', 'mail_message: a mail with files is not no_file');
-      m.status = a.p_status; m.reason = r; m.updated_at = iso(); count(m);
+      // p_skipped (default 0): attachments not kept, 0..1000 — set by each finish
+      const sk = a.p_skipped ?? 0;
+      if (!(Number.isInteger(sk) && sk >= 0 && sk <= 1000)) return no('22023', 'mail_message: skipped');
+      m.skipped_files = sk;
+      m.status = a.p_status; m.reason = r; m.processing_until = null; m.updated_at = iso(); count(m);
       return ok(msgJson(m, false));
+    }
+    case 'mail_invoice_messages_claim': {
+      const lim = Number(a.p_limit ?? 3);
+      if (!(lim >= 1 && lim <= 20)) return no('22023', 'mail_claim: limit');
+      const picked = msgs().filter((m) => (m.retry_attempts ?? 0) < 3 && active(m.business_id)
+        && ((m.status === 'failed' && ['timeout', 'download', 'provider', 'storage'].includes(m.reason)) || (m.status === 'processing' && m.processing_until <= iso())))
+        .sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id)).slice(0, lim);
+      for (const m of picked) Object.assign(m, { status: 'processing', reason: null, processing_until: lease(), retry_attempts: (m.retry_attempts ?? 0) + 1 });
+      return ok(picked.map((m) => ({ id: m.id, business_id: m.business_id, inbox_id: m.inbox_id, provider_email_id: m.provider_email_id, attempt: m.retry_attempts })));
+    }
+    case 'mail_invoice_file_release': {
+      const f = files().find((x) => x.id === a.p_file && x.ai_status === 'pending' && x.ai_lease_until);
+      if (!f) return ok(false);
+      f.ai_lease_until = null; f.ai_attempts = Math.max(0, f.ai_attempts - 1);
+      return ok(true);
+    }
+    case 'mail_invoice_summary_as': {
+      if (!role(a.p_user, a.p_business)) return refuse;
+      const mine = files().filter((f) => f.business_id === a.p_business);
+      const fk = new Map<string, Row>();
+      for (const f of mine.filter((x) => !x.hidden)) {
+        const k = `${f.month}|${f.category ?? ''}`;
+        const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 };
+        r.files++; if (f.currency === 'ILS') r.total_agorot += f.total_agorot ?? 0; else r.foreign_files++;
+        if (!f.edited_fields.length) r.estimates++;
+        fk.set(k, r);
+      }
+      const per = new Map<string, { h: number; n: number; fl: number }>();
+      const at = (mo: string) => { const x = per.get(mo) ?? { h: 0, n: 0, fl: 0 }; per.set(mo, x); return x; };
+      for (const f of mine.filter((x) => x.hidden)) at(f.month).h++;
+      for (const m of msgs().filter((x) => x.business_id === a.p_business)) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
+      const months = [...new Set([...[...fk.values()].map((r) => r.month), ...per.keys()])].sort().reverse();
+      const out: Row[] = [];
+      for (const mo of months) {
+        const p = per.get(mo) ?? { h: 0, n: 0, fl: 0 };
+        const rows = [...fk.values()].filter((r) => r.month === mo);
+        for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 }]) {
+          out.push({ ...r, hidden_files: p.h, no_file_messages: p.n, failed_messages: p.fl });
+        }
+      }
+      return ok(out);
     }
     case 'mail_invoice_file_by_sha':
       return ok(files().find((f) => f.business_id === a.p_business && f.sha256 === String(a.p_sha256 ?? '').toLowerCase())?.id ?? null);
@@ -163,7 +219,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const cur = /^[A-Z]{3}$/.test(String(a.p_currency ?? '').trim().toUpperCase()) ? String(a.p_currency).trim().toUpperCase() : null;
       if (!e.includes('supplier')) f.supplier = sup ?? f.supplier;
       if (!e.includes('doc_date') && d) { f.doc_date = d; f.month = d.slice(0, 7); }
-      if (!e.includes('total_agorot') && a.p_total_agorot != null && a.p_total_agorot >= 0 && a.p_total_agorot <= 1e10) f.total_agorot = a.p_total_agorot;
+      if (!e.includes('total_agorot') && a.p_total_agorot != null && Math.abs(a.p_total_agorot) <= 1e10) f.total_agorot = a.p_total_agorot;
       if (!e.includes('currency')) f.currency = cur ?? f.currency;
       if (!e.includes('category') && CATS.includes(a.p_category)) f.category = a.p_category;
       Object.assign(f, { ai_status: 'done', ai_at: iso(), ai_lease_until: null, ai_error: null });
@@ -184,7 +240,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
           if (v !== null && !(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= '2000-01-01')) return no('22023', 'mail_edit: doc_date');
           next.doc_date = v; next.month = v ? (v as string).slice(0, 7) : ilMonth(msgs().find((m) => m.id === f.message_id)?.received_at ?? f.created_at); e.add(k);
         } else if (k === 'total_agorot') {
-          if (v !== null && !(typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= 1e10)) return no('22023', 'mail_edit: total_agorot'); next.total_agorot = v; e.add(k);
+          if (v !== null && !(typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1e10)) return no('22023', 'mail_edit: total_agorot'); next.total_agorot = v; e.add(k);
         } else if (k === 'currency') { if (typeof v !== 'string' || !/^[A-Z]{3}$/.test(v.toUpperCase())) return no('22023', 'mail_edit: currency'); next.currency = v.toUpperCase(); e.add(k); }
         else if (k === 'hidden') { if (typeof v !== 'boolean') return no('22023', 'mail_edit: hidden'); next.hidden = v; }
         else if (k === 'confirm') { if (v !== true) return no('22023', 'mail_edit: confirm'); for (const x of ['category', 'supplier', 'doc_date', 'total_agorot', 'currency']) e.add(x); }

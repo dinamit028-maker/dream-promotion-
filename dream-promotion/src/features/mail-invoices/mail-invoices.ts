@@ -1,7 +1,7 @@
 import { israelParts, israelToIso } from '@/lib/il-time';
 import { csvCell } from '@/lib/csv-safe';
 import { ils } from '@/features/register/money';
-import { ag } from './vat';
+import { ag } from '@/features/finance/vat';
 
 /**
  * 2.161.0 — "חשבוניות מהמייל" (migration 20261228009600; the owner's decisions of 26.12.2026 are final). Every business gets its
@@ -73,21 +73,42 @@ export function codesFor(recipients: unknown[], domain: string): string[] {
 // ---- Gmail's forwarding confirmation -----------------------------------------------------------------------------------------
 export const GMAIL_FORWARDING_SENDER = 'forwarding-noreply@google.com';
 export const isGmailConfirmation = (from: unknown) => bareAddress(from) === GMAIL_FORWARDING_SENDER;
-/** a link the owner may be shown: https, on google.com or a subdomain of it, no user / port tricks */
+/**
+ * The only link of Gmail's confirmation that may be shown: https on mail.google.com or mail-settings.google.com with a path
+ * /mail/vf-… — the same rule as the database (mail_invoice_gmail_confirm_save; mail-invoices.test.ts compares the two texts), and
+ * only from a mail Google signed (gmailVerified).
+ */
+export const GMAIL_LINK_SQL = '^https://(mail|mail-settings)\\.google\\.com/mail/vf-[^[:space:]]*$';
+export const GMAIL_LINK_RE = /^https:\/\/(mail|mail-settings)\.google\.com\/mail\/vf-\S*$/;
 export function googleLink(raw: string): string | null {
+  const t = String(raw ?? '').replace(/[).,;'"\]>]+$/, '');
+  if (t.length > 2000 || !GMAIL_LINK_RE.test(t)) return null;
   try {
-    const u = new URL(raw.replace(/[).,;'"\]>]+$/, ''));
-    const host = u.hostname.toLowerCase();
-    if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443')) return null;
-    if (host !== 'google.com' && !host.endsWith('.google.com')) return null;
-    return u.toString().slice(0, 1000);
+    const u = new URL(t);
+    if (u.username || u.password || u.port) return null;
+    return t;
   } catch { return null; }
 }
 /**
- * The confirmation code (a run of digits — Gmail sends 9; 6–12 accepted) and the confirmation link (only an https link on a google.com
- * host) from the text of Gmail's mail. Either may be missing (null) — never guessed.
+ * Did Google send it? The receiving server's Authentication-Results (the first one — a header the sender wrote lower down is not
+ * read): dkim=pass for the domain google.com (header.d=google.com, or header.i=@google.com). Anything else — not verified: the code
+ * is shown with a note, never a link.
+ */
+export function gmailVerified(headers: unknown): boolean {
+  if (!headers || typeof headers !== 'object') return false;
+  const entry = Object.entries(headers as Record<string, unknown>).find(([k]) => k.toLowerCase() === 'authentication-results');
+  const raw = Array.isArray(entry?.[1]) ? String((entry![1] as unknown[])[0] ?? '') : String(entry?.[1] ?? '');
+  // several headers joined into one value: the receiver's own (the first) only
+  const first = raw.split(/\r?\n(?=\S)|,\s*(?=[a-z0-9.-]+;\s)/i)[0] ?? '';
+  return first.split(';').some((part) => /^\s*dkim=pass\b/i.test(part)
+    && /\bheader\.(?:d=google\.com|i=@google\.com)(?=$|[\s;)])/i.test(part));
+}
+/**
+ * The confirmation code (a run of digits — Gmail sends 9; 6–12 accepted) and the confirmation link (only https mail.google.com /
+ * mail-settings.google.com with the path /mail/vf- — GMAIL_LINK_RE, the migration's rule) from the text of Gmail's mail. Either may be missing (null) — never guessed.
  */
 export function parseGmailConfirmation(text: string): { code: string | null; url: string | null } {
+  // the link — only of mail.google.com / mail-settings.google.com /mail/vf- (googleLink); shown only when the mail is verified
   const t = String(text ?? '').slice(0, 20000);
   const near = /(?:confirmation code|קוד\s+(?:ה)?אישור|code)[^0-9]{0,40}(\d{6,12})\b/i.exec(t);
   const code = near ? near[1] : /\(#(\d{6,12})\)/.exec(t)?.[1] ?? null;
@@ -103,9 +124,27 @@ export const KEEP_TYPES: Readonly<Record<string, string>> = {
 export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 export const MAX_FILES_PER_MAIL = 20;
 const typeOf = (v: unknown) => String(v ?? '').toLowerCase().split(';')[0].trim();
-/** which attachments of a mail are kept: our types, up to 15 MB each (when the size is told), at most 20 */
-export function keptAttachments<T extends { content_type?: unknown; size?: unknown }>(list: T[]): T[] {
-  return list.filter((a) => KEEP_TYPES[typeOf(a.content_type)] && !(Number(a.size) > MAX_FILE_BYTES)).slice(0, MAX_FILES_PER_MAIL);
+type AttLike = { content_type?: unknown; size?: unknown; content_disposition?: unknown; content_id?: unknown };
+/** a picture shown inside the mail's text (a signature's logo): inline with a content id — never kept; an inline PDF is */
+export const isInlinePicture = (a: AttLike) => String(a.content_disposition ?? '').toLowerCase().startsWith('inline') && Boolean(a.content_id)
+  && typeOf(a.content_type).startsWith('image/');
+export interface AttachmentPlan<T> { keep: T[]; skipped: { tooMany: number; tooLarge: number } }
+/**
+ * Which attachments of a mail are downloaded: not an inline picture, not told to be over 15 MB, at most 20. The TYPE is never
+ * decided here — the bytes decide after the download (sniffType: a PDF labelled application/octet-stream is kept, an HTML page
+ * labelled PDF is not). What is left out is counted (shown on the mail's row).
+ */
+export function planAttachments<T extends AttLike>(list: T[]): AttachmentPlan<T> {
+  const docs = list.filter((a) => !isInlinePicture(a));
+  const sized = docs.filter((a) => !(Number(a.size) > MAX_FILE_BYTES));
+  return { keep: sized.slice(0, MAX_FILES_PER_MAIL), skipped: { tooLarge: docs.length - sized.length, tooMany: Math.max(0, sized.length - MAX_FILES_PER_MAIL) } };
+}
+export const keptAttachments = <T extends AttLike>(list: T[]): T[] => planAttachments(list).keep;
+/** "N קבצים לא נשמרו — …" on a mail's row (the database's skipped_files), or '' */
+export function skippedNote(n: unknown): string {
+  const k = Math.max(0, Math.trunc(Number(n) || 0));
+  if (!k) return '';
+  return `${k === 1 ? 'קובץ אחד לא נשמר' : `${k} קבצים לא נשמרו`} — לא PDF / תמונה, גדול מ-15MB, או מעבר ל-20 קבצים במייל`;
 }
 /** the first bytes say what the file really is (a mail's content type is the sender's word) — null when not one of ours */
 export function sniffType(b: Uint8Array): string | null {
@@ -165,41 +204,64 @@ export const toMailFile = (r: any): MailFile => ({
 });
 /** the five values a person checks (the database's edited_fields list) */
 export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'] as const;
-/** "הערכה": the AI read the file, and a person did not yet check (edit / confirm) every value */
-export const isEstimate = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' && !CHECKED_FIELDS.every((k) => f.editedFields.includes(k));
+/** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */
+export const isEstimate = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' && f.editedFields.length === 0;
 export const AI_STATUS_LABEL: Record<AiStatus, string> = {
-  pending: 'ממתין לקריאה', done: 'נקרא', failed: 'לא נקרא — אפשר למלא ידנית', skipped_quota: 'לא נקרא — נגמרה מכסת ה-AI החודש',
+  pending: 'ממתין לקריאה', done: 'נקרא', failed: 'לא נקרא — אפשר למלא ביד', skipped_quota: 'לא נקרא — נגמרה מכסת ה-AI החודש',
 };
 /** "קריאה מחדש": a file the AI did not read (the database's mail_invoice_file_reread_as) */
-export const canReread = (f: Pick<MailFile, 'aiStatus'>) => f.aiStatus === 'failed' || f.aiStatus === 'skipped_quota';
+/** what the automatic reading takes (the scan's SCAN_TYPES / SCAN_MAX_BYTES — lib/server/supplier-doc-reader.ts; a test compares) */
+export const AI_READ_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'] as const;
+export const AI_READ_MAX_BYTES = 8 * 1024 * 1024;
+export const aiReadable = (f: Pick<MailFile, 'contentType' | 'size'>) => (AI_READ_TYPES as readonly string[]).includes(f.contentType) && f.size <= AI_READ_MAX_BYTES;
+/** "קריאה מחדש": a file the AI did not read and CAN read (a HEIC, a file over 8 MB — never; fill by hand) */
+export const canReread = (f: Pick<MailFile, 'aiStatus' | 'contentType' | 'size'>) => (f.aiStatus === 'failed' || f.aiStatus === 'skipped_quota') && aiReadable(f);
+/** the line under a file the AI did not read */
+export const aiStatusNote = (f: Pick<MailFile, 'aiStatus' | 'contentType' | 'size'>) =>
+  f.aiStatus !== 'done' && !aiReadable(f) ? 'לא נקרא — אפשר למלא ביד' : AI_STATUS_LABEL[f.aiStatus];
 
-export interface MailMessage { id: string; from: string; subject: string; receivedAt: string; filesCount: number; status: 'received' | 'no_file' | 'failed'; reason: string | null;
+export interface MailMessage { id: string; from: string; subject: string; receivedAt: string; filesCount: number; status: 'processing' | 'received' | 'no_file' | 'failed'; reason: string | null;
+  /** the timer's tries of a mail that did not finish (up to 3 — mail_invoice_messages_claim) */
+  retries: number;
+  /** attachments not kept (not a PDF / picture by their bytes, over 15 MB, past 20) — the database's skipped_files */
+  skipped: number;
   /** files of this mail the business already had from an earlier mail ("כפילות") */
   duplicates: number }
 export const toMailMessage = (r: any): MailMessage => ({
   id: String(r.id), from: String(r.from_addr ?? ''), subject: String(r.subject ?? ''), receivedAt: String(r.received_at ?? r.created_at ?? ''),
-  filesCount: Number(r.files_count ?? 0), status: (['received', 'no_file', 'failed'].includes(r.status) ? r.status : 'received') as MailMessage['status'],
-  reason: r.reason ?? null, duplicates: Array.isArray(r.duplicate_file_ids) ? r.duplicate_file_ids.length : 0,
+  filesCount: Number(r.files_count ?? 0), status: (['processing', 'received', 'no_file', 'failed'].includes(r.status) ? r.status : 'received') as MailMessage['status'],
+  reason: r.reason ?? null, retries: Number(r.retry_attempts ?? 0) || 0, skipped: Math.max(0, Number(r.skipped_files ?? 0) || 0), duplicates: Array.isArray(r.duplicate_file_ids) ? r.duplicate_file_ids.length : 0,
 });
 export const MESSAGE_REASON: Record<string, string> = {
   attempts: 'לא נקרא אחרי 3 ניסיונות',
   limit: 'מעל המגבלה (300 מיילים ביום / 3,000 קבצים בחודש) — לא נשמר', duplicate: 'הקובץ כבר נשמר ממייל קודם (כפילות)', gmail: 'אישור העברה מ-Gmail',
-  timeout: 'לא הסתיים בזמן — ננסה שוב', download: 'הקובץ לא ירד — ננסה שוב', provider: 'שירות המיילים לא ענה — ננסה שוב', storage: 'השמירה נכשלה — ננסה שוב',
+  timeout: 'לא הסתיים בזמן', download: 'הקובץ לא ירד', provider: 'שירות המיילים לא ענה', storage: 'השמירה נכשלה',
 };
-export const messageNote = (m: Pick<MailMessage, 'status' | 'reason'>) =>
-  (m.reason && MESSAGE_REASON[m.reason]) || (m.status === 'no_file' ? 'אין קובץ' : m.status === 'failed' ? 'נכשל' : '');
+/** the reasons the timer tries again (mail_invoice_messages_claim — up to 3 times) */
+export const PASSING_REASONS = ['timeout', 'download', 'provider', 'storage'];
+export const MAIL_RETRIES = 3;
+export function messageNote(m: Pick<MailMessage, 'status' | 'reason'> & { retries?: number }): string {
+  if (m.status === 'processing') return 'בטיפול — הקבצים נשמרים';
+  const base = (m.reason && MESSAGE_REASON[m.reason]) || (m.status === 'no_file' ? 'אין קובץ' : m.status === 'failed' ? 'נכשל' : '');
+  if (m.status === 'failed' && m.reason && PASSING_REASONS.includes(m.reason)) {
+    return (m.retries ?? 0) >= MAIL_RETRIES ? `${base} — לא הצלחנו גם אחרי ${MAIL_RETRIES} ניסיונות. אפשר לשלוח את המייל שוב.` : `${base} — ננסה שוב אוטומטית בדקות הקרובות`;
+  }
+  return base;
+}
 
 // ---- the person's edit -------------------------------------------------------------------------------------------------------
 /** "1,234.50" / "1234,5" / "₪ 80" → whole agorot (string arithmetic — never a float); null when empty; NaN when not an amount */
 export function parseAmount(raw: unknown): number | null {
-  const s = String(raw ?? '').replace(/[₪\s]/g, '');
-  if (!s) return null;
+  const s0 = String(raw ?? '').replace(/[₪\s\u200e\u200f]/g, '').replace(/\u2212/g, '-');
+  if (!s0) return null;
+  // one minus at the start — a credit note ("חשבונית זיכוי") is a negative amount
+  const neg = s0.startsWith('-'), s = neg ? s0.slice(1) : s0;
   const m = /^(\d{1,3}(?:,\d{3})+|\d{1,10})(?:[.,](\d{1,2}))?$/.exec(s);
   if (!m) return NaN;
   const whole = Number(m[1].replace(/,/g, ''));
   const frac = Number((m[2] ?? '').padEnd(2, '0') || 0);
   const a = whole * 100 + frac;
-  return Number.isSafeInteger(a) && a < 1e12 ? a : NaN;
+  return Number.isSafeInteger(a) && a < 1e12 ? (neg && a ? -a : a) : NaN;
 }
 /** agorot → "1234.50" (for a field / the CSV) — integer arithmetic */
 export function agorotText(a: number): string {
@@ -219,7 +281,7 @@ export function editProblem(e: MailEdit, today: string): string | null {
     if (e.docDate > today) return 'תאריך המסמך לא יכול להיות בעתיד';
     if (e.docDate < '2000-01-01') return 'התאריך לא סביר';
   }
-  if (e.totalAgorot !== null && (!Number.isSafeInteger(e.totalAgorot) || e.totalAgorot < 0 || e.totalAgorot > 10_000_000_000)) return 'הסכום לא תקין';
+  if (e.totalAgorot !== null && (!Number.isSafeInteger(e.totalAgorot) || Math.abs(e.totalAgorot) > 10_000_000_000)) return 'הסכום לא תקין';
   if (!CURRENCY_RE.test(e.currency)) return 'מטבע לא תקין';
   return null;
 }
@@ -236,18 +298,11 @@ export function readEdit(f: EditForm, today: string): { edit: MailEdit } | { pro
   return p ? { problem: p } : { edit };
 }
 /**
- * The patch of mail_invoice_file_edit_as: only what changed, and `confirm` — saving the form means the person checked every value
- * (no longer "הערכה"). Hiding / bringing back ("לא חשבונית") is { hidden } alone.
+ * The patch of mail_invoice_file_edit_as: the five values as the form shows them, and `confirm` — saving the form means the person
+ * checked every value (no longer "הערכה"; the AI never writes over them). Hiding / bringing back ("לא חשבונית") is { hidden } alone.
  */
-export function editPatch(before: Pick<MailFile, 'category' | 'supplier' | 'docDate' | 'totalAgorot' | 'currency'>, e: MailEdit): Record<string, unknown> {
-  const p: Record<string, unknown> = {};
-  if (e.category !== before.category) p.category = e.category;
-  if (e.supplier !== before.supplier) p.supplier = e.supplier;
-  if (e.docDate !== before.docDate) p.doc_date = e.docDate;
-  if (e.totalAgorot !== before.totalAgorot) p.total_agorot = e.totalAgorot;
-  if (e.currency !== before.currency) p.currency = e.currency;
-  p.confirm = true;
-  return p;
+export function editPatch(e: MailEdit): Record<string, unknown> {
+  return { category: e.category, supplier: e.supplier, doc_date: e.docDate, total_agorot: e.totalAgorot, currency: e.currency, confirm: true };
 }
 
 // ---- what the AI read → the file's values ------------------------------------------------------------------------------------
@@ -256,12 +311,16 @@ export function editPatch(before: Pick<MailFile, 'category' | 'supplier' | 'docD
  * → the file's columns. Nothing the model did not read is filled; the total to whole agorot through vat.ts's ag (the value is
  * already rounded to the agora by sanitizeExtraction).
  */
-export function aiValues(fields: { supplierName?: string; docDate?: string; total?: number; category?: string }, extra: { currency?: unknown; mailCategory?: unknown }) {
+export function aiValues(fields: { supplierName?: string; docDate?: string; total?: number; category?: string; supplierDocType?: string },
+  extra: { currency?: unknown; mailCategory?: unknown }) {
   const cur = typeof extra.currency === 'string' ? extra.currency.trim().toUpperCase() : '';
+  // a credit note (supplierDocType "credit" — the scan's own key) is money back: a negative total
+  const credit = fields.supplierDocType === 'credit';
+  const t = typeof fields.total === 'number' && Number.isFinite(fields.total) && fields.total !== 0 ? ag(Math.abs(fields.total)) : null;
   return {
     supplier: fields.supplierName ?? null,
     doc_date: fields.docDate ?? null,
-    total_agorot: typeof fields.total === 'number' && fields.total > 0 ? ag(fields.total) : null,
+    total_agorot: t === null ? null : credit ? -t : t,
     currency: CURRENCY_RE.test(cur) ? cur : 'ILS',
     category: suggestedCategory(fields.category, extra.mailCategory),
   };
@@ -282,7 +341,37 @@ export function foldersOf(files: MailFile[]): Folder[] {
   }).filter((f) => f.count > 0);
 }
 export interface SummaryRow { month: string; category: string | null; total_agorot: number | string | null; currency: string | null; hidden: boolean | null }
-export interface MonthSummary { month: string; count: number; totalAgorot: number; byCategory: Record<string, { count: number; totalAgorot: number }> }
+export interface MonthSummary { month: string; count: number; totalAgorot: number; byCategory: Record<string, { count: number; totalAgorot: number }>;
+  /** files no person checked yet ("הערכה"), files in another currency (not in the total), mails of the month with no usable file */
+  estimates?: number; foreign?: number; noFile?: number;
+  /** files marked "לא חשבונית" (not in the totals), mails of the month that did not finish */
+  hidden?: number; failed?: number }
+/**
+ * The database's summary (mail_invoice_summary_as — a row per month × category: files, total_agorot of ILS files, estimates,
+ * foreign_files, no_file_messages — the same on every row of the month; a month of no-file mails only: category null, files 0)
+ * → the months, newest first. Never a sum of currencies.
+ */
+export function summariesFromDb(rows: unknown): MonthSummary[] {
+  const by = new Map<string, MonthSummary>();
+  for (const r of (Array.isArray(rows) ? rows : []) as any[]) {
+    if (!isMonth(r?.month)) continue;
+    const m: MonthSummary = by.get(r.month) ?? { month: r.month, count: 0, totalAgorot: 0, byCategory: {}, estimates: 0, foreign: 0, noFile: 0, hidden: 0, failed: 0 };
+    const files = Math.max(0, Number(r.files) || 0), total = intOrNull(r.total_agorot) ?? 0;
+    // per month — the same on every row of the month
+    m.noFile = Math.max(m.noFile ?? 0, Number(r.no_file_messages) || 0);
+    m.failed = Math.max(m.failed ?? 0, Number(r.failed_messages) || 0);
+    m.hidden = Math.max(m.hidden ?? 0, Number(r.hidden_files) || 0);
+    if (files > 0) {
+      const k: string = isMailCategory(r.category) ? r.category : 'none';
+      m.count += files; m.totalAgorot += total;
+      m.estimates = (m.estimates ?? 0) + (Number(r.estimates) || 0); m.foreign = (m.foreign ?? 0) + (Number(r.foreign_files) || 0);
+      const c = (m.byCategory[k] ??= { count: 0, totalAgorot: 0 });
+      c.count += files; c.totalAgorot += total;
+    }
+    by.set(r.month, m);
+  }
+  return [...by.values()].sort((a, b) => b.month.localeCompare(a.month));
+}
 /** per month (newest first): files, the ILS total and per category — hidden files left out */
 export function monthSummaries(rows: SummaryRow[]): MonthSummary[] {
   const by = new Map<string, MonthSummary>();
@@ -303,9 +392,10 @@ export interface Bar { key: string; label: string; totalAgorot: number; pct: num
 export function categoryBars(s: MonthSummary | undefined): Bar[] {
   if (!s) return [];
   const list = [...MAIL_CATEGORIES.map((c) => ({ key: c.id as string, label: c.label as string })), { key: 'none', label: NO_CATEGORY_LABEL }]
-    .map((c) => ({ ...c, totalAgorot: s.byCategory[c.key]?.totalAgorot ?? 0 })).filter((c) => c.totalAgorot > 0);
-  const max = Math.max(0, ...list.map((c) => c.totalAgorot));
-  return list.map((c) => ({ ...c, pct: max ? Math.round((c.totalAgorot / max) * 100) : 0 }));
+    .map((c) => ({ ...c, totalAgorot: s.byCategory[c.key]?.totalAgorot ?? 0 })).filter((c) => c.totalAgorot !== 0);
+  // a credit note makes a total negative: the bar's length by the size (the screen colors it)
+  const max = Math.max(0, ...list.map((c) => Math.abs(c.totalAgorot)));
+  return list.map((c) => ({ ...c, pct: max ? Math.round((Math.abs(c.totalAgorot) / max) * 100) : 0 }));
 }
 /** the 12 months that end with `last`: the total of each (0 when none), the longest = 100% */
 export function yearBars(summaries: MonthSummary[], last: string, category: string | null = null): Bar[] {
@@ -315,8 +405,8 @@ export function yearBars(summaries: MonthSummary[], last: string, category: stri
     const total = !s ? 0 : category ? s.byCategory[category]?.totalAgorot ?? 0 : s.totalAgorot;
     return { key: m, label: `${m.slice(5)}/${m.slice(2, 4)}`, totalAgorot: total };
   });
-  const max = Math.max(0, ...list.map((c) => c.totalAgorot));
-  return list.map((c) => ({ ...c, pct: max ? Math.round((c.totalAgorot / max) * 100) : 0 }));
+  const max = Math.max(0, ...list.map((c) => Math.abs(c.totalAgorot)));
+  return list.map((c) => ({ ...c, pct: max ? Math.round((Math.abs(c.totalAgorot) / max) * 100) : 0 }));
 }
 
 // ---- the ZIP of a month ------------------------------------------------------------------------------------------------------
@@ -348,7 +438,7 @@ export const SUMMARY_NAME = 'סיכום.csv';
 export function summaryCsv(entries: ZipEntry[], receivedDay: (f: MailFile) => string): string {
   const head = ['תיקייה', 'קובץ', 'ספק', 'תאריך המסמך', 'התקבל', 'סכום', 'מטבע', 'מצב'];
   const rows = entries.map(({ file: f, folder, name }) => [folder, name, f.supplier ?? '', f.docDate ?? '', receivedDay(f),
-    f.totalAgorot == null ? '' : agorotText(f.totalAgorot), f.currency, !isEstimate(f) && f.editedFields.length ? 'נבדק' : f.aiStatus === 'done' ? 'הערכה' : AI_STATUS_LABEL[f.aiStatus]]);
+    f.totalAgorot == null ? '' : agorotText(f.totalAgorot), f.currency, f.editedFields.length ? 'נבדק' : f.aiStatus === 'done' ? 'הערכה' : AI_STATUS_LABEL[f.aiStatus]]);
   return `\uFEFF${[head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 export const zipFileName = (month: string, category?: string | null) =>

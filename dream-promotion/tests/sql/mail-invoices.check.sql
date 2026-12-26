@@ -110,6 +110,10 @@ select pg_temp.check(not exists (select 1 from pg_proc p, unnest(array['anon', '
 select pg_temp.check(has_function_privilege('service_role', 'public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb)', 'execute')
   and has_function_privilege('service_role', 'public.mail_invoice_message_register(uuid, text, text, text, timestamptz)', 'execute')
   and has_function_privilege('service_role', 'public.mail_invoice_files_claim(integer)', 'execute')
+  and has_function_privilege('service_role', 'public.mail_invoice_messages_claim(integer)', 'execute')
+  and has_function_privilege('service_role', 'public.mail_invoice_file_release(uuid)', 'execute')
+  and has_function_privilege('service_role', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute')
+  and has_function_privilege('service_role', 'public.mail_invoice_gmail_confirm_save(uuid, text, text, boolean)', 'execute')
   and not has_function_privilege('service_role', 'public.mail_invoice_new_code()', 'execute')
   and not has_function_privilege('service_role', 'public.mail_invoice_lock(uuid)', 'execute')
   and not has_function_privilege('service_role', 'public.mail_invoice_message_count(uuid)', 'execute'),
@@ -136,6 +140,7 @@ select pg_temp.refused_with(format('select public.mail_invoice_inbox_open_as(%L,
 select set_config('mi.code_a1', public.mail_invoice_inbox_open_as(:'OA', :'A'), true);
 select pg_temp.check(current_setting('mi.code_a1') ~ '^[a-z0-9]{10}$', 'a code of 10 lowercase letters / digits');
 select pg_temp.check(public.mail_invoice_inbox_open_as(:'OA', :'A') = current_setting('mi.code_a1'), 'opening again — the same code');
+select pg_temp.check((public.mail_invoice_inbox_as(:'OA', :'A') ? 'gmail_confirm_verified'), 'the setup card has gmail_confirm_verified');
 select pg_temp.check((public.mail_invoice_inbox_as(:'OA', :'A') ->> 'code') = current_setting('mi.code_a1'), 'the setup card shows it');
 select pg_temp.refused_with(format('select public.mail_invoice_inbox_as(%L, %L)', :'VA', :'A'), 'not allowed', 'a viewer does not see the address');
 select pg_temp.check(public.mail_invoice_inbox_as(:'OC', :'C') is null, 'no address yet — null (nothing made)');
@@ -148,36 +153,53 @@ select pg_temp.check((select business_id from public.mail_invoice_inbox_lookup(u
   'lookup: case-insensitive, the business');
 select pg_temp.check(not exists (select 1 from public.mail_invoice_inbox_lookup('zzzzzzzzzz')) and not exists (select 1 from public.mail_invoice_inbox_lookup(null)),
   'an unknown code — no row');
--- Gmail's confirmation
-select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '123456789', 'https://mail.google.com/mail/vf-abc?x=1'),
-  'Gmail: the code and an https google.com link are kept');
-select pg_temp.check((select gmail_confirm_code = '123456789' and gmail_confirm_url = 'https://mail.google.com/mail/vf-abc?x=1' and gmail_confirm_at is not null
-  from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'saved on the address');
-select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://google.com.evil.example.test/x')
-  and not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'http://mail.google.com/x')
-  and not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://evil.example.test/mail.google.com')
-  and not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://user@evil.example.test/')
-  and not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, 'abc', null),
-  'Gmail: no other host, no http, no code that is not digits');
-select pg_temp.check((select gmail_confirm_url = 'https://mail.google.com/mail/vf-abc?x=1' from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid),
-  'a refused link changed nothing');
-select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '987654321', 'https://evil.example.test/'), 'a valid code with a bad link: saved');
-select pg_temp.check((select gmail_confirm_code = '987654321' and gmail_confirm_url = 'https://mail.google.com/mail/vf-abc?x=1'
-         from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid),
-  'a valid code with a bad link: the code only');
+-- Gmail's confirmation: the code (digits) also unverified; the link only verified (DKIM — the server), only
+-- https://mail.google.com or mail-settings.google.com /mail/vf-…; nothing younger than 24 hours overwritten (but by a verified one)
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, 'abc', null, true), 'a code that is not digits');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://accounts.google.com/mail/vf-x', true), 'Gmail link refused: another google host');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://google.com/mail/vf-x', true), 'Gmail link refused: google.com itself');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'http://mail.google.com/mail/vf-x', true), 'Gmail link refused: http');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://mail.google.com.evil.example.test/mail/vf-x', true), 'Gmail link refused: a host that only starts like it');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://mail.google.com/mail/u/0/', true), 'Gmail link refused: another path');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://evil.example.test/mail.google.com/mail/vf-x', true), 'Gmail link refused: another host');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://user@mail.google.com/mail/vf-x', true), 'Gmail link refused: user info');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://mail.google.com/mail/vf-abc', false), 'an unverified link alone: nothing');
+select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '123456789', 'https://mail.google.com/mail/vf-abc', false), 'unverified: saved');
+select pg_temp.check((select gmail_confirm_code = '123456789' and gmail_confirm_url is null and not gmail_confirm_verified and gmail_confirm_at is not null from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'unverified: the code only, never the link');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '555555', null, false), 'another unverified one within 24 hours: kept as it was');
+select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '987654321', 'https://mail-settings.google.com/mail/vf-%5Babc%5D-xyz?k=1', true), 'a verified one replaces an unverified one');
+select pg_temp.check((select gmail_confirm_code = '987654321' and gmail_confirm_url = 'https://mail-settings.google.com/mail/vf-%5Babc%5D-xyz?k=1' and gmail_confirm_verified from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'verified: the code and the link');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '111111', 'https://mail.google.com/mail/vf-other', true), 'another verified one within 24 hours: kept');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '222222', null, false), 'an unverified one within 24 hours of a verified one: kept');
+select pg_temp.check((select gmail_confirm_code = '987654321' from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'nothing overwritten');
+select pg_temp.su();
+update public.mail_invoice_inboxes set gmail_confirm_at = now() - interval '25 hours' where id = current_setting('mi.inbox_a1')::uuid;
+select pg_temp.refused_with(format('update public.mail_invoice_inboxes set gmail_confirm_verified = false where id = %L', current_setting('mi.inbox_a1')), 'check', 'a link is never kept unverified (the table)');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '333333', null, false), 'after 24 hours: a new confirmation (one pair — the old link goes)');
+select pg_temp.check((select gmail_confirm_code = '333333' and gmail_confirm_url is null and not gmail_confirm_verified from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'the new pair');
 
 -- ======================================================================================================================
 -- 4. mails and files (the webhook)
 -- ======================================================================================================================
 select set_config('mi.m1', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-1', 'Supplier <billing@supplier.example.test>',
   E'חשבונית\u0007 ' || repeat('x', 400), '2026-11-10 09:00 Asia/Jerusalem') ->> 'id'), true);
-select pg_temp.check((select status = 'received' and reason is null and length(subject) = 300 and subject not like E'%\u0007%' and business_id = :'A'
+select pg_temp.check((select status = 'processing' and processing_until > now() and retry_attempts = 0 and reason is null and length(subject) = 300 and subject not like E'%\u0007%' and business_id = :'A'
     and inbox_id = current_setting('mi.inbox_a1')::uuid from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid),
-  'a mail: received, the subject cut to 300, no control characters');
-select pg_temp.check((select (r ->> 'id') = current_setting('mi.m1') and not (r ->> 'created')::boolean
+  'a mail: processing (a lease), the subject cut to 300, no control characters');
+select pg_temp.check((select (r ->> 'id') = current_setting('mi.m1') and not (r ->> 'created')::boolean and r ->> 'status' = 'processing'
+    and not (r ->> 'retake')::boolean
   from (select public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-1', 'x', 'y', now()) r) s)
   and (select count(*) from public.mail_invoice_messages where provider_email_id = 'em-a-1') = 1,
-  'a retried webhook: the same row, nothing new');
+  'a retried webhook while it is handled: the same row, processing, not taken over (the server answers 503)');
+select pg_temp.su();
+update public.mail_invoice_messages set processing_until = now() - interval '1 second' where id = current_setting('mi.m1')::uuid;
+select pg_temp.as_(null, 'service_role');
+select set_config('mi.r', public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-1', 'x', 'y', now())::text, true);
+select pg_temp.check((select (r ->> 'id') = current_setting('mi.m1') and not (r ->> 'created')::boolean and r ->> 'status' = 'processing'
+    and (r ->> 'retake')::boolean from (select current_setting('mi.r')::jsonb r) s)
+  and (select processing_until > now() and retry_attempts = 0 from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid),
+  'a retry after the lease: taken over (retake), leased again; the timer''s count untouched');
 select set_config('mi.m2', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-2', 'a@supplier.example.test', 'שוב', '2026-11-12 09:00 Asia/Jerusalem') ->> 'id'), true);
 select set_config('mi.m3', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-3', 'a@supplier.example.test', 'בלי קובץ', '2026-11-13 09:00 Asia/Jerusalem') ->> 'id'), true);
 select set_config('mi.mb', (public.mail_invoice_message_register((select inbox_id from public.mail_invoice_inbox_lookup(current_setting('mi.code_b'))),
@@ -201,7 +223,7 @@ select pg_temp.check((select (r ->> 'id') = current_setting('mi.f1') and r ->> '
 select pg_temp.check((select r ->> 'status' = 'duplicate' and (r ->> 'id') = current_setting('mi.f1') and not (r ->> 'created')::boolean
   from (select public.mail_invoice_file_register(current_setting('mi.m2')::uuid, :'A' || '/2026-11/00000000-0000-4000-8000-0000000096a2.pdf',
         'again.pdf', 'application/pdf', 1000, upper(pg_temp.h('file-1'))) r) s), 'the same file in another mail: a duplicate, not kept twice');
-select pg_temp.check((select duplicate_file_ids = array[current_setting('mi.f1')::uuid] and files_count = 1 and status = 'received'
+select pg_temp.check((select duplicate_file_ids = array[current_setting('mi.f1')::uuid] and files_count = 1 and status = 'processing'
   from public.mail_invoice_messages where id = current_setting('mi.m2')::uuid), 'the second mail points to the file ("כפילות")');
 select public.mail_invoice_file_register(current_setting('mi.m2')::uuid, :'A' || '/2026-11/00000000-0000-4000-8000-0000000096a3.pdf', 'again.pdf', 'application/pdf', 1000, pg_temp.h('file-1'));
 select pg_temp.check((select cardinality(duplicate_file_ids) = 1 from public.mail_invoice_messages where id = current_setting('mi.m2')::uuid), 'pointed to once');
@@ -228,7 +250,46 @@ select pg_temp.refused_with(format('select public.mail_invoice_message_finish(%L
 select pg_temp.refused_with(format('select public.mail_invoice_message_finish(%L, ''failed'', ''Timeout!'')', current_setting('mi.m3')), 'short code', 'a reason is a code');
 select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m3')::uuid, 'failed', 'timeout') ->> 'status') = 'failed', 'failed: timeout');
 select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m3')::uuid, 'no_file') ->> 'status') = 'no_file', 'no_file');
-select pg_temp.check((select reason is null and files_count = 0 from public.mail_invoice_messages where id = current_setting('mi.m3')::uuid), 'a retry finished it: no_file');
+select pg_temp.check((select reason is null and processing_until is null and files_count = 0 from public.mail_invoice_messages where id = current_setting('mi.m3')::uuid), 'a retry finished it: no_file');
+select pg_temp.refused_with(format('select public.mail_invoice_message_finish(%L, ''received'', null, -1)', current_setting('mi.m1')), 'skipped 0 to 1000', 'skipped below 0');
+select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m1')::uuid, 'received', null, 2) ->> 'skipped_files')::int = 2, 'm1 received, 2 attachments skipped');
+select pg_temp.check((select skipped_files = 2 from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid)
+  and (select skipped_files = 0 from public.mail_invoice_messages where id = current_setting('mi.m3')::uuid), 'skipped kept; the 3-argument call — 0');
+select pg_temp.check((select count(*) = 1 from pg_proc where proname = 'mail_invoice_message_finish'), 'one finish function (no overload)');
+select pg_temp.check((select status = 'received' and processing_until is null and files_count = 2 from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid),
+  'finished: received, the lease ended');
+select pg_temp.refused_with(format('select public.mail_invoice_message_finish(%L, ''processing'')', current_setting('mi.m1')), 'status received', 'finish never back to processing');
+-- the timer's retry of passing failures (messages_claim): 3 at most; never 'limit' or another reason
+select set_config('mi.m4', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-4', 'a@supplier.example.test', 'ספטמבר', '2026-09-05 09:00 Asia/Jerusalem') ->> 'id'), true);
+select public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'failed', 'download');
+select pg_temp.refused_with('select * from public.mail_invoice_messages_claim(0)', 'limit 1 to 20', 'a claim of 0 mails');
+create temp table mi_mc1 as select * from public.mail_invoice_messages_claim(3);
+select pg_temp.check((select count(*) = 1 and bool_and(id = current_setting('mi.m4')::uuid and attempt = 1 and business_id = :'A'
+    and provider_email_id = 'em-a-4' and inbox_id = current_setting('mi.inbox_a1')::uuid) from mi_mc1),
+  'a mail failed for download: taken by the timer (not m2 — its lease runs; not B''s limit, not C''s)');
+select pg_temp.check((select status = 'processing' and reason is null and processing_until > now() and retry_attempts = 1
+  from public.mail_invoice_messages where id = current_setting('mi.m4')::uuid), 'leased: processing');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_messages_claim(3)), 'a second timer at once: nothing');
+select public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'failed', 'timeout');
+select pg_temp.check((select count(*) = 1 and bool_and(attempt = 2) from public.mail_invoice_messages_claim(3)), 'failed again (timeout): the 2nd retry');
+select public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'failed', 'storage');
+select pg_temp.check((select count(*) = 1 and bool_and(attempt = 3) from public.mail_invoice_messages_claim(3)), 'the 3rd retry');
+select public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'failed', 'provider');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_messages_claim(3)), 'after 3 retries: not again');
+select pg_temp.check((select status = 'failed' and reason = 'provider' from public.mail_invoice_messages where id = current_setting('mi.m4')::uuid), 'it stays failed');
+select pg_temp.su();
+update public.mail_invoice_messages set retry_attempts = 0 where id = current_setting('mi.m4')::uuid;
+select pg_temp.as_(null, 'service_role');
+select public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'failed', 'bad_type');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_messages_claim(3)), 'a failure that is not passing: never retried');
+-- a mail left 'processing' after its lease (the server stopped, Resend did not try again): the timer takes it
+select pg_temp.su();
+update public.mail_invoice_messages set processing_until = now() - interval '1 second' where id = current_setting('mi.m2')::uuid;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select count(*) = 1 and bool_and(id = current_setting('mi.m2')::uuid and attempt = 1) from public.mail_invoice_messages_claim(3)),
+  'processing with its lease over: retried by the timer');
+select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m2')::uuid, 'received') ->> 'status') = 'received', 'm2 received');
+select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'no_file') ->> 'status') = 'no_file', 'm4: no file (September)');
 -- a replaced address stops receiving
 select set_config('mi.code_a2', public.mail_invoice_inbox_replace_as(:'OA', :'A'), true);
 select pg_temp.refused_with(format('select public.mail_invoice_inbox_replace_as(%L, %L)', :'ED', :'A'), 'not allowed', 'an editor does not replace the address');
@@ -238,7 +299,10 @@ select pg_temp.check(not exists (select 1 from public.mail_invoice_inbox_lookup(
 select pg_temp.check((select count(*) filter (where active) = 1 and count(*) = 2 and bool_and(active = (replaced_at is null))
   from public.mail_invoice_inboxes where business_id = :'A'), 'one active address; the old one kept, replaced');
 select pg_temp.check(public.mail_invoice_inbox_open_as(:'OA', :'A') = current_setting('mi.code_a2'), 'open now gives the new code');
-select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '111111', null), 'Gmail: not on a replaced address');
+select pg_temp.su();
+update public.mail_invoice_inboxes set gmail_confirm_at = now() - interval '25 hours' where id = current_setting('mi.inbox_a1')::uuid;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '111111', null, true), 'Gmail: not on a replaced address');
 select pg_temp.refused_with(format('select public.mail_invoice_message_register(%L, ''em-a-new'', '''', '''', now())', current_setting('mi.inbox_a1')),
   'does not receive', 'a new mail to the replaced address');
 select pg_temp.check((public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-1', '', '', now()) ->> 'id') = current_setting('mi.m1'),
@@ -282,7 +346,7 @@ select pg_temp.check((public.mail_invoice_message_register((select inbox_id from
 select set_config('mi.mc1', (public.mail_invoice_message_register((select inbox_id from public.mail_invoice_inbox_lookup(current_setting('mi.code_c'))),
   'em-c-1', '', '', now()) ->> 'id'), true);
 select pg_temp.su();
-insert into public.mail_invoice_messages (id, business_id, provider_email_id, received_at) values ('00000000-0000-0000-0000-00009600c0c0', :'C', 'em-c-bulk', now());
+insert into public.mail_invoice_messages (id, business_id, provider_email_id, received_at, status) values ('00000000-0000-0000-0000-00009600c0c0', :'C', 'em-c-bulk', now(), 'received');
 insert into public.mail_invoice_files (business_id, message_id, storage_path, content_type, size, sha256, month, ai_status)
 select :'C', '00000000-0000-0000-0000-00009600c0c0', :'C' || '/2026-12/' || gen_random_uuid() || '.pdf', 'application/pdf', 10, pg_temp.h('c-' || g), '2026-12', 'done'
   from generate_series(1, 3000) g;
@@ -299,12 +363,24 @@ select pg_temp.check((select r ->> 'status' = 'failed' and r ->> 'reason' = 'lim
 -- 6. the AI: a lease, never twice, never over what a person set
 -- ======================================================================================================================
 select pg_temp.refused_with('select * from public.mail_invoice_files_claim(0)', 'limit 1 to 50', 'a claim of 0');
-create temp table mi_claim1 as select * from public.mail_invoice_files_claim(50);
-select pg_temp.check((select count(*) = 3 and bool_and(attempt = 1) from mi_claim1)
-  and exists (select 1 from mi_claim1 where id = current_setting('mi.f1')::uuid) and exists (select 1 from mi_claim1 where id = current_setting('mi.f2')::uuid),
-  'claim: the three pending files (A''s two, B''s one) — not C''s read ones');
+-- (the fixtures' files are made in one transaction — the same created_at: the order inside a business is by id)
+create temp table mi_claim1 as select * from public.mail_invoice_files_claim(2);
+select pg_temp.check((select count(*) = 2 and bool_and(attempt = 1) and count(*) filter (where business_id = :'A') = 1
+    and count(*) filter (where business_id = :'B') = 1 from mi_claim1),
+  'claim 2: fair between businesses — one of A''s and B''s, not A''s two (and not C''s read ones)');
+create temp table mi_claim2 as select * from public.mail_invoice_files_claim(50);
+select pg_temp.check((select count(*) = 1 and bool_and(business_id = :'A' and attempt = 1 and id in (current_setting('mi.f1')::uuid, current_setting('mi.f2')::uuid)
+    and id not in (select id from mi_claim1)) from mi_claim2), 'the next claim: A''s other file');
+select set_config('mi.fr', (select id::text from mi_claim2), true);
+select pg_temp.check(public.mail_invoice_file_release(current_setting('mi.fr')::uuid), 'a claimed file not started: given back');
+select pg_temp.check((select ai_lease_until is null and ai_attempts = 0 and ai_status = 'pending' from public.mail_invoice_files where id = current_setting('mi.fr')::uuid),
+  'its lease ended, the attempt returned');
+select pg_temp.check(not public.mail_invoice_file_release(current_setting('mi.fr')::uuid), 'a file not leased: nothing to give back');
+select pg_temp.check((select count(*) = 1 and bool_and(id = current_setting('mi.fr')::uuid and attempt = 1) from public.mail_invoice_files_claim(50)),
+  'claimed again: still its first attempt');
 select pg_temp.check(not exists (select 1 from public.mail_invoice_files_claim(50)), 'a second timer at once gets nothing (leased)');
-select pg_temp.check((select bool_and(ai_lease_until > now()) from public.mail_invoice_files where id in (select id from mi_claim1)), 'leased for a while');
+select pg_temp.check((select bool_and(ai_lease_until > now()) and count(*) = 3 from public.mail_invoice_files
+   where ai_status = 'pending' and business_id in (:'A', :'B')), 'leased for a while');
 -- AI on f1: done — the values, the month of the document
 select pg_temp.check((public.mail_invoice_file_ai_finish(current_setting('mi.f1')::uuid, 'done', '  ספק בדוי בע"מ ', '2026-10-28', 11700, 'ils', 'cleaning') ->> 'changed')::boolean,
   'AI done');
@@ -369,7 +445,7 @@ select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, 
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"category": "other"}'')', :'OB', :'A', current_setting('mi.f1')), 'not allowed', 'another business''s owner, with A');
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"category": "food"}'')', :'ED', :'A', current_setting('mi.f1')), 'category is one of', 'a category not on the list');
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"total_agorot": 12.5}'')', :'ED', :'A', current_setting('mi.f1')), 'whole agorot', 'half an agora');
-select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"total_agorot": -1}'')', :'ED', :'A', current_setting('mi.f1')), 'whole agorot', 'a negative total');
+select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"total_agorot": -10000000001}'')', :'ED', :'A', current_setting('mi.f1')), 'whole agorot', 'a total out of range');
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"total_agorot": "100"}'')', :'ED', :'A', current_setting('mi.f1')), 'a number', 'a total as text');
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"doc_date": "2026-02-30"}'')', :'ED', :'A', current_setting('mi.f1')), 'doc_date', 'not a date');
 select pg_temp.refused_with(format('select public.mail_invoice_file_edit_as(%L, %L, %L, ''{"doc_date": "1999-12-31"}'')', :'ED', :'A', current_setting('mi.f1')), 'out of range', 'a date before 2000');
@@ -391,9 +467,40 @@ select pg_temp.check((select edited_fields = array['category', 'currency', 'doc_
   from public.mail_invoice_files where id = current_setting('mi.f1')::uuid), 'what was set is listed; the total — still the AI''s');
 select pg_temp.check((select (r -> 'edited_fields') = '["category", "currency", "doc_date", "supplier", "total_agorot"]'::jsonb and (r ->> 'total_agorot')::bigint = 11700
   from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f1')::uuid, '{"confirm": true}') r) s), 'confirm: no longer an estimate, nothing changed');
+select pg_temp.check((select (r ->> 'total_agorot')::bigint = -5000 from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"total_agorot": -5000}') r) s),
+  'a credit note: a total below 0');
 select pg_temp.check((select (r ->> 'hidden')::boolean from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"hidden": true}') r) s),
   '"לא חשבונית": hidden (nothing removed)');
 select pg_temp.check((select count(*) from public.mail_invoice_files where business_id = :'A') = 3, 'A still has its three files');
+-- the summary: month × category of the visible files, the ILS total only, the estimates; per month the hidden files, the
+-- no-file and the failed mails
+--   f1 — 2026-11, renovation, EUR 117.00, confirmed; f3 — 2026-11, no category, nothing read, an estimate; m3 — no file (Nov.);
+--   m4 — no file (Sept., no file at all that month); f2 — hidden ("לא חשבונית"), moved to August (its only file);
+--   m5 — failed (July, nothing else that month)
+select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"doc_date": "2026-08-03"}');
+select set_config('mi.m5', (public.mail_invoice_message_register((select inbox_id from public.mail_invoice_inbox_lookup(current_setting('mi.code_a2'))), 'em-a-5', 'a@supplier.example.test', 'יולי', '2026-07-01 09:00 Asia/Jerusalem') ->> 'id'), true);
+select public.mail_invoice_message_finish(current_setting('mi.m5')::uuid, 'failed', 'bad_type');
+select pg_temp.check((select array_agg(format('%s|%s|%s|%s|%s|%s|%s|%s|%s', month, coalesce(category, '-'), files, total_agorot, estimates, foreign_files,
+                                              hidden_files, no_file_messages, failed_messages) order by month desc, category nulls last)
+  from public.mail_invoice_summary_as(:'VA', :'A'))
+  = array['2026-11|renovation|1|0|0|1|0|1|0', '2026-11|-|1|0|1|0|0|1|0', '2026-09|-|0|0|0|0|0|1|0', '2026-08|-|0|0|0|0|1|0|0',
+          '2026-07|-|0|0|0|0|0|0|1'],
+  'summary (a viewer reads it): per month and category; a foreign currency apart from the total; months of hidden files only, no-file or failed mails only');
+select pg_temp.check((select hidden and month = '2026-08' and total_agorot = -5000 from public.mail_invoice_files where id = current_setting('mi.f2')::uuid),
+  'a hidden file is still there, in its month (the server lists it and may restore it)');
+select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f1')::uuid, '{"currency": "ILS"}');
+select pg_temp.check((select total_agorot = 11700 and estimates = 0 and foreign_files = 0 from public.mail_invoice_summary_as(:'OA', :'A')
+  where month = '2026-11' and category = 'renovation'), 'in ILS: in the total');
+select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"hidden": false, "doc_date": "2026-11-20", "currency": "ILS"}');
+select pg_temp.check((select files = 2 and total_agorot = -5000 and estimates = 1 and hidden_files = 0 from public.mail_invoice_summary_as(:'OA', :'A')
+  where month = '2026-11' and category is null)
+  and not exists (select 1 from public.mail_invoice_summary_as(:'OA', :'A') where month = '2026-08'),
+  'restored to November: counted again, the credit note below 0 in the total; August is gone');
+select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"hidden": true}');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_summary_as(:'OB', :'B') where month = '2026-09'), 'B''s summary: B''s only');
+select pg_temp.refused_with(format('select * from public.mail_invoice_summary_as(%L, %L)', :'KA', :'A'), 'not allowed', 'summary: not a cashier');
+select pg_temp.refused_with(format('select * from public.mail_invoice_summary_as(%L, %L)', :'CAL', :'A'), 'not allowed', 'summary: not a calendar member');
+select pg_temp.refused_with(format('select * from public.mail_invoice_summary_as(%L, %L)', :'OB', :'A'), 'not allowed', 'summary: not another business''s owner');
 
 -- ======================================================================================================================
 -- 8. the browser: read only, money readers only, their business only
@@ -408,14 +515,14 @@ begin
   return r;
 end $$;
 select pg_temp.su();
-select pg_temp.check(pg_temp.seen(:'OA') = array[2, 3, 3], 'the owner: A''s addresses, mails and files');
-select pg_temp.check(pg_temp.seen(:'ED') = array[0, 3, 3], 'an editor: the mails and files — never the address');
-select pg_temp.check(pg_temp.seen(:'VA') = array[0, 3, 3], 'a viewer reads them');
+select pg_temp.check(pg_temp.seen(:'OA') = array[2, 5, 3], 'the owner: A''s addresses, mails and files');
+select pg_temp.check(pg_temp.seen(:'ED') = array[0, 5, 3], 'an editor: the mails and files — never the address');
+select pg_temp.check(pg_temp.seen(:'VA') = array[0, 5, 3], 'a viewer reads them');
 select pg_temp.check(pg_temp.seen(:'KA') = array[0, 0, 0], 'a cashier: nothing');
 select pg_temp.check(pg_temp.seen(:'CAL') = array[0, 0, 0], 'a calendar member: nothing');
 select pg_temp.check(pg_temp.seen(:'AG') = array[0, 0, 0], 'an agenda member: nothing');
 select pg_temp.check(pg_temp.seen(:'LOC') = array[0, 0, 0], 'a member limited to locations: nothing');
-select pg_temp.check(pg_temp.seen(:'SA') = array[0, 3, 3], 'the super admin with an open finance access: A''s mails and files (not the address)');
+select pg_temp.check(pg_temp.seen(:'SA') = array[0, 5, 3], 'the super admin with an open finance access: A''s mails and files (not the address)');
 select pg_temp.check(pg_temp.seen(:'OB') = array[1, 400, 1], 'B''s owner: only B''s');
 select pg_temp.as_(:'OA');
 select pg_temp.refused_with(format('update public.mail_invoice_files set category = ''other'' where id = %L', current_setting('mi.f1')), 'permission denied', 'the owner does not write from the browser');

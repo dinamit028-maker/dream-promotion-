@@ -1,5 +1,5 @@
 /**
- * 2.161.0 — "חשבוניות מהמייל": the pure rules (src/features/finance/mail-invoices.ts), the webhook's signature (Standard Webhooks —
+ * 2.161.0 — "חשבוניות מהמייל": the pure rules (src/features/mail-invoices/mail-invoices.ts), the webhook's signature (Standard Webhooks —
  * the vectors are computed here with node:crypto, as the `standardwebhooks` package signs), the shared reader's prompt (the expense
  * scan's text unchanged, byte for byte), the store-only ZIP (read back with JSZip) and the categories against the migration.
  * Fictitious data only (example.test addresses, made-up suppliers and amounts).
@@ -11,12 +11,13 @@ import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import {
-  MAIL_CATEGORIES, agorotText, aiValues, bareAddress, categoryBars, cleanDomain, codesFor, editPatch, editProblem, foldersOf, googleLink, isEstimate,
-  isGmailConfirmation, keptAttachments, last12, monthOf, monthRange, monthSummaries, parseAmount, parseGmailConfirmation, readEdit, safeName, sniffType,
-  suggestedCategory, summaryCsv, toMailFile, yearBars, zipPlan, type MailFile,
-} from '../src/features/finance/mail-invoices';
+  AI_READ_MAX_BYTES, AI_READ_TYPES, GMAIL_LINK_RE, GMAIL_LINK_SQL, MAIL_CATEGORIES, agorotText, aiStatusNote, aiValues, bareAddress, canReread, categoryBars,
+  cleanDomain, codesFor, editPatch, editProblem, foldersOf, gmailVerified, googleLink, isEstimate, isGmailConfirmation, keptAttachments, last12, messageNote,
+  monthOf, monthRange, monthSummaries, parseAmount, parseGmailConfirmation, planAttachments, readEdit, safeName, skippedNote, sniffType, suggestedCategory,
+  summariesFromDb, summaryCsv, toMailFile, toMailMessage, yearBars, zipPlan, type MailFile,
+} from '../src/features/mail-invoices/mail-invoices';
 import { mailEnv, verifySignature } from '../src/lib/server/mail-invoices';
-import { supplierDocPrompt } from '../src/lib/server/supplier-doc-reader';
+import { SCAN_MAX_BYTES, SCAN_TYPES, supplierDocPrompt } from '../src/lib/server/supplier-doc-reader';
 import { EXPENSE_CATEGORIES, SUPPLIER_DOC_TYPES } from '../src/features/finance/expenses';
 import { crc32, zipWriter } from '../src/lib/server/zip-store';
 
@@ -80,7 +81,7 @@ test('the signature: valid (webhook-* and svix-* names), wrong secret, changed b
 });
 
 // ---- Gmail -----------------------------------------------------------------------------------------------------------------
-test('Gmail\'s confirmation: the sender, the code, only an https link on google.com', () => {
+test('Gmail\'s confirmation: the sender, the code, a link only on https mail / mail-settings.google.com /mail/vf-', () => {
   assert.ok(isGmailConfirmation('Gmail Team <forwarding-noreply@google.com>'));
   assert.ok(!isGmailConfirmation('forwarding-noreply@google.com.evil.example'));
   const text = `(#123456789) Gmail Forwarding Confirmation
@@ -94,18 +95,57 @@ http://mail-settings.google.com/insecure https://google.com.evil.example/x`;
   assert.deepEqual(parseGmailConfirmation('(#555666777) nothing else'), { code: '555666777', url: null });
   assert.equal(googleLink('https://user:pw@mail.google.com/x'), null);
   assert.equal(googleLink('https://mail.google.com:8443/x'), null);
-  assert.equal(googleLink('https://accounts.google.com/x).'), 'https://accounts.google.com/x');
+  // round 2: only Gmail's confirmation path — another google.com page (or Gmail's "cancel" link) is never a link here
+  assert.equal(googleLink('https://accounts.google.com/x).'), null);
+  assert.equal(googleLink('https://mail-settings.google.com/mail/uf-cancel'), null);
+  assert.equal(googleLink('https://mail.google.com/mail/vf-abc).'), 'https://mail.google.com/mail/vf-abc', 'the punctuation after the link is not part of it');
+  assert.equal(googleLink('https://mail-settings.google.com/mail/vf-x'), 'https://mail-settings.google.com/mail/vf-x');
+  assert.equal(googleLink('https://www.google.com/mail/vf-x'), null);
+});
+
+test('Gmail\'s link: the same rule in TypeScript and in the migration (text compared), and the same answers', () => {
+  const sql = readFileSync(path.join(__dirname, '..', 'supabase', 'migrations', '20261228009600_mail_invoices.sql'), 'utf8');
+  assert.ok(sql.includes(`u !~ '${GMAIL_LINK_SQL}'`), 'mail_invoice_gmail_confirm_save keeps a link by GMAIL_LINK_SQL, letter for letter');
+  const asJs = new RegExp(GMAIL_LINK_SQL.replace('[^[:space:]]', '\\S'));
+  for (const u of ['https://mail.google.com/mail/vf-a', 'https://mail-settings.google.com/mail/vf-%5Bx%5D-y', 'https://mail.google.com/mail/uf-a', 'http://mail.google.com/mail/vf-a',
+    'https://mail.google.com.evil.example/mail/vf-a', 'https://xmail.google.com/mail/vf-a', 'https://mail.google.com/mail/vf-a b']) {
+    assert.equal(GMAIL_LINK_RE.test(u), asJs.test(u), u);
+  }
+});
+
+test('Gmail\'s mail verified: Authentication-Results (the receiver\'s — the first) with dkim=pass of google.com; else no link', () => {
+  assert.equal(gmailVerified({ 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com header.s=20230601; spf=pass' }), true);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.i=@google.com' }), true);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=fail header.d=google.com' }), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.d=google.com.evil.example' }), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.d=evil.example; spf=pass smtp.mailfrom=google.com' }), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=none\nevil.example; dkim=pass header.d=google.com' }), false, 'a header the sender added below — not ours');
+  assert.equal(gmailVerified({ 'authentication-results': ['mx.example.test; dkim=none', 'x; dkim=pass header.d=google.com'] }), false, 'the first only');
+  assert.equal(gmailVerified({}), false);
+  assert.equal(gmailVerified(null), false);
 });
 
 // ---- the attachments -------------------------------------------------------------------------------------------------------
-test('attachments: PDF / JPEG / PNG / WEBP / HEIC up to 15 MB, at most 20; the bytes must say the same', () => {
+test('attachments: up to 15 MB, at most 20, no inline picture — the TYPE by the bytes only (PDF / JPEG / PNG / WEBP / HEIC)', () => {
   const list = [
     { content_type: 'application/pdf', size: 1000 }, { content_type: 'image/jpeg', size: 15 * 1024 * 1024 }, { content_type: 'image/png; name=x', size: 1 },
     { content_type: 'image/gif', size: 10 }, { content_type: 'text/html', size: 10 }, { content_type: 'application/pdf', size: 15 * 1024 * 1024 + 1 },
     { content_type: 'IMAGE/HEIC', size: 5 }, { content_type: 'image/webp' },
   ];
-  assert.deepEqual(keptAttachments(list).map((a) => a.content_type), ['application/pdf', 'image/jpeg', 'image/png; name=x', 'IMAGE/HEIC', 'image/webp']);
+  // round 2 (QA): the declared type is the sender's word — an octet-stream PDF is kept, an HTML "PDF" is not (sniffType, below)
+  assert.deepEqual(keptAttachments(list).map((a) => a.content_type), ['application/pdf', 'image/jpeg', 'image/png; name=x', 'image/gif', 'text/html', 'IMAGE/HEIC', 'image/webp']);
   assert.equal(keptAttachments(Array.from({ length: 25 }, () => ({ content_type: 'application/pdf', size: 1 }))).length, 20);
+  const plan = planAttachments([...Array.from({ length: 22 }, () => ({ content_type: 'application/octet-stream', size: 1 })), { content_type: 'application/pdf', size: 16 * 1024 * 1024 }]);
+  assert.deepEqual([plan.keep.length, plan.skipped], [20, { tooLarge: 1, tooMany: 2 }]);
+  // a signature's logo (inline + a content id) — never; an inline PDF — kept; an image attached (not inline) — kept
+  const inline = planAttachments([{ content_type: 'image/png', content_disposition: 'inline', content_id: '<logo@x>' }, { content_type: 'application/pdf', content_disposition: 'inline', content_id: '<p@x>' },
+    { content_type: 'image/jpeg', content_disposition: 'attachment', content_id: '<a@x>' }, { content_type: 'image/png', content_disposition: 'inline' }]);
+  assert.deepEqual(inline.keep.map((a) => a.content_type), ['application/pdf', 'image/jpeg', 'image/png']);
+  assert.deepEqual(inline.skipped, { tooLarge: 0, tooMany: 0 }, 'an inline picture is not "a file not kept"');
+  assert.equal(skippedNote(0), '');
+  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, או מעבר ל-20 קבצים במייל');
+  assert.ok(skippedNote(3).startsWith('3 קבצים לא נשמרו — '));
+  assert.equal(toMailMessage({ id: 'm', skipped_files: 2 }).skipped, 2);
   const b = (...x: number[]) => new Uint8Array(x);
   assert.equal(sniffType(new TextEncoder().encode('%PDF-1.7\n')), 'application/pdf');
   assert.equal(sniffType(b(0xff, 0xd8, 0xff, 0xe0)), 'image/jpeg');
@@ -139,7 +179,12 @@ test('amounts: typed text to whole agorot without floats; agorot back to text', 
   assert.equal(parseAmount('0.1'), 10);
   assert.equal(parseAmount(''), null);
   assert.ok(Number.isNaN(parseAmount('12.345')));
-  assert.ok(Number.isNaN(parseAmount('-5')));
+  // round 2 (QA): a credit note — a negative amount, one minus at the start
+  assert.equal(parseAmount('-5'), -500);
+  assert.equal(parseAmount('\u2212120.50'), -12050, 'the minus sign of a phone keyboard');
+  assert.equal(parseAmount('-0'), 0);
+  for (const s of ['--5', '5-', '-', '- 5x']) assert.ok(Number.isNaN(parseAmount(s)), s);
+  assert.equal(agorotText(-12050), '-120.50');
   assert.equal(parseAmount('1,23'), 123, 'a comma before 2 digits is the decimal point');
   assert.ok(Number.isNaN(parseAmount('1,2345')));
   assert.equal(agorotText(123450), '1234.50');
@@ -155,9 +200,12 @@ test('the edit: checked, and the patch is only what changed + confirm (the AI ne
   assert.ok('edit' in r);
   assert.deepEqual(r.edit, { category: 'cleaning', supplier: 'ניקיון בדיקה', docDate: '2026-12-01', totalAgorot: 11800, currency: 'ILS' });
   assert.deepEqual(readEdit({ category: '', supplier: '', docDate: '', total: 'abc', currency: 'ILS' }, today), { problem: 'הסכום לא תקין — ספרות, ועד 2 ספרות אחרי הנקודה' });
-  const before = { category: 'cleaning' as const, supplier: 'ניקיון בדיקה', docDate: '2026-12-01', totalAgorot: 10000, currency: 'ILS' };
-  assert.deepEqual(editPatch(before, r.edit), { total_agorot: 11800, confirm: true });
-  assert.deepEqual(editPatch(before, { ...r.edit, totalAgorot: 10000 }), { confirm: true }, 'nothing changed: confirming the values');
+  // round 2: all five as the form shows them + confirm (what the person saw is what is kept — never a stale "before")
+  assert.deepEqual(editPatch(r.edit), { category: 'cleaning', supplier: 'ניקיון בדיקה', doc_date: '2026-12-01', total_agorot: 11800, currency: 'ILS', confirm: true });
+  assert.deepEqual(editPatch({ category: null, supplier: null, docDate: null, totalAgorot: null, currency: 'ILS' }),
+    { category: null, supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', confirm: true }, 'cleared values are sent as cleared');
+  const credit = readEdit({ category: 'other', supplier: 'ספק בדיקה', docDate: '2026-12-01', total: '-120.50', currency: 'ILS' }, today);
+  assert.ok('edit' in credit && credit.edit.totalAgorot === -12050, 'a credit note typed by a person');
 });
 
 // ---- what the AI read ------------------------------------------------------------------------------------------------------
@@ -191,7 +239,9 @@ test('folders: by our order, no-category last, hidden left out, ILS totals only'
   assert.equal(y.length, 12);
   assert.deepEqual(y.slice(-2).map((b) => [b.key, b.totalAgorot, b.pct]), [['2026-11', 0, 0], ['2026-12', 17345, 100]]);
   assert.deepEqual(yearBars(s, '2026-12', 'cleaning').slice(-1).map((b) => b.totalAgorot), [5000]);
-  assert.ok(isEstimate(file({ id: 'e', editedFields: ['category'] })), 'one value checked — still an estimate');
+  // round 2: a save sends all five + confirm, so any edit = checked (as the database's summary: estimates = edited_fields empty)
+  assert.ok(!isEstimate(file({ id: 'e', editedFields: ['category'] })), 'a person saved — not an estimate');
+  assert.ok(isEstimate(file({ id: 'e', editedFields: [] })), 'read and not checked — an estimate');
   assert.ok(!isEstimate(file({ id: 'e', editedFields: ['category', 'currency', 'doc_date', 'supplier', 'total_agorot'] })), 'all checked');
   assert.ok(!isEstimate(file({ id: 'e', aiStatus: 'failed' })), 'not read — not an estimate');
 });
@@ -267,4 +317,63 @@ test('the shared reader: the expense scan\'s prompt is the same text; the mail a
   assert.match(route, /supplierDocPrompt\(today\)/);
   assert.doesNotMatch(route, /You read ONE Israeli supplier document/, 'the prompt lives in one place');
   void BIZ;
+});
+
+// ---- round 2 -----------------------------------------------------------------------------------------------------------------
+test('the summary of the database (mail_invoice_summary_as): months of hidden / no-file / failed only, credit notes, estimates', () => {
+  const s = summariesFromDb([
+    { month: '2026-12', category: 'cleaning', files: 2, total_agorot: 5000, estimates: 1, foreign_files: 0, hidden_files: 1, no_file_messages: 2, failed_messages: 1 },
+    { month: '2026-12', category: null, files: 1, total_agorot: -12050, estimates: 1, foreign_files: 0, hidden_files: 1, no_file_messages: 2, failed_messages: 1 },
+    { month: '2026-11', category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, hidden_files: 3, no_file_messages: 0, failed_messages: 0 },
+    { month: '2026-10', category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 2 },
+    { month: 'bad', category: null, files: 1, total_agorot: 1 },
+  ]);
+  assert.deepEqual(s.map((m) => [m.month, m.count, m.totalAgorot, m.estimates, m.hidden, m.noFile, m.failed]),
+    [['2026-12', 3, -7050, 2, 1, 2, 1], ['2026-11', 0, 0, 0, 3, 0, 0], ['2026-10', 0, 0, 0, 0, 0, 2]], 'the per-month numbers once, not per row');
+  assert.deepEqual(s[0].byCategory, { cleaning: { count: 2, totalAgorot: 5000 }, none: { count: 1, totalAgorot: -12050 } });
+  // a negative total: a bar by its size (the screen colors it)
+  assert.deepEqual(categoryBars(s[0]).map((b) => [b.key, b.totalAgorot, b.pct]), [['cleaning', 5000, 41], ['none', -12050, 100]]);
+  assert.deepEqual(yearBars(s, '2026-12').slice(-3).map((b) => [b.key, b.totalAgorot, b.pct]), [['2026-10', 0, 0], ['2026-11', 0, 0], ['2026-12', -7050, 100]]);
+  assert.deepEqual(summariesFromDb(null), []);
+});
+
+test('a credit note read by the AI (supplierDocType credit) is a negative total; otherwise as read', () => {
+  assert.equal(aiValues({ total: 120.5, supplierDocType: 'credit' }, {}).total_agorot, -12050);
+  assert.equal(aiValues({ total: -120.5, supplierDocType: 'credit' }, {}).total_agorot, -12050, 'never a double minus');
+  assert.equal(aiValues({ total: 120.5, supplierDocType: 'tax_invoice' }, {}).total_agorot, 12050);
+  assert.equal(aiValues({ total: 0 }, {}).total_agorot, null);
+});
+
+test('"קריאה מחדש" only for a file the AI can read; the same types and size as the scan', () => {
+  assert.deepEqual([...AI_READ_TYPES].sort(), [...SCAN_TYPES].sort());
+  assert.equal(AI_READ_MAX_BYTES, SCAN_MAX_BYTES);
+  const f = (contentType: string, size: number, aiStatus: MailFile['aiStatus'] = 'failed') => ({ contentType, size, aiStatus });
+  assert.equal(canReread(f('application/pdf', 1000)), true);
+  assert.equal(canReread(f('application/pdf', 1000, 'skipped_quota')), true);
+  assert.equal(canReread(f('image/heic', 1000)), false, 'HEIC — the AI does not take it');
+  assert.equal(canReread(f('application/pdf', 9 * 1024 * 1024)), false, 'over 8 MB');
+  assert.equal(aiStatusNote(f('image/heic', 1000)), 'לא נקרא — אפשר למלא ביד');
+  assert.equal(aiStatusNote(f('image/heic', 1000, 'pending')), 'לא נקרא — אפשר למלא ביד', 'never "waiting" for a file that will not be read');
+  assert.equal(aiStatusNote(f('application/pdf', 1000, 'pending')), 'ממתין לקריאה');
+});
+
+test('a mail\'s line: "בטיפול", a passing failure the timer tries again (3 times), then what to do', () => {
+  assert.equal(messageNote({ status: 'processing', reason: null }), 'בטיפול — הקבצים נשמרים');
+  assert.equal(messageNote({ status: 'failed', reason: 'download', retries: 0 }), 'הקובץ לא ירד — ננסה שוב אוטומטית בדקות הקרובות');
+  assert.equal(messageNote({ status: 'failed', reason: 'timeout', retries: 3 }), 'לא הסתיים בזמן — לא הצלחנו גם אחרי 3 ניסיונות. אפשר לשלוח את המייל שוב.');
+  assert.ok(!messageNote({ status: 'failed', reason: 'limit' }).includes('ננסה'), 'the limit is not tried again');
+  assert.equal(messageNote({ status: 'no_file', reason: 'gmail' }), 'אישור העברה מ-Gmail');
+});
+
+test('the menu: "חשבוניות מהמייל" in the app\'s own menu and its search (not the money\'s), only when the person has a part in it', async () => {
+  const { appEntries, moduleEntries, searchMenu } = await import('../src/components/shell/menu-search');
+  const { NAV_MAIL, withMail, NAV } = await import('../src/components/shell/app-nav');
+  const { FINANCE_MODULE } = await import('../src/features/finance/module');
+  assert.equal(NAV_MAIL.href, '/invoices');
+  assert.ok(!appEntries({}).some((e) => e.href === '/invoices'), 'no role — no entry');
+  const on = appEntries({ mail: true });
+  for (const q of ['חשבוניות מהמייל', 'gmail', 'מייל', 'ZIP']) assert.equal(searchMenu(on, q)[0]?.href, '/invoices', q);
+  const list = withMail(NAV, true);
+  assert.equal(list[list.findIndex((n) => n.href === '/declarations') + 1]?.href, '/invoices', 'after "הצהרות"');
+  assert.ok(!moduleEntries('כספים', FINANCE_MODULE.groups).some((e) => e.href.includes('invoices') || e.label.includes('מהמייל')), 'not in the money\'s menu');
 });

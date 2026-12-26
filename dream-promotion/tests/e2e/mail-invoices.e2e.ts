@@ -97,7 +97,7 @@ async function main() {
     await waitForServer(dev);
     // a UTF-8 locale for the browser: without one Chromium names a download with a Hebrew name "download" (a phone does not)
     browser = await chromium.launch({ env: { ...process.env, LANG: 'C.UTF-8', LC_ALL: 'C.UTF-8' } });
-    for (const p of ['/finance', '/finance/mail-invoices']) for (let i = 0; i < 3; i++) { if (await fetch(`${BASE}${p}`).then((r) => r.ok, () => false)) break; }
+    for (const p of ['/invoices']) for (let i = 0; i < 3; i++) { if (await fetch(`${BASE}${p}`).then((r) => r.ok, () => false)) break; }
 
     async function open(who: 'owner' | 'editor', viewport: { width: number; height: number }) {
       const userId = who === 'owner' ? OWNER : EDITOR, email = `${who}@example.test`;
@@ -188,12 +188,12 @@ async function main() {
       });
       axeFound.push(...found.map((f) => `${what}: ${f}`));
     };
-    const screen = async (p: any, to = '/finance/mail-invoices') => { await goto(p, to); await p.getByText('ארכיון בלבד').first().waitFor({ timeout: 120_000 }); };
+    const screen = async (p: any, to = '/invoices') => { await goto(p, to); await p.getByTestId('mail-archive-line').waitFor({ timeout: 120_000 }); };
     // the mails arrive through the webhook's own code, with a fake Resend
     const files = new Map<string, Uint8Array>();
-    const arrive = async (id: string, to: string, atts: { filename: string; content_type: string; bytes: Uint8Array }[], o: Record<string, unknown> = {}, text = '') => {
+    const arrive = async (id: string, to: string, atts: { filename: string; content_type: string; bytes: Uint8Array }[], o: Record<string, unknown> = {}, text = '', headers: Record<string, string> | null = null) => {
       const get = async (p: string) => {
-        if (!p.includes('/attachments')) return { status: 200, json: { subject: String(o.subject ?? ''), text } };
+        if (!p.includes('/attachments')) return { status: 200, json: { subject: String(o.subject ?? ''), text, headers } };
         return { status: 200, json: { has_more: false, data: atts.map((a, i) => { const url = `https://files.resend.example/${id}/${i}`; files.set(url, a.bytes);
           return { id: `att_${i}`, filename: a.filename, content_type: a.content_type, size: a.bytes.length, content_disposition: 'attachment', download_url: url, expires_at: '2099-01-01T00:00:00Z' }; }) } };
       };
@@ -203,17 +203,16 @@ async function main() {
     };
     const aiSays = (o: Record<string, unknown>) => { (globalThis as any).__DP_TEST_AI_FETCH__ = async () => new Response(JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'claude-test',
       content: [{ type: 'text', text: JSON.stringify(o) }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 10 } }), { status: 200, headers: { 'content-type': 'application/json' } }); };
-    const menuHas = async (p: any) => (await p.locator('a[href="/finance/mail-invoices"]').count()) > 0;
+    // 2.161.0 round 2: the app's own menu (not the money's) — "חשבוניות מהמייל" → /invoices
+    const menuHas = async (p: any) => (await p.locator('a[href="/invoices"]').count()) > 0;
     let address = '';
 
     await step('before migration 9600: no "חשבוניות מהמייל" in the menu; the address says what to run', async () => {
       const p = await open('owner', DESK);
-      await goto(p, '/finance/expenses');
-      await p.getByRole('heading').first().waitFor({ timeout: 120_000 });
+      await goto(p, '/invoices');
+      await p.getByText('20261228009600').first().waitFor({ timeout: 120_000 });
       await p.waitForTimeout(1500);
       assert.equal(await menuHas(p), false);
-      await goto(p, '/finance/mail-invoices');
-      await p.getByText('20261228009600').first().waitFor({ timeout: 120_000 });
       await shot(p, 'before-migration-desktop');
     });
 
@@ -221,7 +220,9 @@ async function main() {
     await step('the owner (phone): the entry in the menu, "יצירת כתובת", the address and Gmail\'s steps', async () => {
       const p = await open('owner', PHONE);
       await screen(p);
-      assert.equal(await menuHas(p), true, 'the entry is in the finance menu');
+      await p.waitForTimeout(1000);
+      // the phone's menu: the bottom bar's "עוד" / the drawer — the link is in the document either way
+      assert.equal(await menuHas(p), true, 'the entry is in the app\'s menu');
       await p.getByText('עוד לא הגיעו חשבוניות').waitFor();
       await shot(p, 'owner-empty-phone');
       await p.getByRole('button', { name: 'יצירת כתובת' }).click();
@@ -235,13 +236,25 @@ async function main() {
       await shot(p, 'owner-address-phone');
     });
 
-    await step('Gmail\'s confirmation mail: its code is shown to the owner', async () => {
+    await step('Gmail\'s confirmation mail: the code; the link only of a mail Google signed (DKIM)', async () => {
+      // not signed: the code, no link, a note
+      await arrive('em_gmail_u', address, [], { from: 'Gmail Team <forwarding-noreply@google.com>', subject: '(#615243870) Gmail Forwarding Confirmation' },
+        `Confirmation code: 615243870\nhttps://mail-settings.google.com/mail/vf-demo`, { 'Authentication-Results': 'mx.example.test; dkim=none' });
+      let p = await open('owner', PHONE);
+      await screen(p);
+      assert.equal((await p.getByTestId('gmail-code').innerText()).trim(), '615243870');
+      await p.getByTestId('gmail-unverified').waitFor();
+      assert.equal(await p.getByRole('link', { name: 'אישור ההעברה באתר של Google' }).count(), 0, 'never a link of an unverified mail');
+      await fits(p, 'Gmail unverified on a phone');
+      await shot(p, 'owner-gmail-unverified-phone');
+      // signed by Google: replaces the unverified one — the link
       await arrive('em_gmail', address, [], { from: 'Gmail Team <forwarding-noreply@google.com>', subject: '(#615243870) Gmail Forwarding Confirmation' },
-        `Confirmation code: 615243870\nhttps://mail-settings.google.com/mail/vf-demo`);
-      const p = await open('owner', PHONE);
+        `Confirmation code: 615243870\nhttps://mail-settings.google.com/mail/vf-demo`, { 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com header.s=20230601' });
+      p = await open('owner', PHONE);
       await screen(p);
       assert.equal((await p.getByTestId('gmail-code').innerText()).trim(), '615243870');
       await p.getByRole('link', { name: 'אישור ההעברה באתר של Google' }).waitFor();
+      assert.equal(await p.getByTestId('gmail-unverified').count(), 0);
       await shot(p, 'owner-gmail-code-phone');
     });
 
@@ -304,15 +317,26 @@ async function main() {
       await p.getByText('📁 ציוד').waitFor();
       assert.equal(await p.getByText('הערכה', { exact: true }).count(), 2, 'checked — no longer an estimate');
       await items.filter({ hasText: 'שיפוצים דמו' }).getByRole('button', { name: 'לא חשבונית' }).click();
-      await p.getByText('סומנו "לא חשבונית" (1)').waitFor();
+      const shown = p.getByText('הצגת מה שסומן "לא חשבונית" (1)');
+      await shown.waitFor();
       assert.equal(await items.count(), 2);
+      // restore, and mark again (the ZIP below leaves it out)
+      await shown.click();
+      await p.getByTestId('mail-hidden-file').getByRole('button', { name: 'החזרה לתיקיות' }).click();
+      await p.getByText('📁 שיפוץ').waitFor();
+      assert.equal(await items.count(), 3, 'restored');
+      await items.filter({ hasText: 'שיפוצים דמו' }).getByRole('button', { name: 'לא חשבונית' }).click();
+      await shown.waitFor();
+      // the mail whose GIF was not kept: counted on its line
+      await p.getByTestId('mail-skipped').first().waitFor();
+      assert.match(await p.getByTestId('mail-skipped').first().innerText(), /קובץ אחד לא נשמר/);
       await fits(p, 'the month on a phone');
       await axe(p, 'month (phone)');
     });
 
     await step('the ZIP of the month (desktop): Hebrew folders + סיכום.csv, the hidden file left out', async () => {
       const p = await open('owner', DESK);
-      await screen(p, `/finance/mail-invoices?month=${MONTH}`);
+      await screen(p, `/invoices?month=${MONTH}`);
       await p.getByTestId('mail-file').first().waitFor();
       await shot(p, 'owner-month-desktop');
       const [dl] = await Promise.all([p.waitForEvent('download'), p.getByRole('button', { name: 'הורדת החודש' }).click()]);

@@ -25,7 +25,8 @@ import { LocationSwitch } from '@/features/locations/LocationSwitch';
 import { useLocations } from '@/features/locations/store';
 import { SquaresFour, Plus, SignOut } from '@/components/ui/Icon';
 import { multiLocation } from '@/features/locations/locations';
-import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_STOCK, withStock, type NavItem } from './app-nav';
+import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_MAIL, NAV_STOCK, withMail, withStock, type NavItem } from './app-nav';
+import { useMailInvoicesAccess } from '@/features/mail-invoices/data';
 import { FavoritesList, MenuSearch, SearchButton, SearchDialog, StarButton, useMenuEntries, useSearchShortcut } from './MenuTools';
 import { useFavorites } from './favorites-store';
 import { accessOf, calendarAccess, limitedAllows, limitedTarget } from './limited-access';
@@ -153,7 +154,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
   const multi = useLocations((s) => multiLocation(s.state));
   // a business without the attendance module (2.107) has no "נוכחות" in the menu
-  const NAV_ALL = withStock(multi).filter((n) => n.href !== '/attendance' || !modules || modules.includes('attendance'));
+  // 2.161.0: "חשבוניות מהמייל" — only when the server says the person has a part in it (mail_invoice_role)
+  const mail = useMailInvoicesAccess(access === 'full' && ready) === true;
+  const NAV_ALL = withMail(withStock(multi), mail).filter((n) => n.href !== '/attendance' || !modules || modules.includes('attendance'));
   const NAV_BOTTOM = cashier ? [] : isAdmin ? [...NAV_BOTTOM_ALL, NAV_ADMIN] : NAV_BOTTOM_ALL;
   const NAV_MAIN = access === 'full' ? NAV_ALL : NAV.filter((n) => limitedAllows(access, n.href));
   // every screen the person may open — for the search and the favorites (a cashier gets neither)
@@ -233,7 +236,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const signOut = signOutEverywhere;
 
-  const current = [...NAV, NAV_STOCK, ...NAV_BOTTOM].find((n) => n.href === path);
+  const current = [...NAV, NAV_STOCK, NAV_MAIL, ...NAV_BOTTOM].find((n) => n.href === path);
   const register = path === '/register';
   // a module that opens as an app of its own (2.52: finance, 2.54: the store) — its own menus instead of the app's
   const moduleConfig = isFinancePath(path) ? FINANCE_MODULE : isStorePath(path) ? STORE_MODULE : isAttendancePath(path) ? ATTENDANCE_MODULE : null;

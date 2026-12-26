@@ -1,9 +1,8 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { financeCaller } from '@/lib/server/finance';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
-import { zipMonth } from '@/lib/server/mail-invoices';
-import { isMailCategory, isMonth, zipFileName } from '@/features/finance/mail-invoices';
+import { mailCaller, zipMonth } from '@/lib/server/mail-invoices';
+import { isMailCategory, isMonth, zipFileName } from '@/features/mail-invoices/mail-invoices';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,18 +10,19 @@ export const maxDuration = 60;
 
 /**
  * 2.161.0 — "הורדת החודש": GET ?month=YYYY-MM[&category=<id>|none] → a ZIP of this business's files of that month (not hidden),
- * in folders by category (Hebrew names), "<date> <supplier>.<ext>", and סיכום.csv (with a BOM). A money reader (financeCaller —
- * never a cashier or a calendar member), the business of the server. Streamed, one file at a time (lib/server/zip-store.ts).
+ * in folders by category (Hebrew names), "<date> <supplier>.<ext>", and סיכום.csv (with a BOM). Who: mailCaller — the database's
+ * mail_invoice_role, as the screen's route (owner / write / read; a member limited to locations, a cashier, a calendar member — 403),
+ * the business they work in. Streamed, one file at a time (lib/server/zip-store.ts).
  */
 const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 export async function GET(req: Request) {
   const limited = rateLimited(req, 'mail-invoices-zip', 20, MINUTE);
   if (limited) return limited;
-  const c = await financeCaller(req);
+  const c = await mailCaller(req);
   if (!c.ok) return json(c.status, c.body);
   const q = new URL(req.url).searchParams;
   const month = q.get('month'), category = q.get('category');
-  if (!isMonth(month)) return json(400, { code: 'bad_request', message: 'החודש לא תקין.' });
+  if (!month || !isMonth(month)) return json(400, { code: 'bad_request', message: 'החודש לא תקין.' });
   if (category != null && category !== 'none' && !isMailCategory(category)) return json(400, { code: 'bad_request', message: 'התיקייה לא תקינה.' });
   const z = await zipMonth(adminDb(), c.businessId, month, category);
   if ('problem' in z) {

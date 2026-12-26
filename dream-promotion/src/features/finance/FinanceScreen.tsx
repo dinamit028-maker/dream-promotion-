@@ -18,7 +18,6 @@ import { financeActions, financeGroups } from './module';
 import { useJournalReadyState } from './journal-data';
 import { useBooksArea } from './ledger-data';
 import { showBooksArea } from './ledger';
-import { useMailInvoicesReady } from './mail-invoices-data';
 import { catalogPicks, type CatalogItem } from '@/features/catalog/catalog';
 import { loadCatalog } from '@/features/catalog/data';
 
@@ -133,9 +132,7 @@ function FinanceProvider({ children }: { children: ReactNode }) {
   const access = useApp((s) => s.access);
   const booksArea = useBooksArea(access === 'full');
   const books = showBooksArea({ ready: booksArea.asked && booksArea.state != null, state: booksArea.state, access });
-  // 2.161.0: "חשבוניות מהמייל" under the expenses, once migration 9600 is in the database
-  const mail = useMailInvoicesReady(access === 'full') === true;
-  useModuleGroups(cash || journal || books || mail ? financeGroups({ cash, journal, books, mail }) : null);
+  useModuleGroups(cash || journal || books ? financeGroups({ cash, journal, books }) : null);
 
   const ctx = useMemo<Ctx | null>(() => {
     if (!state || !userId) return null;

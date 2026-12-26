@@ -1,5 +1,5 @@
 import {
-  ArrowsClockwise, Bank, BookOpen, EnvelopeSimple, Briefcase, ChartBar, ChartPieSlice, ClipboardText, Coins, FileText, GearSix, HandCoins, Hourglass, Notebook, Package, Receipt, ShoppingCart,
+  ArrowsClockwise, Bank, BookOpen, Briefcase, ChartBar, ChartPieSlice, ClipboardText, Coins, FileText, GearSix, HandCoins, Hourglass, Notebook, Package, Receipt, ShoppingCart,
   TrendUp, Truck, Vault, Wallet,
 } from '@/components/ui/Icon';
 import type { ModuleAction, ModuleConfig, ModuleGroup } from '@/components/shell/module-nav';
@@ -86,13 +86,10 @@ export const JOURNAL_LINK: ModuleGroup['links'][number] = { href: financeHref('j
 /** 2.123 (stage 4ד): the double-entry books — in "דוחות ורואה חשבון" once migration 20261129007200 is in the database, for whom
  *  ledger.ts showBooksArea says (once the owner turned them on; before migration 7300 — the owner only) */
 export const BOOKS_LINK: ModuleGroup['links'][number] = { href: financeHref('books'), label: 'הנהלת חשבונות', Icon: BookOpen };
-/** 2.161.0: "חשבוניות מהמייל" — in "הוצאות" once migration 20261228009600 is in the database (a money reader — whoever is in the module) */
-export const MAIL_LINK: ModuleGroup['links'][number] = { href: financeHref('mail'), label: 'חשבוניות מהמייל', Icon: EnvelopeSimple };
-/** the module's groups — with the desks' group after the expenses when they are on, the journal once it is in the database, the
- *  books' area when it is shown, and the mail's invoices once their migration is in the database */
-export function financeGroups(o: { cash: boolean; journal?: boolean; books?: boolean; mail?: boolean }): ModuleGroup[] {
+/** the module's groups — with the desks' group after the expenses when they are on, the journal once it is in the database, and the
+ *  books' area when it is shown */
+export function financeGroups(o: { cash: boolean; journal?: boolean; books?: boolean }): ModuleGroup[] {
   let groups = FINANCE_MODULE.groups;
-  if (o.mail) groups = groups.map((g) => (g.id === 'expenses' ? { ...g, links: [...g.links, MAIL_LINK] } : g));
   if (o.journal || o.books) {
     groups = groups.map((g) => (g.id === 'reports' ? { ...g, links: [...g.links, ...(o.journal ? [JOURNAL_LINK] : []), ...(o.books ? [BOOKS_LINK] : [])] } : g));
   }

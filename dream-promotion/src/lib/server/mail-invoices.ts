@@ -4,12 +4,14 @@ import { israelParts } from '@/lib/il-time';
 import { sanitizeExtraction } from '@/features/finance/expenses';
 import {
   AI_STATUS_LABEL, CODE_RE, KEEP_TYPES, MAIL_CATEGORIES, MAX_FILE_BYTES, ZIP_MAX_BYTES, ZIP_MAX_FILES, aiValues, cleanDomain, codesFor, extOf, inboxAddress,
-  isGmailConfirmation, isMonth, keptAttachments, monthOf, monthRange, monthSummaries, parseGmailConfirmation, sniffType, summaryCsv, toMailFile, toMailMessage,
-  zipPlan, SUMMARY_NAME, type MailFile, type SummaryRow,
-} from '@/features/finance/mail-invoices';
+  gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, sniffType, summariesFromDb, summaryCsv, toMailFile,
+  toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, type MailFile,
+} from '@/features/mail-invoices/mail-invoices';
 import { safeFetchPublic } from './safe-fetch';
 import { SCAN_MAX_BYTES, SCAN_TYPES, readSupplierDocument, supplierDocPrompt, type ExtraKey } from './supplier-doc-reader';
-import { commitUsage, releaseUsage, reserveUsage } from './quota';
+import { estimateUsd, releaseHold, spendGate } from './ai/spend';
+import { adminDb, userFromRequest } from './admin';
+import { blockedFor, canUseBusiness, readBlockedFor, workBusiness } from './business';
 import { logGeneration } from './ai/ledger';
 import { dosTime, zipWriter } from './zip-store';
 
@@ -38,7 +40,10 @@ export const FN = {
   messageFinish: 'mail_invoice_message_finish',
   fileBySha: 'mail_invoice_file_by_sha',
   fileRegister: 'mail_invoice_file_register',
+  messagesClaim: 'mail_invoice_messages_claim',
   filesClaim: 'mail_invoice_files_claim',
+  fileRelease: 'mail_invoice_file_release',
+  summary: 'mail_invoice_summary_as',
   aiFinish: 'mail_invoice_file_ai_finish',
   fileEdit: 'mail_invoice_file_edit_as',
   fileReread: 'mail_invoice_file_reread_as',
@@ -101,10 +106,12 @@ export const downloadPublic = async (url: string, timeoutMs: number): Promise<Ui
 export interface ReceiveDeps {
   db: SupabaseClient; env: MailEnv; get: ResendGet;
   download: (url: string) => Promise<Uint8Array>;
-  /** the moment past which no new file is started (the webhook's time budget) */
+  /** the moment past which no new file is started (the webhook's / the timer's time budget) */
   until: number;
   now?: () => number;
 }
+/** a new file is started only with this much time left (its download + upload); otherwise 'timeout' — the timer goes on */
+export const FILE_BUDGET_MS = 20_000;
 const EMAIL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const firstRow = (data: any) => (Array.isArray(data) ? data[0] : data) ?? null;
@@ -114,15 +121,19 @@ const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>|<script[\s\S
 
 export interface ReceiveResult { status: number; body: Record<string, unknown> }
 /**
- * One `email.received` event. 200 = nothing more to do (ignored, done, or a retry of a mail that is done); 503 = not finished — the
- * message is marked 'failed' with the reason, and Resend's retry is idempotent (the same provider_email_id is the same message row,
- * the same file — by its sha256 — is stored once; mail_invoice_message_register / _file_register).
+ * One `email.received` event. 200 = nothing more to do here (ignored, done, over the limits, or a mail the timer finishes);
+ * 503 = another call is handling this mail right now (its 90-second lease — mail_invoice_message_register): Resend tries again.
+ * A mail that stops in the middle (time, a download, Resend, storage) is marked 'failed' with the reason, and the timer
+ * (mail_invoice_messages_claim — up to 3 tries) takes it again with fresh links from Resend; a mail left 'processing' (the
+ * function was stopped) is taken over after its lease. Idempotent throughout: the same provider_email_id is the same row, the
+ * same file (its sha-256) is stored once.
  */
 export async function receive(event: any, deps: ReceiveDeps): Promise<ReceiveResult> {
   if (event?.type !== 'email.received') return { status: 200, body: { ok: true, ignored: 'type' } };
   const d = event.data ?? {};
   const emailId = String(d.email_id ?? '');
   if (!EMAIL_ID.test(emailId)) return { status: 200, body: { ok: true, ignored: 'id' } };
+  // our address may be only in received_for (a mail Gmail forwards keeps its original To)
   const recipients = [...(Array.isArray(d.to) ? d.to : []), ...(Array.isArray(d.received_for) ? d.received_for : [])];
   const codes = codesFor(recipients, deps.env.domain);
   if (!codes.length) { log('ignored 1 mail (no address of ours)'); return { status: 200, body: { ok: true, ignored: 'address' } }; }
@@ -137,68 +148,87 @@ export async function receive(event: any, deps: ReceiveDeps): Promise<ReceiveRes
     if (row?.inbox_id && row?.business_id && !inboxes.some((x) => x.business_id === row.business_id)) inboxes.push(row);
   }
   if (codes.length > inboxes.length) log(`ignored ${codes.length - inboxes.length} unknown or replaced address(es)`);
-  let unfinished = 0;
-  for (const inbox of inboxes) if (!(await receiveFor(inbox, d, emailId, deps))) unfinished++;
-  return unfinished ? { status: 503, body: { ok: false, unfinished } } : { status: 200, body: { ok: true, businesses: inboxes.length } };
+  let busy = 0;
+  for (const inbox of inboxes) if ((await registerAndProcess(inbox, d, emailId, deps)) === 'busy') busy++;
+  return busy ? { status: 503, body: { ok: false, busy } } : { status: 200, body: { ok: true, businesses: inboxes.length } };
 }
 
-/** true when the mail is done for this business */
-async function receiveFor(inbox: { inbox_id: string; business_id: string }, d: any, emailId: string, deps: ReceiveDeps): Promise<boolean> {
-  const { db } = deps;
-  const business = inbox.business_id;
+type Outcome = 'done' | 'busy' | 'stopped';
+/** register the mail for this business, then handle it — or not: done, over the limits, or another call's right now */
+async function registerAndProcess(inbox: { inbox_id: string; business_id: string }, d: any, emailId: string, deps: ReceiveDeps): Promise<Outcome> {
   const now = deps.now ?? Date.now;
   const receivedAt = !Number.isNaN(Date.parse(String(d.created_at))) ? new Date(String(d.created_at)).toISOString() : new Date(now()).toISOString();
-  const reg = await db.rpc(FN.messageRegister, {
+  const reg = await deps.db.rpc(FN.messageRegister, {
     p_inbox: inbox.inbox_id, p_provider_email_id: emailId, p_from: text(d.from, 320), p_subject: text(d.subject, 300), p_received_at: receivedAt,
   });
   if (reg.error) {
     // P0002: the address stopped receiving between the lookup and now (replaced, a locked business) — nothing to do
-    if (reg.error.code === 'P0002') return true;
-    log(`register failed ${String(reg.error.code ?? '')}`); return false;
+    if (reg.error.code === 'P0002') return 'done';
+    log(`register failed ${String(reg.error.code ?? '')}`); return 'busy';
   }
   const m = firstRow(reg.data);
   // over the limits (the database decided): kept as 'failed' / 'limit' (or, past 400 mails a day, not even kept) — nothing more
-  if (m?.reason === 'limit' || m?.stored === false) { log('1 mail over the limit'); return true; }
-  const messageId = String(m?.id ?? '');
-  if (!messageId) { log('register answered no id'); return false; }
-  // a retry of a mail that is done
-  if (m?.created === false && (m?.status === 'received' || m?.status === 'no_file')) return true;
+  if (m?.reason === 'limit' || m?.stored === false) { log('1 mail over the limit'); return 'done'; }
+  if (!m?.id) { log('register answered no id'); return 'busy'; }
+  if (m.created !== true && m.retake !== true) {
+    // another call has it right now (its lease) — Resend tries again; received / no_file / failed (the timer's) — nothing here
+    return m.status === 'processing' ? 'busy' : 'done';
+  }
+  return processMessage({ id: String(m.id), business: inbox.business_id, inbox: inbox.inbox_id, emailId, from: d.from, subject: d.subject, receivedAt }, deps);
+}
 
+/**
+ * One registered mail (status 'processing', ours by its lease): Gmail's confirmation, or its attachments — each file started
+ * only with FILE_BUDGET_MS left; the type by the bytes (sniffType); what is left out counted (skipped_files). Ends with
+ * mail_invoice_message_finish. The webhook and the timer's retry both come here.
+ */
+async function processMessage(msg: { id: string; business: string; inbox: string; emailId: string; from: unknown; subject: unknown; receivedAt: string },
+  deps: ReceiveDeps): Promise<Outcome> {
+  const { db } = deps;
+  const now = deps.now ?? Date.now;
+  const business = msg.business;
+  let skipped = 0;
   const finish = async (s: 'received' | 'no_file' | 'failed', r: string | null) => {
-    const { error } = await db.rpc(FN.messageFinish, { p_message: messageId, p_status: s, p_reason: r });
+    // p_skipped: the attachments not kept (the mail's skipped_files — "N קבצים לא נשמרו")
+    const { error } = await db.rpc(FN.messageFinish, { p_message: msg.id, p_status: s, p_reason: r, p_skipped: skipped });
     if (error) log(`finish failed ${String(error.code ?? '')}`);
     return !error;
   };
-
+  // a failure kept: the timer tries again (200 to Resend). Not even that written: 503 — Resend tries again (and after the
+  // lease, the timer too — a mail left 'processing')
+  const stop = async (reason: string): Promise<Outcome> => ((await finish('failed', reason)) ? 'stopped' : 'busy');
   try {
-    // Gmail's forwarding confirmation: the code and the link go on the address (the database keeps only an https google.com link)
-    if (isGmailConfirmation(d.from)) {
-      const r = await deps.get(`/emails/receiving/${encodeURIComponent(emailId)}`);
-      if (r.status < 200 || r.status >= 300) { await finish('failed', 'provider'); return false; }
-      const body = `${text(r.json?.subject ?? d.subject, 300)}\n${typeof r.json?.text === 'string' && r.json.text ? r.json.text : stripHtml(String(r.json?.html ?? ''))}`;
+    // Gmail's forwarding confirmation: the code — and only from a mail Google signed (DKIM), the link — go on the address
+    if (isGmailConfirmation(msg.from)) {
+      const r = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}`);
+      if (r.status < 200 || r.status >= 300) return stop('provider');
+      const body = `${text(r.json?.subject ?? msg.subject, 300)}\n${typeof r.json?.text === 'string' && r.json.text ? r.json.text : stripHtml(String(r.json?.html ?? ''))}`;
       const got = parseGmailConfirmation(body);
-      if (got.code || got.url) {
-        const { error } = await db.rpc(FN.gmailSave, { p_inbox: inbox.inbox_id, p_code: got.code, p_url: got.url });
-        if (error) { log(`gmail save failed ${String(error.code ?? '')}`); await finish('failed', 'storage'); return false; }
+      const verified = gmailVerified(r.json?.headers);
+      if (got.code || (verified && got.url)) {
+        const { error } = await db.rpc(FN.gmailSave, { p_inbox: msg.inbox, p_code: got.code, p_url: verified ? got.url : null, p_verified: verified });
+        if (error) { log(`gmail save failed ${String(error.code ?? '')}`); return stop('storage'); }
       }
-      log(`gmail confirmation ${got.code ? 'with' : 'without'} a code`);
-      return finish('no_file', 'gmail');
+      log(`gmail confirmation ${got.code ? 'with' : 'without'} a code, ${verified ? 'verified' : 'not verified'}`);
+      return (await finish('no_file', 'gmail')) ? 'done' : 'busy';
     }
 
-    const list = await deps.get(`/emails/receiving/${encodeURIComponent(emailId)}/attachments?limit=100`);
-    if (list.status < 200 || list.status >= 300) { await finish('failed', 'provider'); return false; }
-    const all = Array.isArray(list.json?.data) ? list.json.data : [];
-    const kept = keptAttachments(all as any[]).filter((a: any) => typeof a.download_url === 'string');
-    if (!kept.length) { log(`mail without a usable file (${all.length} attachment(s))`); return finish('no_file', null); }
-    const month = monthOf(null, receivedAt);
+    // the list now (its signed links fresh — a retry of the timer asks again)
+    const list = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}/attachments?limit=100`);
+    if (list.status < 200 || list.status >= 300) return stop('provider');
+    const all = (Array.isArray(list.json?.data) ? list.json.data : []) as any[];
+    const plan = planAttachments(all.filter((a) => typeof a?.download_url === 'string'));
+    skipped = plan.skipped.tooLarge + plan.skipped.tooMany;
+    const month = monthOf(null, msg.receivedAt);
     let stored = 0, dup = 0, limited = 0;
     let failedReason: string | null = null;
-    for (const a of kept) {
-      if (now() > deps.until) { failedReason = 'timeout'; break; }
+    for (const a of plan.keep) {
+      if (deps.until - now() < FILE_BUDGET_MS) { failedReason = 'timeout'; break; }
       let bytes: Uint8Array;
       try { bytes = await deps.download(a.download_url); } catch { failedReason ??= 'download'; continue; }
+      // the bytes decide (the mail's content type is the sender's word)
       const type = sniffType(bytes);
-      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES) continue;      // not what it says — not kept
+      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES) { skipped++; continue; }
       const sha = sha256(bytes);
       const path = `${business}/${month}/${randomUUID()}.${extOf(type)}`;
       const known = await db.rpc(FN.fileBySha, { p_business: business, p_sha256: sha });
@@ -210,7 +240,7 @@ async function receiveFor(inbox: { inbox_id: string; business_id: string }, d: a
         if (up.error) { failedReason ??= 'storage'; continue; }
       }
       const fr = await db.rpc(FN.fileRegister, {
-        p_message: messageId, p_storage_path: path, p_filename: text(a.filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha,
+        p_message: msg.id, p_storage_path: path, p_filename: text(a.filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha,
       });
       const f = firstRow(fr.data);
       if (uploaded && (fr.error || f?.created !== true)) await db.storage.from(BUCKET).remove([path]);
@@ -219,18 +249,39 @@ async function receiveFor(inbox: { inbox_id: string; business_id: string }, d: a
       else if (f.status === 'limit' || f.status === 'refused') { limited++; break; }
       else stored++;
     }
-    log(`mail: ${stored} stored, ${dup} duplicate(s)${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
-    if (limited) return true;                                   // the database marked the mail failed / 'limit'
-    if (failedReason) { await finish('failed', failedReason); return false; }
-    // stored, a duplicate, or this mail's own file of an earlier try: received; nothing usable in the end (not what it said) — no_file
-    const fin = await finish(stored || dup ? 'received' : 'no_file', stored ? null : dup ? 'duplicate' : null);
-    if (!fin && !stored && !dup) return finish('received', null);   // its files were kept on an earlier try
-    return fin;
+    log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
+    if (limited) return 'done';                                   // the database marked the mail failed / 'limit'
+    if (failedReason) return stop(failedReason);
+    // stored, a duplicate, or this mail's own files of an earlier try: received; nothing usable — no_file
+    if (await finish(stored || dup ? 'received' : 'no_file', stored ? null : dup ? 'duplicate' : null)) return 'done';
+    return !stored && !dup && (await finish('received', null)) ? 'done' : 'busy';   // its files were kept on an earlier try
   } catch (e: any) {
     log(`stopped ${String(e?.code ?? e?.name ?? 'error').slice(0, 40)}`);
-    await finish('failed', now() > deps.until ? 'timeout' : 'provider').catch(() => false);
-    return false;
+    return (await finish('failed', deps.until - now() < FILE_BUDGET_MS ? 'timeout' : 'provider').catch(() => false)) ? 'stopped' : 'busy';
   }
+}
+
+/**
+ * The timer's retry of mails that did not finish (a passing failure, or 'processing' after its lease — the server was stopped):
+ * mail_invoice_messages_claim leases them (3 tries at most), and each is handled again with a fresh list of its attachments.
+ */
+export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null; get?: ResendGet; download?: (url: string) => Promise<Uint8Array>;
+  until: number; now?: () => number; limit?: number }): Promise<{ skipped?: string; done: number; stopped: number }> {
+  const now = o.now ?? Date.now;
+  if (!o.env) return { skipped: 'not_configured', done: 0, stopped: 0 };
+  if (o.until - now() < FILE_BUDGET_MS) return { skipped: 'time', done: 0, stopped: 0 };
+  const { data, error } = await db.rpc(FN.messagesClaim, { p_limit: o.limit ?? 3 });
+  if (error) return notReady(error) ? { skipped: 'migration', done: 0, stopped: 0 } : (log(`mail claim failed ${String(error.code ?? '')}`), { skipped: 'error', done: 0, stopped: 0 });
+  const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u) => downloadPublic(u, 15_000)), until: o.until, now };
+  let done = 0, stopped = 0;
+  for (const c of (Array.isArray(data) ? data : []) as any[]) {
+    const { data: row } = await db.from('mail_invoice_messages').select('from_addr, subject, received_at').eq('business_id', c.business_id).eq('id', c.id).maybeSingle();
+    const r = await processMessage({ id: String(c.id), business: String(c.business_id), inbox: String(c.inbox_id), emailId: String(c.provider_email_id),
+      from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()) }, deps);
+    if (r === 'done') done++; else stopped++;
+  }
+  if (done || stopped) log(`retried ${done + stopped} mail(s): ${done} done`);
+  return { done, stopped };
 }
 
 // ---- reading by AI (the timer) ----------------------------------------------------------------------------------------------
@@ -241,19 +292,25 @@ export const MAIL_EXTRA_KEYS: ExtraKey[] = [
     note: `one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; null when not clear` },
 ];
 export const AI_PER_RUN = 4;
-const QUOTA_CODES = new Set(['quota_exceeded', 'business_cap', 'platform_cap']);
+/** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */
+export const AI_MIN_MS = 15_000;
+/** files the AI can not read (a picture format it does not take, more than 8 MB) — never "קריאה מחדש" */
+export const aiCanRead = (contentType: string, size: number) => SCAN_TYPES.has(contentType) && size <= SCAN_MAX_BYTES;
 
 export interface AiRun { id: string; result: 'done' | 'failed' | 'skipped_quota' | 'later' }
+type SpendDb = Parameters<typeof spendGate>[0];
 /**
  * A few 'pending' files, leased by the database (mail_invoice_files_claim — 10 minutes; two runs never get the same file; after 3
- * tries 'failed'), read with the scan's prompt + sanitizeExtraction, counted against the business's AI quota (reserveUsage with the
- * business; the person — whoever opened the address). Over the cap → 'skipped_quota' ("קריאה מחדש" later). The answer goes in only
- * through mail_invoice_file_ai_finish, which never overwrites a value a person set (edited_fields).
+ * tries 'failed'), read with the scan's prompt + sanitizeExtraction. Counted against the BUSINESS's AI cap only (spendGate with the
+ * business — never a person's quota; the spec): over the cap → 'skipped_quota' ("קריאה מחדש" later). A file claimed and not
+ * started (time ran out, the cap could not be checked) is given back (mail_invoice_file_release — its attempt not counted). The
+ * answer goes in only through mail_invoice_file_ai_finish, which never overwrites a value a person set (edited_fields).
  */
-export async function runAi(db: SupabaseClient, o: { key: string | undefined; until: number; now?: () => number; limit?: number }):
+export async function runAi(db: SupabaseClient, o: { key: string | undefined; until: number; now?: () => number; limit?: number; spendDb?: SpendDb }):
   Promise<{ skipped?: string; runs: AiRun[] }> {
   const now = o.now ?? Date.now;
   if (!o.key) return { skipped: 'no_key', runs: [] };
+  if (o.until - now() < AI_MIN_MS) return { skipped: 'time', runs: [] };
   const { data, error } = await db.rpc(FN.filesClaim, { p_limit: o.limit ?? AI_PER_RUN });
   if (error) return notReady(error) ? { skipped: 'migration', runs: [] } : (log(`ai claim failed ${String(error.code ?? '')}`), { skipped: 'error', runs: [] });
   const runs: AiRun[] = [];
@@ -262,52 +319,78 @@ export async function runAi(db: SupabaseClient, o: { key: string | undefined; un
       p_total_agorot: v.total_agorot ?? null, p_currency: v.currency ?? null, p_category: v.category ?? null, p_error: err });
     if (e) log(`ai finish failed ${String(e.code ?? '')}`);
   };
-  const openers = new Map<string, string | null>();
+  const release = async (id: string) => {
+    const { error: e } = await db.rpc(FN.fileRelease, { p_file: id });
+    if (e && !notReady(e)) log(`release failed ${String(e.code ?? '')}`);
+    runs.push({ id, result: 'later' });
+  };
+  // the cap's database: the service role (tests inject theirs as for lib/server/quota.ts)
+  const spend: SpendDb = o.spendDb ?? (globalThis as any).__DP_TEST_QUOTA_DB__ ?? db;
   for (const f of (Array.isArray(data) ? data : []) as any[]) {
-    // past the run's time: the lease runs out and the next run takes it
-    if (now() > o.until) { runs.push({ id: f.id, result: 'later' }); continue; }
-    if (!SCAN_TYPES.has(String(f.content_type)) || Number(f.size) > SCAN_MAX_BYTES) {
+    if (o.until - now() < AI_MIN_MS) { await release(f.id); continue; }
+    if (!aiCanRead(String(f.content_type), Number(f.size))) {
       await finishAi(f.id, 'failed', {}, SCAN_TYPES.has(String(f.content_type)) ? 'too_large' : 'type'); runs.push({ id: f.id, result: 'failed' }); continue;
     }
-    if (!openers.has(f.business_id)) {
-      const { data: ib } = await db.from('mail_invoice_inboxes').select('created_by').eq('business_id', f.business_id).order('created_at', { ascending: false }).limit(1);
-      openers.set(f.business_id, (ib?.[0] as any)?.created_by ?? null);
-    }
-    const userId = openers.get(f.business_id) ?? null;
-    const r = await reserveUsage(userId, 'text', 1, { task: 'mail_invoice_scan' }, { business: f.business_id });
-    if (r.denied) {
-      const code = String(((await r.denied.json().catch(() => ({}))) as any)?.code ?? '');
-      if (QUOTA_CODES.has(code)) { await finishAi(f.id, 'skipped_quota', {}, code); runs.push({ id: f.id, result: 'skipped_quota' }); continue; }
-      runs.push({ id: f.id, result: 'later' });   // the quota could not be checked now (or too many at once) — the lease runs out, a later run
+    const gate = await spendGate(spend, f.business_id, estimateUsd('text', 1, { task: 'mail_invoice_scan' }));
+    if (gate.denied) {
+      const code = String(((await gate.denied.json().catch(() => ({}))) as any)?.code ?? '');
+      if (code === 'business_cap' || code === 'platform_cap') { await finishAi(f.id, 'skipped_quota', {}, code); runs.push({ id: f.id, result: 'skipped_quota' }); continue; }
+      await release(f.id);   // the cap could not be checked now — not started, a later run
       continue;
     }
-    let slot: typeof r.reservation | null = r.reservation;
+    let hold: string | null = gate.check?.hold_id ?? null;
     const started = now();
     try {
       const file = await db.storage.from(BUCKET).download(String(f.storage_path));
       if (file.error || !file.data) throw Object.assign(new Error('storage'), { code: 'storage' });
       const bytes = new Uint8Array(await file.data.arrayBuffer());
       const today = israelParts(now()).date;
-      const read = await readSupplierDocument({ key: o.key, mime: String(f.content_type), bytes, prompt: supplierDocPrompt(today, MAIL_EXTRA_KEYS) });
+      const left = Math.max(5_000, o.until - now());
+      const read = await readSupplierDocument({ key: o.key, mime: String(f.content_type), bytes, prompt: supplierDocPrompt(today, MAIL_EXTRA_KEYS), timeoutMs: left, maxRetries: 0 });
       const cost = read.costUsd;
-      // the ledger row first, then the commit that releases the spend hold (S-1, as the scan route)
-      await logGeneration({ userId, businessId: f.business_id, contentId: null, type: 'text', provider: 'anthropic', model: read.model, status: 'succeeded',
+      // the ledger row (with the business — what the cap counts) first, then the hold goes (S-1: never counted as nothing)
+      await logGeneration({ userId: null, businessId: f.business_id, contentId: null, type: 'text', provider: 'anthropic', model: read.model, status: 'succeeded',
         inputUnits: read.tin, outputUnits: read.tout, estimatedCostUsd: cost, actualCostUsd: cost, latencyMs: now() - started, meta: { task: 'mail_invoice_scan' } });
-      await commitUsage(slot!, { status: 'done', costUsd: cost, meta: { provider: 'anthropic', task: 'mail_invoice_scan', tin: read.tin, tout: read.tout } });
-      slot = null;
+      await releaseHold(spend, hold); hold = null;
       if (read.refused || !read.raw) { await finishAi(f.id, 'failed', {}, read.refused ? 'refused' : 'unreadable'); runs.push({ id: f.id, result: 'failed' }); continue; }
       const { fields } = sanitizeExtraction(read.raw, today);
-      await finishAi(f.id, 'done', aiValues(fields, { currency: read.raw.currency, mailCategory: read.raw.mailCategory }));
+      await finishAi(f.id, 'done', aiValues(fields as any, { currency: read.raw.currency, mailCategory: read.raw.mailCategory }));
       runs.push({ id: f.id, result: 'done' });
     } catch (e: any) {
-      if (slot) await releaseUsage(slot, String(e?.code ?? e?.name ?? 'error').slice(0, 60));
-      // busy / a network or storage failure: the lease runs out and a later run tries again (3 tries — the database); else by hand
-      const later = e?.status === 429 || Number(e?.status) >= 500 || /timeout|ECONN|fetch/i.test(String(e?.name ?? '') + String(e?.message ?? '')) || e?.code === 'storage';
+      if (hold) await releaseHold(spend, hold);
+      // busy / a network or storage failure / out of time: the lease runs out and a later run tries again (3 tries — the database)
+      const later = e?.status === 429 || Number(e?.status) >= 500 || /timeout|abort|ECONN|fetch/i.test(String(e?.name ?? '') + String(e?.message ?? '')) || e?.code === 'storage';
       if (later) runs.push({ id: f.id, result: 'later' });
       else { await finishAi(f.id, 'failed', {}, 'ai_error'); runs.push({ id: f.id, result: 'failed' }); }
     }
   }
   return { runs };
+}
+
+// ---- who (the screen's routes) ------------------------------------------------------------------------------------------------
+export type MailRole = 'owner' | 'write' | 'read';
+export type MailCaller = { ok: true; userId: string; businessId: string; role: MailRole } | { ok: false; status: number; body: Record<string, unknown> };
+const NO_ACCESS = { code: 'no_access', message: 'אין לך גישה לחשבוניות מהמייל של העסק הזה.' };
+/**
+ * The routes of "חשבוניות מהמייל" — an archive of its own: NOT the money's gate (financeCaller) — a business without the money's
+ * module uses it too. The session's user; a locked business, a cashier, a calendar / agenda member — refused (readBlockedFor,
+ * or blockedFor for a change); the business they work in (workBusiness); and the database's word (mail_invoice_role — owner /
+ * write / read; none for a member limited to locations, an inactive business, a super admin without an open access).
+ */
+export async function mailCaller(req: Request, o: { write?: boolean } = {}): Promise<MailCaller> {
+  const userId = await userFromRequest(req);
+  if (!userId) return { ok: false, status: 401, body: { code: 'unauthorized', message: 'צריך להתחבר.' } };
+  const blocked = o.write ? await blockedFor(userId) : await readBlockedFor(userId);
+  if (blocked) return { ok: false, status: 403, body: blocked as unknown as Record<string, unknown> };
+  const businessId = await workBusiness(userId);
+  if (!(await canUseBusiness(userId, businessId))) return { ok: false, status: 403, body: NO_ACCESS };
+  const { role, error } = await roleOf(adminDb(), userId, businessId);
+  if (error) {
+    return notReady(error) ? { ok: false, status: 404, body: { code: 'not_ready', message: MAIL_MIGRATION } }
+      : { ok: false, status: 503, body: { code: 'unavailable', message: 'לא ניתן לבדוק הרשאה כרגע. נסו שוב בעוד רגע.' } };
+  }
+  if (!role) return { ok: false, status: 403, body: NO_ACCESS };
+  return { ok: true, userId, businessId, role };
 }
 
 // ---- the screen's data -------------------------------------------------------------------------------------------------------
@@ -334,15 +417,19 @@ export async function readInbox(db: SupabaseClient, user: string, business: stri
   const { data, error } = await db.rpc(FN.inboxRead, { p_user: user, p_business: business });
   return { data: firstRow(data), error };
 }
-export const inboxJson = (r: any, env: MailEnv | null) => (r && r.code ? {
-  address: env && CODE_RE.test(String(r.code)) ? inboxAddress(String(r.code), env.domain) : null, createdAt: r.created_at,
-  gmail: r.gmail_confirm_at ? { code: r.gmail_confirm_code ?? null, url: r.gmail_confirm_url ?? null, at: r.gmail_confirm_at } : null,
-} : null);
-/** every month's summary (for the list and the 12-month graph) — hidden files left out */
-export async function readSummaries(db: SupabaseClient, business: string) {
-  const r = await allRows<SummaryRow>((from, to) => db.from('mail_invoice_files').select('month, category, total_agorot, currency, hidden')
-    .eq('business_id', business).order('month', { ascending: false }).range(from, to) as any);
-  return { summaries: monthSummaries(r.rows), error: r.error };
+export const inboxJson = (r: any, env: MailEnv | null) => {
+  if (!r || !r.code) return null;
+  // the database's flag (mail_invoice_inbox_as → gmail_confirm_verified); the link — only of a verified mail
+  const verified = r.gmail_confirm_verified === true;
+  return {
+    address: env && CODE_RE.test(String(r.code)) ? inboxAddress(String(r.code), env.domain) : null, createdAt: r.created_at,
+    gmail: r.gmail_confirm_at ? { code: r.gmail_confirm_code ?? null, url: verified ? (r.gmail_confirm_url ?? null) : null, at: r.gmail_confirm_at, verified } : null,
+  };
+};
+/** every month's summary (the list and the 12-month graph) — the database's (mail_invoice_summary_as), never all the rows */
+export async function readSummaries(db: SupabaseClient, user: string, business: string) {
+  const { data, error } = await db.rpc(FN.summary, { p_user: user, p_business: business });
+  return { summaries: error ? [] : summariesFromDb(data), error };
 }
 /** a month: its files (hidden ones too — the screen lists them apart) and the mails of that month with no file / that failed */
 export async function readMonth(db: SupabaseClient, business: string, month: string) {
@@ -350,8 +437,8 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
     .order('doc_date', { ascending: true }).order('created_at', { ascending: true }).range(from, to) as any, ZIP_MAX_FILES * 10);
   if (files.error) return { error: files.error };
   const { from, to } = monthRange(month);
-  const msgs = await db.from('mail_invoice_messages').select('id, from_addr, subject, received_at, files_count, status, reason, duplicate_file_ids, created_at')
-    .eq('business_id', business).or('status.in.(no_file,failed),reason.eq.duplicate').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
+  const msgs = await db.from('mail_invoice_messages').select('*')
+    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
   if (msgs.error) return { error: msgs.error };
   return { files: files.rows.map(toMailFile), messages: (msgs.data ?? []).map(toMailMessage), error: null };
 }
@@ -391,7 +478,7 @@ export async function zipMonth(db: SupabaseClient, business: string, month: stri
         }
         if (i === plan.length) { i++; c.enqueue(zip.add(SUMMARY_NAME, new TextEncoder().encode(summaryCsv(plan, receivedDay)))); return; }
         c.enqueue(zip.end()); c.close();
-      } catch (e) { log(`zip stopped ${String((e as Error)?.message ?? 'error').slice(0, 40)}`); c.error(e); }
+      } catch (e) { log(`zip stopped ${String((e as any)?.code ?? (e as Error)?.name ?? 'error').slice(0, 40)}`); c.error(e); }
     },
   });
   return { stream, count: plan.length };

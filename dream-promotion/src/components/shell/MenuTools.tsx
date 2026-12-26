@@ -9,9 +9,9 @@ import { multiLocation } from '@/features/locations/locations';
 import { journalReady } from '@/features/finance/journal-data';
 import { useBooksArea } from '@/features/finance/ledger-data';
 import { showBooksArea } from '@/features/finance/ledger';
-import { useMailInvoicesReady } from '@/features/finance/mail-invoices-data';
 import { useApp } from '@/lib/store';
 import { appEntries, dedupe, moduleEntries, searchMenu, type MenuEntry } from './menu-search';
+import { useMailInvoicesAccess } from '@/features/mail-invoices/data';
 import { favoriteEntries } from './favorites';
 import { useFavorites } from './favorites-store';
 import type { ModuleGroup } from './module-nav';
@@ -37,8 +37,8 @@ export function useMenuEntries(o: { admin?: boolean; moduleName?: string; module
   const access = useApp((s) => s.access);
   const area = useBooksArea(access === 'full' && enabled);
   const books = showBooksArea({ ready: area.state != null, state: area.state, access });
-  // 2.161.0: "חשבוניות מהמייל" — once migration 9600 is in the database, for whoever sees the money
-  const mail = useMailInvoicesReady(access === 'full' && enabled) === true;
+  // 2.161.0: "חשבוניות מהמייל" — when the server says the person has a part in it (any business, the money's module or not)
+  const mail = useMailInvoicesAccess(access === 'full' && enabled) === true;
   const { admin, moduleName, moduleGroups } = o;
   return useMemo(() => dedupe([...(moduleName && moduleGroups ? moduleEntries(moduleName, moduleGroups) : []), ...appEntries({ multi, admin, journal, books, mail })]),
     [multi, admin, journal, books, mail, moduleName, moduleGroups]);

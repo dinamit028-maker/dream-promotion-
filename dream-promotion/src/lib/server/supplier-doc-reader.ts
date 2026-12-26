@@ -48,14 +48,17 @@ export interface ReadAnswer {
   raw: Record<string, unknown> | null;
   refused: boolean; model: string; tin: number; tout: number; costUsd: number;
 }
-/** one call of the model on the file (base64 of its bytes). Throws what the SDK throws (the caller releases the quota). */
-export async function readSupplierDocument(o: { key: string; mime: string; bytes: Uint8Array; prompt: string }): Promise<ReadAnswer> {
+/**
+ * one call of the model on the file (base64 of its bytes). Throws what the SDK throws (the caller releases the quota).
+ * timeoutMs / maxRetries — the scan's 50 s and 1 unless asked (the mail's timer: the time it has left, and no retry)
+ */
+export async function readSupplierDocument(o: { key: string; mime: string; bytes: Uint8Array; prompt: string; timeoutMs?: number; maxRetries?: number }): Promise<ReadAnswer> {
   const data = Buffer.from(o.bytes).toString('base64');
   const source = o.mime === 'application/pdf'
     ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
     : { type: 'image', source: { type: 'base64', media_type: o.mime, data } };
   const params = { model: SCAN_MODEL, max_tokens: 16000, messages: [{ role: 'user', content: [source, { type: 'text', text: o.prompt }] }] };
-  const client = new Anthropic({ apiKey: o.key, timeout: 50_000, maxRetries: 1, ...testFetch() });
+  const client = new Anthropic({ apiKey: o.key, timeout: o.timeoutMs ?? 50_000, maxRetries: o.maxRetries ?? 1, ...testFetch() });
   let res: any;
   try {
     // a request the model declines is re-run on a fallback model chosen by the API (server-side fallbacks)

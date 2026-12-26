@@ -1,24 +1,25 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { financeCaller } from '@/lib/server/finance';
 import { failed } from '@/lib/server/fail';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
-import { BUCKET, FN, inboxJson, mailEnv, notReady, readInbox, readMonth, readSummaries, roleOf } from '@/lib/server/mail-invoices';
+import { BUCKET, FN, aiCanRead, inboxJson, mailCaller, mailEnv, notReady, readInbox, readMonth, readSummaries } from '@/lib/server/mail-invoices';
 import { isUuid } from '@/features/client-file/photos';
-import { MAIL_MIGRATION, editPatch, isMonth, readEdit, toMailFile } from '@/features/finance/mail-invoices';
+import { MAIL_MIGRATION, editPatch, isMonth, readEdit, toMailFile } from '@/features/mail-invoices/mail-invoices';
 import { israelParts } from '@/lib/il-time';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 /**
- * 2.161.0 — "חשבוניות מהמייל" for the screen (migration 20261228009600). financeCaller: a member who sees money (never a cashier,
- * a calendar / agenda member), the business of the server; a viewer reads only. ARCHIVE ONLY — nothing here touches an expense, a
- * document, a payment or the books.
+ * 2.161.0 — "חשבוניות מהמייל" for the screen (migration 20261228009600) — an archive of its own, NOT the money's area: mailCaller
+ * (the session's user, the business they work in, readBlockedFor / blockedFor, and the database's mail_invoice_role: owner / write /
+ * read — never a cashier, a calendar / agenda member or a member limited to locations). Works for a business without the money's
+ * module. ARCHIVE ONLY — nothing here touches an expense, a document, a payment or the books.
+ *   GET ?who=1          → { ready, role } (the menu)
  *   GET                 → { ready, configured, inbox, canSetup, canEdit, summaries }
  *   GET ?month=YYYY-MM  → { files, messages }
  *   POST { action }: inbox.open · inbox.replace (the owner — role owner, access full; the database decides again in the _as
- *        function) · file.edit { id, category, supplier, docDate, total, currency, hidden } (a money writer — mail_invoice_file_edit_as) ·
+ *        function) · file.edit { id, category, supplier, docDate, total, currency } (owner / write — all five + confirm) · file.hide { id, hidden } ·
  *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file)
  */
 const W = 'mail-invoices';
@@ -26,7 +27,6 @@ const json = (status: number, body: unknown) => NextResponse.json(body, { status
 const NOT_READY = { code: 'not_ready', message: MAIL_MIGRATION };
 const NOT_OWNER = { code: 'not_owner', message: 'רק בעלי העסק קובעים את כתובת המייל.' };
 const NOT_WRITER = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות.' };
-const NO_ACCESS = { code: 'no_access', message: 'אין לך גישה לחשבוניות מהמייל של העסק הזה.' };
 
 const dbRefusal = (e: { code?: string; message?: string } | null | undefined) => {
   if (notReady(e)) return json(404, NOT_READY);
@@ -37,14 +37,13 @@ const dbRefusal = (e: { code?: string; message?: string } | null | undefined) =>
 export async function GET(req: Request) {
   const limited = rateLimited(req, W, 240, MINUTE);
   if (limited) return limited;
-  const c = await financeCaller(req);
+  const c = await mailCaller(req);
   if (!c.ok) return json(c.status, c.body);
   const db = adminDb();
-  // the database's word on who (a member limited to locations, an inactive business — nothing)
-  const { role, error: roleErr } = await roleOf(db, c.userId, c.businessId);
-  if (roleErr) return dbRefusal(roleErr);
-  if (!role) return json(403, NO_ACCESS);
-  const month = new URL(req.url).searchParams.get('month');
+  const role = c.role;
+  const q = new URL(req.url).searchParams;
+  if (q.get('who') === '1') return json(200, { ready: true, role });
+  const month = q.get('month');
   if (month != null) {
     if (!isMonth(month)) return json(400, { code: 'bad_request', message: 'החודש לא תקין.' });
     const r = await readMonth(db, c.businessId, month);
@@ -54,7 +53,7 @@ export async function GET(req: Request) {
   const env = mailEnv();
   const inbox = role === 'owner' ? await readInbox(db, c.userId, c.businessId) : { data: null, error: null };
   if (inbox.error) return dbRefusal(inbox.error);
-  const s = await readSummaries(db, c.businessId);
+  const s = await readSummaries(db, c.userId, c.businessId);
   if (s.error) return dbRefusal(s.error);
   return json(200, { ready: true, configured: Boolean(env), inbox: inboxJson(inbox.data, env), canSetup: role === 'owner', canEdit: role === 'owner' || role === 'write',
     summaries: s.summaries });
@@ -67,13 +66,11 @@ export async function POST(req: Request) {
   try { b = await req.json(); } catch { return json(400, { code: 'bad_request', message: 'בקשה לא תקינה.' }); }
   const action = String(b?.action ?? '');
   // opening a file is reading; everything else writes
-  const c = await financeCaller(req, { write: action !== 'file.open' });
+  const c = await mailCaller(req, { write: action !== 'file.open' });
   if (!c.ok) return json(c.status, c.body);
   const db = adminDb();
   const base = { p_user: c.userId, p_business: c.businessId };
-  const { role, error: roleErr } = await roleOf(db, c.userId, c.businessId);
-  if (roleErr) return dbRefusal(roleErr);
-  if (!role) return json(403, NO_ACCESS);
+  const role = c.role;
 
   if (action === 'inbox.open' || action === 'inbox.replace') {
     if (role !== 'owner') return json(403, NOT_OWNER);
@@ -108,11 +105,8 @@ export async function POST(req: Request) {
       const r = readEdit({ category: String(b.category ?? ''), supplier: String(b.supplier ?? ''), docDate: String(b.docDate ?? ''), total: String(b.total ?? ''),
         currency: String(b.currency ?? 'ILS') }, israelParts(Date.now()).date);
       if ('problem' in r) return json(400, { code: 'bad_request', message: r.problem });
-      const { data: before, error: readErr } = await db.from('mail_invoice_files').select('category, supplier, doc_date, total_agorot, currency, ai_status, edited_fields')
-        .eq('business_id', c.businessId).eq('id', file).maybeSingle();
-      if (readErr) return dbRefusal(readErr);
-      if (!before) return json(404, { code: 'not_found', message: 'הקובץ לא נמצא.' });
-      patch = editPatch(toMailFile({ ...before, id: file }), r.edit);
+      // the five values as the form shows them, and confirm (checked — the AI never writes over them)
+      patch = editPatch(r.edit);
     }
     const { data, error } = await db.rpc(FN.fileEdit, { ...base, p_file: file, p_patch: patch });
     if (error) return dbRefusal(error);
@@ -121,6 +115,10 @@ export async function POST(req: Request) {
   }
 
   if (action === 'file.reread') {
+    const { data: f, error: readErr } = await db.from('mail_invoice_files').select('content_type, size').eq('business_id', c.businessId).eq('id', file).maybeSingle();
+    if (readErr) return dbRefusal(readErr);
+    if (!f) return json(404, { code: 'not_found', message: 'הקובץ לא נמצא.' });
+    if (!aiCanRead(String((f as any).content_type), Number((f as any).size))) return json(409, { code: 'not_readable', message: 'את הקובץ הזה הקריאה האוטומטית לא קוראת — אפשר למלא ביד.' });
     const { data, error } = await db.rpc(FN.fileReread, { ...base, p_file: file });
     if (error) return dbRefusal(error);
     const row = Array.isArray(data) ? data[0] : data;

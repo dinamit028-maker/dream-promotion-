@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase/client';
 import { authHeaders } from '@/lib/services/http';
 import type { EditForm, MailFile, MailMessage, MonthSummary } from './mail-invoices';
 /** the server sends files and mails already in the screen's shape (toMailFile / toMailMessage on the server — never the storage path) */
@@ -8,21 +7,29 @@ const asFile = (x: unknown) => x as MailFile;
 const asMessage = (x: unknown) => x as MailMessage;
 
 /**
- * 2.161.0 — "חשבוניות מהמייל" in the browser. Everything goes through the server (/api/mail-invoices — financeCaller, the business
- * of the server); the database is asked here only whether migration 20261228009600 is there (its table answers — read through its
- * RLS, which shows a money reader the business's rows; nobody else any), so the menu entry exists only after it.
+ * 2.161.0 — "חשבוניות מהמייל" in the browser — an archive of its own (not the money's area, not the register). Everything goes
+ * through the server (/api/mail-invoices — the session's user, the business they work in, and the database's mail_invoice_role);
+ * the menu asks the server once whether the person has a part in it (and whether migration 20261228009600 is there).
  */
-let ready: Promise<boolean> | null = null;
-export function mailInvoicesReady(): Promise<boolean> {
-  ready ??= Promise.resolve(supabase().from('mail_invoice_inboxes').select('id').limit(1)).then(({ error }) => !error, () => false);
-  return ready;
+export type MailRole = 'owner' | 'write' | 'read';
+let access: Promise<MailRole | null> | null = null;
+export function mailInvoicesAccess(): Promise<MailRole | null> {
+  access ??= (async () => {
+    try {
+      const r = await fetch('/api/mail-invoices?who=1', { headers: await authHeaders() });
+      if (!r.ok) return null;
+      const j = await r.json().catch(() => ({}));
+      return j?.role === 'owner' || j?.role === 'write' || j?.role === 'read' ? j.role : null;
+    } catch { access = null; return null; }
+  })();
+  return access;
 }
-/** null while asking (or when `enabled` is false), then whether the migration is there */
-export function useMailInvoicesReady(enabled = true): boolean | null {
+/** null while asking (or when `enabled` is false), then whether the person may open the screen */
+export function useMailInvoicesAccess(enabled = true): boolean | null {
   const [ok, setOk] = useState<boolean | null>(null);
   useEffect(() => {
     if (!enabled) return;
-    let alive = true; void mailInvoicesReady().then((v) => { if (alive) setOk(v); }); return () => { alive = false; };
+    let alive = true; void mailInvoicesAccess().then((v) => { if (alive) setOk(v !== null); }); return () => { alive = false; };
   }, [enabled]);
   return enabled ? ok : null;
 }
@@ -40,7 +47,8 @@ async function call<T>(init: { method: 'GET' | 'POST'; query?: string; body?: un
     return { ok: true, data: map(j) };
   } catch { return { ok: false, error: FAIL }; }
 }
-export interface InboxView { address: string | null; createdAt: string; gmail: { code: string | null; url: string | null; at: string } | null }
+/** Gmail's confirmation: `verified` — the mail was signed by google.com (DKIM); only then is there a link */
+export interface InboxView { address: string | null; createdAt: string; gmail: { code: string | null; url: string | null; at: string; verified: boolean } | null }
 export interface Overview { configured: boolean; inbox: InboxView | null; canSetup: boolean; canEdit: boolean; summaries: MonthSummary[] }
 export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
   configured: j.configured === true, inbox: j.inbox ?? null, canSetup: j.canSetup === true, canEdit: j.canEdit === true, summaries: Array.isArray(j.summaries) ? j.summaries : [],

@@ -1,49 +1,80 @@
 'use client';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
-import { Button, Card, Field, Input, Select } from '@/components/ui/primitives';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { Button, Card, Field, Input, PageHead, Select } from '@/components/ui/primitives';
 import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
 import { Copy, DownloadSimple, EnvelopeSimple } from '@/components/ui/Icon';
-import { formatIL } from '@/lib/il-time';
-import { useFinance } from './FinanceScreen';
-import { LoadFailed, Note, Pill, todayIL, ddmmyyyy } from './ui';
+import { formatIL, israelParts } from '@/lib/il-time';
 import {
-  AI_STATUS_LABEL, MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, canReread, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
-  mailCategoryLabel, messageNote, monthLabel, readEdit, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage, type MonthSummary,
+  MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
+  mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
+  type MonthSummary,
 } from './mail-invoices';
 import {
-  downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, rereadFile, setupInbox, useMailInvoicesReady, type InboxView, type Overview,
-} from './mail-invoices-data';
+  downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, rereadFile, setupInbox, type InboxView, type Overview,
+} from './data';
 
 /**
- * 2.161.0 — "חשבוניות מהמייל" (/finance/mail-invoices, migration 20261228009600). An archive: the invoices forwarded to the
- * business's own address, by month → category, with a ZIP of a month and graphs. Nothing here creates an expense, a document or a
- * payment. Who: whoever sees the money reads (the module's gate — never a cashier or a calendar member); a money writer edits; only
- * the owner opens / replaces the address. The AI's values are "הערכה" until a person edited them.
+ * 2.161.0 — "חשבוניות מהמייל" (/invoices, migration 20261228009600). An archive of its own — NOT the money's area (a business
+ * without the money's module uses it too): the invoices forwarded to the business's own address, by month → category, a ZIP of a
+ * month (to pass on to the accounting software) and graphs. Nothing here creates an expense, a document or a payment. Who: the
+ * database's mail_invoice_role — owner / write / read (never a cashier, a calendar / agenda member or a member limited to
+ * locations); write edits; only the owner opens / replaces the address. The AI's values are "הערכה" until a person checked them.
  */
+const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
+const todayIL = () => israelParts(Date.now()).date;
+const ddmmyyyy = (d: string | null | undefined) => (d ? d.split('-').reverse().join('/') : '');
+function Pill({ children, tone = 'default' }: { children: ReactNode; tone?: 'default' | 'info' }) {
+  return <span className={cx('inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-bold', tone === 'info' ? 'bg-primary-soft text-primary-text' : 'bg-surface-2 text-muted')}>{children}</span>;
+}
+function Note({ children, tone = 'info' }: { children: ReactNode; tone?: 'info' | 'warn' }) {
+  return <p className={cx('rounded-2xl p-3 text-sm', tone === 'warn' ? 'bg-warn/10 text-warn' : 'bg-surface-2 text-ink-2')}>{children}</p>;
+}
+function LoadFailed({ message, onRetry }: { message?: string | null; onRetry: () => void }) {
+  return (
+    <div role="alert" className="rounded-2xl bg-surface-2 p-4 text-center text-sm">
+      <p className="font-semibold">{message || 'הנתונים לא נטענו.'}</p>
+      <button type="button" onClick={onRetry} className="mt-2 min-h-11 rounded-full border border-line px-5 font-semibold">לנסות שוב</button>
+    </div>
+  );
+}
+/** a short line after an action ("נשמר") or what went wrong — the screen's own (not the money's) */
+type Flash = { fail: (m: string) => void; say: (m: string) => void };
+const FlashCtx = createContext<Flash>({ fail: () => {}, say: () => {} });
+const useFlash = () => useContext(FlashCtx);
+
 export const GMAIL_FILTER = 'has:attachment (חשבונית OR קבלה OR invoice OR receipt)';
 const CURRENCIES = ['ILS', 'USD', 'EUR', 'GBP'];
 
 export function MailInvoices() {
-  const { params, go } = useFinance();
-  const ready = useMailInvoicesReady();
+  const params = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
   const month = params.get('month');
   const [ov, setOv] = useState<Overview | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ text: string; notReady: boolean } | null>(null);
+  const [flash, setFlash] = useState<{ text: string; bad: boolean } | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const show = useCallback((text: string, bad: boolean) => {
+    setFlash({ text, bad });
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setFlash(null), bad ? 8000 : 3500);
+  }, []);
+  const flashApi = useMemo<Flash>(() => ({ fail: (m) => show(m, true), say: (m) => show(m, false) }), [show]);
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   const load = useCallback(async () => {
     setError(null);
     const r = await loadOverview();
-    if (r.ok) setOv(r.data); else setError(r.code === 'not_ready' ? MAIL_MIGRATION : r.error);
+    if (r.ok) setOv(r.data); else setError({ text: r.code === 'not_ready' ? MAIL_MIGRATION : r.error, notReady: r.code === 'not_ready' });
   }, []);
-  useEffect(() => { if (ready) void load(); }, [ready, load]);
+  useEffect(() => { void load(); }, [load]);
+  const open = (m: string | null) => router.push(m ? `${pathname}?month=${m}` : pathname, { scroll: true });
 
-  if (ready === null) return <div className="py-10 text-center"><Spinner /></div>;
-  if (!ready) return <Note tone="warn">{MAIL_MIGRATION}</Note>;
-  if (error) return <LoadFailed message={error} onRetry={() => void load()} />;
-  if (!ov) return <div className="py-10 text-center"><Spinner /></div>;
-  const open = (m: string | null) => go('mail', m ? { month: m } : {});
-  return (
+  let body: ReactNode;
+  if (error) body = error.notReady ? <Note tone="warn">{error.text}</Note> : <LoadFailed message={error.text} onRetry={() => void load()} />;
+  else if (!ov) body = <div className="py-10 text-center"><Spinner /></div>;
+  else body = (
     <div className="stack-y-4">
-      <p className="text-sm text-muted">ארכיון בלבד: החשבוניות שמגיעות במייל נשמרות כאן לפי חודש וקטגוריה. שום הוצאה או מסמך לא נוצרים מהן.</p>
       {!ov.configured && <Note tone="warn">קבלת חשבוניות מהמייל עוד לא מחוברת במערכת. כשהיא תחובר — תופיע כאן כתובת להעברה.</Note>}
       {ov.canSetup && ov.configured && <SetupCard inbox={ov.inbox} onChanged={(inbox) => setOv({ ...ov, inbox })} />}
       {month && isMonth(month)
@@ -51,8 +82,18 @@ export function MailInvoices() {
         : <Months summaries={ov.summaries} onOpen={open} hasInbox={Boolean(ov.inbox)} />}
     </div>
   );
+  return (
+    <FlashCtx.Provider value={flashApi}>
+      <PageHead title="חשבוניות מהמייל" sub="החשבוניות שמעבירים למייל של העסק — לפי חודש וקטגוריה." />
+      <p className="mb-4 rounded-2xl bg-surface-2 p-3 text-sm font-semibold" data-testid="mail-archive-line">שמור כאן לארכיון — אפשר להוריד ולהעביר לתוכנת הנהלת החשבונות</p>
+      {body}
+      {flash && (
+        <p role={flash.bad ? 'alert' : 'status'} className={cx('fixed inset-x-3 bottom-20 z-50 mx-auto max-w-md rounded-2xl p-3 text-center text-sm font-semibold shadow-lg sm:bottom-6',
+          flash.bad ? 'bg-red-600 text-white' : 'bg-ink text-surface')}>{flash.text}</p>
+      )}
+    </FlashCtx.Provider>
+  );
 }
-
 // ---- the address and Gmail's steps (the owner) --------------------------------------------------------------------------------
 function CopyButton({ value, label }: { value: string; label: string }) {
   const [done, setDone] = useState(false);
@@ -64,7 +105,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 }
 
 function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (i: InboxView | null) => void }) {
-  const { fail, say } = useFinance();
+  const { fail, say } = useFlash();
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState(false);
   const titleId = useId();
@@ -96,7 +137,9 @@ function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (
         <div className="rounded-2xl border border-primary/40 bg-primary-soft p-3 text-sm" role="status">
           <p className="font-bold">הגיע אישור מ-Gmail ({formatIL(inbox.gmail.at, { dateStyle: 'short', timeStyle: 'short' })})</p>
           {inbox.gmail.code && <p className="mt-1">קוד האישור: <bdi dir="ltr" className="font-mono text-base font-bold" data-testid="gmail-code">{inbox.gmail.code}</bdi></p>}
-          {inbox.gmail.url && <p className="mt-1">או: <a href={inbox.gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>}
+          {inbox.gmail.verified && inbox.gmail.url
+            ? <p className="mt-1">או: <a href={inbox.gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>
+            : <p className="mt-1 text-xs" data-testid="gmail-unverified">לא הצלחנו לוודא שהמייל הזה באמת נשלח מ-Google, ולכן אין כאן קישור. מקלידים את הקוד ב-Gmail בעצמכם — ורק אם ביקשתם להוסיף את הכתובת להעברה.</p>}
         </div>
       )}
       <details className="rounded-2xl bg-surface-2 p-3 text-sm" open={!inbox.gmail}>
@@ -126,18 +169,27 @@ function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (
 
 // ---- bars (Hebrew, right to left; amounts in agorot) -----------------------------------------------------------------------
 function Bars({ bars, label }: { bars: Bar[]; label: string }) {
-  if (!bars.some((b) => b.totalAgorot > 0)) return <p className="text-sm text-muted">אין עדיין סכומים להצגה.</p>;
+  if (!bars.some((b) => b.totalAgorot !== 0)) return <p className="text-sm text-muted">אין עדיין סכומים להצגה.</p>;
   return (
     <ul className="grid gap-1.5" aria-label={label}>
       {bars.map((b) => (
         <li key={b.key} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2 text-sm">
-          <span className="truncate">{b.label}</span>
-          <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden><span className="block h-full rounded-full bg-primary" style={{ width: `${Math.max(b.totalAgorot ? 2 : 0, b.pct)}%` }} /></span>
+          <span className="min-w-0 truncate">{b.label}</span>
+          <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden><span className={cx('block h-full rounded-full', b.totalAgorot < 0 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${Math.max(b.totalAgorot ? 2 : 0, b.pct)}%` }} /></span>
           <strong className="tabular-nums">{ilsAgorot(b.totalAgorot)}</strong>
         </li>
       ))}
     </ul>
   );
+}
+
+/** "3 קבצים · 2 מיילים בלי קובץ · 1 סומן 'לא חשבונית'" */
+export function monthLine(s: MonthSummary): string {
+  const parts = [`${s.count} ${s.count === 1 ? 'קובץ' : 'קבצים'}`];
+  const n = (s.noFile ?? 0) + (s.failed ?? 0);
+  if (n) parts.push(`${n} ${n === 1 ? 'מייל' : 'מיילים'} בלי קובץ`);
+  if (s.hidden) parts.push(`${s.hidden} ${s.hidden === 1 ? 'סומן' : 'סומנו'} "לא חשבונית"`);
+  return parts.join(' · ');
 }
 
 // ---- the months -------------------------------------------------------------------------------------------------------------
@@ -160,13 +212,13 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
           </Select>
         </div>
         <Bars bars={year} label="סכום לפי חודש" />
-        <p className="text-xs text-muted">הסכומים בשקלים, לפי מה שנקרא מהחשבוניות (הערכה עד שנבדק). חשבוניות במטבע אחר — לא בסכום.</p>
+        <p className="text-xs text-muted">הסכומים בשקלים, לפי מה שנקרא מהחשבוניות (הערכה עד שנבדק). חשבונית זיכוי — במינוס. חשבוניות במטבע אחר — לא בסכום.</p>
       </Card>
       <ul className="grid gap-2 sm:grid-cols-2" aria-label="חודשים">
         {summaries.map((s) => (
           <li key={s.month}>
             <button type="button" onClick={() => onOpen(s.month)} className="flex min-h-14 w-full items-center justify-between gap-2 rounded-2xl border border-line bg-surface p-3 text-start hover:border-primary">
-              <span><strong className="block">{monthLabel(s.month)}</strong><span className="text-xs text-muted">{s.count} {s.count === 1 ? 'קובץ' : 'קבצים'}</span></span>
+              <span className="min-w-0"><strong className="block">{monthLabel(s.month)}</strong><span className="block text-xs text-muted">{monthLine(s)}</span></span>
               <strong className="tabular-nums">{ilsAgorot(s.totalAgorot)}</strong>
             </button>
           </li>
@@ -178,7 +230,7 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
 
 // ---- a month ----------------------------------------------------------------------------------------------------------------
 function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; onBack: () => void; onChanged: () => void }) {
-  const { fail, say } = useFinance();
+  const { fail, say } = useFlash();
   const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<MailFile | null>(null);
@@ -197,7 +249,11 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
     setZipping(null);
     if (m) fail(m);
   };
-  const changed = (f: MailFile | null) => { if (f && data) setData({ ...data, files: data.files.map((x) => (x.id === f.id ? f : x)) }); onChanged(); };
+  // a file whose date moved it to another month leaves this month at once (the database moved it — month by the document's date)
+  const changed = (f: MailFile | null) => {
+    if (f && data) setData({ ...data, files: f.month && f.month !== month ? data.files.filter((x) => x.id !== f.id) : data.files.map((x) => (x.id === f.id ? f : x)) });
+    onChanged();
+  };
   const setHidden = async (f: MailFile, hide: boolean) => {
     const r = await hideFile(f.id, hide);
     if (!r.ok) { fail(r.error); return; }
@@ -233,10 +289,10 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
             onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} />)}
           {hidden.length > 0 && (
             <details className="rounded-2xl border border-line p-3 text-sm">
-              <summary className="min-h-11 cursor-pointer content-center font-semibold">סומנו "לא חשבונית" ({hidden.length})</summary>
+              <summary className="min-h-11 cursor-pointer content-center font-semibold">הצגת מה שסומן "לא חשבונית" ({hidden.length})</summary>
               <ul className="mt-2 grid gap-2">{hidden.map((f) => (
-                <li key={f.id} className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="min-w-0 truncate">{f.supplier ?? f.filename ?? 'קובץ'}</span>
+                <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-testid="mail-hidden-file">
+                  <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi></span>
                   <span className="flex gap-2"><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, false)}>החזרה לתיקיות</Button>}</span>
                 </li>
               ))}</ul>
@@ -244,25 +300,31 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
           )}
           {data.messages.length > 0 && (
             <Card className="stack-y-2 p-4">
-              <h3 className="font-bold">מיילים בלי קובץ חדש</h3>
+              <h3 className="font-bold">מיילים בלי קובץ חדש, ומיילים שחלק מהקבצים שלהם לא נשמרו</h3>
               <ul className="grid grid-cols-1 gap-2 text-sm">{data.messages.map((m) => (
                 <li key={m.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2">
                   <span className="block truncate font-semibold"><bdi>{m.subject || '(בלי נושא)'}</bdi></span>
-                  <span className="block truncate text-xs text-muted"><bdi dir="ltr">{m.from}</bdi> · {formatIL(m.receivedAt, { dateStyle: 'short', timeStyle: 'short' })}</span>
-                  <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>
+                  {/* the date first and never cut; the sender takes what is left */}
+                  <span className="flex min-w-0 items-baseline gap-1 text-xs text-muted">
+                    <span className="shrink-0 tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short', timeStyle: 'short' })}</span>
+                    <span aria-hidden>·</span>
+                    <bdi dir="ltr" className="min-w-0 truncate">{m.from}</bdi>
+                  </span>
+                  {(m.status !== 'received' || m.reason === 'duplicate') && <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>}
+                  {m.skipped > 0 && <span className="block text-xs text-warn" data-testid="mail-skipped">{skippedNote(m.skipped)}</span>}
                 </li>
               ))}</ul>
             </Card>
           )}
         </>
       )}
-      {editing && <EditDialog file={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); changed(f); say('נשמר'); }} />}
+      {editing && <EditDialog file={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); changed(f); say(f && f.month && f.month !== month ? `נשמר — הקובץ עבר ל${monthLabel(f.month)}` : 'נשמר'); }} />}
     </div>
   );
 }
 
 function OpenButton({ id }: { id: string }) {
-  const { fail } = useFinance();
+  const { fail } = useFlash();
   return (
     <Button size="sm" variant="ghost" onClick={async () => {
       // the window opens in the click itself (a phone blocks one opened after a request); the 60-second link goes into it
@@ -278,24 +340,24 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
 }) {
   return (
     <details className="rounded-2xl border border-line bg-surface p-3" open>
-      <summary className="flex min-h-11 cursor-pointer list-none flex-wrap items-center justify-between gap-2">
-        <span className="font-bold">📁 {folder.label} <span className="text-sm font-normal text-muted">· {folder.count}</span></span>
+      <summary className="flex min-h-11 min-w-0 cursor-pointer list-none flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 font-bold">📁 {folder.label} <span className="text-sm font-normal text-muted">· {folder.count}</span></span>
         <strong className="tabular-nums">{ilsAgorot(folder.totalAgorot)}{folder.otherCurrency ? <span className="text-xs font-normal text-muted"> + {folder.otherCurrency} במטבע אחר</span> : null}</strong>
       </summary>
-      <ul className="mt-2 grid gap-2">
+      <ul className="mt-2 grid grid-cols-1 gap-2">
         {folder.files.map((f) => (
-          <li key={f.id} className="rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="min-w-0">
+          <li key={f.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <span className="min-w-0 flex-1">
                 <strong className="block truncate"><bdi>{f.supplier ?? (f.filename || 'ספק לא ידוע')}</bdi></strong>
                 <span className="text-xs text-muted">{f.docDate ? ddmmyyyy(f.docDate) : 'בלי תאריך'}</span>
               </span>
-              <span className="flex items-center gap-2">
+              <span className="flex shrink-0 items-center gap-2">
                 {isEstimate(f) && <Pill tone="info">הערכה</Pill>}
                 <strong className="tabular-nums">{f.totalAgorot == null ? '—' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : <bdi dir="ltr">{agorotText(f.totalAgorot)} {f.currency}</bdi>}</strong>
               </span>
             </div>
-            {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{AI_STATUS_LABEL[f.aiStatus]}</p>}
+            {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
               <OpenButton id={f.id} />
               {canEdit && <Button size="sm" variant="ghost" onClick={() => onEdit(f)}>עריכה</Button>}
@@ -339,12 +401,13 @@ function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () =>
         <Field label="ספק"><Input value={f.supplier} maxLength={120} onChange={(e) => setF({ ...f, supplier: e.target.value })} /></Field>
         <Field label="תאריך המסמך"><Input type="date" value={f.docDate} max={todayIL()} onChange={(e) => setF({ ...f, docDate: e.target.value })} /></Field>
         <div className="grid grid-cols-[1fr_7rem] gap-2">
-          <Field label="סכום כולל"><Input inputMode="decimal" dir="ltr" value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></Field>
+          <Field label="סכום כולל"><Input inputMode="text" dir="ltr" value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></Field>
           <Field label="מטבע"><Select value={f.currency} onChange={(e) => setF({ ...f, currency: e.target.value })}>
             {[...new Set([...CURRENCIES, f.currency])].map((c) => <option key={c} value={c}>{c === 'ILS' ? '₪ שקל' : c}</option>)}
           </Select></Field>
         </div>
-        <p className="text-xs text-muted">{mailCategoryLabel(f.category || null)} · {file.filename}</p>
+        <p className="min-w-0 truncate text-xs text-muted">{mailCategoryLabel(f.category || null)} · <bdi>{file.filename}</bdi></p>
+        <p className="text-xs text-muted">חשבונית זיכוי — סכום במינוס (למשל ‎-120‎).</p>
       </div>
       {problem && <p role="alert" className="mt-3 text-sm font-semibold text-warn">{problem}</p>}
       <div className="mt-4 flex flex-wrap gap-2">
