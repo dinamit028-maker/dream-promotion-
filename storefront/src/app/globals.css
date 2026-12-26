@@ -209,6 +209,7 @@ input, select, textarea {
 .lead-model-x { min-width: 44px; min-height: 44px; border: 0; background: none; cursor: pointer; font-size: 1.3rem; color: var(--c-muted); }
 .contact-form { max-width: 34rem; margin: 20px auto 0; text-align: start; }
 .lead-done { text-align: start; }
+.lead-done:focus { outline: none; }
 .lead-dark label, .lead-dark .lead-model, .lead-dark .lead-model-x { color: var(--c-bg); }
 .lead-dark input, .lead-dark select, .lead-dark textarea { background: #ffffff; color: #1f1b16; border-color: #ffffff; }
 .lead-dark .field-error { color: #ffd6d6; }

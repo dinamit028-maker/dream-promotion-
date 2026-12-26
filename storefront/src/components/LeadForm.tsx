@@ -34,6 +34,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   const FIELD_ERRORS = t.fields;
   const request = useRef('');
   const form = useRef<HTMLFormElement>(null);
+  const sentNote = useRef<HTMLParagraphElement>(null);
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState('');
   const [error, setError] = useState('');
@@ -41,6 +42,16 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
   const [asked, setAsked] = useState(model);
   const choices = subject === undefined ? topicsOf(topics) : [];
   const withCountry = kind === 'contact' && country;
+
+  // 2.157.1: the form is replaced by a short note, so the page gets shorter and the shopper may be left below it (in the footer)
+  // — bring the note into view (only if it is not already) and give it the focus (a screen reader reads it). No behavior: the
+  // CSS decides — smooth, but still for prefers-reduced-motion and the site's own "עצירת תנועה" (html.a11y-still)
+  useEffect(() => {
+    const el = sentNote.current;
+    if (!done || !el) return;
+    el.scrollIntoView({ block: 'nearest' });
+    el.focus({ preventScroll: true });
+  }, [done]);
 
   // the contact form: a model from the address it was opened with
   useEffect(() => {
@@ -82,7 +93,7 @@ export function LeadForm({ kind, item = null, model = '', min = null, topics = '
     if (!left.length) setError('');
   }
 
-  if (done) return <p className={`note note-ok lead-done lead-${tone}`} role="status">{done}</p>;
+  if (done) return <p ref={sentNote} tabIndex={-1} className={`note note-ok lead-done lead-${tone}`} role="status">{done}</p>;
   const id = (k: string) => `${uid}-${k}`;
   const err = (k: LeadField) => (bad.includes(k) ? { 'aria-invalid': true as const, 'aria-describedby': id(`${k}-e`) } : {});
   const msg = (k: LeadField) => (bad.includes(k) ? <p id={id(`${k}-e`)} className="field-error">{FIELD_ERRORS[k]}</p> : null);
