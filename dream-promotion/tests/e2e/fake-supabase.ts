@@ -31,6 +31,7 @@ import { duplicateReasons } from '../../src/features/finance/expenses';
 import { firstCharge, onOrAfter } from '../../src/features/finance/recurring';
 import { MANUAL_KEY, partyKey } from '../../src/features/finance/statements';
 import { booksScreensRpc } from './fake-books';
+import { LEDGER_FUNCTIONS, ledgerRpc } from '../ledger-model';
 import { ATT_FUNCTION_ONLY, ATT_TABLES, F101_TABLES, attDefaults, attendanceRpc, form101AfterInsert, form101Insert, form101Update } from './fake-attendance';
 
 type Row = Record<string, any>;
@@ -104,6 +105,9 @@ export class FakeSupabase {
   /** 2.158.0: migration 20261226009300 is in the database (punch cards: client_package_cards_as / _record_as / _set_services_as,
    *  client_package_sessions_as, client_session_details_as) — false (the default): as before it (the card shows no "כרטיסיות") */
   packageCards9300 = false;
+  /** 2.159.0: migration 20261227009400 is in the database ("סגירת יום": staff_ledger_*_as, tests/ledger-model.ts) — false (the
+   *  default): as before it (no such functions — the appointments screen shows no "סגירת יום") */
+  staffLedger9400 = false;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -2551,6 +2555,12 @@ export class FakeSupabase {
       if (e) return { status: 400, body: { code: 'P0001', message: e } };
       const old = { ...r }; Object.assign(r, patch); this.afterUpdate('client_sessions', old, r);
       return { status: 200, body: true };
+    }
+    // 2.159.0 (migration 9400): "סגירת יום", for the service role — as the SQL reads (tests/ledger-model.ts)
+    if (LEDGER_FUNCTIONS.test(fn)) {
+      if (!this.staffLedger9400) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+      const r = ledgerRpc(this.tables, fn, args, this.today(), () => new Date(this.opts.clock?.() ?? Date.now()).toISOString());
+      return r.error ? { status: 400, body: r.error } : { status: 200, body: r.data };
     }
     // 2.158.0 (migration 9300): the punch cards, for the service role — counts only (never price / document / payments)
     if (/^(client_package_cards_as|client_package_record_as|client_package_set_services_as|client_package_sessions_as|client_session_details_as|appointment_card_as|client_file_signature_paths|client_session_edits_scrub)$/.test(fn) && !this.packageCards9300) {

@@ -35,6 +35,9 @@ import { PhoneAlerts } from './PhoneAlerts';
 import { NEW_APPOINTMENT_EVENT } from './new-appointment-event';
 import { dayRange } from './alerts';
 import { AppointmentSearchResults, useAppointmentSearch } from './AppointmentSearch';
+import { StaffLedger } from '@/features/staff-ledger/StaffLedger';
+import { loadLedgerMe } from '@/features/staff-ledger/ledger-data';
+import { showLedger, type LedgerMe } from '@/features/staff-ledger/ledger';
 
 const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const STATUS: Record<ApptStatus, { label: string; tone: string }> = {
@@ -67,7 +70,16 @@ export function AppointmentsScreen() {
   // T12א: with several locations and "כל הסניפים" picked, every appointment says where it is
   const locState = useLocations((x) => x.state);
   const where = (a: Appointment) => (locState.businessId ? locationTag(locState, a, locState.businessId) : '');
-  const [tab, setTab] = useState<'agenda' | 'staff' | 'services' | 'hours' | 'page'>('agenda');
+  const [tab, setTab] = useState<'agenda' | 'ledger' | 'staff' | 'services' | 'hours' | 'page'>('agenda');
+  // 2.159.0 — "סגירת יום" (migration 9400): only when the business has it on and this user may open a practitioner (the owner,
+  // or the practitioner herself) — the server decides; any other answer (before 9400, another business, another member): nothing
+  const [ledgerMe, setLedgerMe] = useState<LedgerMe | null>(null);
+  useEffect(() => {
+    if (!userId || !isCloudConfigured) return;
+    let live = true;
+    void loadLedgerMe().then((r) => { if (live) setLedgerMe(r.ok && showLedger(r.data) ? r.data : null); });
+    return () => { live = false; };
+  }, [userId]);
   // the calendar: every entry opens on the day, today, with every practitioner side by side (2.117.3 — asked by a business, for all;
   // until then the view this device used last was kept). Moving to the week / month / list stays until the screen is left.
   const [view, setView] = useState<CalView>('day');
@@ -346,8 +358,8 @@ export function AppointmentsScreen() {
         </div>} />
 
       <div className="mb-5 flex gap-1.5 overflow-x-auto pb-1">
-        {(calendarOnly ? [['agenda', 'יומן תורים'], ['services', 'שירותים']] as const
-          : [['agenda', 'יומן תורים'], ['staff', 'מטפלות'], ['services', 'שירותים'], ['hours', 'שעות פעילות'], ['page', 'דף הזמנה']] as const).map(([k, l]) => (
+        {(calendarOnly ? [['agenda', 'יומן תורים'], ...(ledgerMe ? [['ledger', 'סגירת יום']] as const : []), ['services', 'שירותים']] as const
+          : [['agenda', 'יומן תורים'], ...(ledgerMe ? [['ledger', 'סגירת יום']] as const : []), ['staff', 'מטפלות'], ['services', 'שירותים'], ['hours', 'שעות פעילות'], ['page', 'דף הזמנה']] as const).map(([k, l]) => (
           <Chip key={k} on={tab === k} onClick={() => setTab(k)} className="shrink-0 whitespace-nowrap">{l}</Chip>
         ))}
       </div>
@@ -450,6 +462,7 @@ export function AppointmentsScreen() {
         )
       )}
 
+      {!first && tab === 'ledger' && ledgerMe && <StaffLedger me={ledgerMe} practitioners={practitioners(staff).map((x) => ({ id: x.id, name: x.name }))} />}
       {!first && tab === 'staff' && <StaffTab ready={ready} onChanged={() => void reloadStaff()} />}
 
       {!first && tab === 'services' && <ServicesTab userId={userId} services={services} money={!calendarOnly} onChange={load} onError={(e) => setError(bookingError(e))} />}
