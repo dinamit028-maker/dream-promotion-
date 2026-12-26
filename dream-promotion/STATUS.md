@@ -559,7 +559,7 @@
 
 ## מצב מיגרציות (נכון ל-27 בנובמבר 2026, אחרי 7200)
 
-**9400 `staff_ledger` (2.159.0) — רצה 26.12.2026** (דרך ה-MCP, באישור אביב; נבדק: 29 פונקציות זהות ב-md5, כולל `appointment_log` = a13a004b…, 5 טבלאות, RLS, בלי הרשאה ל-anon / authenticated). כבויה עד שורה ב-`staff_ledger_settings` (אישור נפרד).
+**9400 `staff_ledger` (2.159.0) — רצה 26.12.2026** (דרך ה-MCP, באישור אביב; נבדק: 29 פונקציות זהות ב-md5, כולל `appointment_log` = a13a004b…, 5 טבלאות, RLS, בלי הרשאה ל-anon / authenticated). **הופעלה ל-SaGabot ב-26.12.2026** (באישור אביב): שורה ב-`staff_ledger_settings` — 350 ₪ ליום, מטפלת אחת (קרין). נבדק: שתי הבעלים — `owner`, קרין — `self`, שאר הצוות — כלום.
 
 **9410 `leads_owner_delete` (2.159.0) — רצה 26.12.2026** (אביב, SQL Editor; נבדק: `client_delete_as` ו-`leads_owner_only` זהות ב-md5, המדיניות `leads_owner_only_delete` RESTRICTIVE ל-DELETE של authenticated, ו-authenticated לא מריץ את `client_delete_as`). סדר: **1. הקוד (2.159.0). 2. 9400. 3. 9410.** מחיקת לקוח/ה במסד — רק הבעלים (`leads_owner_only_delete`), ו-`client_delete_as` למחיקה דרך השרת. הקוד בטוח לפניה: `/api/leads/delete` עונה `ready: false` והמסך מוחק מהדפדפן כמו קודם, בלי התיבה.
 
