@@ -175,8 +175,8 @@ select pg_temp.check(not exists (select 1 from pg_proc p where p.pronamespace = 
   'no ledger function for anon / authenticated');
 select pg_temp.check((select bool_and(has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p
                        where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as'), 'every _as function for service_role');
-select pg_temp.check((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as') = 11,
-  'the eleven server functions');
+select pg_temp.check((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as') = 12,
+  'the twelve server functions');
 
 select pg_temp.as_(:'KAR');
 select pg_temp.refused_with('select count(*) from public.staff_ledger_lines', 'permission denied', 'a signed-in user does not read the lines');
@@ -525,6 +525,10 @@ select pg_temp.check((public.staff_ledger_month_as(:'OA', :'A', :'STK', '2026-11
 -- the guest's appointment (AKL, line L4 "אורחת", no client card) was later tied to Noa's card: L4 goes too, by its appointment
 select pg_temp.su();
 update public.appointments set lead_id = :'NOA', phone = '0500000001', email = 'noa@ledger-a.example.test' where id = :'AKL';
+update public.appointments set name = 'נועה כהן' where id = :'AK1';
+select pg_temp.check((select count(*) from public.appointment_events where appointment_id in (:'AK1', :'AKL') and kind = 'edited'
+                       and (before::text ~ '(נועה|0500000001|noa@)' or after::text ~ '(נועה|0500000001|noa@)')) = 2,
+  'before the removal, her history holds her name, phone and e-mail');
 create temp table appt_before as select id, start_at, end_at, staff_id, status, service_id, service_name, lead_id, location_id, note, user_id, business_id
   from public.appointments where business_id in (:'A', :'B');
 create temp table ev_before as select * from public.appointment_events where business_id in (:'A', :'B');
@@ -545,7 +549,19 @@ select pg_temp.check((select name from public.appointments where id = :'AG1') = 
 select pg_temp.check((select count(*) from public.appointment_events where business_id in (:'A', :'B'))
                      = (select count(*) from ev_before), 'the appointments'' history: no row for the removal');
 select pg_temp.check(not exists (select 1 from public.appointment_events e where e.business_id = :'A' and e.appointment_id in (:'AK1', :'AKO', :'AKL')
-                        and e::text like '%לקוח/ה שנמחק/ה%'), 'the history does not record the removal');
+                        and e::text ~ '(נועה|0500000001|noa@)'), 'her history''s earlier rows: no name, phone or e-mail left');
+select pg_temp.check((select before = '{"name": "לקוח/ה שנמחק/ה"}'::jsonb and after = '{"name": "לקוח/ה שנמחק/ה"}'::jsonb
+                        from public.appointment_events where appointment_id = :'AK1' and kind = 'edited')
+                 and (select before ->> 'phone' = '' and after ->> 'phone' = '' and after ->> 'email' = '' and after ->> 'lead_id' = :'NOA'
+                        from public.appointment_events where appointment_id = :'AKL' and kind = 'edited'),
+  'only the keys name / phone / email change in them (the card''s id, the kind, the rest stay)');
+select pg_temp.check((select count(*) from (select * from ev_before where appointment_id not in (:'AK1', :'AKO', :'AKL')
+                        except all select * from public.appointment_events where business_id in (:'A', :'B')) x) = 0
+                 and (select count(*) from (select id, business_id, appointment_id, at, actor, actor_name, kind from ev_before
+                        except all select id, business_id, appointment_id, at, actor, actor_name, kind from public.appointment_events) x) = 0,
+  'every other history row unchanged; hers keep who / when / what');
+select pg_temp.check((select details ->> 'events' from public.staff_ledger_events where action = 'client_scrub' and business_id = :'A') = '2',
+  'the log counts the history rows (no name)');
 -- the punches and the day name the client from the card while it exists, else from the appointment: before the card is removed
 -- they read the card's name (removed with it); once it is removed (appointments.lead_id goes null — imitated here) the day
 -- reads "לקוח/ה שנמחק/ה" and 9300 gives the punches back (the client changed) — no name is left in either
@@ -572,6 +588,31 @@ select pg_temp.check(not exists (select 1 from public.staff_ledger_events e wher
 select pg_temp.check(public.staff_ledger_client_scrub_as(:'OA', :'A', :'NOA') = 0, 'again — 0');
 select pg_temp.check((select count(*) from public.staff_ledger_events where action = 'client_scrub' and business_id = :'A') = 1, 'nothing more logged');
 select pg_temp.check((select count(*) from public.staff_ledger_lines where lead_id = :'DAN') = 4, 'another client''s lines untouched');
+-- the client-file purge (Dana's card stays): only the ledger's lines
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_lines_as(%L, %L, %L)', :'KAR', :'A', :'DAN'), 'not allowed', 'lines only: Karin does not');
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_lines_as(%L, %L, %L)', :'ED', :'A', :'DAN'), 'not allowed', 'lines only: nor an editor');
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_lines_as(%L, %L, %L)', :'OB', :'A', :'DAN'), 'not allowed', 'lines only: nor another business''s owner');
+select pg_temp.su();
+create temp table dan_appts as select * from public.appointments where lead_id = :'DAN';
+create temp table dan_ev as select * from public.appointment_events where appointment_id in (select id from dan_appts);
+create temp table dan_lines as select id from public.staff_ledger_lines where business_id = :'A'
+  and (lead_id = :'DAN' or appointment_id in (select id from dan_appts));
+grant all on dan_appts, dan_ev, dan_lines to service_role;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.staff_ledger_client_scrub_lines_as(:'OA', :'A', :'DAN') = (select count(*) from dan_lines) and (select count(*) from dan_lines) >= 4,
+  'lines only: every line of Dana''s card and of her appointments');
+select pg_temp.check(not exists (select 1 from public.staff_ledger_lines where business_id = :'A' and (lead_id = :'DAN' or client_name like '%דנה%')),
+  'lines only: no line names Dana');
+select pg_temp.check((select count(*) from (select * from dan_appts except all select * from public.appointments where lead_id = :'DAN') x) = 0
+                 and (select count(*) from public.appointments where lead_id = :'DAN') = (select count(*) from dan_appts)
+                 and (select count(*) from (select * from dan_ev except all select * from public.appointment_events) x) = 0
+                 and (select count(*) from public.appointment_events where appointment_id in (select id from dan_appts)) = (select count(*) from dan_ev)
+                 and (select name from public.leads where id = :'DAN') = 'דנה לוי',
+  'lines only: her card, her appointments (future ones too) and their history untouched');
+select pg_temp.check((select details = jsonb_build_object('line_ids', to_jsonb(array(select id from dan_lines order by id)), 'lines', (select count(*) from dan_lines), 'scope', 'lines')
+                        from public.staff_ledger_events where action = 'client_scrub' and business_id = :'A' and details ->> 'scope' = 'lines'),
+  'lines only: logged once, ids only');
+select pg_temp.check(public.staff_ledger_client_scrub_lines_as(:'OA', :'A', :'DAN') = 0, 'lines only: again — 0');
 select pg_temp.su();
 select pg_temp.refused_with(format('update public.staff_ledger_lines set client_name = %L where id = %L', 'שם אחר', :'L1'), 'ledger_line', 'the name never changes otherwise');
 select set_config('dp.ledger_scrub', 'on', true);

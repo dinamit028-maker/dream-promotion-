@@ -44,6 +44,8 @@
 --        staff_ledger_month_approve_as(user, business, staff, month)                   → jsonb (the approval)  owner only
 --        staff_ledger_month_reopen_as(user, business, staff, month, reason)            → jsonb (the approval)  owner only
 --        staff_ledger_settings_as(user, business, day_fee, staff_ids, owner_label)     → jsonb (the settings)  owner only
+--        staff_ledger_client_scrub_lines_as(user, business, lead)                      → int (lines changed)   owner only
+--          — the client-file purge (the card stays): the ledger's lines only, never an appointment
 --        staff_ledger_client_scrub_as(user, business, lead)                            → int (rows changed)    owner only
 --          — "remove the client from everyone", before the card is removed: its ledger lines (by the card and by its
 --            appointments) and its appointments lose the name (also in an approved month); see section 11
@@ -869,14 +871,27 @@ revoke execute on function public.appointment_log() from public, anon, authentic
 --     amounts, methods, receivers, days, appointments and cancellations stay; approved months too (the one change a lock
 --     allows, dp.ledger_scrub);
 --   * the client card's appointments: name 'לקוח/ה שנמחק/ה', phone '' and email '' — the times, practitioner, status, service,
---     location and everything else stay; their history (appointment_events) gets nothing (dp.client_scrub — the old name is
---     never copied into it).
--- Logged once in staff_ledger_events: entity 'line', action 'client_scrub', {line_ids, appointment_ids, lines, appointments} —
--- ids only, never a name. Returns the number of rows changed (lines + appointments). Again → 0.
+--     location and everything else stay; their history (appointment_events) gets no new row (dp.client_scrub — the old name
+--     is never copied into it), and its earlier rows lose the client's details: the keys name / phone / email inside
+--     before / after become 'לקוח/ה שנמחק/ה' / '' (nothing else in them changes; appointment_events has no trigger).
+-- Logged once in staff_ledger_events: entity 'line', action 'client_scrub', {line_ids, appointment_ids, lines, appointments,
+-- events} — ids and counts only, never a name. Returns the number of lines + appointments changed (the history rows are
+-- counted in the log only). Again → 0.
+-- The client-file purge (the card stays) uses staff_ledger_client_scrub_lines_as below — the ledger's lines only.
 -- Without it, a removed client's lines keep the name (the history stays with the staff).
+-- a history row's before / after without the client: name → 'לקוח/ה שנמחק/ה', phone / email → '' (only keys already there)
+create or replace function public.staff_ledger_scrub_json(j jsonb) returns jsonb
+language sql immutable set search_path = public as $$
+  select case when j is null or jsonb_typeof(j) <> 'object' then j
+              else j || case when j ? 'name' then jsonb_build_object('name', 'לקוח/ה שנמחק/ה') else '{}'::jsonb end
+                     || case when j ? 'phone' then jsonb_build_object('phone', '') else '{}'::jsonb end
+                     || case when j ? 'email' then jsonb_build_object('email', '') else '{}'::jsonb end end;
+$$;
+revoke execute on function public.staff_ledger_scrub_json(jsonb) from public, anon, authenticated;
+
 create or replace function public.staff_ledger_client_scrub_as(p_user uuid, p_business uuid, p_lead uuid) returns integer
 language plpgsql security definer set search_path = public as $$
-declare appts uuid[]; ids uuid[]; changed uuid[];
+declare appts uuid[]; ids uuid[]; changed uuid[]; n_events int;
 begin
   if p_user is null or p_business is null or p_lead is null
      or not exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
@@ -899,22 +914,63 @@ begin
        and (a.name <> 'לקוח/ה שנמחק/ה' or a.phone <> '' or a.email <> '')
     returning a.id)
   select coalesce(array_agg(id order by id), '{}') into changed from y;
+  -- the history's earlier rows: only the client's keys, only where they still hold something else
+  with z as (
+    update public.appointment_events e
+       set before = public.staff_ledger_scrub_json(e.before), after = public.staff_ledger_scrub_json(e.after)
+     where e.appointment_id = any (appts) and e.business_id = p_business
+       and (public.staff_ledger_scrub_json(e.before) is distinct from e.before
+            or public.staff_ledger_scrub_json(e.after) is distinct from e.after)
+    returning e.id)
+  select count(*) into n_events from z;
   perform set_config('dp.ledger_scrub', '', true), set_config('dp.client_scrub', '', true);
-  if cardinality(ids) + cardinality(changed) > 0 then
+  if cardinality(ids) + cardinality(changed) + n_events > 0 then
     insert into public.staff_ledger_events (business_id, entity, action, actor, details)
     values (p_business, 'line', 'client_scrub', p_user,
             jsonb_build_object('line_ids', to_jsonb(ids), 'appointment_ids', to_jsonb(changed),
-                               'lines', cardinality(ids), 'appointments', cardinality(changed)));
+                               'lines', cardinality(ids), 'appointments', cardinality(changed), 'events', n_events));
   end if;
   return cardinality(ids) + cardinality(changed);
 end $$;
 revoke execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) to service_role;
 
+-- The client-file purge (the card and its appointments stay): only the ledger's lines lose the client — those of the card and
+-- those on its appointments, as above; never an appointment or its history. Owner only. Logged once, ids only:
+-- entity 'line', action 'client_scrub', {line_ids, lines, scope: 'lines'}. Returns the lines changed. Again → 0.
+create or replace function public.staff_ledger_client_scrub_lines_as(p_user uuid, p_business uuid, p_lead uuid) returns integer
+language plpgsql security definer set search_path = public as $$
+declare appts uuid[]; ids uuid[];
+begin
+  if p_user is null or p_business is null or p_lead is null
+     or not exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
+                       and m.role = 'owner' and m.access = 'full') then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  select coalesce(array_agg(a.id order by a.id), '{}') into appts
+    from public.appointments a where a.business_id = p_business and a.lead_id = p_lead;
+  perform set_config('dp.ledger_actor', p_user::text, true), set_config('dp.ledger_scrub', 'on', true);
+  with x as (
+    update public.staff_ledger_lines l set client_name = 'לקוח/ה שנמחק/ה', lead_id = null
+     where l.business_id = p_business and (l.lead_id = p_lead or l.appointment_id = any (appts))
+       and (l.client_name <> 'לקוח/ה שנמחק/ה' or l.lead_id is not null)
+    returning l.id)
+  select coalesce(array_agg(id order by id), '{}') into ids from x;
+  perform set_config('dp.ledger_scrub', '', true);
+  if cardinality(ids) > 0 then
+    insert into public.staff_ledger_events (business_id, entity, action, actor, details)
+    values (p_business, 'line', 'client_scrub', p_user,
+            jsonb_build_object('line_ids', to_jsonb(ids), 'lines', cardinality(ids), 'scope', 'lines'));
+  end if;
+  return cardinality(ids);
+end $$;
+revoke execute on function public.staff_ledger_client_scrub_lines_as(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.staff_ledger_client_scrub_lines_as(uuid, uuid, uuid) to service_role;
+
 -- ============================================================================================================================
 -- Rollback (by hand, in the SQL Editor, only to undo it — in words; use Postgres's statements for removing objects):
 --   1. remove the eight triggers (b_staff_ledger_*_guard on the five tables, z_staff_ledger_*_log on four), then the functions
---      staff_ledger_client_scrub_as, staff_ledger_settings_as, _month_reopen_as, _month_approve_as, _month_as, _line_cancel_as, _line_add_as, _day_fee_as,
+--      staff_ledger_client_scrub_lines_as, staff_ledger_client_scrub_as, staff_ledger_scrub_json, staff_ledger_settings_as, _month_reopen_as, _month_approve_as, _month_as, _line_cancel_as, _line_add_as, _day_fee_as,
 --      _day_set_as, _day_as, _approval_json, _totals, _day_json, _line_json, _me_as, _role, _owner, _log, _events_guard,
 --      _months_guard, _lines_guard, _days_guard, _settings_guard, _month_gate, _locked, _actor.
 --   1b. appointment_log(): run 5700's create or replace function public.appointment_log() again (the history as before).

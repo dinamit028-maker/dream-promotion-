@@ -33,6 +33,13 @@ grant execute on function pg_temp.check(boolean, text), pg_temp.as_(text, text),
 \set L3  '00000000-0000-0000-0000-00009410f003'
 \set L4  '00000000-0000-0000-0000-00009410f004'
 \set LB  '00000000-0000-0000-0000-00009410f009'
+\set L5  '00000000-0000-0000-0000-00009410f005'
+\set L6  '00000000-0000-0000-0000-00009410f006'
+\set L7  '00000000-0000-0000-0000-00009410f007'
+\set L8  '00000000-0000-0000-0000-00009410f008'
+\set AP5 '00000000-0000-0000-0000-00009410c005'
+\set AP6 '00000000-0000-0000-0000-00009410c006'
+\set AP7 '00000000-0000-0000-0000-00009410c007'
 
 insert into auth.users (id, email) values
   (:'OA', 'oa@leads-a.example.test'), (:'ED', 'ed@leads-a.example.test'), (:'CAL', 'cal@leads-a.example.test'),
@@ -44,7 +51,17 @@ insert into public.business_members (business_id, user_id, role, access) values
 insert into public.leads (id, user_id, business_id, name, phone) values
   (:'L1', :'ED', :'A', 'רותם', '0500000011'), (:'L2', :'OA', :'A', 'שירה', '0500000012'),
   (:'L3', :'CAL', :'A', 'מאיה', '0500000013'), (:'L4', :'OA', :'A', 'עדי', '0500000014'),
-  (:'LB', :'OB', :'B', 'ליה', '0500000019');
+  (:'LB', :'OB', :'B', 'ליה', '0500000019'),
+  (:'L5', :'OA', :'A', 'טל', '0500000015'), (:'L6', :'OA', :'A', 'גלית', '0500000016'),
+  (:'L7', :'OA', :'A', 'אורית', '0500000017'), (:'L8', :'OA', :'A', 'חן', '0500000018');
+insert into public.appointments (id, user_id, business_id, lead_id, name, phone, email, start_at, end_at) values
+  (:'AP5', :'OA', :'A', :'L5', 'טל', '0500000015', 'tal@leads-a.example.test', '2026-11-10 10:00 Asia/Jerusalem', '2026-11-10 10:30 Asia/Jerusalem'),
+  (:'AP6', :'OA', :'A', :'L6', 'גלית', '0500000016', '', '2026-11-10 11:00 Asia/Jerusalem', '2026-11-10 11:30 Asia/Jerusalem'),
+  (:'AP7', :'OA', :'A', :'L7', 'אורית', '0500000017', '', '2026-11-10 12:00 Asia/Jerusalem', '2026-11-10 12:30 Asia/Jerusalem');
+-- Galit has a journal entry (RESTRICT), Orit a treatment (no action): their cards can not be removed
+insert into public.journal_entries (id, business_id, location_id, number, entry_date, kind, amount, explanation, party_kind, lead_id)
+  select gen_random_uuid(), :'A', l.id, 1, '2026-11-10', 'other', 10, 'בדיקה', 'customer', :'L6' from public.business_locations l where l.business_id = :'A' limit 1;
+insert into public.client_treatments (business_id, lead_id, title) values (:'A', :'L7', 'לייזר');
 
 select pg_temp.check(exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'leads'
                               and policyname = 'leads_owner_only_delete' and permissive = 'RESTRICTIVE' and cmd = 'DELETE'),
@@ -89,6 +106,46 @@ select pg_temp.su();
 select pg_temp.check((select array_agg(id order by id) from public.leads where id in (:'L1', :'L2', :'L3', :'L4', :'LB')) = array[:'L4']::uuid[],
   'only the owners'' and the server''s removals happened');
 select pg_temp.check(public.leads_owner_only(:'A') is false, 'the helper: nobody signed in — false');
+
+-- ---- client_delete_as: the server's removal, in one transaction ---------------------------------------------------------------
+create or replace function pg_temp.refused_with(q text, expect text, msg text) returns void language plpgsql as $$
+begin
+  execute q;
+  raise exception 'CHECK FAILED: % (it was allowed)', msg;
+exception when others then
+  if sqlerrm like 'CHECK FAILED%' then raise; end if;
+  if position(expect in sqlerrm) = 0 then raise exception 'CHECK FAILED: % (refused, but with "%")', msg, sqlerrm; end if;
+end $$;
+grant execute on function pg_temp.refused_with(text, text, text) to authenticated, service_role;
+select pg_temp.check(not has_function_privilege('authenticated', 'public.client_delete_as(uuid, uuid, uuid, boolean)', 'execute')
+                 and not has_function_privilege('anon', 'public.client_delete_as(uuid, uuid, uuid, boolean)', 'execute')
+                 and has_function_privilege('service_role', 'public.client_delete_as(uuid, uuid, uuid, boolean)', 'execute'), 'the server''s only');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, true)', :'ED', :'A', :'L5'), 'not allowed', 'a full editor is refused');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, false)', :'CAL', :'A', :'L5'), 'not allowed', 'a calendar member is refused');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, true)', :'OB', :'A', :'L5'), 'not allowed', 'another business''s owner is refused');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, true)', :'OB', :'B', :'L5'), 'client_not_found', 'never another business''s client, through her own');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, null, true)', :'OA', :'A'), 'client_not_found', 'no client');
+-- atomic: the card can not go (a journal entry / a treatment) — nothing changes, the scrub neither
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, true)', :'OA', :'A', :'L6'), 'client_has_journal', 'a journal entry keeps the card');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, true)', :'OA', :'A', :'L7'), 'client_has_records', 'a treatment keeps the card');
+select pg_temp.su();
+select pg_temp.check((select name = 'גלית' and phone = '0500000016' and lead_id = :'L6' from public.appointments where id = :'AP6')
+                 and (select name = 'אורית' and lead_id = :'L7' from public.appointments where id = :'AP7')
+                 and (select count(*) from public.leads where id in (:'L6', :'L7')) = 2
+                 and not exists (select 1 from public.staff_ledger_events where business_id = :'A' and action = 'client_scrub'),
+  'refused: the names are NOT scrubbed, the cards stay, nothing logged');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.client_delete_as(:'OA', :'A', :'L5', true) = '{"deleted": true, "scrubbed": 1}'::jsonb, 'the owner: scrub (one appointment) and removal');
+select pg_temp.su();
+select pg_temp.check(not exists (select 1 from public.leads where id = :'L5')
+                 and (select name = 'לקוח/ה שנמחק/ה' and phone = '' and email = '' and lead_id is null from public.appointments where id = :'AP5')
+                 and not exists (select 1 from public.appointment_events e where e.appointment_id = :'AP5' and e::text ~ '(טל|0500000015|tal@)'),
+  'removed; its appointment and its history keep no name, phone or e-mail');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(public.client_delete_as(:'OA', :'A', :'L8', false) = '{"deleted": true, "scrubbed": 0}'::jsonb, 'the owner: removal without the scrub');
+select pg_temp.refused_with(format('select public.client_delete_as(%L, %L, %L, false)', :'OA', :'A', :'L8'), 'client_not_found', 'again: no such client');
+select pg_temp.su();
 
 -- the migration again: nothing changes
 \i supabase/migrations/20261227009410_leads_owner_delete.sql
