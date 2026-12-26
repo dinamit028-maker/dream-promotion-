@@ -127,7 +127,16 @@ test('Gmail\'s mail verified: only an Authentication-Results of OUR receiver (it
   assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=fail header.d=google.com' }, ID), false);
   assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.d=google.com.evil.example' }, ID), false);
   assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.d=evil.example; spf=pass smtp.mailfrom=google.com' }, ID), false);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=@google.com' }, ID), false, 'header.d only');
+  // round 3 (QA): header.i of google.com from OUR receiver counts too (SES writes it so); exactly @google.com
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=@google.com' }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=x@google.com' }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=@google.com.evil.example' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=@evilgoogle.com' }, ID), false);
+  // text inside a quoted string or a comment is never a result / a property
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=none; spf=pass smtp.mailfrom="x; dkim=pass header.d=google.com"@evil.example' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.d=evil.example (header.d=google.com)' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass (good (nested) signature) header.d=google.com' }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': 'evil.example; spf=pass smtp.mailfrom="a, mx.receiver.example; dkim=pass header.d=google.com"' }, ID), false, 'a comma inside quotes is not a new header');
   // every value: an array, or joined by a new line / a comma — ours may be any of them; the others never count
   assert.equal(gmailVerified({ 'authentication-results': ['evil.example; dkim=pass header.d=google.com', ok] }, ID), true);
   assert.equal(gmailVerified({ 'authentication-results': `evil.example; dkim=none\n${ok}` }, ID), true);
@@ -148,14 +157,17 @@ test('attachments: up to 15 MB, at most 20, no inline picture — the TYPE by th
   assert.deepEqual(keptAttachments(list).map((a) => a.content_type), ['application/pdf', 'image/jpeg', 'image/png; name=x', 'image/gif', 'text/html', 'IMAGE/HEIC', 'image/webp']);
   assert.equal(keptAttachments(Array.from({ length: 25 }, () => ({ content_type: 'application/pdf', size: 1 }))).length, 20);
   const plan = planAttachments([...Array.from({ length: 22 }, () => ({ content_type: 'application/octet-stream', size: 1 })), { content_type: 'application/pdf', size: 16 * 1024 * 1024 }]);
-  assert.deepEqual([plan.keep.length, plan.skipped], [20, { tooLarge: 1, tooMany: 2 }]);
-  // a signature's logo (inline + a content id) — never; an inline PDF — kept; an image attached (not inline) — kept
-  const inline = planAttachments([{ content_type: 'image/png', content_disposition: 'inline', content_id: '<logo@x>' }, { content_type: 'application/pdf', content_disposition: 'inline', content_id: '<p@x>' },
-    { content_type: 'image/jpeg', content_disposition: 'attachment', content_id: '<a@x>' }, { content_type: 'image/png', content_disposition: 'inline' }]);
-  assert.deepEqual(inline.keep.map((a) => a.content_type), ['application/pdf', 'image/jpeg', 'image/png']);
-  assert.deepEqual(inline.skipped, { tooLarge: 0, tooMany: 0 }, 'an inline picture is not "a file not kept"');
+  assert.deepEqual([plan.keep.length, plan.skipped], [20, { tooLarge: 1, tooMany: 2, inline: 0 }]);
+  // round 3 (QA): a SMALL inline picture (a signature's logo, < 50 KB) — not kept, counted; a big one (a receipt's photo a phone's
+  // mail app sent inline) — kept; its size unknown — downloaded (the bytes decide); an inline PDF / a picture attached — kept
+  const inline = planAttachments([{ content_type: 'image/png', content_disposition: 'inline', content_id: '<logo@x>', size: 12_000 },
+    { content_type: 'image/jpeg', content_disposition: 'inline', content_id: '<photo@x>', size: 900_000 }, { content_type: 'image/png', content_disposition: 'inline', content_id: '<u@x>' },
+    { content_type: 'application/pdf', content_disposition: 'inline', content_id: '<p@x>', size: 100 }, { content_type: 'image/jpeg', content_disposition: 'attachment', content_id: '<a@x>', size: 100 },
+    { content_type: 'image/png', content_disposition: 'inline', size: 100 }]);
+  assert.deepEqual(inline.keep.map((a) => a.content_id ?? 'none'), ['<photo@x>', '<u@x>', '<p@x>', '<a@x>', 'none']);
+  assert.deepEqual(inline.skipped, { tooLarge: 0, tooMany: 0, inline: 1 }, 'the logo is counted');
   assert.equal(skippedNote(0), '');
-  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, או מעבר ל-20 קבצים במייל');
+  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, או תמונה קטנה בגוף המייל (לוגו)');
   assert.ok(skippedNote(3).startsWith('3 קבצים לא נשמרו — '));
   assert.equal(toMailMessage({ id: 'm', skipped_files: 2 }).skipped, 2);
   const b = (...x: number[]) => new Uint8Array(x);
@@ -372,7 +384,7 @@ test('"קריאה מחדש" only for a file the AI can read; the same types and 
 test('a mail\'s line: "בטיפול", a passing failure the timer tries again (3 times), then what to do', () => {
   assert.equal(messageNote({ status: 'processing', reason: null }), 'בטיפול — הקבצים נשמרים');
   assert.equal(messageNote({ status: 'failed', reason: 'download', retries: 0 }), 'הקובץ לא ירד — ננסה שוב אוטומטית בדקות הקרובות');
-  assert.equal(messageNote({ status: 'failed', reason: 'timeout', retries: 3 }), 'לא הסתיים בזמן — לא הצלחנו גם אחרי 3 ניסיונות. אפשר לשלוח את המייל שוב.');
+  assert.equal(messageNote({ status: 'failed', reason: 'timeout', retries: 3 }), 'לא נשמר אחרי 3 ניסיונות — אפשר לשלוח את המייל שוב');
   assert.ok(!messageNote({ status: 'failed', reason: 'limit' }).includes('ננסה'), 'the limit is not tried again');
   assert.equal(messageNote({ status: 'no_file', reason: 'gmail' }), 'אישור העברה מ-Gmail');
 });

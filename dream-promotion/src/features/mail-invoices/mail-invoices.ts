@@ -102,13 +102,44 @@ export function gmailVerified(headers: unknown, authservId: string | null | unde
   const values: string[] = [];
   for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
     if (k.toLowerCase() !== 'authentication-results') continue;
-    for (const x of Array.isArray(v) ? v : [v]) values.push(...String(x ?? '').split(/\r?\n(?=\S)|\r?\n\s*(?=[^\s;,]+\s*;)|,\s*(?=[^\s;,]+\s*;)/));
+    for (const x of Array.isArray(v) ? v : [v]) values.push(...splitHeaders(String(x ?? '')));
   }
   return values.some((one) => {
-    const parts = one.split(';');
+    const parts = splitTop(one, (t, i) => t[i] === ';').map(stripCfws);
     const id = (parts[0] ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
-    return id === want && parts.slice(1).some((part) => /^\s*dkim=pass\b/i.test(part) && /\bheader\.d=google\.com(?=$|[\s;)])/i.test(part));
+    return id === want && parts.slice(1).some((part) => /^\s*dkim\s*=\s*pass(?=\s|$)/i.test(part)
+      && (/(?:^|\s)header\.d\s*=\s*google\.com(?=\s|$)/i.test(part) || /(?:^|\s)header\.i\s*=\s*[^\s@]*@google\.com(?=\s|$)/i.test(part)));
   });
+}
+/**
+ * RFC 8601 / 5322 lexing, enough for the check: a ';' (a result's end), a new line or a comma between two headers — only outside
+ * a quoted string ("…", with \-escapes) and a comment ((…), nested). Text a sender chose (a quoted smtp.mailfrom, a comment) can
+ * never make a result or a header of its own.
+ */
+function splitTop(s: string, sep: (t: string, i: number) => boolean): string[] {
+  const out: string[] = [];
+  let cur = '', quote = false, depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if ((quote || depth) && c === '\\') { cur += c + (s[i + 1] ?? ''); i++; continue; }
+    if (quote) { if (c === '"') quote = false; cur += c; continue; }
+    if (c === '(') depth++;
+    else if (c === ')' && depth) depth--;
+    else if (c === '"' && !depth) quote = true;
+    else if (!depth && sep(s, i)) { out.push(cur); cur = ''; continue; }
+    cur += c;
+  }
+  out.push(cur);
+  return out;
+}
+/** several Authentication-Results joined into one value: a new line that does not fold, or a comma before "<authserv-id>;" */
+const splitHeaders = (s: string) => splitTop(s, (t, i) => (t[i] === '\n' && /\S/.test(t[i + 1] ?? ''))
+  || (t[i] === ',' && /^,\s*[^\s;,()"]+\s*;/.test(t.slice(i, i + 300))));
+/** a result without its comments and quoted strings (their text is never a property of the result) */
+function stripCfws(s: string): string {
+  let t = s.replace(/"(?:\\.|[^"\\])*"/g, '""');
+  for (let k = 0; k < 10 && /\([^()]*\)/.test(t); k++) t = t.replace(/\((?:\\.|[^()\\])*\)/g, ' ');
+  return t.replace(/\s+/g, ' ');
 }
 /**
  * The confirmation code (a run of digits — Gmail sends 9; 6–12 accepted) and the confirmation link (only https mail.google.com /
@@ -132,26 +163,36 @@ export const MAX_FILE_BYTES = 15 * 1024 * 1024;
 export const MAX_FILES_PER_MAIL = 20;
 const typeOf = (v: unknown) => String(v ?? '').toLowerCase().split(';')[0].trim();
 type AttLike = { content_type?: unknown; size?: unknown; content_disposition?: unknown; content_id?: unknown };
-/** a picture shown inside the mail's text (a signature's logo): inline with a content id — never kept; an inline PDF is */
+/** a picture shown inside the mail's text: inline with a content id (an inline PDF is not one) */
 export const isInlinePicture = (a: AttLike) => String(a.content_disposition ?? '').toLowerCase().startsWith('inline') && Boolean(a.content_id)
   && typeOf(a.content_type).startsWith('image/');
-export interface AttachmentPlan<T> { keep: T[]; skipped: { tooMany: number; tooLarge: number } }
+/** an inline picture this small is a signature's logo / an icon — not kept (counted); a bigger one (a receipt's photo that a
+ *  phone's mail app sent inline) is kept */
+export const INLINE_LOGO_BYTES = 50 * 1024;
+export const isInlineLogo = (a: AttLike, bytes?: number) => {
+  if (!isInlinePicture(a)) return false;
+  const n = bytes ?? (Number.isFinite(Number(a.size)) && a.size !== null && a.size !== undefined && a.size !== '' ? Number(a.size) : NaN);
+  return Number.isFinite(n) && n < INLINE_LOGO_BYTES;
+};
+export interface AttachmentPlan<T> { keep: T[]; skipped: { tooMany: number; tooLarge: number; inline: number } }
 /**
- * Which attachments of a mail are downloaded: not an inline picture, not told to be over 15 MB, at most 20. The TYPE is never
+ * Which attachments of a mail are downloaded: not a small inline picture (told under 50 KB — a logo), not told to be over 15 MB,
+ * at most 20. The TYPE is never
  * decided here — the bytes decide after the download (sniffType: a PDF labelled application/octet-stream is kept, an HTML page
  * labelled PDF is not). What is left out is counted (shown on the mail's row).
  */
 export function planAttachments<T extends AttLike>(list: T[]): AttachmentPlan<T> {
-  const docs = list.filter((a) => !isInlinePicture(a));
+  const docs = list.filter((a) => !isInlineLogo(a));
   const sized = docs.filter((a) => !(Number(a.size) > MAX_FILE_BYTES));
-  return { keep: sized.slice(0, MAX_FILES_PER_MAIL), skipped: { tooLarge: docs.length - sized.length, tooMany: Math.max(0, sized.length - MAX_FILES_PER_MAIL) } };
+  return { keep: sized.slice(0, MAX_FILES_PER_MAIL),
+    skipped: { tooLarge: docs.length - sized.length, tooMany: Math.max(0, sized.length - MAX_FILES_PER_MAIL), inline: list.length - docs.length } };
 }
 export const keptAttachments = <T extends AttLike>(list: T[]): T[] => planAttachments(list).keep;
 /** "N קבצים לא נשמרו — …" on a mail's row (the database's skipped_files), or '' */
 export function skippedNote(n: unknown): string {
   const k = Math.max(0, Math.trunc(Number(n) || 0));
   if (!k) return '';
-  return `${k === 1 ? 'קובץ אחד לא נשמר' : `${k} קבצים לא נשמרו`} — לא PDF / תמונה, גדול מ-15MB, או מעבר ל-20 קבצים במייל`;
+  return `${k === 1 ? 'קובץ אחד לא נשמר' : `${k} קבצים לא נשמרו`} — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, או תמונה קטנה בגוף המייל (לוגו)`;
 }
 /** the first bytes say what the file really is (a mail's content type is the sender's word) — null when not one of ours */
 export function sniffType(b: Uint8Array): string | null {
@@ -251,7 +292,7 @@ export function messageNote(m: Pick<MailMessage, 'status' | 'reason'> & { retrie
   if (m.status === 'processing') return 'בטיפול — הקבצים נשמרים';
   const base = (m.reason && MESSAGE_REASON[m.reason]) || (m.status === 'no_file' ? 'אין קובץ' : m.status === 'failed' ? 'נכשל' : '');
   if (m.status === 'failed' && m.reason && PASSING_REASONS.includes(m.reason)) {
-    return (m.retries ?? 0) >= MAIL_RETRIES ? `${base} — לא הצלחנו גם אחרי ${MAIL_RETRIES} ניסיונות. אפשר לשלוח את המייל שוב.` : `${base} — ננסה שוב אוטומטית בדקות הקרובות`;
+    return (m.retries ?? 0) >= MAIL_RETRIES ? `לא נשמר אחרי ${MAIL_RETRIES} ניסיונות — אפשר לשלוח את המייל שוב` : `${base} — ננסה שוב אוטומטית בדקות הקרובות`;
   }
   return base;
 }

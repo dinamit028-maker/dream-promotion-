@@ -223,6 +223,25 @@ select pg_temp.check((select month = '2026-11' and ai_status = 'pending' and cat
    and edited_fields = '{}' and not hidden from public.mail_invoice_files where id = current_setting('mi.f2')::uuid),
   'a file: pending, the received month, ILS, no category');
 select pg_temp.check((select files_count = 2 from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid), 'the mail counts its files');
+-- the attachment's id (Resend's): kept; the same attachment of the same mail again — the same file, even with other bytes
+select set_config('mi.f9', (public.mail_invoice_file_register(current_setting('mi.m3')::uuid, :'A' || '/2026-11/00000000-0000-4000-8000-0000000096d1.pdf',
+  'att.pdf', 'application/pdf', 10, pg_temp.h('att-1'), '  att_abc  ') ->> 'id'), true);
+select pg_temp.check((select provider_attachment_id = 'att_abc' from public.mail_invoice_files where id = current_setting('mi.f9')::uuid), 'the attachment id: kept (trimmed)');
+select pg_temp.check((select (r ->> 'id') = current_setting('mi.f9') and r ->> 'status' = 'stored' and not (r ->> 'created')::boolean
+  from (select public.mail_invoice_file_register(current_setting('mi.m3')::uuid, :'A' || '/2026-11/00000000-0000-4000-8000-0000000096d2.pdf',
+        'att.pdf', 'application/pdf', 11, pg_temp.h('att-1-again'), 'att_abc') r) s)
+  and public.mail_invoice_file_by_sha(:'A', pg_temp.h('att-1-again')) is null, 'the same attachment again: the same file, nothing new');
+select pg_temp.check((select provider_attachment_id is null from public.mail_invoice_files where id = current_setting('mi.f1')::uuid), 'no attachment id (the old call): null');
+select pg_temp.su();
+select pg_temp.refused_with(format('insert into public.mail_invoice_files (business_id, message_id, storage_path, content_type, size, sha256, month, provider_attachment_id) values (%L, %L, %L, ''application/pdf'', 1, %L, ''2026-11'', ''att_abc'')',
+  :'A', current_setting('mi.m3'), :'A' || '/2026-11/00000000-0000-4000-8000-0000000096d3.pdf', pg_temp.h('att-x')), 'mail_invoice_files_attachment_uq', 'one attachment of a mail once (the table)');
+select pg_temp.refused_with(format('update public.mail_invoice_files set provider_attachment_id = ''other'' where id = %L', current_setting('mi.f9')), 'mail_file_fixed', 'the attachment id never changes');
+-- (back to how the rest of this file expects A: the test file removed, its mail without files)
+select set_config('session_replication_role', 'replica', true);
+delete from public.mail_invoice_files where id = current_setting('mi.f9')::uuid;
+select set_config('session_replication_role', 'origin', true);
+update public.mail_invoice_messages set files_count = 0 where id = current_setting('mi.m3')::uuid;
+select pg_temp.as_(null, 'service_role');
 select pg_temp.check((select (r ->> 'id') = current_setting('mi.f1') and r ->> 'status' = 'stored' and not (r ->> 'created')::boolean
   from (select public.mail_invoice_file_register(current_setting('mi.m1')::uuid, :'A' || '/2026-11/00000000-0000-4000-8000-0000000096a1.pdf',
         'x.pdf', 'application/pdf', 1000, pg_temp.h('file-1')) r) s), 'the same file of the same mail again (a retry): the same file, created false');

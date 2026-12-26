@@ -190,7 +190,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         m.status = 'failed'; m.reason = 'limit'; return ok({ id: null, status: 'limit', created: false });
       }
       const f = { id: randomUUID(), business_id: m.business_id, message_id: m.id, storage_path: a.p_storage_path, filename: clean(a.p_filename, 255), content_type: ct,
-        size: a.p_size, sha256: sha, month: ilMonth(m.received_at), category: null, supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', ai_status: 'pending',
+        size: a.p_size, sha256: sha, provider_attachment_id: a.p_provider_attachment_id ?? null, month: ilMonth(m.received_at), category: null, supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', ai_status: 'pending',
         ai_at: null, ai_lease_until: null, ai_attempts: 0, ai_error: null, edited_by: null, edited_at: null, edited_fields: [] as string[], hidden: false,
         created_at: new Date(now() + ++seq).toISOString() };
       files().push(f); count(m);

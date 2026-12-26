@@ -170,7 +170,7 @@ test('the webhook: a forwarded mail with a foreign To — our address only in re
   assert.deepEqual([tables.mail_invoice_messages.length, tables.mail_invoice_files.length], [1, 1]);
 });
 
-test('the webhook: skipped attachments are counted on the mail; an inline logo is not a file; a PDF labelled octet-stream is kept', async () => {
+test('the webhook: skipped attachments are counted on the mail; a small inline logo is not a file (counted); a PDF labelled octet-stream is kept', async () => {
   const code = await open();
   const r = resend({ em_s: { atts: [{ filename: 'a.pdf', content_type: 'application/octet-stream', bytes: PDF_A }, { filename: 'page.pdf', content_type: 'application/pdf', bytes: HTML },
     { filename: 'big.pdf', content_type: 'application/pdf', size: 16 * 1024 * 1024, bytes: PDF_B }] } });
@@ -179,7 +179,8 @@ test('the webhook: skipped attachments are counted on the mail; an inline logo i
     content_disposition: 'inline', content_id: '<logo@supplier.example>', download_url: 'https://files.resend.example/logo' }); return x; };
   await receive(event('em_s', [`${code}@${DOMAIN}`]), { db, env: ENV, get, download: r.download, until: Date.now() + 30_000 });
   const m = tables.mail_invoice_messages[0];
-  assert.deepEqual([m.status, m.skipped_files, tables.mail_invoice_files.length, tables.mail_invoice_files[0].content_type], ['received', 2, 1, 'application/pdf']);
+  // round 3: the small inline logo is counted too (HTML "PDF", the 16 MB one, the logo)
+  assert.deepEqual([m.status, m.skipped_files, tables.mail_invoice_files.length, tables.mail_invoice_files[0].content_type], ['received', 3, 1, 'application/pdf']);
 });
 
 test('the webhook: no usable file → "no_file"; a replaced address no longer receives; a locked business neither', async () => {
@@ -499,4 +500,26 @@ test('before the migration: the screen says what to run; the webhook and the tim
   assert.equal(res.status, 404); assert.equal(j.code, 'not_ready'); assert.match(String(j.message ?? ''), /20261228009600/);
   assert.deepEqual((await receive(event('em_1', [`abcdefghij@${DOMAIN}`]), { db, env: ENV, ...resend({}), until: Date.now() + 30_000 })).body, { ok: true, ignored: 'not_ready' });
   assert.deepEqual(await runAi(db, { key: 'sk-test', until: Date.now() + 30_000 }), { skipped: 'migration', runs: [] });
+});
+
+test('a retry never downloads again what the mail already kept (by Resend\'s attachment id; before that column — by name and size)', async () => {
+  for (const withColumn of [true, false]) {
+    tables.mail_invoice_files = []; tables.mail_invoice_messages = [];
+    const code = await open();
+    const r = resend({ em_r: { atts: Array.from({ length: 5 }, (_, i) => ({ filename: `${i}.pdf`, content_type: 'application/pdf', bytes: enc(`%PDF-1.4 r${i}`) })) } });
+    const got: string[] = [];
+    let clock = 1_000_000;
+    const download = async (u: string) => { got.push(u); clock += 5_000; return r.download(u); };
+    const rpc = db.rpc.bind(db);
+    // the database before provider_attachment_id: file_register refuses the argument (PGRST202) — the server registers without it
+    const dbx = withColumn ? db : { ...db, from: db.from.bind(db), storage: db.storage,
+      rpc: (fn: string, a: any) => (fn === 'mail_invoice_file_register' && 'p_provider_attachment_id' in a ? Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'x' } }) : rpc(fn, a)) };
+    await receive(event('em_r', [`${code}@${DOMAIN}`]), { db: dbx, env: ENV, get: r.get, download, now: () => clock, until: 1_000_000 + 30_000 });
+    assert.equal(tables.mail_invoice_files.length, 3, 'three in the time');
+    assert.deepEqual(tables.mail_invoice_files.map((f: any) => f.provider_attachment_id), withColumn ? ['att_0', 'att_1', 'att_2'] : [null, null, null]);
+    got.length = 0;
+    await retryMessages(dbx as any, { env: ENV, get: r.get, download, now: () => clock, until: clock + 32_000 });
+    assert.deepEqual(got.map((u) => u.split('/').pop()), ['3', '4'], `only the two not kept (${withColumn ? 'by id' : 'by name and size'})`);
+    assert.deepEqual([tables.mail_invoice_messages[0].status, tables.mail_invoice_files.length], ['received', 5]);
+  }
 });

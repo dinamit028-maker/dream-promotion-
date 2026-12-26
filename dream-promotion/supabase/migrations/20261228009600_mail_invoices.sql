@@ -40,7 +40,8 @@
 --        mail_invoice_message_finish(message, status, reason, skipped)     → jsonb    received / no_file / failed (+ reason); skipped_files
 --        mail_invoice_messages_claim(limit)                                → table    the timer's retry of passing failures (3 at most)
 --        mail_invoice_file_by_sha(business, sha256)                        → uuid     a file already kept (before uploading)
---        mail_invoice_file_register(message, storage_path, filename, content_type, size, sha256) → jsonb  dedupe; the limit
+--        mail_invoice_file_register(message, storage_path, filename, content_type, size, sha256, provider_attachment_id)
+--                                                                          → jsonb    dedupe (sha256; the attachment's id); the limit
 --        mail_invoice_files_claim(limit)                                   → table    pending files leased 10 minutes, round-robin by business
 --        mail_invoice_file_release(file)                                   → boolean  a claimed file not started: lease and attempt given back
 --        mail_invoice_file_ai_finish(file, status, supplier, doc_date, total_agorot, currency, category, error) → jsonb
@@ -160,6 +161,7 @@ create table if not exists public.mail_invoice_files (
   content_type   text not null check (content_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic')),
   size           bigint not null check (size between 1 and 15728640),
   sha256         text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  provider_attachment_id text check (provider_attachment_id is null or length(provider_attachment_id) between 1 and 200),   -- Resend's id
   month          text not null check (month ~ '^[0-9]{4}-(0[1-9]|1[0-2])$'),
   category       text check (category is null or category in ('business', 'cleaning', 'equipment', 'renovation', 'private', 'other')),
   supplier       text check (supplier is null or length(supplier) between 1 and 120),
@@ -182,6 +184,9 @@ create table if not exists public.mail_invoice_files (
 );
 create index if not exists mail_invoice_files_month_idx on public.mail_invoice_files (business_id, month, category);
 create index if not exists mail_invoice_files_message_idx on public.mail_invoice_files (message_id);
+-- one attachment of a mail is kept once (a retry of the same attachment — the same file)
+create unique index if not exists mail_invoice_files_attachment_uq on public.mail_invoice_files (message_id, provider_attachment_id)
+  where provider_attachment_id is not null;
 create index if not exists mail_invoice_files_created_idx on public.mail_invoice_files (business_id, created_at);
 create index if not exists mail_invoice_files_pending_idx on public.mail_invoice_files (created_at) where ai_status = 'pending';
 
@@ -222,8 +227,9 @@ create or replace trigger mail_invoice_messages_guard before update on public.ma
 create or replace function public.mail_invoice_files_guard() returns trigger
 language plpgsql set search_path = public as $$
 begin
-  if (new.id, new.business_id, new.message_id, new.storage_path, new.content_type, new.size, new.sha256, new.created_at) is distinct from
-     (old.id, old.business_id, old.message_id, old.storage_path, old.content_type, old.size, old.sha256, old.created_at) then
+  if (new.id, new.business_id, new.message_id, new.storage_path, new.content_type, new.size, new.sha256, new.created_at, new.provider_attachment_id)
+     is distinct from
+     (old.id, old.business_id, old.message_id, old.storage_path, old.content_type, old.size, old.sha256, old.created_at, old.provider_attachment_id) then
     raise exception 'mail_file_fixed: a file keeps its business, its mail, its path and its content' using errcode = '42501';
   end if;
   return new;
@@ -548,15 +554,17 @@ language sql stable security definer set search_path = public as $$
 $$;
 
 -- one uploaded attachment of a mail. {id, status, created}:
---   'stored'    — kept (created true), or this mail's own file again (a retry — created false);
+--   'stored'    — kept (created true), or this mail's own file again (a retry — the same sha256, or the same
+--                 p_provider_attachment_id of this mail — created false);
 --   'duplicate' — the business has it from another mail: this mail points to it (duplicate_file_ids), nothing new is kept;
 --   'limit'     — 3,000 files this month: nothing kept, the mail is failed / 'limit';
 --   'refused'   — the mail is failed for 'limit' already: nothing kept.
 -- created false → the object just uploaded to p_storage_path is NOT used: the server removes it.
 create or replace function public.mail_invoice_file_register(p_message uuid, p_storage_path text, p_filename text, p_content_type text,
-  p_size bigint, p_sha256 text) returns jsonb
+  p_size bigint, p_sha256 text, p_provider_attachment_id text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare m public.mail_invoice_messages; f public.mail_invoice_files; sha text := lower(btrim(coalesce(p_sha256, '')));
+  att text := nullif(btrim(coalesce(p_provider_attachment_id, '')), '');
   ct text := lower(btrim(coalesce(p_content_type, '')));
   month_start timestamptz := (date_trunc('month', public.il_today()))::timestamp at time zone 'Asia/Jerusalem';
 begin
@@ -568,8 +576,13 @@ begin
   if p_size is null or p_size < 1 or p_size > 15728640 then raise exception 'mail_file: 1 byte to 15 MB' using errcode = '22023'; end if;
   if p_storage_path is null or p_storage_path !~ ('^' || m.business_id::text || '/[0-9]{4}-(0[1-9]|1[0-2])/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(pdf|jpg|jpeg|png|webp|heic)$') then
     raise exception 'mail_file: the path is <business>/<yyyy-mm>/<uuid>.<ext>' using errcode = '22023'; end if;
+  if att is not null and length(att) > 200 then raise exception 'mail_file: the attachment id is 1 to 200 characters' using errcode = '22023'; end if;
   perform public.mail_invoice_lock(m.business_id);
   select * into m from public.mail_invoice_messages x where x.id = p_message;
+  if att is not null then
+    select * into f from public.mail_invoice_files x where x.message_id = m.id and x.provider_attachment_id = att;
+    if found then return jsonb_build_object('id', f.id, 'status', 'stored', 'created', false); end if;
+  end if;
   select * into f from public.mail_invoice_files x where x.business_id = m.business_id and x.sha256 = sha;
   if found then
     if f.message_id = m.id then return jsonb_build_object('id', f.id, 'status', 'stored', 'created', false); end if;
@@ -584,9 +597,10 @@ begin
     update public.mail_invoice_messages set status = 'failed', reason = 'limit', processing_until = null where id = m.id;
     return jsonb_build_object('id', null, 'status', 'limit', 'created', false);
   end if;
-  insert into public.mail_invoice_files (business_id, message_id, storage_path, filename, content_type, size, sha256, month)
+  insert into public.mail_invoice_files (business_id, message_id, storage_path, filename, content_type, size, sha256, month,
+                                         provider_attachment_id)
   values (m.business_id, m.id, p_storage_path, public.mail_invoice_clean(p_filename, 255), ct, p_size, sha,
-          to_char(m.received_at at time zone 'Asia/Jerusalem', 'YYYY-MM'))
+          to_char(m.received_at at time zone 'Asia/Jerusalem', 'YYYY-MM'), att)
   returning * into f;
   perform public.mail_invoice_message_count(m.id);
   return jsonb_build_object('id', f.id, 'status', 'stored', 'created', true);
@@ -860,7 +874,7 @@ revoke execute on function public.mail_invoice_categories(), public.mail_invoice
   public.mail_invoice_summary_as(uuid, uuid), public.mail_invoice_message_json(public.mail_invoice_messages, boolean),
   public.mail_invoice_message_register(uuid, text, text, text, timestamptz), public.mail_invoice_message_count(uuid),
   public.mail_invoice_message_finish(uuid, text, text, int), public.mail_invoice_file_by_sha(uuid, text),
-  public.mail_invoice_file_register(uuid, text, text, text, bigint, text), public.mail_invoice_files_claim(int),
+  public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text), public.mail_invoice_files_claim(int),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text),
   public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb), public.mail_invoice_file_reread_as(uuid, uuid, uuid)
   from public, anon, authenticated;
@@ -869,7 +883,7 @@ grant execute on function public.mail_invoice_categories(), public.mail_invoice_
   public.mail_invoice_inbox_as(uuid, uuid), public.mail_invoice_inbox_lookup(text), public.mail_invoice_gmail_confirm_save(uuid, text, text, boolean),
   public.mail_invoice_message_register(uuid, text, text, text, timestamptz), public.mail_invoice_message_finish(uuid, text, text, int),
   public.mail_invoice_messages_claim(int), public.mail_invoice_file_release(uuid), public.mail_invoice_summary_as(uuid, uuid),
-  public.mail_invoice_file_by_sha(uuid, text), public.mail_invoice_file_register(uuid, text, text, text, bigint, text),
+  public.mail_invoice_file_by_sha(uuid, text), public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text),
   public.mail_invoice_files_claim(int), public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text),
   public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb), public.mail_invoice_file_reread_as(uuid, uuid, uuid)
   to service_role;

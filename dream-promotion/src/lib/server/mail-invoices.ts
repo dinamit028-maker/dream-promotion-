@@ -4,7 +4,7 @@ import { israelParts } from '@/lib/il-time';
 import { sanitizeExtraction } from '@/features/finance/expenses';
 import {
   AI_STATUS_LABEL, CODE_RE, KEEP_TYPES, MAIL_CATEGORIES, MAX_FILE_BYTES, ZIP_MAX_BYTES, ZIP_MAX_FILES, aiValues, cleanDomain, codesFor, extOf, inboxAddress,
-  gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, sniffType, summariesFromDb, summaryCsv, toMailFile,
+  gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, isInlineLogo, sniffType, summariesFromDb, summaryCsv, toMailFile,
   toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, type MailFile,
 } from '@/features/mail-invoices/mail-invoices';
 import { safeFetchPublic } from './safe-fetch';
@@ -160,6 +160,20 @@ export async function receive(event: any, deps: ReceiveDeps): Promise<ReceiveRes
 }
 
 type Outcome = 'done' | 'busy' | 'stopped';
+/**
+ * The attachments a mail already kept: by Resend's attachment id (provider_attachment_id); a row without one (the database before
+ * that column) by its name and size — then two different attachments of the same name and size in one mail are one (rare).
+ */
+async function keptOfMessage(db: SupabaseClient, business: string, message: string) {
+  const ids = new Set<string>(), named = new Set<string>();
+  const { data } = await db.from('mail_invoice_files').select('*').eq('business_id', business).eq('message_id', message);
+  for (const f of (Array.isArray(data) ? data : []) as any[]) {
+    if (f.provider_attachment_id) ids.add(String(f.provider_attachment_id));
+    else named.add(`${text(f.filename, 255)}|${Number(f.size)}`);
+  }
+  return { has: (a: { id?: unknown; filename?: unknown; size?: unknown }) =>
+    (typeof a.id === 'string' && ids.has(a.id.slice(0, 200))) || named.has(`${text(a.filename, 255)}|${Number(a.size)}`) };
+}
 /** register the mail for this business, then handle it — or not: done, over the limits, or another call's right now */
 async function registerAndProcess(inbox: { inbox_id: string; business_id: string }, d: any, emailId: string, deps: ReceiveDeps): Promise<Outcome> {
   const now = deps.now ?? Date.now;
@@ -224,17 +238,21 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     if (list.status < 200 || list.status >= 300) return stop('provider');
     const all = (Array.isArray(list.json?.data) ? list.json.data : []) as any[];
     const plan = planAttachments(all.filter((a) => typeof a?.download_url === 'string'));
-    skipped = plan.skipped.tooLarge + plan.skipped.tooMany;
+    skipped = plan.skipped.tooLarge + plan.skipped.tooMany + plan.skipped.inline;
     const month = monthOf(null, msg.receivedAt);
     let stored = 0, dup = 0, limited = 0;
     let failedReason: string | null = null;
+    // a retry (Resend's, after a lease, or the timer's): the attachments this mail already kept are not downloaded again — else
+    // a mail of many slow files never gets past its first ones
+    const done = await keptOfMessage(db, business, msg.id);
     for (const a of plan.keep) {
+      if (done.has(a)) { stored++; continue; }
       if (deps.until - now() < FILE_BUDGET_MS) { failedReason = 'timeout'; break; }
       let bytes: Uint8Array;
       try { bytes = await deps.download(a.download_url); } catch { failedReason ??= 'download'; continue; }
-      // the bytes decide (the mail's content type is the sender's word)
+      // the bytes decide (the mail's content type is the sender's word); an inline picture this small — a logo
       const type = sniffType(bytes);
-      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES) { skipped++; continue; }
+      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES || isInlineLogo(a, bytes.length)) { skipped++; continue; }
       const sha = sha256(bytes);
       const path = `${business}/${month}/${randomUUID()}.${extOf(type)}`;
       const known = await db.rpc(FN.fileBySha, { p_business: business, p_sha256: sha });
@@ -245,9 +263,11 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         const up = await db.storage.from(BUCKET).upload(path, bytes, { contentType: type, upsert: false });
         if (up.error) { failedReason ??= 'storage'; continue; }
       }
-      const fr = await db.rpc(FN.fileRegister, {
-        p_message: msg.id, p_storage_path: path, p_filename: text(a.filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha,
-      });
+      const args = { p_message: msg.id, p_storage_path: path, p_filename: text(a.filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha };
+      const attId = typeof a.id === 'string' && a.id ? a.id.slice(0, 200) : null;
+      let fr = await db.rpc(FN.fileRegister, attId ? { ...args, p_provider_attachment_id: attId } : args);
+      // the database before provider_attachment_id: registered without it (a retry then matches by name and size)
+      if (fr.error && attId && notReady(fr.error)) fr = await db.rpc(FN.fileRegister, args);
       const f = firstRow(fr.data);
       if (uploaded && (fr.error || f?.created !== true)) await db.storage.from(BUCKET).remove([path]);
       if (fr.error || !f) { failedReason ??= 'storage'; continue; }
@@ -276,11 +296,17 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
   const now = o.now ?? Date.now;
   if (!o.env) return { skipped: 'not_configured', done: 0, stopped: 0 };
   if (o.until - now() < FILE_BUDGET_MS) return { skipped: 'time', done: 0, stopped: 0 };
-  const { data, error } = await db.rpc(FN.messagesClaim, { p_limit: o.limit ?? 3 });
-  if (error) return notReady(error) ? { skipped: 'migration', done: 0, stopped: 0 } : (log(`mail claim failed ${String(error.code ?? '')}`), { skipped: 'error', done: 0, stopped: 0 });
   const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u) => downloadPublic(u, 15_000)), until: o.until, now };
   let done = 0, stopped = 0;
-  for (const c of (Array.isArray(data) ? data : []) as any[]) {
+  // one mail at a time, and only while there is time to work on it — a claim is a try (3 at most): never spent on no download
+  for (let k = 0; k < (o.limit ?? 3) && o.until - now() >= FILE_BUDGET_MS; k++) {
+    const { data, error } = await db.rpc(FN.messagesClaim, { p_limit: 1 });
+    if (error) {
+      if (k === 0) return notReady(error) ? { skipped: 'migration', done: 0, stopped: 0 } : (log(`mail claim failed ${String(error.code ?? '')}`), { skipped: 'error', done: 0, stopped: 0 });
+      break;
+    }
+    const c = (Array.isArray(data) ? data : [])[0] as any;
+    if (!c) break;
     const { data: row } = await db.from('mail_invoice_messages').select('from_addr, subject, received_at').eq('business_id', c.business_id).eq('id', c.id).maybeSingle();
     const r = await processMessage({ id: String(c.id), business: String(c.business_id), inbox: String(c.inbox_id), emailId: String(c.provider_email_id),
       from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()) }, deps);
@@ -364,7 +390,13 @@ export async function runAi(db: SupabaseClient, o: { key: string | undefined; un
       await releaseHold(spend, hold); hold = null;
       if (read.refused || !read.raw) { await finishAi(f.id, 'failed', {}, read.refused ? 'refused' : 'unreadable'); runs.push({ id: f.id, result: 'failed' }); continue; }
       const { fields } = sanitizeExtraction(read.raw, today);
-      await finishAi(f.id, 'done', aiValues(fields as any, { currency: read.raw.currency, mailCategory: read.raw.mailCategory }));
+      // a credit note printed with a minus: the scan's sanitizeExtraction keeps no negative total (its rule — unchanged); the mail
+      // reads the model's own total of a credit note (its size — aiValues makes it negative)
+      const raw = read.raw as Record<string, unknown>;
+      const creditTotal = (fields as any).supplierDocType === 'credit' && typeof (fields as any).total !== 'number' && typeof raw.total === 'number'
+        && Number.isFinite(raw.total) && raw.total < 0 && raw.total >= -1e8 ? Math.abs(raw.total) : undefined;
+      await finishAi(f.id, 'done', aiValues({ ...(fields as any), ...(creditTotal !== undefined ? { total: creditTotal } : {}) },
+        { currency: read.raw.currency, mailCategory: read.raw.mailCategory }));
       runs.push({ id: f.id, result: 'done' });
     } catch (e: any) {
       // our timeout stopped a call the model may already have billed: a 'failed' row with the estimated cost (the cap counts
