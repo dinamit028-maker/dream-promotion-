@@ -170,5 +170,68 @@ select pg_temp.check((select service_id is null and service_name = 'לייזר' 
 -- the server (service_role) is not affected
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check(pg_temp.rm(:'S3') = 1, 'the server deletes (it checks the owner itself)');
+
+-- ---- 4. the punch cards (9300): a deleted service gives nothing back; every other cause still does --------------------------------
+\set C   '00000000-0000-0000-0000-00009500b003'
+\set OC  '00000000-0000-0000-0000-00009500a008'
+\set LC  '00000000-0000-0000-0000-00009500f101'
+\set SC1 '00000000-0000-0000-0000-00009500d101'
+\set SC2 '00000000-0000-0000-0000-00009500d102'
+\set PC  '00000000-0000-0000-0000-00009500e101'
+\set AC1 '00000000-0000-0000-0000-00009500c101'
+\set AC2 '00000000-0000-0000-0000-00009500c102'
+\set AC3 '00000000-0000-0000-0000-00009500c103'
+\set AC4 '00000000-0000-0000-0000-00009500c104'
+select pg_temp.su();
+insert into auth.users (id, email) values (:'OC', 'oc@svc-c.example.test');
+insert into public.businesses (id, name, slug) values (:'C', 'Services C', 'sc-svc-c');
+insert into public.business_members (business_id, user_id, role, access) values (:'C', :'OC', 'owner', 'full');
+update public.profiles set current_business_id = :'C' where id = :'OC';
+insert into public.leads (id, user_id, business_id, name, phone) values (:'LC', :'OC', :'C', 'נועה', '0500000031');
+insert into public.booking_services (id, user_id, business_id, name, minutes) values
+  (:'SC1', :'OC', :'C', 'לייזר', 30), (:'SC2', :'OC', :'C', 'פנים', 30);
+select pg_temp.as_(null, 'service_role');
+select public.client_package_record_as(:'OC', :'C', :'PC', :'LC', 'סדרה', 10, array[:'SC1', :'SC2']::uuid[], null, '', null);
+select pg_temp.su();
+set local session_replication_role = replica;
+update public.client_packages set services_set_at = now() - interval '3 days',
+  services_added = jsonb_build_object(:'SC1', now() - interval '3 days', :'SC2', now() - interval '3 days') where id = :'PC';
+set local session_replication_role = origin;
+-- three finished appointments (AC1, AC2 of SC1; AC3 of SC2), punched; AC4 of SC1 is still ahead
+insert into public.appointments (id, user_id, business_id, lead_id, service_id, service_name, name, start_at, end_at, status) values
+  (:'AC1', :'OC', :'C', :'LC', :'SC1', 'לייזר', 'נועה', now() - interval '30 hours', now() - interval '29 hours', 'done'),
+  (:'AC2', :'OC', :'C', :'LC', :'SC1', 'לייזר', 'נועה', now() - interval '6 hours', now() - interval '5 hours', 'done'),
+  (:'AC3', :'OC', :'C', :'LC', :'SC2', 'פנים', 'נועה', now() - interval '3 hours', now() - interval '2 hours', 'done'),
+  (:'AC4', :'OC', :'C', :'LC', :'SC1', 'לייזר', 'נועה', now() + interval '1 day', now() + interval '1 day 30 minutes', 'booked');
+select public.package_auto_punch();
+select pg_temp.check((select count(*) from public.client_package_uses where package_id = :'PC' and returned_at is null) = 3, 'cards: three punched');
+-- clearing the service of an appointment while the service exists — still "the service was changed": given back
+update public.appointments set service_id = null where id = :'AC3';
+select pg_temp.check((select returned_at is not null and appointment_release = 'service' from public.client_package_uses where appointment_id = :'AC3')
+                 and (select cancelled_at is not null and appointment_release = 'service' from public.client_sessions where appointment_id = :'AC3'),
+  'cards: the service cleared while it exists — given back as before');
+-- the owner deletes SC1 (in the browser, under RLS): the punches of AC1, AC2 stay, their sessions stay active
+select pg_temp.as_(:'OC');
+select pg_temp.check(pg_temp.rm(:'SC1') = 1, 'cards: the owner deletes the service');
+select pg_temp.su();
+select pg_temp.check((select count(*) from public.appointments where id in (:'AC1', :'AC2', :'AC4') and service_id is null and service_name = 'לייזר') = 3,
+  'cards: the appointments lost the service id, kept the name');
+select pg_temp.check((select count(*) from public.client_package_uses where appointment_id in (:'AC1', :'AC2') and returned_at is null and appointment_release is null) = 2
+                 and (select count(*) from public.client_sessions where appointment_id in (:'AC1', :'AC2') and cancelled_at is null) = 2,
+  'cards: a deleted service — the treatments done stay punched, their sessions active');
+-- other causes after the deletion still give back: cancelling AC2
+update public.appointments set status = 'cancelled' where id = :'AC2';
+select pg_temp.check((select returned_at is not null and appointment_release = 'cancelled' from public.client_package_uses where appointment_id = :'AC2'),
+  'cards: cancelling after the deletion — given back as before');
+-- a time corrected inside the past (AC1): no give-back, the session follows
+update public.appointments set start_at = start_at - interval '10 minutes' where id = :'AC1';
+select pg_temp.check((select returned_at is null from public.client_package_uses where appointment_id = :'AC1')
+                 and (select s.at = a.start_at from public.client_sessions s join public.appointments a on a.id = s.appointment_id where s.appointment_id = :'AC1'),
+  'cards: a time corrected in the past — still punched, the session''s time follows');
+-- the appointment ahead of the deleted service, once over, punches no card (no service any more)
+update public.appointments set start_at = now() - interval '2 hours', end_at = now() - interval '90 minutes', status = 'done' where id = :'AC4';
+select public.package_auto_punch();
+select pg_temp.check(not exists (select 1 from public.client_package_uses where appointment_id = :'AC4'),
+  'cards: an appointment of a deleted service that was not punched — punches no card');
 select pg_temp.su();
 rollback;

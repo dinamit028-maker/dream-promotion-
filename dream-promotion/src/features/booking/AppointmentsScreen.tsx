@@ -451,7 +451,7 @@ export function AppointmentsScreen() {
                         <Card key={a.id} className={cx('min-w-0 p-3', pract.length > 0 && `cal-${staffColor(staff, a.staffId)} border-s-4 border-s-[var(--cal-bar)]`)}>
                           <div className="flex items-start justify-between gap-2">
                             <button type="button" className="min-w-0 text-start" onClick={() => a.leadId && setContactId(a.leadId)}>
-                              <span className="block font-bold tabular-nums">{hm(a.start)}–{hm(a.end)} · <span className="font-semibold">{a.name}</span></span>
+                              <span className="block font-bold tabular-nums"><span dir="ltr">{hm(a.start)}–{hm(a.end)}</span> · <span className="font-semibold">{a.name}</span></span>
                               <span className="block truncate text-xs text-muted">{a.serviceName}{where(a) ? ` · ${where(a)}` : ''}{a.source === 'public' ? ' · הוזמן אונליין' : ''}{a.note ? ` · "${a.note}"` : ''}</span>
                             </button>
                             <span className={cx('shrink-0 rounded-full px-2 py-0.5 text-[11px] font-bold', STATUS[a.status].tone)}>{STATUS[a.status].label}</span>
@@ -864,7 +864,19 @@ function NewAppointment({ open, onClose, services, allServices, settings, busy, 
   const [pickedLen, setPickedLen] = useState<number | null>(null);
   const noLength = Boolean(service) && service!.minutes == null;
   const length = service ? service.minutes ?? pickedLen ?? 0 : 0;
-  const pickService = (id: string) => { setServiceId(id); setTime(''); setPickedLen(null); setEndTouched(false); };
+  const pickService = (id: string) => { setServiceId(id); setTime(''); setEndTime(''); setPickedLen(null); setEndTouched(false); };
+  /**
+   * The start picked (a chip, typed, or cleared) — the end is set here, in the same click (no effect a render later): a service
+   * with a length — start + it, unless the end was set by hand (2.110: it stays); 2.160.0, no length — the length picked is the
+   * truth, so the end always moves with the start (start + the length; none picked yet — no end).
+   */
+  const startAt = (t: string) => {
+    setTime(t);
+    if (noLength) setEndTime(t && pickedLen ? defaultEnd(t, pickedLen) : '');
+    else if (!endTouched || !t) setEndTime(t && service?.minutes ? defaultEnd(t, service.minutes) : '');
+  };
+  /** 2.160.0: a length picked for a service with no length — the end follows from the start chosen (if any) */
+  const pickLength = (m: number) => { setPickedLen(m); setEndTouched(false); setEndTime(time ? defaultEnd(time, m) : ''); };
   const newDup = newService?.name.trim() ? similarService(newService.name, allServices) : null;
   // the business books outside the public rules (no notice, any day — 2.106: Friday, Saturday and the holidays too, in the usual
   // hours when they have none); overlaps are still blocked
@@ -875,7 +887,9 @@ function NewAppointment({ open, onClose, services, allServices, settings, busy, 
     if (!open) return;
     setErr(null);
     setDate(prefill?.date || israelParts(Date.now()).date);
-    setTime(prefill?.time ?? '');
+    const t = prefill?.time ?? '';
+    setTime(t);
+    setEndTime(t && service?.minutes ? defaultEnd(t, service.minutes) : '');
     setEndTouched(false);
     setPickedLen(null);
     setNewService(null);
@@ -883,8 +897,6 @@ function NewAppointment({ open, onClose, services, allServices, settings, busy, 
     setStaffTouched(Boolean(prefill?.staffId));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the end follows the start and the treatment until it is set by hand
-  useEffect(() => { if (!endTouched) setEndTime(service && time && length ? defaultEnd(time, length) : ''); }, [time, service?.id, length, endTouched]); // eslint-disable-line react-hooks/exhaustive-deps
   // 2.160.0: with no length, nothing is booked until one is picked (a length, or an end typed in "סיום")
   const lengthMissing = noLength && !endTime;
   const LENGTH_MISSING = `לשירות הזה אין משך קבוע (${NO_LENGTH}) — בחרו כמה זמן התור, או שעת סיום.`;
@@ -935,29 +947,29 @@ function NewAppointment({ open, onClose, services, allServices, settings, busy, 
           </div>
         </div>
       )}
-      <LocationField value={locationId} onChange={(id) => { setLocationId(id); setTime(''); }} />
+      <LocationField value={locationId} onChange={(id) => { setLocationId(id); startAt(''); }} />
       {ready && pract.length > 0 && (
         <Field label="מטפל/ת">
-          <Select value={staffId} onChange={(e) => { setStaffId(e.target.value); setStaffTouched(true); setTime(''); }}>
+          <Select value={staffId} onChange={(e) => { setStaffId(e.target.value); setStaffTouched(true); startAt(''); }}>
             <option value="">בלי מטפל/ת (לשיבוץ אחר כך)</option>
             {pract.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </Select>
         </Field>
       )}
-      <Field label="תאריך"><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); setTime(''); }} /></Field>
+      <Field label="תאריך"><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); startAt(''); }} /></Field>
       {noLength && <>
         <p className="mb-2 rounded-xl bg-primary-soft px-2.5 py-1.5 text-sm">לשירות הזה אין משך קבוע — בחרו כמה זמן התור, ואז שעה פנויה.</p>
         <DurationPicker label="כמה זמן" start={time} end={endTime} length={pickedLen} onPick={() => undefined}
-          onLength={(m) => { setPickedLen(m); setEndTouched(false); }} />
+          onLength={pickLength} />
       </>}
       <p className="mb-1.5 text-sm font-semibold">שעה</p>
       <div className="mb-2 flex flex-wrap gap-1.5">
-        {slots.slice(0, 40).map((s) => <Chip key={s.start} on={time === s.time} onClick={() => setTime(s.time)}>{s.time}</Chip>)}
+        {slots.slice(0, 40).map((s) => <Chip key={s.start} on={time === s.time} onClick={() => startAt(s.time)}>{s.time}</Chip>)}
         {!slots.length && <span className="text-sm text-muted">{noLength && !length ? 'בחרו משך כדי לראות את השעות הפנויות.' : 'אין שעות פנויות לפי שעות הפעילות.'}</span>}
       </div>
       <div className="flex flex-wrap gap-x-3">
-        <Field label="או שעה אחרת"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-auto" /></Field>
-        <Field label="סיום"><Input type="time" value={endTime} step={300} onChange={(e) => { setEndTime(e.target.value); setEndTouched(true); if (noLength) { const l = lengthOf(time, e.target.value); if (l) setPickedLen(l); } }} className="w-auto" disabled={!time} /></Field>
+        <Field label="או שעה אחרת"><Input type="time" value={time} onChange={(e) => startAt(e.target.value)} className="w-auto" /></Field>
+        <Field label="סיום"><Input type="time" value={endTime} step={300} onChange={(e) => { setEndTime(e.target.value); if (noLength) { const l = lengthOf(time, e.target.value); if (l) setPickedLen(l); } else setEndTouched(true); }} className="w-auto" disabled={!time} /></Field>
       </div>
       {!noLength && <DurationPicker start={time} end={endTime} onPick={(e) => { setEndTime(e); setEndTouched(true); }} disabled={!time} />}
       {time && timeProblem && <p className="mb-2 text-sm text-warn">{timeProblem}</p>}
