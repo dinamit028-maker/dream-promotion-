@@ -70,6 +70,11 @@ export interface ClientPackage {
   docType: number | null; docNumber: number | null; docTotal: number | null; docDate: string | null; docCancelled: boolean;
   /** the ledger of its document: what came in less what went back; and its credit invoices */
   paid: number; credited: number;
+  /** 2.158.0 (migration 9300): 'record' — a card recorded only (paid elsewhere: no document, no money in Dream); 'sale' — sold
+   *  here, with its document (every package before 9300) */
+  kind?: 'sale' | 'record';
+  /** 2.158.0: the booking services whose ended appointments punch it by itself (the database) */
+  bookingServiceIds?: string[];
 }
 export const toClientPackage = (r: any): ClientPackage => {
   const total = Number(r.sessions_total ?? 0), used = Number(r.used ?? 0);
@@ -82,6 +87,8 @@ export const toClientPackage = (r: any): ClientPackage => {
     docType: r.doc_type == null ? null : Number(r.doc_type), docNumber: r.doc_number == null ? null : Number(r.doc_number),
     docTotal: r.doc_total == null ? null : Number(r.doc_total), docDate: r.doc_date ?? null, docCancelled: Boolean(r.doc_cancelled),
     paid: Number(r.paid ?? 0), credited: Number(r.credited ?? 0),
+    kind: r.kind === 'record' ? 'record' : 'sale',
+    bookingServiceIds: Array.isArray(r.booking_service_ids) ? r.booking_service_ids.map(String) : [],
   };
 };
 
@@ -91,6 +98,16 @@ export const toPackageUse = (r: any): PackageUse => ({
   id: String(r.id), packageId: String(r.package_id), sessionId: r.session_id ?? null, usedAt: String(r.used_at ?? ''),
   returnedAt: r.returned_at ?? null, returnReason: String(r.return_reason ?? ''),
 });
+
+/** a card recorded only (2.158.0): not a sale — no document, no payment, no money warnings, nothing to credit or refund */
+export const isRecord = (p: { kind?: string }) => p.kind === 'record';
+export const RECORD_ONLY_HE = 'רישום בלבד';
+/** "המסמך לא הופק" — only for a package sold here with a price (never a recorded card) */
+export const missingDocument = (p: Pick<ClientPackage, 'price' | 'documentId'> & { kind?: string }) => !isRecord(p) && p.price > 0 && !p.documentId;
+/** what is still to pay on its document (0 for a recorded card, or a document that is not paid in parts) */
+export const packageOwed = (p: Pick<ClientPackage, 'docTotal' | 'docCancelled' | 'docType' | 'credited' | 'paid'> & { kind?: string }) =>
+  !isRecord(p) && p.docTotal != null && !p.docCancelled && (p.docType === 305 || p.docType === 300)
+    ? Math.max(0, Math.round((p.docTotal - p.credited - p.paid) * 100) / 100) : 0;
 
 export type PackageState = 'active' | 'used_up' | 'expired' | 'cancelled';
 export const STATE_HE: Record<PackageState, string> = { active: 'פעילה', used_up: 'נוצלה', expired: 'פג תוקף', cancelled: 'בוטלה' };
@@ -181,6 +198,10 @@ export function cancelSuggestion(p: ClientPackage, credit?: number): CancelPlan 
   const plan = (route: CancelRoute, creditA: number, maxA: number, chargedA: number, note: string): CancelPlan => ({
     ...base, route, credit: sh(creditA), maxCredit: sh(maxA), refund: sh(Math.max(0, paidA - chargedA)), owed: sh(Math.max(0, chargedA - paidA)), note,
   });
+  if (isRecord(p)) {
+    return { usedValue: 0, unusedValue: 0, paid: 0, route: 'no_document', credit: 0, maxCredit: 0, refund: 0, owed: 0,
+      note: 'כרטיסייה ברישום בלבד — שולמה מחוץ ל-Dream, בלי מסמך. מבטלים את הכרטיסייה בלבד; החזר כסף, אם יש — מחוץ ל-Dream.' };
+  }
   if (!p.documentId || p.docType == null || p.docTotal == null) {
     return plan('no_document', 0, 0, paidA, p.price > 0 ? 'לחבילה לא הופק מסמך — אין חשבונית לזכות. מבטלים את החבילה בלבד.' : 'חבילה ללא תשלום — מבטלים אותה בלבד.');
   }
@@ -226,11 +247,12 @@ export function packagesReport(list: ClientPackage[], today: string): PackagesRe
   const r = { open: 0, remainingSessions: 0, remainingA: 0, prepaidA: 0, owedA: 0, expired: 0, expiredSessions: 0, expiredA: 0 };
   for (const p of list) {
     const st = packageState(p, today);
-    const leftA = ag(p.price) - usedValueA(p);
+    // 2.158.0: a recorded card counts in the treatments left, never in the money (it was not sold here)
+    const leftA = isRecord(p) ? 0 : ag(p.price) - usedValueA(p);
     if (st === 'active') {
       r.open++; r.remainingSessions += p.remaining; r.remainingA += leftA;
-      r.prepaidA += Math.max(0, ag(p.paid) - usedValueA(p));
-      if (p.docTotal != null && !p.docCancelled && (p.docType === 305 || p.docType === 300)) r.owedA += Math.max(0, ag(p.docTotal) - ag(p.credited) - ag(p.paid));
+      if (!isRecord(p)) r.prepaidA += Math.max(0, ag(p.paid) - usedValueA(p));
+      if (!isRecord(p) && p.docTotal != null && !p.docCancelled && (p.docType === 305 || p.docType === 300)) r.owedA += Math.max(0, ag(p.docTotal) - ag(p.credited) - ag(p.paid));
     } else if (st === 'expired') {
       r.expired++; r.expiredSessions += p.remaining; r.expiredA += leftA;
     }
@@ -245,7 +267,7 @@ const money = (n: number) => n.toFixed(2);
 export function packagesCsv(list: ClientPackage[], today: string): string {
   return csv(['לקוח/ה', 'חבילה', 'טיפולים', 'נוצלו', 'נותרו', 'מחיר', 'שולם', 'זוכה', 'מסמך', 'נמכרה', 'בתוקף עד', 'מצב'],
     list.map((p) => [p.customerName, p.name, p.sessionsTotal, p.used, p.remaining, money(p.price), money(p.paid), money(p.credited),
-      p.docType ? `${DOC_SHORT[p.docType] ?? p.docType} ${docNumberLabel(p.docNumber)}${p.docCancelled ? ' (בוטל)' : ''}` : '', ddmmyyyy(p.soldOn), ddmmyyyy(p.validUntil),
+      isRecord(p) ? RECORD_ONLY_HE : p.docType ? `${DOC_SHORT[p.docType] ?? p.docType} ${docNumberLabel(p.docNumber)}${p.docCancelled ? ' (בוטל)' : ''}` : '', ddmmyyyy(p.soldOn), ddmmyyyy(p.validUntil),
       STATE_HE[packageState(p, today)]]));
 }
 

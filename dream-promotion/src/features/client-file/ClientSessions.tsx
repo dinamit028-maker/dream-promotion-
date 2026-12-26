@@ -11,6 +11,7 @@ import {
 } from '@/features/finance/packages';
 import { deduct, giveBack, loadPackages, loadTreatmentTypes, loadUses, packagesChanged, PACKAGES_CHANGED, type TreatmentType } from '@/features/finance/packages-data';
 import { CLIENT_FILE_CHANGED, type TreatmentRow } from './photos';
+import { autoPunchToday, type DayAppointment } from './cards';
 import { MAX_SESSION_NOTES, SESSION_COLUMNS, activeUseOf, sessionAt, sessionsOf, toSession, type SessionRow } from './sessions';
 
 /**
@@ -221,6 +222,20 @@ function AddSession({ leadId, treatments, types, packages, onClose, onDone }: {
   useEffect(() => { if (!picked) setPkg(offered[0]?.id ?? ''); }, [offered, picked]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // 2.158.0: the client's appointments around today — a recorded card that covers one of today's is punched by itself
+  const [todayAppts, setTodayAppts] = useState<DayAppointment[]>([]);
+  useEffect(() => {
+    let live = true;
+    const now = Date.now();
+    void supabase().from('appointments').select('id, service_id, start_at, status').eq('lead_id', leadId)
+      .gte('start_at', new Date(now - 864e5).toISOString()).lte('start_at', new Date(now + 864e5).toISOString())
+      .then(({ data, error: e }) => {
+        if (live && !e) setTodayAppts(((data ?? []) as any[]).map((a) => ({ id: String(a.id), serviceId: a.service_id ?? null, start: String(a.start_at), status: String(a.status) })));
+      });
+    return () => { live = false; };
+  }, [leadId]);
+  const chosen = packages.find((p) => p.id === pkg);
+  const doublePunch = day === today && chosen ? autoPunchToday({ kind: chosen.kind, serviceIds: chosen.bookingServiceIds, status: chosen.status }, todayAppts, today) : [];
 
   async function save() {
     setBusy(true); setError(null);
@@ -281,6 +296,11 @@ function AddSession({ leadId, treatments, types, packages, onClose, onDone }: {
         <Field label="תאריך"><Input type="date" value={day} max={today} onChange={(e) => { setDay(e.target.value || today); setPicked(false); }} className="w-44" /></Field>
         <Field label="הערות (לא חובה)"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={MAX_SESSION_NOTES} className="min-h-16" placeholder="אזור, פרמטרים, איך הלך" /></Field>
         <PackagePick offered={offered} others={others} value={pkg} onChange={(id) => { setPkg(id); setPicked(true); }} today={today} />
+        {doublePunch.length > 0 && (
+          <p role="note" className="rounded-xl bg-warn/10 px-3 py-2 text-sm text-warn">
+            ⚠️ ללקוח/ה יש היום תור של שירות שהכרטיסייה &quot;{chosen?.name}&quot; מכסה — הניקוב יורד ממנה לבד אחרי שהתור מסתיים. רישום וניכוי כאן ינקבו פעמיים. אפשר לבחור &quot;בלי ניכוי מחבילה&quot;.
+          </p>
+        )}
         {error && <p role="alert" className="text-sm text-(--danger)">{error}</p>}
         <div className="flex flex-wrap gap-2">
           <Button variant="primary" disabled={busy} onClick={() => void save()}>{busy ? <Spinner /> : pkg ? 'רישום וניכוי מהחבילה' : 'רישום הטיפול'}</Button>

@@ -101,6 +101,9 @@ export class FakeSupabase {
   /** 2.156: migration 20261224009100 is in the database (client_file_log_lead / client_session_add_as / _cancel_as,
    *  employees_pay) — false: as before it (the card writes from the browser, the pay is read from the table) */
   security9100 = true;
+  /** 2.158.0: migration 20261226009300 is in the database (punch cards: client_package_cards_as / _record_as / _set_services_as,
+   *  client_package_sessions_as, client_session_details_as) — false (the default): as before it (the card shows no "כרטיסיות") */
+  packageCards9300 = false;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -2548,6 +2551,81 @@ export class FakeSupabase {
       if (e) return { status: 400, body: { code: 'P0001', message: e } };
       const old = { ...r }; Object.assign(r, patch); this.afterUpdate('client_sessions', old, r);
       return { status: 200, body: true };
+    }
+    // 2.158.0 (migration 9300): the punch cards, for the service role — counts only (never price / document / payments)
+    if (/^(client_package_cards_as|client_package_record_as|client_package_set_services_as|client_package_sessions_as|client_session_details_as|appointment_card_as|client_file_signature_paths|client_session_edits_scrub)$/.test(fn) && !this.packageCards9300) {
+      return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+    }
+    if (fn === 'client_package_cards_as') {
+      const today = this.today();
+      return { status: 200, body: this.packageStatus().filter((p) => p.lead_id === args.p_lead).map((p) => ({
+        id: p.id, name: p.name, kind: p.kind ?? 'sale', sessions_total: p.sessions_total, used: p.used, remaining: p.remaining, valid_until: p.valid_until,
+        status: p.status, state: p.status !== 'active' ? 'cancelled' : p.valid_until && p.valid_until < today ? 'expired' : p.remaining <= 0 ? 'used_up' : 'active',
+        booking_service_ids: p.booking_service_ids ?? [], treatment_type_id: p.treatment_type_id ?? null, sold_on: p.sold_on, created_at: p.created_at ?? now() })) };
+    }
+    if (fn === 'client_package_record_as') {
+      if (!this.t('client_packages').some((x) => x.id === args.p_id)) {
+        const r: Row = { id: args.p_id, business_id: args.p_business, lead_id: args.p_lead, item_id: null, name: String(args.p_name ?? '').trim(), treatment_type_id: null,
+          sessions_total: Number(args.p_sessions), price: Number(args.p_price ?? 0), valid_until: args.p_valid_until ?? null, notes: args.p_notes ?? '',
+          kind: 'record', booking_service_ids: args.p_service_ids ?? [], created_at: now() };
+        const e = this.beforeInsert('client_packages', r);
+        if (e) return { status: 400, body: { code: '23514', message: e } };
+        this.t('client_packages').push(r);
+      }
+      return { status: 200, body: args.p_id };
+    }
+    if (fn === 'client_package_set_services_as') {
+      const p = this.t('client_packages').find((x) => x.id === args.p_package);
+      if (!p) return { status: 400, body: { code: '42501', message: 'not allowed' } };
+      if (p.status !== 'active') return { status: 400, body: { code: '23514', message: 'package_cancelled: a cancelled package does not change' } };
+      p.booking_service_ids = args.p_service_ids ?? [];
+      return { status: 200, body: p.booking_service_ids };
+    }
+    if (fn === 'client_package_sessions_as') {
+      const p = this.t('client_packages').find((x) => x.id === args.p_package);
+      if (!p || !this.clientFiles) return { status: 400, body: { code: '42501', message: 'not allowed' } };
+      this.t('client_file_views').push({ id: randomUUID(), business_id: args.p_business, user_id: args.p_user, lead_id: p.lead_id, object: 'client_file', object_id: p.lead_id, action: 'view', created_at: now() });
+      const uses = this.t('client_package_uses').filter((u) => u.package_id === p.id)
+        .map((u) => ({ u, s: this.t('client_sessions').find((x) => x.id === u.session_id) }))
+        .sort((x, y) => String(x.s?.at ?? x.u.used_at).localeCompare(String(y.s?.at ?? y.u.used_at)));
+      let n = 0;
+      return { status: 200, body: uses.map(({ u, s }) => {
+        const a = s?.appointment_id ? this.t('appointments').find((x) => x.id === s.appointment_id) : null;
+        const st = a?.staff_id ? this.t('lead_staff').find((x) => x.id === a.staff_id) : null;
+        return { use_id: u.id, session_id: u.session_id ?? null, appointment_id: s?.appointment_id ?? null, at: s?.at ?? u.used_at, number: u.returned_at ? null : ++n,
+          staff_id: a?.staff_id ?? null, staff_name: st?.name ?? null, params: s?.params ?? {}, notes: s?.notes ?? '', used_at: u.used_at ?? now(),
+          returned_at: u.returned_at ?? null, return_reason: u.return_reason ?? '', auto: Boolean(s?.appointment_id), edited_at: null, edited_by: null };
+      }) };
+    }
+    if (fn === 'appointment_card_as') {
+      // the deductions of the appointment (on the deduction, or on its session), active first
+      const uses = this.t('client_package_uses').filter((u) => (u.appointment_id ?? this.t('client_sessions').find((x) => x.id === u.session_id)?.appointment_id) === args.p_appointment)
+        .sort((x, y) => Number(Boolean(x.returned_at)) - Number(Boolean(y.returned_at)));
+      return { status: 200, body: uses.map((u) => {
+        const p = this.packageStatus().find((x) => x.id === u.package_id);
+        return { package_id: u.package_id, name: p?.name ?? '', kind: p?.kind ?? 'sale', number: null, sessions_total: p?.sessions_total ?? 0, remaining: p?.remaining ?? 0,
+          used_at: u.used_at ?? now(), returned_at: u.returned_at ?? null, return_reason: u.return_reason ?? '' };
+      }) };
+    }
+    if (fn === 'client_file_signature_paths') {
+      return { status: 200, body: this.t('client_sessions').filter((x) => x.lead_id === args.p_lead && typeof x.params?.signature === 'string').map((x) => x.params.signature) };
+    }
+    if (fn === 'client_session_edits_scrub') return { status: 200, body: 0 };
+    if (fn === 'client_session_details_as') {
+      const s = this.t('client_sessions').find((x) => x.id === args.p_session);
+      if (!s || !this.clientFiles) return { status: 400, body: { code: '42501', message: 'not allowed' } };
+      if (s.cancelled_at) return { status: 400, body: { code: '23514', message: 'session_cancelled: a cancelled session does not change' } };
+      if (args.p_params) {
+        const out: Row = {};
+        for (const [k, v] of Object.entries(args.p_params as Row)) {
+          if (!['areas', 'fluence', 'energy', 'hz', 'signature'].includes(k)) return { status: 400, body: { code: '22023', message: `session_params_key: unknown field ${k}` } };
+          if (v === null || v === '') continue;
+          out[k] = v;
+        }
+        s.params = out;
+      }
+      if (args.p_notes != null) s.notes = String(args.p_notes).trim().slice(0, 5000);
+      return { status: 200, body: s.params ?? {} };
     }
     if (fn === 'employees_pay') {
       if (!this.attendanceTables) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };

@@ -40,6 +40,30 @@ export async function clientFileCaller(req: Request, opts: { write?: boolean } =
   return { ok: true, userId, business, agenda: access === 'agenda' || access === 'register' };
 }
 
+/**
+ * 2.158.0 — the punch cards (migration 20261226009300): the database's rule is package_cards_allowed_for (the owner, the
+ * full members who write, the calendar members; an agenda member only for a client in the calendar) — every _as function
+ * asks it again and refuses with 42501. Here: a session, not locked, the business worked in NOW, never a cashier; a viewer
+ * never writes. `money` — may this member see and type a card's price (never a calendar / agenda member).
+ */
+export type CardsCaller =
+  | { ok: true; userId: string; business: string; agenda: boolean; money: boolean }
+  | { ok: false; status: number; body: { code: string; message: string } };
+export async function packageCardsCaller(req: Request, opts: { write?: boolean } = {}): Promise<CardsCaller> {
+  const userId = await userFromRequest(req);
+  if (!userId) return { ok: false, status: 401, body: { code: 'no_session', message: 'צריך להתחבר מחדש.' } };
+  if (await userLocked(userId)) return { ok: false, status: 403, body: LOCKED };
+  const business = await workBusiness(userId);
+  if (!isUuid(business)) return { ok: false, status: 403, body: { code: 'no_business', message: 'החשבון לא משויך לעסק.' } };
+  const access = await memberAccess(userId, business);
+  if (access === 'register') return { ok: false, status: 403, body: CARDS_NO_ACCESS };
+  if (opts.write && !(await isSuperAdmin(userId)) && (await memberRole(userId, business)) === 'viewer') {
+    return { ok: false, status: 403, body: VIEW_ONLY };
+  }
+  return { ok: true, userId, business, agenda: access === 'agenda', money: access === 'full' };
+}
+export const CARDS_NO_ACCESS = { code: 'no_access', message: 'הכרטיסיות פתוחות לבעלי העסק, לצוות וליומן.' } as const;
+
 /** the leads of this business that have an appointment (any status, anyone's) — the clients an agenda member may open */
 export async function calendarLeads(business: string, leads: string[]): Promise<Set<string>> {
   const ids = [...new Set(leads.filter(isUuid))];

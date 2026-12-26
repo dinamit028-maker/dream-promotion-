@@ -7,6 +7,9 @@ import { BookingAPI, bookingError, type Appointment } from './booking.service';
 import { apptRange, defaultEnd, timesProblem } from './appt-times';
 import { DurationPicker } from './DurationPicker';
 import { whoBooked } from './booked-by';
+import { useApp } from '@/lib/store';
+import { appointmentCardLine, cardForService, type Card } from '@/features/client-file/cards';
+import { CARDS_CHANGED, loadCards } from '@/features/client-file/cards-data';
 import { apptColor, dayOf, eventLine, eventWhen, eventWho, minuteOfDay, practitioners, shortDay, type ApptEvent, type CalStaff } from './calendar';
 
 /**
@@ -97,6 +100,8 @@ export function AppointmentSheet({ appt, staff, ready, version, extras, onClose,
         <span className="shrink-0 rounded-full bg-primary-soft px-2.5 py-0.5 text-xs font-bold text-primary">{STATUS_LABEL[appt.status]}</span>
       </div>
 
+      <AppointmentCardLine appt={appt} />
+
       <div className="mt-4 grid grid-cols-2 gap-x-3">
         <div className="col-span-2"><Field label="יום"><Input type="date" value={day} onChange={(e) => setDay(e.target.value)} disabled={!open} /></Field></div>
         <Field label="שעה"><Input type="time" value={time} step={300} onChange={(e) => pickTime(e.target.value)} disabled={!open} /></Field>
@@ -141,4 +146,36 @@ export function AppointmentSheet({ appt, staff, ready, version, extras, onClose,
       )}
     </Modal>
   );
+}
+
+/**
+ * 2.158.0 — the client's punch card for this appointment's service, one line: "🎟️ לייזר רגליים: נשארו 4 מתוך 6 · ינוקב אחרי
+ * התור" (or "· נוקב" once the database punched it). Counts only, never money; never for a cashier; nothing before migration 9300.
+ */
+function AppointmentCardLine({ appt }: { appt: Appointment }) {
+  const access = useApp((x) => x.access);
+  const [got, setGot] = useState<{ cards: Card[]; punched: boolean; punchedPackage: string | null } | null>(null);
+  const [again, setAgain] = useState(0);
+  const lead = appt.leadId, service = appt.serviceId;
+  useEffect(() => {
+    if (!lead || !service || access === 'register') { setGot(null); return; }
+    let live = true;
+    void loadCards(lead, appt.id).then((r) => { if (live) setGot(r.ok ? { cards: r.data.cards ?? [], punched: Boolean(r.data.punched), punchedPackage: r.data.punchedPackage ?? null } : null); });
+    return () => { live = false; };
+  }, [lead, service, appt.id, appt.status, appt.start, access, again]);
+  useEffect(() => {
+    const on = (e: Event) => { if ((e as CustomEvent<string>).detail === lead) setAgain((n) => n + 1); };
+    window.addEventListener(CARDS_CHANGED, on);
+    return () => window.removeEventListener(CARDS_CHANGED, on);
+  }, [lead]);
+  if (!got || !service) return null;
+  // punched: the card it was actually taken from (the server's answer); otherwise the card the database will take it from
+  const card = got.punched
+    ? got.cards.find((c) => c.id === got.punchedPackage) ?? null
+    : cardForService(got.cards, service, dayOf(appt.start));
+  if (!card) return null;
+  const line = appointmentCardLine(card, {
+    punched: got.punched, ended: new Date(appt.end).getTime() <= Date.now(), cancelled: appt.status === 'cancelled' || appt.status === 'no_show',
+  });
+  return <p className="mt-2 rounded-xl bg-surface-2 px-3 py-2 text-sm font-semibold" dir="auto">{line}</p>;
 }
