@@ -29,7 +29,9 @@ import { chagDay, festivalDays, holidaysIn, type Holiday } from './holidays';
 import { AppointmentSheet } from './AppointmentSheet';
 import { StaffTab } from './StaffTab';
 import { customerProblem, matchLead } from './new-customer';
-import { apptRange, defaultEnd, lengthProblem, timesProblem } from './appt-times';
+import { NO_LENGTH, apptRange, defaultEnd, lengthInput, lengthOf, serviceLength, timesProblem } from './appt-times';
+import { similarService } from './service-names';
+import { isBusinessOwner } from '@/features/finance/plans-data';
 import { DurationPicker } from './DurationPicker';
 import { PhoneAlerts } from './PhoneAlerts';
 import { NEW_APPOINTMENT_EVENT } from './new-appointment-event';
@@ -80,6 +82,16 @@ export function AppointmentsScreen() {
     void loadLedgerMe().then((r) => { if (live) setLedgerMe(r.ok && showLedger(r.data) ? r.data : null); });
     return () => { live = false; };
   }, [userId]);
+  // 2.160.0: only the owner (role owner, full access) deletes a service — the database (9500) checks it again
+  const businessId = useApp((x) => x.businessId);
+  const [isOwner, setIsOwner] = useState(false);
+  useEffect(() => {
+    setIsOwner(false);
+    if (!userId || !isCloudConfigured) return;
+    let live = true;
+    isBusinessOwner(userId, businessId).then((ok) => { if (live) setIsOwner(ok); }, () => { /* not known — no delete */ });
+    return () => { live = false; };
+  }, [userId, businessId]);
   // the calendar: every entry opens on the day, today, with every practitioner side by side (2.117.3 — asked by a business, for all;
   // until then the view this device used last was kept). Moving to the week / month / list stays until the screen is left.
   const [view, setView] = useState<CalView>('day');
@@ -465,7 +477,7 @@ export function AppointmentsScreen() {
       {!first && tab === 'ledger' && ledgerMe && <StaffLedger me={ledgerMe} practitioners={practitioners(staff).map((x) => ({ id: x.id, name: x.name }))} />}
       {!first && tab === 'staff' && <StaffTab ready={ready} onChanged={() => void reloadStaff()} />}
 
-      {!first && tab === 'services' && <ServicesTab userId={userId} services={services} money={!calendarOnly} onChange={load} onError={(e) => setError(bookingError(e))} />}
+      {!first && tab === 'services' && <ServicesTab userId={userId} services={services} money={!calendarOnly} canDelete={isOwner && !calendarOnly} onChange={load} onError={(e) => setError(bookingError(e))} />}
 
       {!first && tab === 'hours' && (
         <HoursTab settings={settings} onChange={setSettings} onSave={() => saveSettings()} />
@@ -500,7 +512,7 @@ export function AppointmentsScreen() {
         </Card>
       )}
 
-      <NewAppointment open={adding} onClose={() => { setAdding(false); setPrefill(null); }} services={services.filter((s) => s.active)} settings={settings} busy={active}
+      <NewAppointment open={adding} onClose={() => { setAdding(false); setPrefill(null); }} services={services.filter((s) => s.active)} allServices={services} settings={settings} busy={active}
         staff={staff} ready={ready} prefill={prefill} phoneRequired={calendarOnly}
         onAddService={async (name, minutes) => {
           if (!userId) return { error: 'אין חיבור' };
@@ -583,14 +595,28 @@ export function depositError(raw: string, price: number | null): string | null {
  * The treatments (services): a name and a default length each — an appointment may still end at another hour ("סיום").
  * 2.110: a calendar member ("יומן ולידים") adds and changes them too, never the price or the deposit (`money` = false) and
  * never deletes — hides (the database: b_booking_services_calendar_money, migration 20261030006100).
+ * 2.160.0 ("סידור השירותים", the owner's decisions 26.12.2026): a length is optional — empty = "ללא משך", chosen in each
+ * appointment (migration 9500); only the owner (role owner, full access — `canDelete`) deletes, and a delete that removed nothing
+ * says so; a new name like one that is there ("כבר יש שירות דומה") is said before it is added.
  */
 const LENGTHS = [10, 15, 20, 30, 40, 45, 60, 75, 90, 120, 180];
-function ServicesTab({ userId, services, money, onChange, onError }: { userId: string; services: BookingServiceRow[]; money: boolean; onChange: () => void; onError: (e: unknown) => void }) {
+function SimilarNote({ dup, onUse }: { dup: BookingServiceRow; onUse?: () => void }) {
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-xl bg-amber-500/15 px-2.5 py-1.5 text-sm text-amber-800 dark:text-amber-200" role="status">
+      <span className="min-w-0">כבר יש שירות דומה: <strong>{dup.name}</strong>{!dup.active ? ' (מוסתר)' : ''}</span>
+      {onUse && <Button size="sm" variant="ghost" onClick={onUse}>להשתמש בקיים</Button>}
+    </div>
+  );
+}
+function ServicesTab({ userId, services, money, canDelete, onChange, onError }: { userId: string; services: BookingServiceRow[]; money: boolean; canDelete: boolean; onChange: () => void; onError: (e: unknown) => void }) {
   const [draft, setDraft] = useState({ name: '', minutes: '30', price: '', deposit: '' });
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const [renaming, setRenaming] = useState<{ id: string; name: string; minutes: string } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const draftProblem = !draft.name.trim() ? 'שם הטיפול' : lengthProblem(Number(draft.minutes));
+  const draftLen = lengthInput(draft.minutes);
+  const draftProblem = !draft.name.trim() ? 'שם הטיפול' : draftLen.problem;
+  const dup = draft.name.trim() ? similarService(draft.name, services) : null;
+  const renameDup = renaming?.name.trim() ? similarService(renaming.name, services, renaming.id) : null;
   async function add() {
     if (draftProblem) return;
     const price = !money || draft.price === '' ? null : Number(draft.price);
@@ -598,7 +624,7 @@ function ServicesTab({ userId, services, money, onChange, onError }: { userId: s
     if (bad) { setErr(bad); return; }
     setErr(null);
     try {
-      await BookingAPI.saveService(userId, { name: draft.name, minutes: Number(draft.minutes), price, active: true, sort: services.length,
+      await BookingAPI.saveService(userId, { name: draft.name, minutes: draftLen.minutes, price, active: true, sort: services.length,
         ...(money && draft.deposit.trim() ? { deposit: Number(draft.deposit) } : {}) });
       setDraft({ name: '', minutes: '30', price: '', deposit: '' }); onChange();
     } catch (e) { onError(e); }
@@ -611,10 +637,15 @@ function ServicesTab({ userId, services, money, onChange, onError }: { userId: s
   }
   async function saveName(s: BookingServiceRow) {
     if (!renaming) return;
-    const bad = !renaming.name.trim() ? 'חסר שם לטיפול.' : lengthProblem(Number(renaming.minutes));
+    const len = lengthInput(renaming.minutes);
+    const bad = !renaming.name.trim() ? 'חסר שם לטיפול.' : len.problem;
     if (bad) { setErr(bad); return; }
     setErr(null);
-    try { await BookingAPI.saveService(userId, { ...s, name: renaming.name, minutes: Number(renaming.minutes) }); setRenaming(null); onChange(); } catch (e) { onError(e); }
+    try { await BookingAPI.saveService(userId, { ...s, name: renaming.name, minutes: len.minutes }); setRenaming(null); onChange(); } catch (e) { onError(e); }
+  }
+  async function remove(s: BookingServiceRow) {
+    if (!window.confirm(`למחוק את "${s.name}"? תורים קיימים יישארו עם שם השירות.`)) return;
+    try { await BookingAPI.deleteService(s.id); onChange(); } catch (e) { onError(e); }
   }
   return (
     <div className="grid gap-3">
@@ -624,29 +655,37 @@ function ServicesTab({ userId, services, money, onChange, onError }: { userId: s
         <p className="mb-2 text-sm font-semibold">+ שירות חדש</p>
         <div className={cx('grid gap-2', money ? 'sm:grid-cols-[1fr_120px_120px_120px_auto]' : 'sm:grid-cols-[1fr_140px_auto]')}>
           <Input value={draft.name} maxLength={80} onChange={(e) => setDraft({ ...draft, name: e.target.value })} placeholder="למשל: לייזר — ידיים" aria-label="שם הטיפול" />
-          <Input type="number" inputMode="numeric" min={5} max={480} step={5} value={draft.minutes} onChange={(e) => setDraft({ ...draft, minutes: e.target.value })} list="svc-lengths" aria-label="משך (דקות)" />
+          <Input type="number" inputMode="numeric" min={5} max={480} step={5} value={draft.minutes} onChange={(e) => setDraft({ ...draft, minutes: e.target.value })} list="svc-lengths" aria-label="משך (דקות)" placeholder={NO_LENGTH} />
           {money && <Input type="number" inputMode="decimal" value={draft.price} onChange={(e) => setDraft({ ...draft, price: e.target.value })} placeholder="מחיר ₪ (לא חובה)" />}
           {money && <Input type="number" inputMode="decimal" value={draft.deposit} onChange={(e) => setDraft({ ...draft, deposit: e.target.value })} placeholder="מקדמה ₪ (לא חובה)" aria-label="מקדמה" />}
-          <Button variant="primary" onClick={add} disabled={Boolean(draftProblem)}>הוספה</Button>
+          <Button variant="primary" onClick={add} disabled={Boolean(draftProblem)}>{dup ? 'הוספה בכל זאת' : 'הוספה'}</Button>
         </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Chip on={draft.minutes.trim() === ''}
+            onClick={() => setDraft({ ...draft, minutes: draft.minutes.trim() === '' ? '30' : '' })}>{NO_LENGTH}</Chip>
+          <span className="text-xs text-muted">המשך ייבחר בכל תור</span>
+        </div>
+        {dup && <SimilarNote dup={dup} />}
         {draft.name.trim() && draftProblem && <p className="mt-1 text-xs text-warn">{draftProblem}</p>}
       </Card>
-      <p className="text-xs text-muted">המשך הוא ברירת המחדל של תור חדש. בכל תור אפשר לקבוע שעת סיום אחרת.</p>
+      <p className="text-xs text-muted">המשך הוא ברירת המחדל של תור חדש. בכל תור אפשר לקבוע שעת סיום אחרת. שירות {NO_LENGTH} — המשך נבחר בכל תור, והוא לא מוצע בדף ההזמנה.</p>
       {services.map((s) => (
         <Card key={s.id} className="min-w-0 p-3">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <span className="min-w-0 flex-1"><strong className={cx('block truncate', !s.active && 'text-muted line-through')}>{s.name}</strong>
-              <span className="text-xs text-muted">{s.minutes} דק׳{money && s.price != null ? ` · ₪${s.price}` : ''}{money && s.deposit ? ` · מקדמה ₪${s.deposit}` : ''}</span></span>
-            <Button size="sm" variant="ghost" onClick={() => setRenaming(renaming?.id === s.id ? null : { id: s.id, name: s.name, minutes: String(s.minutes) })}>עריכה</Button>
+              <span className="text-xs text-muted">{serviceLength(s.minutes)}{money && s.price != null ? ` · ₪${s.price}` : ''}{money && s.deposit ? ` · מקדמה ₪${s.deposit}` : ''}</span></span>
+            <Button size="sm" variant="ghost" onClick={() => setRenaming(renaming?.id === s.id ? null : { id: s.id, name: s.name, minutes: s.minutes == null ? '' : String(s.minutes) })}>עריכה</Button>
             {money && s.deposit !== undefined && <Button size="sm" variant="ghost" onClick={() => setEditing(editing?.id === s.id ? null : { id: s.id, value: s.deposit ? String(s.deposit) : '' })}>מקדמה</Button>}
             <Button size="sm" variant="ghost" onClick={async () => { try { await BookingAPI.saveService(userId, { ...s, active: !s.active }); onChange(); } catch (e) { onError(e); } }}>{s.active ? 'הסתרה' : 'הצגה'}</Button>
-            {money && <Button size="sm" variant="ghost" onClick={async () => { if (!window.confirm(`למחוק את "${s.name}"? תורים קיימים יישארו.`)) return; try { await BookingAPI.deleteService(s.id); onChange(); } catch (e) { onError(e); } }}>מחיקה</Button>}
+            {canDelete && <Button size="sm" variant="ghost" onClick={() => void remove(s)}>מחיקה</Button>}
           </div>
           {renaming?.id === s.id && (
             <form className="mt-2 grid gap-2 sm:grid-cols-[1fr_140px_auto] sm:items-end" onSubmit={(e) => { e.preventDefault(); void saveName(s); }}>
               <Field label="שם הטיפול"><Input value={renaming.name} maxLength={80} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} /></Field>
-              <Field label="משך (דקות)"><Input type="number" inputMode="numeric" min={5} max={480} step={5} value={renaming.minutes} onChange={(e) => setRenaming({ ...renaming, minutes: e.target.value })} list="svc-lengths" /></Field>
+              <Field label="משך (דקות)"><Input type="number" inputMode="numeric" min={5} max={480} step={5} value={renaming.minutes} placeholder={NO_LENGTH} onChange={(e) => setRenaming({ ...renaming, minutes: e.target.value })} list="svc-lengths" /></Field>
               <Button size="sm" variant="primary" type="submit">שמירה</Button>
+              <p className="text-xs text-muted sm:col-span-3">משך ריק = {NO_LENGTH} (נבחר בכל תור).</p>
+              {renameDup && <div className="sm:col-span-3"><SimilarNote dup={renameDup} /></div>}
             </form>
           )}
           {money && editing?.id === s.id && (
@@ -742,14 +781,17 @@ function HoursTab({ settings, onChange, onSave }: { settings: BookingSettings; o
   );
 }
 
-function NewAppointment({ open, onClose, services, settings, busy, staff, ready, prefill, phoneRequired, onAddService, onCreate }: {
+function NewAppointment({ open, onClose, services, allServices, settings, busy, staff, ready, prefill, phoneRequired, onAddService, onCreate }: {
   open: boolean; onClose: () => void; services: BookingServiceRow[]; settings: BookingSettings; busy: Appointment[];
+  /** 2.160.0: every service, the hidden ones too — "כבר יש שירות דומה" when a new one is added */
+  allServices: BookingServiceRow[];
   /** 2.105: the team for the calendar, whether migration 5700 is there, and the day / hour / practitioner tapped on the calendar */
   staff: CalStaff[]; ready: boolean; prefill: { date: string; time: string; staffId: string } | null;
   /** 2.109: a calendar member — a new customer only with a phone */
   phoneRequired: boolean;
-  /** 2.110.2: "+ שירות חדש" from the appointment itself — a name and a length (no price: the owner sets it in "שירותים") */
-  onAddService: (name: string, minutes: number) => Promise<{ id: string } | { error: string }>;
+  /** 2.110.2: "+ שירות חדש" from the appointment itself — a name and a length (no price: the owner sets it in "שירותים");
+   *  2.160.0: or no length (null — "ללא משך") */
+  onAddService: (name: string, minutes: number | null) => Promise<{ id: string } | { error: string }>;
   onCreate: (a: { serviceId: string; serviceName: string; start: string; end: string; locationId?: string; staffId?: string | null; bookedByName?: string }, customer: { name: string; phone: string; note: string }) => Promise<string | null>;
 }) {
   const { userId, leads, sharedDesk, businessId } = useApp();
@@ -802,11 +844,12 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
   const [newService, setNewService] = useState<{ name: string; minutes: string; busy: boolean; error: string | null } | null>(null);
   async function addService() {
     if (!newService) return;
-    const bad = !newService.name.trim() ? 'חסר שם לשירות.' : lengthProblem(Number(newService.minutes));
+    const len = lengthInput(newService.minutes);
+    const bad = !newService.name.trim() ? 'חסר שם לשירות.' : len.problem;
     if (bad) { setNewService({ ...newService, error: bad }); return; }
     setNewService({ ...newService, busy: true, error: null });
-    const r = await onAddService(newService.name.trim(), Number(newService.minutes));
-    if ('id' in r) { setServiceId(r.id); setTime(''); setNewService(null); }
+    const r = await onAddService(newService.name.trim(), len.minutes);
+    if ('id' in r) { pickService(r.id); setNewService(null); }
     else setNewService({ ...newService, busy: false, error: r.error });
   }
   const [time, setTime] = useState('');
@@ -817,27 +860,38 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
   const [err, setErr] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const service = services.find((s) => s.id === serviceId) ?? services[0];
+  // 2.160.0: a service with no length ("ללא משך") — the length is picked here first (the free hours are by it); no end until then
+  const [pickedLen, setPickedLen] = useState<number | null>(null);
+  const noLength = Boolean(service) && service!.minutes == null;
+  const length = service ? service.minutes ?? pickedLen ?? 0 : 0;
+  const pickService = (id: string) => { setServiceId(id); setTime(''); setPickedLen(null); setEndTouched(false); };
+  const newDup = newService?.name.trim() ? similarService(newService.name, allServices) : null;
   // the business books outside the public rules (no notice, any day — 2.106: Friday, Saturday and the holidays too, in the usual
   // hours when they have none); overlaps are still blocked
-  const slots = useMemo(() => service ? freeSlots(date, service.minutes, {
+  const slots = useMemo(() => service && length ? freeSlots(date, length, {
     ...settings, hours: calendarHours(settings.hours, date, chagDay(holidaysIn(date, date).get(date) ?? [])), minNoticeMinutes: 0, maxDaysAhead: 365, closedDates: [],
-  }, here.map((b) => ({ start: b.start, end: b.end }))) : [], [service, date, settings, here]);
+  }, here.map((b) => ({ start: b.start, end: b.end }))) : [], [service, length, date, settings, here]);
   useEffect(() => {
     if (!open) return;
     setErr(null);
     setDate(prefill?.date || israelParts(Date.now()).date);
     setTime(prefill?.time ?? '');
     setEndTouched(false);
+    setPickedLen(null);
     setNewService(null);
     setStaffId(prefill?.staffId ?? '');
     setStaffTouched(Boolean(prefill?.staffId));
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // the end follows the start and the treatment until it is set by hand
-  useEffect(() => { if (!endTouched) setEndTime(service && time ? defaultEnd(time, service.minutes) : ''); }, [time, service?.id, service?.minutes, endTouched]); // eslint-disable-line react-hooks/exhaustive-deps
-  const timeProblem = time ? timesProblem(time, endTime) : null;
+  useEffect(() => { if (!endTouched) setEndTime(service && time && length ? defaultEnd(time, length) : ''); }, [time, service?.id, length, endTouched]); // eslint-disable-line react-hooks/exhaustive-deps
+  // 2.160.0: with no length, nothing is booked until one is picked (a length, or an end typed in "סיום")
+  const lengthMissing = noLength && !endTime;
+  const LENGTH_MISSING = `לשירות הזה אין משך קבוע (${NO_LENGTH}) — בחרו כמה זמן התור, או שעת סיום.`;
+  const timeProblem = time ? (lengthMissing ? LENGTH_MISSING : timesProblem(time, endTime)) : null;
   async function create() {
     if (!service || !time || !customer.name.trim()) return;
+    if (lengthMissing) { setErr(LENGTH_MISSING); return; }
     if (timeProblem) { setErr(timeProblem); return; }
     if (bookedByErr) { setErr(bookedByErr); return; }
     setSaving(true);
@@ -855,8 +909,8 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
     <Modal open={open} onClose={onClose}>
       <h3 className="mb-4 font-display text-xl font-extrabold">תור חדש</h3>
       <Field label="שירות">
-        <Select value={service?.id ?? ''} onChange={(e) => { setServiceId(e.target.value); setTime(''); }}>
-          {services.map((s) => <option key={s.id} value={s.id}>{s.name} · {s.minutes} דק׳</option>)}
+        <Select value={service?.id ?? ''} onChange={(e) => pickService(e.target.value)}>
+          {services.map((s) => <option key={s.id} value={s.id}>{s.name} · {serviceLength(s.minutes)}</option>)}
         </Select>
       </Field>
       {!newService ? (
@@ -865,12 +919,18 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
         <div className="mb-3 rounded-2xl border border-line p-3" role="group" aria-label="שירות חדש">
           <div className="grid gap-2 sm:grid-cols-[1fr_120px]">
             <Field label="שם השירות"><Input value={newService.name} maxLength={80} autoFocus placeholder="למשל: לייזר — גב" onChange={(e) => setNewService({ ...newService, name: e.target.value, error: null })} /></Field>
-            <Field label="משך (דקות)"><Input type="number" inputMode="numeric" min={5} max={480} step={5} list="new-svc-lengths" value={newService.minutes} onChange={(e) => setNewService({ ...newService, minutes: e.target.value, error: null })} /></Field>
+            <Field label="משך (דקות)"><Input type="number" inputMode="numeric" min={5} max={480} step={5} list="new-svc-lengths" value={newService.minutes} placeholder={NO_LENGTH} onChange={(e) => setNewService({ ...newService, minutes: e.target.value, error: null })} /></Field>
           </div>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Chip on={newService.minutes.trim() === ''}
+              onClick={() => setNewService({ ...newService, minutes: newService.minutes.trim() === '' ? '30' : '', error: null })}>{NO_LENGTH}</Chip>
+            <span className="text-xs text-muted">המשך ייבחר בכל תור</span>
+          </div>
+          {newDup && <div className="mb-2"><SimilarNote dup={newDup} onUse={newDup.active && services.some((x) => x.id === newDup.id) ? () => { pickService(newDup.id); setNewService(null); } : undefined} /></div>}
           <datalist id="new-svc-lengths">{[15, 20, 30, 40, 45, 60, 75, 90, 120].map((m) => <option key={m} value={m} />)}</datalist>
           {newService.error && <p className="mb-2 text-sm text-warn">{newService.error}</p>}
           <div className="flex gap-2">
-            <Button size="sm" variant="primary" disabled={newService.busy || !newService.name.trim()} onClick={() => void addService()}>{newService.busy ? 'שומר…' : 'שמירת השירות'}</Button>
+            <Button size="sm" variant="primary" disabled={newService.busy || !newService.name.trim()} onClick={() => void addService()}>{newService.busy ? 'שומר…' : newDup ? 'להוסיף בכל זאת' : 'שמירת השירות'}</Button>
             <Button size="sm" variant="ghost" onClick={() => setNewService(null)}>ביטול</Button>
           </div>
         </div>
@@ -885,16 +945,21 @@ function NewAppointment({ open, onClose, services, settings, busy, staff, ready,
         </Field>
       )}
       <Field label="תאריך"><Input type="date" value={date} onChange={(e) => { setDate(e.target.value); setTime(''); }} /></Field>
+      {noLength && <>
+        <p className="mb-2 rounded-xl bg-primary-soft px-2.5 py-1.5 text-sm">לשירות הזה אין משך קבוע — בחרו כמה זמן התור, ואז שעה פנויה.</p>
+        <DurationPicker label="כמה זמן" start={time} end={endTime} length={pickedLen} onPick={() => undefined}
+          onLength={(m) => { setPickedLen(m); setEndTouched(false); }} />
+      </>}
       <p className="mb-1.5 text-sm font-semibold">שעה</p>
       <div className="mb-2 flex flex-wrap gap-1.5">
         {slots.slice(0, 40).map((s) => <Chip key={s.start} on={time === s.time} onClick={() => setTime(s.time)}>{s.time}</Chip>)}
-        {!slots.length && <span className="text-sm text-muted">אין שעות פנויות לפי שעות הפעילות.</span>}
+        {!slots.length && <span className="text-sm text-muted">{noLength && !length ? 'בחרו משך כדי לראות את השעות הפנויות.' : 'אין שעות פנויות לפי שעות הפעילות.'}</span>}
       </div>
       <div className="flex flex-wrap gap-x-3">
         <Field label="או שעה אחרת"><Input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="w-auto" /></Field>
-        <Field label="סיום"><Input type="time" value={endTime} step={300} onChange={(e) => { setEndTime(e.target.value); setEndTouched(true); }} className="w-auto" disabled={!time} /></Field>
+        <Field label="סיום"><Input type="time" value={endTime} step={300} onChange={(e) => { setEndTime(e.target.value); setEndTouched(true); if (noLength) { const l = lengthOf(time, e.target.value); if (l) setPickedLen(l); } }} className="w-auto" disabled={!time} /></Field>
       </div>
-      <DurationPicker start={time} end={endTime} onPick={(e) => { setEndTime(e); setEndTouched(true); }} disabled={!time} />
+      {!noLength && <DurationPicker start={time} end={endTime} onPick={(e) => { setEndTime(e); setEndTouched(true); }} disabled={!time} />}
       {time && timeProblem && <p className="mb-2 text-sm text-warn">{timeProblem}</p>}
       <Field label="שם הלקוח/ה">
         <Input list="crm-names" value={customer.name} onChange={(e) => {

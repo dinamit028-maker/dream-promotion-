@@ -3,6 +3,9 @@ import { businessOpen } from './business';
 import type { Busy, SlotRules } from '@/features/booking/slots';
 import { phoneDigits } from '@/features/crm/crm';
 
+/** a length the public page can book: 5 to 480 whole minutes (a service with none — null — is not offered) */
+export const hasLength = (m: unknown) => m != null && m !== '' && Number.isInteger(Number(m)) && Number(m) >= 5 && Number(m) <= 480;
+
 /** Server side of the public booking page — only what a customer may see, nothing private.
  *  null = no such page; 'locked' = the business is locked (the page says the service is unavailable). */
 export async function loadBusiness(slug: string) {
@@ -15,7 +18,9 @@ export async function loadBusiness(slug: string) {
   // a service's deposit comes with migration 4300 — before it, the services read as they did
   let res = await list('id, name, minutes, price, deposit');
   if (res.error) res = await list('id, name, minutes, price');
-  const services = ((res.data ?? []) as any[]).map((x) => ({ id: x.id as string, name: x.name as string, minutes: Number(x.minutes), price: x.price == null ? null : Number(x.price),
+  // 2.160.0 (migration 9500): a service without a length ("ללא משך") is booked only in the dashboard, where the length is
+  // chosen — the page never offers it, and its times and booking refuse it (not found); the database refuses it too
+  const services = ((res.data ?? []) as any[]).filter((x) => hasLength(x.minutes)).map((x) => ({ id: x.id as string, name: x.name as string, minutes: Number(x.minutes), price: x.price == null ? null : Number(x.price),
     deposit: x.deposit == null ? null : Number(x.deposit) }));
   return { settings: s as any, services };
 }

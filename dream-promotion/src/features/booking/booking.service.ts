@@ -9,7 +9,9 @@ export interface BookingSettings {
   slug: string | null; enabled: boolean; title: string; address: string; phone: string; message: string;
   slotMinutes: number; minNoticeMinutes: number; maxDaysAhead: number; hours: Hours; closedDates: string[];
 }
-export interface BookingServiceRow { id: string; name: string; minutes: number; price: number | null; active: boolean; sort: number;
+export interface BookingServiceRow { id: string; name: string;
+  /** the default length; null = "ללא משך" — chosen when the appointment is booked (2.160.0, migration 20261227009500) */
+  minutes: number | null; price: number | null; active: boolean; sort: number;
   /** 2.88 (migration 4300): a deposit paid by link when the appointment is booked; offset from the final payment */
   deposit?: number | null }
 export type ApptStatus = 'booked' | 'confirmed' | 'done' | 'no_show' | 'cancelled';
@@ -48,6 +50,11 @@ export const bookingError = (e: any): string => {
   if (e?.code === '42501' || /not allowed/i.test(m)) return 'אין הרשאה לקבוע תור בסניף הזה.';
   // 2.148: the office's tablet — who booked it is required (migration 9000)
   if (/booked_by_name/.test(m)) return 'כתבו מי קבע/ה את התור (עד 40 תווים).';
+  // 2.160.0: only the owner deletes a service (the RLS of 9500 deletes nothing for anyone else — deleteService says so)
+  if (/service_not_deleted/.test(m)) return 'השירות לא נמחק — רק בעלי העסק יכולים למחוק שירות. אפשר להסתיר אותו.';
+  // a service without a length before migration 9500 (minutes is still required there)
+  if (/minutes/.test(m) && (e?.code === '23502' || /not-null|null value/i.test(m))) return 'צריך להריץ את מיגרציה 20261227009500 (שירות ללא משך) ב-Supabase לפני ששומרים שירות בלי משך. בינתיים — קבעו לו משך.';
+  if (/service_no_length/.test(m)) return 'לשירות הזה אין משך — בחרו כמה זמן התור.';
   if (/booking_services_deposit_check/.test(m)) return 'המקדמה: סכום גדול מאפס, ולא יותר ממחיר השירות.';
   if (/deposit/.test(m) && /column|schema cache/i.test(m)) return 'צריך להריץ את מיגרציה 20261010004300 (לינק לתשלום ומקדמה) ב-Supabase לפני שמגדירים מקדמה.';
   if (/relation .* does not exist|schema cache/i.test(m)) return 'צריך להריץ את מיגרציית זימון התורים ב-Supabase (20261003001000).';
@@ -77,7 +84,7 @@ export const BookingAPI = {
   async services(userId: string): Promise<BookingServiceRow[]> {
     const { data, error } = await supabase().from('booking_services').select('*').order('sort').order('created_at');
     if (error) throw error;
-    return (data ?? []).map((r: any) => ({ id: r.id, name: r.name, minutes: r.minutes, price: r.price == null ? null : Number(r.price), active: r.active, sort: r.sort,
+    return (data ?? []).map((r: any) => ({ id: r.id, name: r.name, minutes: r.minutes == null ? null : Number(r.minutes), price: r.price == null ? null : Number(r.price), active: r.active, sort: r.sort,
       // before migration 4300 there is no such column: left out, so saving a service never names it
       deposit: !('deposit' in r) ? undefined : r.deposit == null ? null : Number(r.deposit) }));
   },
@@ -95,9 +102,14 @@ export const BookingAPI = {
     if (error) throw error;
     return (data as { id?: string } | null)?.id;
   },
+  /**
+   * 2.160.0: only the owner deletes (the screen shows it to the owner only; migration 9500's RLS deletes nothing for anyone
+   * else — no error, no row). A delete that removed no row is said, never "done". The appointments keep the service's name.
+   */
   async deleteService(id: string) {
-    const { error } = await supabase().from('booking_services').delete().eq('id', id);
+    const { data, error } = await supabase().from('booking_services').delete().eq('id', id).select('id');
     if (error) throw error;
+    if (!((data ?? []) as unknown[]).length) throw new Error('service_not_deleted');
   },
   async appointments(userId: string, fromIso: string, toIso: string): Promise<Appointment[]> {
     const { data, error } = await supabase().from('appointments').select('*')

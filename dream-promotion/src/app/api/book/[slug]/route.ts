@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { attachToCrm, bookingLocation, busyBetween, depositsOpen, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
+import { attachToCrm, bookingLocation, busyBetween, depositsOpen, hasLength, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
 import { appOrigin, sendPaylink } from '@/lib/server/paylinks';
 import { isFree, openDays } from '@/features/booking/slots';
 import { formatIL } from '@/lib/il-time';
@@ -59,6 +59,8 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   if (!name || phoneDigits(phone).length < 9) return NextResponse.json({ code: 'bad_input', message: 'נא למלא שם וטלפון תקין' }, { status: 400 });
   const service = b.services.find((x) => x.id === body.serviceId);
   if (!service) return NextResponse.json({ code: 'bad_input', message: 'השירות לא נמצא' }, { status: 400 });
+  // 2.160.0 (migration 9500): a service with no length is booked only in the dashboard (loadBusiness leaves it out already)
+  if (!hasLength(service.minutes)) return NextResponse.json({ code: 'no_length', message: 'את השירות הזה קובעים מול העסק. בחרו שירות אחר.' }, { status: 400 });
   const start = new Date(String(body.start ?? ''));
   if (Number.isNaN(+start)) return NextResponse.json({ code: 'bad_input', message: 'זמן לא תקין' }, { status: 400 });
   const end = new Date(+start + service.minutes * 60_000);
