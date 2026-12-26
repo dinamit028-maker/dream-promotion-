@@ -81,6 +81,8 @@ grant execute on function pg_temp.check(boolean, text), pg_temp.refused_with(tex
 \set L7 '00000000-0000-0000-0000-000094002007'
 \set L8 '00000000-0000-0000-0000-000094002008'
 \set LB '00000000-0000-0000-0000-000094002009'
+\set L9 '00000000-0000-0000-0000-00009400200a'
+\set L10 '00000000-0000-0000-0000-00009400200b'
 
 -- ---- the world (as the superuser) ----------------------------------------------------------------------------------------------
 insert into auth.users (id, email) values
@@ -173,8 +175,8 @@ select pg_temp.check(not exists (select 1 from pg_proc p where p.pronamespace = 
   'no ledger function for anon / authenticated');
 select pg_temp.check((select bool_and(has_function_privilege('service_role', p.oid, 'execute')) from pg_proc p
                        where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as'), 'every _as function for service_role');
-select pg_temp.check((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as') = 10,
-  'the ten server functions');
+select pg_temp.check((select count(*) from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname like 'staff\_ledger\_%\_as') = 11,
+  'the eleven server functions');
 
 select pg_temp.as_(:'KAR');
 select pg_temp.refused_with('select count(*) from public.staff_ledger_lines', 'permission denied', 'a signed-in user does not read the lines');
@@ -206,10 +208,10 @@ select pg_temp.check(public.staff_ledger_role(:'OB', :'B', :'STB') = 'owner', 'B
 select pg_temp.check(public.staff_ledger_role(:'OB', :'B', :'STK') is null, 'A''s practitioner through B — none');
 select pg_temp.check(public.staff_ledger_role(:'OC', :'C', :'STC') is null, 'no settings — none');
 
-select pg_temp.check(public.staff_ledger_me_as(:'OA', :'A') = jsonb_build_object('enabled', true, 'is_owner', true, 'day_fee', 350.00,
+select pg_temp.check(public.staff_ledger_me_as(:'OA', :'A') = jsonb_build_object('enabled', true, 'is_owner', true, 'day_fee', 350.00, 'owner_label', 'בעלת העסק',
   'staff', jsonb_build_array(jsonb_build_object('id', :'STG', 'name', 'גל'), jsonb_build_object('id', :'STV', 'name', 'ורד'),
                              jsonb_build_object('id', :'STK', 'name', 'קרין'))), 'me: the owner — every ledger practitioner, by name');
-select pg_temp.check(public.staff_ledger_me_as(:'KAR', :'A') = jsonb_build_object('enabled', true, 'is_owner', false, 'day_fee', 350.00,
+select pg_temp.check(public.staff_ledger_me_as(:'KAR', :'A') = jsonb_build_object('enabled', true, 'is_owner', false, 'day_fee', 350.00, 'owner_label', 'בעלת העסק',
   'staff', jsonb_build_array(jsonb_build_object('id', :'STK', 'name', 'קרין'))), 'me: Karin — only herself');
 select pg_temp.check((public.staff_ledger_me_as(:'DIN', :'A') ->> 'enabled')::boolean = false
                  and public.staff_ledger_me_as(:'DIN', :'A') -> 'staff' = '[]'::jsonb, 'me: a member with no ledger — off');
@@ -239,8 +241,11 @@ select pg_temp.check((select v -> 'appointments' -> 1 ->> 'status' = 'cancelled'
   'the day: a cancelled one keeps its status (the screen greys it), no card; one without a client card — the appointment''s name');
 select pg_temp.check((select v -> 'lines' = '[]'::jsonb and (v -> 'day' ->> 'worked')::boolean = false and (v ->> 'locked')::boolean = false
                         and v ->> 'role' = 'self' and v ->> 'staff_name' = 'קרין' and v ->> 'date' = '2026-11-10'
-                        and v -> 'totals' = '{"cash": 0, "bit": 0, "paybox": 0, "credit": 0, "transfer": 0, "total": 0, "count": 0}'::jsonb
-                        from r where k = 'd1'), 'the day: nothing yet — not worked, no line, zero totals');
+                        and v -> 'totals' = '{"cash": 0, "bit": 0, "paybox": 0, "credit": 0, "transfer": 0, "total": 0, "count": 0,
+                          "by_receiver": {"staff": {"cash": 0, "bit": 0, "paybox": 0, "credit": 0, "transfer": 0, "total": 0, "count": 0},
+                                          "owner": {"cash": 0, "bit": 0, "paybox": 0, "credit": 0, "transfer": 0, "total": 0, "count": 0}}}'::jsonb
+                        and v ->> 'owner_label' = 'בעלת העסק'
+                        from r where k = 'd1'), 'the day: nothing yet — not worked, no line, zero totals (every key, both sides); the owner''s label');
 select pg_temp.check((public.staff_ledger_day_as(:'KAR', :'A', :'STK', '2026-11-11') -> 'appointments' -> 0 ->> 'id') = :'AKN',
   'the day: 22:30 UTC of 10.11 is 00:30 of 11.11 in Israel');
 select pg_temp.check((public.staff_ledger_day_as(:'KAR', :'A', :'STK', '2026-11-11') -> 'appointments' -> 1 -> 'card') = 'null'::jsonb,
@@ -303,9 +308,13 @@ select pg_temp.check((select client_name = 'יוסי לוי' and lead_id is null
 select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', :'L4', :'STK', '2026-11-10', :'AKL', null, null, 120, 'cash', null) = :'L4'::uuid,
   'an appointment of 23:30 Israel — the same day');
 select pg_temp.check((select client_name from public.staff_ledger_lines where id = :'L4') = 'אורחת', 'no client card — the appointment''s name');
-select pg_temp.check(public.staff_ledger_line_add_as(:'OA', :'A', :'L5', :'STK', '2026-11-10', null, :'DAN', null, 50, 'paybox', 'רשמה שגית') = :'L5'::uuid,
-  'the owner adds a line to Karin''s day (a client card without an appointment)');
-select pg_temp.check((select client_name = 'דנה לוי' and created_by = :'OA' from public.staff_ledger_lines where id = :'L5'), 'the owner''s line');
+select pg_temp.check(public.staff_ledger_line_add_as(:'OA', :'A', :'L5', :'STK', '2026-11-10', null, :'DAN', null, 50, 'paybox', 'רשמה שגית', 'owner') = :'L5'::uuid,
+  'the owner adds a line to Karin''s day (a client card without an appointment), money the owner received');
+select pg_temp.check((select client_name = 'דנה לוי' and created_by = :'OA' and received_by = 'owner' from public.staff_ledger_lines where id = :'L5'), 'the owner''s line');
+select pg_temp.check((select bool_and(received_by = 'staff') from public.staff_ledger_lines where id in (:'L1', :'L2', :'L3', :'L4')),
+  'without p_received_by — the practitioner received it');
+select pg_temp.check((select details = '{"received_by": "owner"}'::jsonb from public.staff_ledger_events where entity = 'line' and row_id = :'L5' and action = 'added'),
+  'the log names who received it');
 -- the same id again: the same line, nothing else written
 select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', :'L1', :'STK', '2026-11-10', null, null, 'אחר', 999, 'cash', '') = :'L1'::uuid,
   'a retry with the same id returns it');
@@ -343,6 +352,21 @@ select pg_temp.refused_with(format('select public.staff_ledger_line_add_as(%L, %
 select pg_temp.refused_with(format('select public.staff_ledger_line_add_as(%L, %L, gen_random_uuid(), %L, %L, null, null, %L, 10, %L, null)', :'OB', :'B', :'STK', '2026-11-10', 'x', 'cash'), 'not allowed', 'not through another business');
 -- the largest amount, on 11.11, then cancelled
 select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', :'L6', :'STK', '2026-11-11', null, null, 'בדיקה', 1000000, 'transfer', null) = :'L6'::uuid, '1,000,000 — allowed');
+-- the owner's example: one appointment, 200 to the owner by PayBox and 800 to Karin in cash — two lines, Karin writes both
+select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', :'L9', :'STK', '2026-11-11', :'AKN', null, null, 200, 'paybox', null, 'owner') = :'L9'::uuid
+                 and public.staff_ledger_line_add_as(:'KAR', :'A', :'L10', :'STK', '2026-11-11', :'AKN', null, null, 800, 'cash', null, 'staff') = :'L10'::uuid,
+  'one appointment, two receivers — the practitioner records both sides');
+select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', :'L9', :'STK', '2026-11-11', :'AKN', null, null, 200, 'paybox', null, 'staff') = :'L9'::uuid
+                 and (select received_by from public.staff_ledger_lines where id = :'L9') = 'owner', 'a retry keeps who received it');
+select pg_temp.check(public.staff_ledger_line_add_as(:'KAR', :'A', gen_random_uuid(), :'STK', '2026-10-05', null, null, 'בדיקת null', 1, 'cash', null, null) is not null, 'received_by null — written');
+select pg_temp.check((select received_by from public.staff_ledger_lines where client_name = 'בדיקת null') = 'staff', 'received_by null — the practitioner');
+select pg_temp.refused_with(format('select public.staff_ledger_line_add_as(%L, %L, gen_random_uuid(), %L, %L, null, null, %L, 10, %L, null, %L)', :'KAR', :'A', :'STK', '2026-11-10', 'x', 'cash', 'sagit'),
+  'ledger_received_by', 'only staff or owner');
+select pg_temp.check(public.staff_ledger_day_as(:'OA', :'A', :'STK', '2026-11-11') -> 'totals' -> 'by_receiver' =
+  '{"staff": {"cash": 800.00, "bit": 0, "paybox": 0, "credit": 0, "transfer": 1000000.00, "total": 1000800.00, "count": 2},
+    "owner": {"cash": 0, "bit": 0, "paybox": 200.00, "credit": 0, "transfer": 0, "total": 200.00, "count": 1}}'::jsonb,
+  'the day by receiver: Karin 800 cash (+ the large line, still active here), the owner 200 PayBox');
+select pg_temp.check((public.staff_ledger_day_as(:'OA', :'A', :'STK', '2026-11-11') -> 'lines' -> 1 ->> 'received_by') is not null, 'a line says who received it');
 -- cancelling
 select pg_temp.refused_with(format('select public.staff_ledger_line_cancel_as(%L, %L, %L, null)', :'GAL', :'A', :'L2'), 'not allowed', 'Gal does not cancel Karin''s line');
 select pg_temp.refused_with(format('select public.staff_ledger_line_cancel_as(%L, %L, %L, null)', :'OB', :'B', :'L2'), 'not allowed', 'not through another business');
@@ -356,11 +380,15 @@ select pg_temp.check((select l.cancelled_at = c.cancelled_at and l.cancel_reason
   'cancelling again changes nothing');
 select pg_temp.check((select cancel_reason is null and cancelled_by = :'OA' from public.staff_ledger_lines where id = :'L6'), 'a cancel without a reason');
 insert into r select 'd1b', public.staff_ledger_day_as(:'KAR', :'A', :'STK', '2026-11-10');
-select pg_temp.check((select v -> 'totals' from r where k = 'd1b') = '{"cash": 120.00, "bit": 200.00, "paybox": 50.00, "credit": 600.00, "transfer": 0, "total": 970.00, "count": 4}'::jsonb,
+select pg_temp.check((select (v -> 'totals') - 'by_receiver' from r where k = 'd1b') = '{"cash": 120.00, "bit": 200.00, "paybox": 50.00, "credit": 600.00, "transfer": 0, "total": 970.00, "count": 4}'::jsonb,
   'the day''s totals by method — active lines only, to the agora');
+select pg_temp.check((select v -> 'totals' -> 'by_receiver' from r where k = 'd1b') =
+  '{"staff": {"cash": 120.00, "bit": 200.00, "paybox": 0, "credit": 600.00, "transfer": 0, "total": 920.00, "count": 3},
+    "owner": {"cash": 0, "bit": 0, "paybox": 50.00, "credit": 0, "transfer": 0, "total": 50.00, "count": 1}}'::jsonb,
+  'the day''s totals by who received the money (a cancelled line out of both)');
 select pg_temp.check((select jsonb_agg(x ->> 'id') from r, jsonb_array_elements(v -> 'lines') x where k = 'd1b') = jsonb_build_array(:'L1', :'L2', :'L3', :'L4', :'L5'),
   'the day''s lines — the cancelled one too');
-select pg_temp.check((select x @> '{"cancelled": true, "cancel_reason": "נרשם פעמיים", "method": "cash"}'::jsonb and x ->> 'amount' = '160.00'
+select pg_temp.check((select x @> '{"cancelled": true, "cancel_reason": "נרשם פעמיים", "method": "cash", "received_by": "staff"}'::jsonb and x ->> 'amount' = '160.00'
                         from r, jsonb_array_elements(v -> 'lines') x where k = 'd1b' and x ->> 'id' = :'L2'), 'a cancelled line is marked');
 select pg_temp.su();
 -- never edited — not even by the database owner
@@ -380,9 +408,14 @@ select pg_temp.check((select v -> 'days' = jsonb_build_array(jsonb_build_object(
                                                        jsonb_build_object('date', '2026-11-11', 'day_fee', 420.00, 'note', ''))
                         and (v ->> 'days_count')::int = 2 and v ->> 'day_fees_total' = '800.00' and v ->> 'month' = '2026-11-01' from r where k = 'm11'),
   'the month: the worked days with their fee, their count and the sum of the fees');
-select pg_temp.check((select v -> 'totals' from r where k = 'm11') = '{"cash": 120.00, "bit": 200.00, "paybox": 50.00, "credit": 600.00, "transfer": 0, "total": 970.00, "count": 4}'::jsonb,
+select pg_temp.check((select (v -> 'totals') - 'by_receiver' from r where k = 'm11') = '{"cash": 920.00, "bit": 200.00, "paybox": 250.00, "credit": 600.00, "transfer": 0, "total": 1970.00, "count": 6}'::jsonb,
   'the month''s money by method and in all (cancelled lines out)');
-select pg_temp.check((select jsonb_array_length(v -> 'lines') from r where k = 'm11') = 6, 'the month''s lines (the cancelled too)');
+select pg_temp.check((select v -> 'totals' -> 'by_receiver' from r where k = 'm11') =
+  '{"staff": {"cash": 920.00, "bit": 200.00, "paybox": 0, "credit": 600.00, "transfer": 0, "total": 1720.00, "count": 4},
+    "owner": {"cash": 0, "bit": 0, "paybox": 250.00, "credit": 0, "transfer": 0, "total": 250.00, "count": 2}}'::jsonb
+                 and (select v ->> 'owner_label' from r where k = 'm11') = 'בעלת העסק',
+  'the month by who received it: Karin 1720, the owner 250; the owner''s label');
+select pg_temp.check((select jsonb_array_length(v -> 'lines') from r where k = 'm11') = 8, 'the month''s lines (the cancelled too)');
 select pg_temp.check((select v -> 'punches' from r where k = 'm11') = jsonb_build_array(jsonb_build_object('date', '2026-11-10', 'appointment_id', :'AK1',
                         'start_at', '2026-11-10 10:00 Asia/Jerusalem'::timestamptz, 'lead_id', :'NOA', 'client_name', 'נועה כהן',
                         'service_name', 'לייזר רגליים', 'package_id', :'PK', 'card_name', 'סדרת לייזר 6')),
@@ -439,12 +472,46 @@ select pg_temp.check((select approved_at > (select approved_at from ap) and reop
                        where business_id = :'A' and staff_id = :'STK' and month = '2026-11-01'), 'the new approval is after the reopening');
 select pg_temp.refused_with(format('select public.staff_ledger_line_add_as(%L, %L, gen_random_uuid(), %L, %L, null, null, %L, 10, %L, null)', :'KAR', :'A', :'STK', '2026-11-10', 'x', 'cash'),
   'ledger_month_locked', 'locked again: no new line');
-select pg_temp.check(public.staff_ledger_month_as(:'KAR', :'A', :'STK', '2026-11-01') -> 'totals' ->> 'total' = '1010.00'
-                 and public.staff_ledger_month_as(:'KAR', :'A', :'STK', '2026-11-01') ->> 'day_fees_total' = '780.00', 'the month after reopening: 970 + 40, fees 380 + 400');
+select pg_temp.check(public.staff_ledger_month_as(:'KAR', :'A', :'STK', '2026-11-01') -> 'totals' ->> 'total' = '2010.00'
+                 and public.staff_ledger_month_as(:'KAR', :'A', :'STK', '2026-11-01') ->> 'day_fees_total' = '780.00', 'the month after reopening: 1970 + 40, fees 380 + 400');
 select pg_temp.check((select array_agg(action order by id) from public.staff_ledger_events where entity = 'month' and staff_id = :'STK' and day = '2026-11-01')
                      = array['approved', 'reopened', 'approved'], 'the month''s log: approved, reopened, approved');
 select pg_temp.check((select reason = 'שורה חסרה' and actor = :'OA' from public.staff_ledger_events where entity = 'month' and action = 'reopened' and staff_id = :'STK'),
   'the reopening''s reason and who');
+
+-- ---- 7b. the owner removes a client "from everyone": the names go, the money stays (an approved month too) ---------------
+create temp table money_before as select id, amount, method, received_by, day, appointment_id, cancelled_at, cancelled_by, cancel_reason, staff_id
+  from public.staff_ledger_lines where business_id = :'A';
+grant all on money_before to service_role;
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_as(%L, %L, %L)', :'KAR', :'A', :'NOA'), 'not allowed', 'Karin does not remove a client');
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_as(%L, %L, %L)', :'GAL', :'A', :'NOA'), 'not allowed', 'nor another calendar member');
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_as(%L, %L, %L)', :'ED', :'A', :'NOA'), 'not allowed', 'nor an editor');
+select pg_temp.refused_with(format('select public.staff_ledger_client_scrub_as(%L, %L, %L)', :'OB', :'A', :'NOA'), 'not allowed', 'nor another business''s owner');
+select pg_temp.check(public.staff_ledger_client_scrub_as(:'OB', :'B', :'NOA') = 0, 'through B: none of A''s lines');
+select pg_temp.check((public.staff_ledger_month_as(:'OA', :'A', :'STK', '2026-11-01') -> 'approval' ->> 'locked')::boolean, 'November is approved (locked)');
+select pg_temp.check(public.staff_ledger_client_scrub_as(:'OA', :'A', :'NOA') = 3, 'the owner removes Noa: her three lines (October, and the locked November, the cancelled too)');
+select pg_temp.check(not exists (select 1 from public.staff_ledger_lines where business_id = :'A' and (lead_id = :'NOA' or client_name like '%נועה%')),
+  'no line names Noa or keeps her card');
+select pg_temp.check((select count(*) from public.staff_ledger_lines where id in (:'L1', :'L2', :'L7') and client_name = 'לקוח/ה שנמחק/ה' and lead_id is null) = 3, 'their name is "לקוח/ה שנמחק/ה"');
+select pg_temp.check((select count(*) from (select id, amount, method, received_by, day, appointment_id, cancelled_at, cancelled_by, cancel_reason, staff_id
+                        from public.staff_ledger_lines where business_id = :'A' except select * from money_before) x) = 0
+                 and (select appointment_id from public.staff_ledger_lines where id = :'L1') = :'AK1'::uuid,
+  'amounts, methods, receivers, days, appointments and cancellations unchanged');
+select pg_temp.check(public.staff_ledger_month_as(:'OA', :'A', :'STK', '2026-11-01') -> 'totals' ->> 'total' = '2010.00', 'the month''s money unchanged');
+select pg_temp.check((select details -> 'line_ids' = to_jsonb(array(select unnest(array[:'L1', :'L2', :'L7']::uuid[]) x order by x)) and actor = :'OA'
+                        from public.staff_ledger_events where action = 'client_scrub' and business_id = :'A'), 'logged once, with the line ids');
+select pg_temp.check(not exists (select 1 from public.staff_ledger_events e where e.business_id = :'A' and e::text like '%נועה%'), 'the name is nowhere in the log');
+select pg_temp.check(public.staff_ledger_client_scrub_as(:'OA', :'A', :'NOA') = 0, 'again — 0');
+select pg_temp.check((select count(*) from public.staff_ledger_events where action = 'client_scrub' and business_id = :'A') = 1, 'nothing more logged');
+select pg_temp.check((select count(*) from public.staff_ledger_lines where lead_id = :'DAN') = 4, 'another client''s lines untouched');
+select pg_temp.su();
+select pg_temp.refused_with(format('update public.staff_ledger_lines set client_name = %L where id = %L', 'שם אחר', :'L1'), 'ledger_line', 'the name never changes otherwise');
+select set_config('dp.ledger_scrub', 'on', true);
+select pg_temp.refused_with(format('update public.staff_ledger_lines set amount = 1, client_name = %L, lead_id = null where id = %L', 'לקוח/ה שנמחק/ה', :'L3'), 'ledger_line',
+  'even with the flag: never the amount');
+select pg_temp.refused_with(format('update public.staff_ledger_lines set client_name = %L where id = %L', 'שם אחר', :'L3'), 'ledger_line', 'even with the flag: only the removed name');
+select set_config('dp.ledger_scrub', '', true);
+select pg_temp.as_(null, 'service_role');
 
 -- ---- 8. the settings ---------------------------------------------------------------------------------------------------------
 select pg_temp.refused_with(format('select public.staff_ledger_settings_as(%L, %L, null, array[%L, %L]::uuid[])', :'OA', :'A', :'STK', :'STN'), 'ledger_staff', 'not a practitioner');
@@ -461,7 +528,20 @@ select pg_temp.check((select v -> 'staff_ids' = to_jsonb(array[:'STK', :'STX']::
                         from r where k = 's1'), 'the owner chooses the practitioners (once each); the list of the business''s practitioners');
 select pg_temp.check(public.staff_ledger_role(:'GAL', :'A', :'STG') is null and public.staff_ledger_role(:'OA', :'A', :'STX') = 'owner', 'taken off — closed; put on — open');
 select pg_temp.check((select actor from public.staff_ledger_events where entity = 'settings' and business_id = :'A' order by id desc limit 1) = :'OA', 'the settings'' log names the owner');
+-- the owner's side's name
+select pg_temp.refused_with(format('select public.staff_ledger_settings_as(%L, %L, null, null, %L)', :'KAR', :'A', 'קרין'), 'not allowed', 'Karin does not name the owner''s side');
+select pg_temp.refused_with(format('select public.staff_ledger_settings_as(%L, %L, null, null, %L)', :'OA', :'A', '   '), 'ledger_owner_label', 'an empty label');
+select pg_temp.refused_with(format('select public.staff_ledger_settings_as(%L, %L, null, null, repeat(%L, 41))', :'OA', :'A', 'ש'), 'ledger_owner_label', 'a label up to 40');
+select pg_temp.check(public.staff_ledger_settings_as(:'OA', :'A', null, null, '  שגית  ') @> '{"owner_label": "שגית", "day_fee": 420.00}'::jsonb,
+  'the owner names her side (trimmed); the fee unchanged');
+select pg_temp.check(public.staff_ledger_settings_as(:'OA', :'A') ->> 'owner_label' = 'שגית', 'null — unchanged');
+select pg_temp.check(public.staff_ledger_me_as(:'KAR', :'A') ->> 'owner_label' = 'שגית'
+                 and public.staff_ledger_day_as(:'KAR', :'A', :'STK', '2026-11-10') ->> 'owner_label' = 'שגית'
+                 and public.staff_ledger_month_as(:'KAR', :'A', :'STK', '2026-11-10') ->> 'owner_label' = 'שגית', 'the label in me, the day and the month');
+select pg_temp.check(public.staff_ledger_me_as(:'OB', :'B') ->> 'owner_label' = 'בעלת העסק', 'B keeps its own label');
 select pg_temp.su();
+select pg_temp.refused_with(format('update public.staff_ledger_settings set owner_label = %L where business_id = %L', ' x', :'A'), 'owner_label_check', 'the SQL Editor too: a trimmed label');
+select pg_temp.refused_with(format('update public.staff_ledger_lines set received_by = %L where id = %L', 'owner', :'L1'), 'ledger_line', 'who received it never changes');
 -- the super admin switches it off (SQL Editor): every door closes
 update public.staff_ledger_settings set enabled = false where business_id = :'A';
 select pg_temp.as_(null, 'service_role');

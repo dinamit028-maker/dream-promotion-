@@ -18,7 +18,8 @@
 --   3. staff_ledger_lines — money the practitioner took: id fixed on the device (a retry returns the same row), the day, an
 --      optional appointment (that staff's, of that business, on that Israel day), an optional client card, the client's
 --      name (from the card / the appointment, else required), amount (> 0, ≤ 1,000,000, exactly to the agora), method
---      (cash / bit / paybox / credit / transfer), a note. Never edited — only cancelled (once; reason optional).
+--      (cash / bit / paybox / credit / transfer), who received it (received_by: the practitioner 'staff' or the
+--      owner 'owner' — owner_label in the settings names that side), a note. Never edited — only cancelled (once; reason optional).
 --   4. staff_ledger_months — the owner's approval of a month (approved_at / by), reopened (reopened_at / by / reason).
 --      Locked = approved and not reopened after that approval. A locked month refuses any insert / cancel / change of a
 --      day or a line in it — in the database (trigger), whoever writes.
@@ -36,12 +37,15 @@
 --        staff_ledger_day_as(user, business, staff, day)                               → jsonb
 --        staff_ledger_day_set_as(user, business, staff, day, worked, reason, note)     → jsonb (the day)
 --        staff_ledger_day_fee_as(user, business, staff, day, fee, reason)              → jsonb (the day)       owner only
---        staff_ledger_line_add_as(user, business, id, staff, day, appointment, lead, client_name, amount, method, note) → uuid
+--        staff_ledger_line_add_as(user, business, id, staff, day, appointment, lead, client_name, amount, method, note,
+--                                 received_by default 'staff') → uuid
 --        staff_ledger_line_cancel_as(user, business, id, reason)                       → void
 --        staff_ledger_month_as(user, business, staff, month)                           → jsonb
 --        staff_ledger_month_approve_as(user, business, staff, month)                   → jsonb (the approval)  owner only
 --        staff_ledger_month_reopen_as(user, business, staff, month, reason)            → jsonb (the approval)  owner only
---        staff_ledger_settings_as(user, business, day_fee, staff_ids)                  → jsonb (the settings)  owner only
+--        staff_ledger_settings_as(user, business, day_fee, staff_ids, owner_label)     → jsonb (the settings)  owner only
+--        staff_ledger_client_scrub_as(user, business, lead)                            → int (lines changed)   owner only
+--          — "remove the client from everyone": the client card's lines lose the name (also in an approved month)
 --      Dates by Israel time (il_today(), at time zone 'Asia/Jerusalem'); money numeric(10,2), exact.
 --
 -- Replaces no function. Runs after 20261226009300 (client_package_uses.appointment_id) — it stops at the top, changing
@@ -133,6 +137,20 @@ create table if not exists public.staff_ledger_events (
   actor       uuid,
   at          timestamptz not null default clock_timestamp()
 );
+-- who received the money of a line: the practitioner ('staff') or the business's owner ('owner') — the owner's decision of
+-- 27.12.2026 (a client may pay part to each). The owner's side is shown by the settings' owner_label; the staff's by her name.
+alter table public.staff_ledger_lines add column if not exists received_by text not null default 'staff';
+alter table public.staff_ledger_settings add column if not exists owner_label text not null default 'בעלת העסק';
+alter table public.staff_ledger_events add column if not exists details jsonb;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'staff_ledger_lines_received_by_check' and conrelid = 'public.staff_ledger_lines'::regclass) then
+    alter table public.staff_ledger_lines add constraint staff_ledger_lines_received_by_check check (received_by in ('staff', 'owner'));
+  end if;
+  if not exists (select 1 from pg_constraint where conname = 'staff_ledger_settings_owner_label_check' and conrelid = 'public.staff_ledger_settings'::regclass) then
+    alter table public.staff_ledger_settings add constraint staff_ledger_settings_owner_label_check
+      check (owner_label = btrim(owner_label) and length(owner_label) between 1 and 40);
+  end if;
+end $$;
 create index if not exists staff_ledger_events_business_idx on public.staff_ledger_events (business_id, staff_id, at desc);
 
 -- the appointments of a practitioner on a day (the day screen)
@@ -230,10 +248,19 @@ revoke execute on function public.staff_ledger_days_guard() from public, anon, a
 create or replace trigger b_staff_ledger_days_guard before insert or update on public.staff_ledger_days
   for each row execute function public.staff_ledger_days_guard();
 
--- a line is never edited: the one change is its cancellation, once
+-- a line is never edited: the one change is its cancellation, once. The one exception: the owner's "remove the client from
+-- everyone" (staff_ledger_client_scrub_as sets dp.ledger_scrub for its own update) — the name becomes 'לקוח/ה שנמחק/ה' and the
+-- client card's id goes, nothing else; it is allowed in an approved month too.
 create or replace function public.staff_ledger_lines_guard() returns trigger
 language plpgsql security definer set search_path = public as $$
 begin
+  if tg_op = 'UPDATE' and coalesce(current_setting('dp.ledger_scrub', true), '') = 'on' then
+    if new.client_name <> 'לקוח/ה שנמחק/ה' or new.lead_id is not null
+       or (to_jsonb(new) - 'client_name' - 'lead_id') is distinct from (to_jsonb(old) - 'client_name' - 'lead_id') then
+      raise exception 'ledger_line: a client''s removal changes only the name and the client card' using errcode = '22023';
+    end if;
+    return new;
+  end if;
   if tg_op = 'UPDATE' then
     if old.cancelled_at is not null or new.cancelled_at is null
        or (to_jsonb(new) - 'cancelled_at' - 'cancelled_by' - 'cancel_reason')
@@ -309,10 +336,13 @@ begin
       end if;
     end if;
   elsif tg_table_name = 'staff_ledger_lines' then
-    insert into public.staff_ledger_events (business_id, staff_id, entity, row_id, day, action, reason, actor)
+    -- a client's removal is logged once by its function (the line ids, never the name)
+    if tg_op = 'UPDATE' and coalesce(current_setting('dp.ledger_scrub', true), '') = 'on' then return null; end if;
+    insert into public.staff_ledger_events (business_id, staff_id, entity, row_id, day, action, reason, actor, details)
     values (new.business_id, new.staff_id, 'line', new.id, new.day,
             case when tg_op = 'INSERT' then 'added' else 'cancelled' end,
-            case when tg_op = 'INSERT' then null else new.cancel_reason end, who);
+            case when tg_op = 'INSERT' then null else new.cancel_reason end, who,
+            jsonb_build_object('received_by', new.received_by));
   elsif tg_table_name = 'staff_ledger_months' then
     if new.approved_at is distinct from (case when tg_op = 'INSERT' then null else old.approved_at end) then
       insert into public.staff_ledger_events (business_id, staff_id, entity, day, action, actor)
@@ -370,7 +400,7 @@ declare g public.staff_ledger_settings; v_owner boolean; staff jsonb;
 begin
   select * into g from public.staff_ledger_settings where business_id = p_business;
   if not found or not g.enabled or p_user is null or not public.business_is_active(p_business) then
-    return jsonb_build_object('enabled', false, 'is_owner', false, 'day_fee', null, 'staff', '[]'::jsonb);
+    return jsonb_build_object('enabled', false, 'is_owner', false, 'day_fee', null, 'owner_label', null, 'staff', '[]'::jsonb);
   end if;
   v_owner := public.staff_ledger_owner(p_user, p_business);
   select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name) order by s.name, s.id), '[]'::jsonb) into staff
@@ -378,9 +408,9 @@ begin
    where s.business_id = p_business and s.active and s.id = any (g.staff_ids)
      and public.staff_ledger_role(p_user, p_business, s.id) is not null;
   if not v_owner and staff = '[]'::jsonb then
-    return jsonb_build_object('enabled', false, 'is_owner', false, 'day_fee', null, 'staff', '[]'::jsonb);
+    return jsonb_build_object('enabled', false, 'is_owner', false, 'day_fee', null, 'owner_label', null, 'staff', '[]'::jsonb);
   end if;
-  return jsonb_build_object('enabled', true, 'is_owner', v_owner, 'day_fee', g.day_fee, 'staff', staff);
+  return jsonb_build_object('enabled', true, 'is_owner', v_owner, 'day_fee', g.day_fee, 'owner_label', g.owner_label, 'staff', staff);
 end $$;
 revoke execute on function public.staff_ledger_me_as(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.staff_ledger_me_as(uuid, uuid) to service_role;
@@ -389,7 +419,7 @@ grant execute on function public.staff_ledger_me_as(uuid, uuid) to service_role;
 create or replace function public.staff_ledger_line_json(l public.staff_ledger_lines) returns jsonb
 language sql stable set search_path = public as $$
   select jsonb_build_object('id', l.id, 'day', l.day, 'appointment_id', l.appointment_id, 'lead_id', l.lead_id,
-           'client_name', l.client_name, 'amount', l.amount, 'method', l.method, 'note', l.note,
+           'client_name', l.client_name, 'amount', l.amount, 'method', l.method, 'received_by', l.received_by, 'note', l.note,
            'created_by', l.created_by, 'created_at', l.created_at, 'cancelled', l.cancelled_at is not null,
            'cancelled_at', l.cancelled_at, 'cancelled_by', l.cancelled_by, 'cancel_reason', l.cancel_reason);
 $$;
@@ -406,19 +436,29 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke execute on function public.staff_ledger_day_json(uuid, uuid, date) from public, anon, authenticated;
 
--- the active lines' totals by method, from p_from to p_to (inclusive): every method's key, 0 when none
+-- the active lines' totals by method, from p_from to p_to (inclusive): every method's key, 0 when none — in all, and by who
+-- received the money (by_receiver.staff / by_receiver.owner, the same keys)
 create or replace function public.staff_ledger_totals(p_business uuid, p_staff uuid, p_from date, p_to date) returns jsonb
 language sql stable security definer set search_path = public as $$
-  select jsonb_build_object(
-    'cash',     coalesce(sum(l.amount) filter (where l.method = 'cash'), 0)::numeric(12,2),
-    'bit',      coalesce(sum(l.amount) filter (where l.method = 'bit'), 0)::numeric(12,2),
-    'paybox',   coalesce(sum(l.amount) filter (where l.method = 'paybox'), 0)::numeric(12,2),
-    'credit',   coalesce(sum(l.amount) filter (where l.method = 'credit'), 0)::numeric(12,2),
-    'transfer', coalesce(sum(l.amount) filter (where l.method = 'transfer'), 0)::numeric(12,2),
-    'total',    coalesce(sum(l.amount), 0)::numeric(12,2),
-    'count',    count(*)::int)
-    from public.staff_ledger_lines l
-   where l.business_id = p_business and l.staff_id = p_staff and l.day between p_from and p_to and l.cancelled_at is null;
+  with l as (
+    select x.amount, x.method, x.received_by from public.staff_ledger_lines x
+     where x.business_id = p_business and x.staff_id = p_staff and x.day between p_from and p_to and x.cancelled_at is null),
+  t as (
+    select r.who,
+           jsonb_build_object(
+             'cash',     coalesce(sum(l.amount) filter (where l.method = 'cash'), 0)::numeric(12,2),
+             'bit',      coalesce(sum(l.amount) filter (where l.method = 'bit'), 0)::numeric(12,2),
+             'paybox',   coalesce(sum(l.amount) filter (where l.method = 'paybox'), 0)::numeric(12,2),
+             'credit',   coalesce(sum(l.amount) filter (where l.method = 'credit'), 0)::numeric(12,2),
+             'transfer', coalesce(sum(l.amount) filter (where l.method = 'transfer'), 0)::numeric(12,2),
+             'total',    coalesce(sum(l.amount), 0)::numeric(12,2),
+             'count',    count(l.amount)::int) as v
+      from (values ('all'), ('staff'), ('owner')) r(who)
+      left join l on r.who = 'all' or l.received_by = r.who
+     group by r.who)
+  select (select v from t where who = 'all')
+         || jsonb_build_object('by_receiver', jsonb_build_object('staff', (select v from t where who = 'staff'),
+                                                                 'owner', (select v from t where who = 'owner')));
 $$;
 revoke execute on function public.staff_ledger_totals(uuid, uuid, date, date) from public, anon, authenticated;
 
@@ -461,6 +501,7 @@ begin
   select coalesce(jsonb_agg(public.staff_ledger_line_json(x) order by x.created_at, x.id), '[]'::jsonb) into lines
     from public.staff_ledger_lines x where x.business_id = p_business and x.staff_id = p_staff and x.day = p_day;
   return jsonb_build_object('staff_id', p_staff, 'staff_name', sname, 'date', p_day, 'role', who,
+           'owner_label', (select g.owner_label from public.staff_ledger_settings g where g.business_id = p_business),
            'locked', public.staff_ledger_locked(p_business, p_staff, p_day),
            'day', public.staff_ledger_day_json(p_business, p_staff, p_day),
            'appointments', appts, 'lines', lines,
@@ -536,7 +577,8 @@ grant execute on function public.staff_ledger_day_fee_as(uuid, uuid, uuid, date,
 -- ---- 8. the lines -------------------------------------------------------------------------------------------------------------
 -- p_id is fixed on the device: the same id again returns it (whatever else was sent), if it is this business's and staff's.
 create or replace function public.staff_ledger_line_add_as(p_user uuid, p_business uuid, p_id uuid, p_staff uuid, p_day date,
-  p_appointment uuid, p_lead uuid, p_client_name text, p_amount numeric, p_method text, p_note text) returns uuid
+  p_appointment uuid, p_lead uuid, p_client_name text, p_amount numeric, p_method text, p_note text,
+  p_received_by text default 'staff') returns uuid
 language plpgsql security definer set search_path = public as $$
 declare got record; v_lead uuid := p_lead; v_alead uuid; v_aname text; cname text; lname text; v_note text := btrim(coalesce(p_note, ''));
 begin
@@ -557,6 +599,10 @@ begin
     raise exception 'ledger_method: cash, bit, paybox, credit or transfer' using errcode = '22023';
   end if;
   if length(v_note) > 300 then raise exception 'ledger_note: up to 300 characters' using errcode = '22023'; end if;
+  -- who received it: the practitioner or the owner (either side, from either of them); null = the practitioner
+  if coalesce(p_received_by, 'staff') not in ('staff', 'owner') then
+    raise exception 'ledger_received_by: staff or owner' using errcode = '22023';
+  end if;
   if p_appointment is not null then
     select x.lead_id, x.name into v_alead, v_aname from public.appointments x
      where x.id = p_appointment and x.business_id = p_business and x.staff_id = p_staff
@@ -579,8 +625,10 @@ begin
     raise exception 'ledger_client_name: the client''s name (up to 120 characters)' using errcode = '22023';
   end if;
   perform set_config('dp.ledger_actor', p_user::text, true);
-  insert into public.staff_ledger_lines (id, business_id, staff_id, day, appointment_id, lead_id, client_name, amount, method, note, created_by)
-  values (p_id, p_business, p_staff, p_day, p_appointment, v_lead, btrim(cname), p_amount, p_method, v_note, p_user)
+  insert into public.staff_ledger_lines (id, business_id, staff_id, day, appointment_id, lead_id, client_name, amount, method, note,
+                                         received_by, created_by)
+  values (p_id, p_business, p_staff, p_day, p_appointment, v_lead, btrim(cname), p_amount, p_method, v_note,
+          coalesce(p_received_by, 'staff'), p_user)
   on conflict (id) do nothing;
   -- a retry that raced this one: the line must be this business's and staff's
   if not exists (select 1 from public.staff_ledger_lines x where x.id = p_id and x.business_id = p_business and x.staff_id = p_staff) then
@@ -588,8 +636,8 @@ begin
   end if;
   return p_id;
 end $$;
-revoke execute on function public.staff_ledger_line_add_as(uuid, uuid, uuid, uuid, date, uuid, uuid, text, numeric, text, text) from public, anon, authenticated;
-grant execute on function public.staff_ledger_line_add_as(uuid, uuid, uuid, uuid, date, uuid, uuid, text, numeric, text, text) to service_role;
+revoke execute on function public.staff_ledger_line_add_as(uuid, uuid, uuid, uuid, date, uuid, uuid, text, numeric, text, text, text) from public, anon, authenticated;
+grant execute on function public.staff_ledger_line_add_as(uuid, uuid, uuid, uuid, date, uuid, uuid, text, numeric, text, text, text) to service_role;
 
 -- cancel a line (once; again = nothing). The reason is optional. A locked month refuses it (the trigger).
 create or replace function public.staff_ledger_line_cancel_as(p_user uuid, p_business uuid, p_id uuid, p_reason text default null) returns void
@@ -642,6 +690,7 @@ begin
      and a.start_at >= (m0::timestamp at time zone 'Asia/Jerusalem')
      and a.start_at <  ((m1 + 1)::timestamp at time zone 'Asia/Jerusalem');
   return jsonb_build_object('staff_id', p_staff, 'staff_name', sname, 'month', m0, 'role', who,
+           'owner_label', (select g.owner_label from public.staff_ledger_settings g where g.business_id = p_business),
            'days', days, 'days_count', dcount, 'day_fees_total', dsum,
            'totals', public.staff_ledger_totals(p_business, p_staff, m0, m1),
            'lines', lines, 'punches', punches,
@@ -703,9 +752,9 @@ grant execute on function public.staff_ledger_month_reopen_as(uuid, uuid, uuid, 
 -- ---- 10. the settings: the owner sets the fee and the practitioners (never enabled — the super admin's) ------------------------
 -- null = unchanged. staff_ids: the whole list (only active practitioners of the business may be added).
 create or replace function public.staff_ledger_settings_as(p_user uuid, p_business uuid, p_day_fee numeric default null,
-  p_staff_ids uuid[] default null) returns jsonb
+  p_staff_ids uuid[] default null, p_owner_label text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare g public.staff_ledger_settings;
+declare g public.staff_ledger_settings; v_label text := btrim(p_owner_label);
 begin
   if not public.staff_ledger_owner(p_user, p_business) then raise exception 'not allowed' using errcode = '42501'; end if;
   if p_day_fee is not null and (p_day_fee < 0 or p_day_fee > 100000 or p_day_fee <> round(p_day_fee, 2)) then
@@ -714,14 +763,19 @@ begin
   if p_staff_ids is not null and (cardinality(p_staff_ids) > 50 or array_position(p_staff_ids, null) is not null) then
     raise exception 'ledger_staff: up to 50 practitioners' using errcode = '22023';
   end if;
+  if p_owner_label is not null and (length(v_label) < 1 or length(v_label) > 40) then
+    raise exception 'ledger_owner_label: 1 to 40 characters' using errcode = '22023';
+  end if;
   perform set_config('dp.ledger_actor', p_user::text, true);
   select * into g from public.staff_ledger_settings where business_id = p_business for update;
   if (p_day_fee is not null and p_day_fee is distinct from g.day_fee)
-     or (p_staff_ids is not null and array(select distinct x from unnest(p_staff_ids) x order by x) is distinct from g.staff_ids) then
-    update public.staff_ledger_settings set day_fee = coalesce(p_day_fee, day_fee), staff_ids = coalesce(p_staff_ids, staff_ids)
+     or (p_staff_ids is not null and array(select distinct x from unnest(p_staff_ids) x order by x) is distinct from g.staff_ids)
+     or (v_label is not null and v_label is distinct from g.owner_label) then
+    update public.staff_ledger_settings set day_fee = coalesce(p_day_fee, day_fee), staff_ids = coalesce(p_staff_ids, staff_ids),
+           owner_label = coalesce(v_label, owner_label)
      where business_id = p_business returning * into g;
   end if;
-  return jsonb_build_object('enabled', g.enabled, 'day_fee', g.day_fee, 'updated_by', g.updated_by, 'updated_at', g.updated_at,
+  return jsonb_build_object('enabled', g.enabled, 'day_fee', g.day_fee, 'owner_label', g.owner_label, 'updated_by', g.updated_by, 'updated_at', g.updated_at,
            'staff_ids', to_jsonb(g.staff_ids),
            'staff', (select coalesce(jsonb_agg(jsonb_build_object('id', s.id, 'name', s.name, 'active', s.active,
                                                                   'practitioner', s.practitioner, 'in_ledger', s.id = any (g.staff_ids))
@@ -729,13 +783,43 @@ begin
                        from public.lead_staff s
                       where s.business_id = p_business and ((s.active and s.practitioner) or s.id = any (g.staff_ids))));
 end $$;
-revoke execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[]) from public, anon, authenticated;
-grant execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[]) to service_role;
+revoke execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[], text) from public, anon, authenticated;
+grant execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[], text) to service_role;
+
+-- ---- 11. the owner removes a client "from everyone": the ledger's lines of that client card lose the name ----------------------
+-- Only the business's owner (role owner, access full) — whether or not the ledger is on, and whether or not the client card is
+-- still there (lead_id is a plain uuid). Without it, a removed client's lines keep the name (the history stays with the staff).
+-- The amounts, methods, receivers, days, appointments and cancellations stay; approved months too (the one change a lock
+-- allows). Logged once: entity 'line', action 'client_scrub', the line ids (never the name). Again → 0.
+create or replace function public.staff_ledger_client_scrub_as(p_user uuid, p_business uuid, p_lead uuid) returns integer
+language plpgsql security definer set search_path = public as $$
+declare ids uuid[];
+begin
+  if p_user is null or p_business is null or p_lead is null
+     or not exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
+                       and m.role = 'owner' and m.access = 'full') then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  perform set_config('dp.ledger_actor', p_user::text, true), set_config('dp.ledger_scrub', 'on', true);
+  with x as (
+    update public.staff_ledger_lines set client_name = 'לקוח/ה שנמחק/ה', lead_id = null
+     where business_id = p_business and lead_id = p_lead
+    returning id)
+  select coalesce(array_agg(id order by id), '{}') into ids from x;
+  perform set_config('dp.ledger_scrub', '', true);
+  if cardinality(ids) > 0 then
+    insert into public.staff_ledger_events (business_id, entity, action, actor, details)
+    values (p_business, 'line', 'client_scrub', p_user, jsonb_build_object('line_ids', to_jsonb(ids), 'count', cardinality(ids)));
+  end if;
+  return cardinality(ids);
+end $$;
+revoke execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) to service_role;
 
 -- ============================================================================================================================
 -- Rollback (by hand, in the SQL Editor, only to undo it — in words; use Postgres's statements for removing objects):
 --   1. remove the eight triggers (b_staff_ledger_*_guard on the five tables, z_staff_ledger_*_log on four), then the functions
---      staff_ledger_settings_as, _month_reopen_as, _month_approve_as, _month_as, _line_cancel_as, _line_add_as, _day_fee_as,
+--      staff_ledger_client_scrub_as, staff_ledger_settings_as, _month_reopen_as, _month_approve_as, _month_as, _line_cancel_as, _line_add_as, _day_fee_as,
 --      _day_set_as, _day_as, _approval_json, _totals, _day_json, _line_json, _me_as, _role, _owner, _log, _events_guard,
 --      _months_guard, _lines_guard, _days_guard, _settings_guard, _month_gate, _locked, _actor.
 --   2. the five tables staff_ledger_events, _months, _lines, _days, _settings — export them first: they are the only copy of
