@@ -16,6 +16,8 @@ export const runtime = 'nodejs';
  * edits — are asked BEFORE the purge (client_file_signature_paths; the purge does not return them): if that fails nothing is
  * deleted. Right after the purge, client_session_edits_scrub empties the previous values of the gone sessions' edits — if
  * it fails the purge is still done (and answered as done): the automatic punch runs the same scrub every 5 minutes.
+ * 2.159.0 (migration 9400): `scrubLedger: true` ("delete from everyone") — after all the checks, before the purge, the client's
+ * name comes off the staff's end-of-day lines; a failure stops the purge (nothing is deleted).
  */
 const json = (status: number, body: unknown) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const bad = (message: string, code = 'bad_request', status = 400) => json(status, { code, message });
@@ -41,6 +43,16 @@ export async function POST(req: Request) {
   const sigMissing = sig.error && (sig.error.code === 'PGRST202' || sig.error.code === '42883');
   if (sig.error && !sigMissing) { logFail('client-file-purge', sig.error); return bad('המחיקה לא הצליחה — נסו שוב.', 'purge_failed', 500); }
   const signatures = sigMissing ? [] : ((sig.data ?? []) as string[]);
+
+  // 2.159.0: "למחוק גם מהרישומים של הצוות" — the client's name off the staff's end-of-day lines (staff_ledger_client_scrub_as,
+  // the owner only), only after every check above passed and before the purge: if it fails, nothing is purged
+  if (body?.scrubLedger === true) {
+    const sc = await db.rpc('staff_ledger_client_scrub_as', { p_user: userId, p_business: business, p_lead: l.id });
+    if (sc.error) {
+      logFail('client-file-purge-ledger', sc.error);
+      return bad('לא הצלחנו להוריד את השם מהרישומים של הצוות (סגירת יום) — תיק הלקוח לא נמחק. נסו שוב.', 'ledger_scrub_failed', sc.error.code === '42501' ? 403 : 500);
+    }
+  }
 
   const { data, error } = await db.rpc('client_file_purge', { p_user: userId, p_business: business, p_lead: l.id });
   if (error || !data) return bad('המחיקה לא הצליחה — נסו שוב.', 'purge_failed', 500);

@@ -368,6 +368,8 @@ async function main() {
       await l.getByRole('group', { name: 'קרין בדיקה קיבלה' }).getByText('₪1,010.50').waitFor();
       await l.getByText('לייזר רגליים 6').waitFor();
       await l.getByText('בוטלה: נרשם בטעות').waitFor();
+      // the month's list: "ביטול" on each active line while the month is open (4 active lines)
+      assert.equal(await l.getByRole('button', { name: /^ביטול השורה/ }).count(), 4);
       await fits(p, 'tablet month');
       await shot(p, 'tablet-owner-month');
       await axe(p, 'section[aria-labelledby="ledger-title"]', 'dark tablet: owner month');

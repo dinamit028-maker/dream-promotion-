@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { isCloudConfigured } from '@/lib/supabase/client';
+import { useApp } from '@/lib/store';
 import { loadLedgerMe } from './ledger-data';
 
 /**
@@ -9,13 +10,16 @@ import { loadLedgerMe } from './ledger-data';
  * the deletion. Shown only to the owner of a business that has "סגירת יום" on (me.enabled && me.isOwner); everyone else sees
  * the deletion exactly as before.
  */
-let cached: { at: number; owner: Promise<boolean> } | null = null;
-/** is the user the owner of a business with "סגירת יום" on — asked once a minute at most; any failure = no */
+let cached: { key: string; at: number; owner: Promise<boolean> } | null = null;
+/** is the user the owner of the business she works in, with "סגירת יום" on — asked once a minute at most for the same user and
+ *  business (a switch of business or user asks again); any failure = no */
 export function ledgerOwner(): Promise<boolean> {
   if (!isCloudConfigured) return Promise.resolve(false);
-  if (cached && Date.now() - cached.at < 60_000) return cached.owner;
+  const { userId, businessId } = useApp.getState();
+  const key = `${userId ?? ''}:${businessId ?? ''}`;
+  if (cached && cached.key === key && Date.now() - cached.at < 60_000) return cached.owner;
   const owner = loadLedgerMe().then((r) => r.ok && r.data.enabled === true && r.data.isOwner === true).catch(() => false);
-  cached = { at: Date.now(), owner };
+  cached = { key, at: Date.now(), owner };
   return owner;
 }
 

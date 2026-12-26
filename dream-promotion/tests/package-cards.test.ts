@@ -451,6 +451,36 @@ test('the scrub failing after the purge: the purge is still done and answered as
   assert.equal(tables.client_sessions.length, 0);
 });
 
+test('2.159.0 purge + "delete from everyone": the staff ledger is scrubbed only after the name check, before the purge; its failure stops it', async () => {
+  reset();
+  const { POST } = await import('../src/app/api/client-file/purge/route');
+  const purge = (confirmName: string, scrubLedger?: boolean) => POST(new Request('http://x/api/client-file/purge', { method: 'POST', headers: { authorization: `Bearer ${OWN}` },
+    body: JSON.stringify({ leadId: NOA, confirmName, ...(scrubLedger === undefined ? {} : { scrubLedger }) }) }));
+  const asked = () => calls.filter((c) => c.fn === 'staff_ledger_client_scrub_as');
+  // a wrong name: refused before anything — the ledger is never touched
+  const wrong = await purge('שם שגוי', true);
+  assert.equal(wrong.status, 400); assert.equal((await wrong.json()).code, 'confirm');
+  assert.equal(asked().length, 0, 'no scrub for a refused purge');
+  // the scrub fails: nothing is purged
+  failOn.staff_ledger_client_scrub_as = { code: 'XX000', message: 'boom' };
+  const failed = await purge('נועה', true);
+  assert.equal(failed.status, 500); const fb = await failed.json();
+  assert.equal(fb.code, 'ledger_scrub_failed'); assert.match(fb.message, /לא נמחק/); assert.doesNotMatch(fb.message, /boom/);
+  assert.ok(!calls.some((c) => c.fn === 'client_file_purge'), 'the purge did not run');
+  assert.equal(tables.client_sessions.length, 1);
+  delete failOn.staff_ledger_client_scrub_as;
+  // not ticked: no scrub; ticked: the scrub (the session's user and the work business) right before the purge
+  const order = calls.length;
+  assert.equal((await purge('נועה', true)).status, 200);
+  const fns = calls.slice(order).map((c) => c.fn).filter((f) => /staff_ledger_client_scrub_as|client_file_purge/.test(f));
+  assert.deepEqual(fns, ['staff_ledger_client_scrub_as', 'client_file_purge']);
+  assert.deepEqual(asked().at(-1)!.args, { p_user: OWN, p_business: B1, p_lead: NOA });
+  reset();
+  const before = calls.length;
+  assert.equal((await purge('נועה')).status, 200);
+  assert.ok(!calls.slice(before).some((c) => c.fn === 'staff_ledger_client_scrub_as'), 'not ticked: the staff keep the name');
+});
+
 test('saving a tracking row: the database replaces the params, so the route sends the whole row', async () => {
   reset();
   const png = await stroke();

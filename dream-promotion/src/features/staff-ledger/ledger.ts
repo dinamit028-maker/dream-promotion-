@@ -93,6 +93,8 @@ export interface LedgerLine {
   note: string; createdAt: string; cancelledAt: string | null; cancelReason: string;
   /** who received the money: the practitioner, or the business owner (2.159.0 — a client may pay part to each) */
   receivedBy: LedgerReceiver;
+  /** the database says its appointment is no longer on this day / practitioner (moved after the line was written) */
+  moved: boolean;
 }
 export interface LedgerDay {
   /** the fee kept on the day's row (null: no row yet — the settings' fee is the one a new day gets) */
@@ -143,6 +145,7 @@ export function toLine(r: any): LedgerLine {
     cancelledAt: r.cancelled_at ? str(r.cancelled_at) : null, cancelReason: str(r.cancel_reason),
     // a line from before the column: the practitioner's (as the database's default)
     receivedBy: r.received_by === 'owner' ? 'owner' : 'staff',
+    moved: r.moved === true,
   };
 }
 export function toDay(v: unknown): LedgerDay {
@@ -189,6 +192,15 @@ export const usedMethods = (t: Sums) => LEDGER_METHODS.filter((m) => t.byMethod[
 /** an appointment's lines (active first, each kind by the time written) */
 export const linesOf = (lines: LedgerLine[], appointmentId: string | null) =>
   lines.filter((l) => l.appointmentId === appointmentId).sort((a, b) => Number(Boolean(a.cancelledAt)) - Number(Boolean(b.cancelledAt)) || a.createdAt.localeCompare(b.createdAt));
+/**
+ * the lines of appointments that are not in the day's list any more (moved to another day or practitioner after the line was
+ * written — the database's `moved`, or an appointment id the day does not show): kept on the line's day, never hidden
+ */
+export const movedLines = (lines: LedgerLine[], appts: { id: string }[]) => {
+  const here = new Set(appts.map((a) => a.id));
+  return lines.filter((l) => l.appointmentId !== null && (l.moved || !here.has(l.appointmentId)))
+    .sort((a, b) => Number(Boolean(a.cancelledAt)) - Number(Boolean(b.cancelledAt)) || a.createdAt.localeCompare(b.createdAt));
+};
 /** an appointment that did not take place — shown greyed (lines may still be written: money taken for a late cancel) */
 export const notHeld = (status: string) => status === 'cancelled' || status === 'no_show';
 export const APPT_STATUS_HE: Record<string, string> = { cancelled: 'בוטל', no_show: 'לא הגיע/ה' };

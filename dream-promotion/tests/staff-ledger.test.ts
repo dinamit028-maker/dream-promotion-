@@ -375,11 +375,35 @@ test('route: "delete from everyone" — the owner takes the client\'s name off t
   assert.equal(tables.staff_ledger_lines.find((l) => l.id === L1).client_name, 'נועה בדיקה', 'nothing changed by a refusal');
   assert.equal((await post(OWN, { action: 'client.scrub', leadId: 'x' })).status, 400);
   const r = await post(OWN, { action: 'client.scrub', leadId: NOA });
-  assert.equal(r.status, 200); assert.equal(r.body.count, 1);
+  assert.equal(r.status, 200); assert.equal(r.body.count, 3, 'her line and her two appointments');
+  assert.ok(tables.appointments.filter((x) => x.lead_id === NOA).every((x) => x.name === 'לקוח/ה שנמחק/ה'), 'the appointments\' name too');
   assert.equal(lastArgs('staff_ledger_client_scrub_as').p_business, B1, 'the server\'s business');
   assert.equal(tables.staff_ledger_lines.find((l) => l.id === L1).client_name, 'לקוח/ה שנמחק/ה', 'also in an approved month');
   assert.equal(tables.staff_ledger_lines.find((l) => l.id === L2).client_name, 'מזדמנת', 'another client untouched');
   assert.equal((await post(OWN, { action: 'client.scrub', leadId: NOA })).body.count, 0, 'again: nothing left');
   installed = false;
   assert.equal((await post(OWN, { action: 'client.scrub', leadId: NOA })).body.code, 'not_ready');
+});
+
+test('round 3: a moved appointment\'s line is kept on its day ("תורים שהוזזו"); amounts to the agora; the same fee in a locked month', async () => {
+  const { movedLines } = await import('../src/features/staff-ledger/ledger');
+  const line = (id: string, appointmentId: string | null, moved = false) => toLine({ id, appointment_id: appointmentId, amount: 1, method: 'cash', moved, created_at: id });
+  const m = movedLines([line('1', 'a'), line('2', 'gone'), line('3', null), line('4', 'a', true)], [{ id: 'a' }]);
+  assert.deepEqual(m.map((l) => l.id), ['2', '4'], 'not in the day\'s list, or the database says moved; a walk-in is not moved');
+  // through the route: the appointment moved to another day after the line was written
+  await post(KARIN, { action: 'line.add', id: L1, staff: S_KARIN, day: TODAY, appointmentId: A1, leadId: NOA, client: '', amount: '19.99', method: 'cash', note: '' });
+  assert.equal(lastArgs('staff_ledger_line_add_as').p_amount, 19.99);
+  for (const v of ['0.29', '1.15', '0.57']) {
+    assert.equal((await post(KARIN, { action: 'line.add', id: `00000000-0000-4000-8000-0000000001${v.replace('.', '')}`.slice(0, 36), staff: S_KARIN, day: TODAY, appointmentId: null, client: 'x', amount: v, method: 'cash', note: '' })).status, 200, v);
+  }
+  tables.appointments.find((x) => x.id === A1).start_at = '2027-01-05T08:00:00Z';
+  const day = (await get(KARIN, `staff=${S_KARIN}&day=${TODAY}`)).body.day;
+  assert.equal(day.appointments.length, 0);
+  assert.equal(day.lines.find((l: any) => l.id === L1).moved, true);
+  // the same fee again in an approved month: an answer, not a refusal (as the SQL — nothing changes)
+  await post(KARIN, { action: 'day.set', staff: S_KARIN, day: TODAY, worked: true });
+  await post(OWN, { action: 'month.approve', staff: S_KARIN, month: '2026-12' });
+  assert.equal((await post(OWN, { action: 'day.fee', staff: S_KARIN, day: TODAY, fee: '350' })).status, 200);
+  const other = await post(OWN, { action: 'day.fee', staff: S_KARIN, day: TODAY, fee: '400' });
+  assert.equal(other.status, 400); assert.match(other.body.message, /נעול/);
 });

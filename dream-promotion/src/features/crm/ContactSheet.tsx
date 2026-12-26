@@ -24,6 +24,7 @@ import { ClientSessions } from '@/features/client-file/ClientSessions';
 import { ClientCards } from '@/features/client-file/ClientCards';
 import { ScrubCheckbox, ledgerOwner } from '@/features/staff-ledger/ScrubChoice';
 import { scrubLedgerClient } from '@/features/staff-ledger/ledger-data';
+import { isBusinessOwner } from '@/features/finance/plans-data';
 
 /** what the reply box says it answers in, per inbox channel */
 const REPLY_IN = { messenger: 'תשובה במסנג׳ר', fb: 'תשובה לתגובה בפייסבוק', ig: 'תשובה לתגובה באינסטגרם' } as const;
@@ -518,11 +519,21 @@ function DeptLine({ departmentId }: { departmentId: string | null }) {
 }
 
 /**
- * "מחיקת איש הקשר" — the browser's confirmation as before; 2.159.0: for the owner of a business with "סגירת יום" on, a small
+ * "מחיקת איש הקשר" — the owner only; the browser's confirmation as before; 2.159.0: for the owner of a business with "סגירת יום" on, a small
  * confirmation with "למחוק גם מהרישומים של הצוות" (unchecked): ticked — the name is taken off the staff's lines first, and a
  * failure stops the deletion (never half of it)
  */
 function DeleteContact({ id, name, className, onDelete }: { id: string; name: string; className: string; onDelete: () => void }) {
+  // 2.159.0 (the owner's decision, 27.12.2026): only the business's owner (role owner + full access) deletes a client — the
+  // database refuses anyone else; without the cloud (one person on the device) as before
+  const userId = useApp((x) => x.userId), businessId = useApp((x) => x.businessId);
+  const [owner, setOwner] = useState(!isCloudConfigured);
+  useEffect(() => {
+    if (!isCloudConfigured || !userId) return;
+    let live = true;
+    isBusinessOwner(userId, businessId).then((v) => { if (live) setOwner(v); }, () => { if (live) setOwner(false); });
+    return () => { live = false; };
+  }, [userId, businessId]);
   const [ask, setAsk] = useState<{ scrub: boolean; busy: boolean; error: string | null } | null>(null);
   const question = `למחוק את ${name} וכל ההיסטוריה שלו/ה?`;
   async function start() {
@@ -538,6 +549,7 @@ function DeleteContact({ id, name, className, onDelete }: { id: string; name: st
     }
     onDelete();
   }
+  if (!owner) return null;
   if (!ask) return <button type="button" className={className} onClick={() => void start()}>מחיקת איש הקשר</button>;
   return (
     <div role="group" aria-label="אישור מחיקה" className="w-full rounded-xl bg-(--warn-soft) p-3 text-sm">

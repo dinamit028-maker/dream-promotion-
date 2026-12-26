@@ -6,11 +6,11 @@ import { cx } from '@/lib/utils';
 import { israelParts } from '@/lib/il-time';
 import {
   APPT_STATUS_HE, LEDGER_MAX_FEE, LEDGER_MAX_NAME, LEDGER_MAX_NOTE, LEDGER_MAX_REASON, LEDGER_METHODS, amountProblem, dayLabel, daysCount, dm, ilsAg,
-  isDay, LEDGER_RECEIVERS, OWNER_LABEL_MAX, lineProblems, linesOf, methodHe, monthLabel, monthOf, notHeld, ownerLabelProblem, reasonProblem, receiverName,
+  isDay, LEDGER_RECEIVERS, OWNER_LABEL_MAX, lineProblems, linesOf, methodHe, movedLines, monthLabel, monthOf, notHeld, ownerLabelProblem, reasonProblem, receiverName,
   shiftDay, shiftMonth, totalsOf, usedMethods, type LedgerAppt, type LedgerReceiver, type LedgerDay, type LedgerLine, type LedgerMe, type LedgerMonth, type Totals,
 } from './ledger';
 import {
-  addLine, approveMonth, cancelLine, loadLedgerDay, loadLedgerMonth, reopenMonth, saveLedgerSettings, setDayFee, setWorked,
+  addLine, approveMonth, cancelLine, loadLedgerDay, loadLedgerMe, loadLedgerMonth, reopenMonth, saveLedgerSettings, setDayFee, setWorked,
 } from './ledger-data';
 
 /**
@@ -35,7 +35,11 @@ function ReceiverTag({ r, who }: { r: LedgerReceiver; who: Who }) {
   );
 }
 
-export function StaffLedger({ me, practitioners }: { me: LedgerMe; practitioners: { id: string; name: string }[] }) {
+export function StaffLedger({ me: given, practitioners }: { me: LedgerMe; practitioners: { id: string; name: string }[] }) {
+  // the screen's own copy: read again after the settings are saved, so what is shown (and the settings reopened) is what was saved
+  const [me, setMe] = useState(given);
+  useEffect(() => { setMe(given); }, [given]);
+  const [rev, setRev] = useState(0);
   const today = israelParts(Date.now()).date;
   const [mode, setMode] = useState<'day' | 'month'>('day');
   const [staff, setStaff] = useState(me.staff[0]?.id ?? '');
@@ -65,15 +69,21 @@ export function StaffLedger({ me, practitioners }: { me: LedgerMe; practitioners
         </Field></div>
       )}
       {flash && <p role="status" className="rounded-xl bg-(--ok-soft) px-3 py-2 text-sm font-semibold text-ok">✓ {flash}</p>}
-      {staff && mode === 'day' && <DayLedger key={`${staff}:${day}`} staff={staff} staffName={name} day={day} today={today} me={me} onDay={setDay} say={say} />}
-      {staff && mode === 'month' && <MonthLedger key={`${staff}:${month}`} staff={staff} staffName={name} month={month} today={today} me={me} onMonth={setMonth}
+      {staff && mode === 'day' && <DayLedger key={`${staff}:${day}:${rev}`} staff={staff} staffName={name} day={day} today={today} me={me} onDay={setDay} say={say} />}
+      {staff && mode === 'month' && <MonthLedger key={`${staff}:${month}:${rev}`} staff={staff} staffName={name} month={month} today={today} me={me} onMonth={setMonth}
         onDay={(d) => { setDay(d); setMode('day'); }} say={say} />}
       {me.isOwner && (
         <div>
           <button type="button" className="min-h-11 text-sm font-semibold text-primary-text" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((x) => !x)}>
             {settingsOpen ? 'סגירת ההגדרות' : 'הגדרות סגירת יום'}
           </button>
-          {settingsOpen && <LedgerSettings me={me} practitioners={practitioners} onSaved={() => { setSettingsOpen(false); say('ההגדרות נשמרו — רעננו את המסך כדי לראות אותן'); }} />}
+          {settingsOpen && <LedgerSettings me={me} practitioners={practitioners} onSaved={async () => {
+            setSettingsOpen(false);
+            const r = await loadLedgerMe();
+            if (r.ok && r.data.enabled) setMe(r.data);
+            setRev((x) => x + 1);
+            say('ההגדרות נשמרו');
+          }} />}
         </div>
       )}
     </section>
@@ -154,12 +164,24 @@ function DayLedger({ staff, staffName, day, today, me, onDay, say }: {
                     </div>
                     {!data.locked && <Button variant="soft" onClick={() => setSheet({ kind: 'add', appt: a })}>+ סכום</Button>}
                   </div>
-                  <Lines lines={linesOf(data.lines, a.id)} who={who} locked={data.locked} onCancel={(l) => setSheet({ kind: 'cancel', line: l })} />
+                  <Lines lines={linesOf(data.lines, a.id).filter((l) => !l.moved)} who={who} locked={data.locked} onCancel={(l) => setSheet({ kind: 'cancel', line: l })} />
                 </li>
               );
             })}
           </ul>
         </div>
+
+        {(() => {
+          // a line whose appointment was moved to another day / practitioner after it was written: on its day, never hidden
+          const moved = movedLines(data.lines, data.appointments);
+          return moved.length > 0 && (
+            <div className="grid gap-2">
+              <h4 className="text-sm font-bold">תורים שהוזזו</h4>
+              <p className="text-xs text-ink-2">התור עבר ליום או למטפלת אחרים אחרי שהסכום נרשם. השורה נשארת ביום שבו נרשמה.</p>
+              <div className="rounded-2xl border border-line bg-surface p-3"><Lines lines={moved} who={who} locked={data.locked} showClient onCancel={(l) => setSheet({ kind: 'cancel', line: l })} /></div>
+            </div>
+          );
+        })()}
 
         <div className="grid gap-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -387,6 +409,7 @@ function MonthLedger({ staff, staffName, month, today, me, onMonth, onDay, say }
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [reopen, setReopen] = useState(false);
+  const [cancelling, setCancelling] = useState<LedgerLine | null>(null);
   const load = useCallback(async () => {
     const r = await loadLedgerMonth(staff, month);
     if (!r.ok) { setError(r.error); return; }
@@ -432,7 +455,13 @@ function MonthLedger({ staff, staffName, month, today, me, onMonth, onDay, say }
             <span className="min-w-0"><span className="me-2"><Ltr className="text-ink-2">{dm(l.date)}</Ltr></span><span dir="auto">{l.client || 'לקוח/ה'}</span>
               {l.note && <span className="text-ink-2" dir="auto"> · {l.note}</span>}
               {l.cancelledAt && <span className="block text-xs">בוטלה{l.cancelReason ? `: ${l.cancelReason}` : ''}</span>}</span>
-            <span><Ltr className={cx('font-semibold', l.cancelledAt && 'line-through')}>{ilsAg(l.amount)}</Ltr> {methodHe(l.method)}<ReceiverTag r={l.receivedBy} who={who} /></span>
+            <span className="flex flex-wrap items-center gap-x-1">
+              <span><Ltr className={cx('font-semibold', l.cancelledAt && 'line-through')}>{ilsAg(l.amount)}</Ltr> {methodHe(l.method)}<ReceiverTag r={l.receivedBy} who={who} /></span>
+              {!l.cancelledAt && !data.locked && (
+                <button type="button" className="min-h-11 px-2 text-sm font-semibold text-(--danger)" onClick={() => setCancelling(l)}
+                  aria-label={`ביטול השורה ${ilsAg(l.amount)} ${methodHe(l.method)} — ${nameOf(l.receivedBy, who)}`}>ביטול</button>
+              )}
+            </span>
           </li>
         ))} />
 
@@ -450,6 +479,7 @@ function MonthLedger({ staff, staffName, month, today, me, onMonth, onDay, say }
           </div>
         )}
       </>)}
+      {cancelling && <CancelLine line={cancelling} onClose={() => setCancelling(null)} onDone={() => { setCancelling(null); say('השורה בוטלה'); void load(); }} />}
       {reopen && (
         <ReasonSheet title={`פתיחה מחדש — ${monthLabel(month)}`} body="אחרי הפתיחה אפשר לתקן שורות וימים. הסיבה נשמרת." action="פתיחה מחדש" required
           onClose={() => setReopen(false)} onSubmit={async (reason) => { const r = await reopenMonth(staff, month, reason); if (!r.ok) return r.error; setReopen(false); say('החודש נפתח מחדש'); void load(); return null; }} />
@@ -468,7 +498,7 @@ function Block({ title, empty, items }: { title: string; empty: string; items: R
 }
 
 // ---------------------------------------------------------------------------------------------------------------- settings --
-function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practitioners: { id: string; name: string }[]; onSaved: () => void }) {
+function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practitioners: { id: string; name: string }[]; onSaved: () => void | Promise<void> }) {
   const [fee, setFee] = useState(String(me.dayFee / 100));
   const [ids, setIds] = useState<string[]>(() => me.staff.map((s) => s.id));
   const [label, setLabel] = useState(me.ownerLabel);
@@ -484,11 +514,13 @@ function LedgerSettings({ me, practitioners, onSaved }: { me: LedgerMe; practiti
     if (p) { setError(p); return; }
     const lp = ownerLabelProblem(label);
     if (lp) { setError(lp); return; }
+    // nobody checked would close "סגירת יום" for everyone, the owner too (only the SQL Editor could bring it back)
+    if (!ids.length) { setError('סמנו לפחות מטפלת אחת — בלי מטפלת סגירת היום נסגרת לכולם.'); return; }
     setBusy(true); setError(null);
     const r = await saveLedgerSettings(fee.trim(), ids, label.trim());
     setBusy(false);
     if (!r.ok) { setError(r.error); return; }
-    onSaved();
+    await onSaved();
   }
   return (
     <div className="mt-2 grid gap-1 rounded-2xl border border-line bg-surface p-3">

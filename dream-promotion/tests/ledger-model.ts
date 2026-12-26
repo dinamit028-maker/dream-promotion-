@@ -15,7 +15,8 @@ const ok = (data: any): Answer => ({ data, error: null });
 const t = (tb: LedgerTables, k: string) => (tb[k] ||= []);
 const ilDay = (iso: string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date(iso));
 const money = (n: number) => Math.round(n * 100) / 100;
-const cents = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && Math.round(n * 100) === n * 100;
+// "to the agora" as numeric(…, 2) reads it: the number as written, at most 2 decimals — never float arithmetic (19.99 * 100 ≠ 1999)
+const cents = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && /^-?\d+(\.\d{1,2})?$/.test(String(n));
 let seq = 0;
 const uid = () => `00000000-0000-4000-9000-${String(++seq).padStart(12, '0')}`;
 
@@ -96,8 +97,11 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
         client_name: leadName(x.lead_id) || x.name, service_name: x.service_name || svc?.name || '', card: cardOf(x.id) };
     });
     const lines = linesOf(a.p_staff, a.p_day, a.p_day);
+    // a line of an appointment no longer on this day / practitioner (moved after it was written): marked, kept on its day
+    const here = new Set(appointments.map((x) => x.id));
+    const dayLine = (l: Row) => ({ ...lineJson(l), moved: Boolean(l.appointment_id) && !here.has(l.appointment_id) });
     return ok({ staff_id: a.p_staff, staff_name: t(tb, 'lead_staff').find((s) => s.id === a.p_staff)?.name ?? null, date: a.p_day, role: who, owner_label: label(), locked: locked(a.p_staff, a.p_day), day: dayJson(a.p_staff, a.p_day),
-      appointments, lines: lines.map(lineJson), totals: totals(lines) });
+      appointments, lines: lines.map(dayLine), totals: totals(lines) });
   }
   if (fn === 'staff_ledger_day_set_as') {
     const who = role(a.p_staff);
@@ -120,6 +124,9 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     if (!cents(a.p_fee) || a.p_fee < 0 || a.p_fee > 100000) return no('22023', 'ledger_fee: 0 to 100000, to the agora');
     const d = dayRow(a.p_staff, a.p_day);
     if (!d || d.cancelled_at) return no('22023', 'ledger_day_not_worked: the day is not marked worked');
+    // the same fee again changes nothing — an answer, even in a locked month (the SQL updates only a different fee; the lock is
+    // the update's trigger)
+    if (Number(d.day_fee) === a.p_fee) return ok(dayJson(a.p_staff, a.p_day));
     if (locked(a.p_staff, a.p_day)) return no('55000', 'ledger_month_locked: the month was approved');
     d.day_fee = a.p_fee;
     return ok(dayJson(a.p_staff, a.p_day));
@@ -216,9 +223,17 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     // the owner (role owner + access full) only — also when the feature is off, and after the lead is gone; locked months too
     const m = member();
     if (!a.p_user || !a.p_lead || !m || m.role !== 'owner' || (m.access ?? 'full') !== 'full') return refuse;
-    const hit = t(tb, 'staff_ledger_lines').filter((l) => l.business_id === a.p_business && l.lead_id === a.p_lead);
-    for (const l of hit) Object.assign(l, { client_name: 'לקוח/ה שנמחק/ה', lead_id: null });
-    return ok(hit.length);
+    // as the SQL: the card's appointments, the lines of the card or on those appointments, then the appointments (name, phone,
+    // email); only what really changes is counted (again → 0)
+    const DEL = 'לקוח/ה שנמחק/ה';
+    const appts = t(tb, 'appointments').filter((x) => x.business_id === a.p_business && x.lead_id === a.p_lead);
+    const ids = new Set(appts.map((x) => x.id));
+    const hit = t(tb, 'staff_ledger_lines').filter((l) => l.business_id === a.p_business && (l.lead_id === a.p_lead || ids.has(l.appointment_id))
+      && (l.client_name !== DEL || l.lead_id !== null));
+    for (const l of hit) Object.assign(l, { client_name: DEL, lead_id: null });
+    const changed = appts.filter((x) => x.name !== DEL || (x.phone ?? '') !== '' || (x.email ?? '') !== '');
+    for (const x of changed) Object.assign(x, { name: DEL, phone: '', email: '' });
+    return ok(hit.length + changed.length);
   }
   return no('PGRST202', `Could not find the function public.${fn}`);
 }
