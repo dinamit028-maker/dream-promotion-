@@ -51,6 +51,7 @@ export const bookingError = (e: any): string => {
   // 2.148: the office's tablet — who booked it is required (migration 9000)
   if (/booked_by_name/.test(m)) return 'כתבו מי קבע/ה את התור (עד 40 תווים).';
   // 2.160.0: only the owner deletes a service (the RLS of 9500 deletes nothing for anyone else — deleteService says so)
+  if (/service_gone/.test(m)) return 'השירות כבר לא קיים — רעננו את הדף.';
   if (/service_not_deleted/.test(m)) return 'השירות לא נמחק — רק בעלי העסק יכולים למחוק שירות. אפשר להסתיר אותו.';
   // a service without a length before migration 9500 (minutes is still required there)
   if (/minutes/.test(m) && (e?.code === '23502' || /not-null|null value/i.test(m))) return 'צריך להריץ את מיגרציה 20261227009500 (שירות ללא משך) ב-Supabase לפני ששומרים שירות בלי משך. בינתיים — קבעו לו משך.';

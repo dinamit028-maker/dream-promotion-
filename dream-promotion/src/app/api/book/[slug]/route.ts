@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
-import { attachToCrm, bookingLocation, busyBetween, depositsOpen, hasLength, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
+import { attachToCrm, undoAttachToCrm, bookingLocation, busyBetween, depositsOpen, hasLength, loadBusiness, rulesOf, upcomingForPhone } from '@/lib/server/booking';
 import { appOrigin, sendPaylink } from '@/lib/server/paylinks';
 import { isFree, openDays } from '@/features/booking/slots';
 import { formatIL } from '@/lib/il-time';
@@ -57,10 +57,13 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   const email = String(body.email ?? '').trim().slice(0, 120);
   const note = String(body.note ?? '').trim().slice(0, 500);
   if (!name || phoneDigits(phone).length < 9) return NextResponse.json({ code: 'bad_input', message: 'נא למלא שם וטלפון תקין' }, { status: 400 });
+  // 2.160.0 (migration 9500): a service with no length ("ללא משך") is booked only in the dashboard — the page never offers it
+  // (loadBusiness keeps it out of the services); asked for anyway (a page opened before its length was cleared) — said so
+  const noLength = () => NextResponse.json({ code: 'no_length', message: 'את השירות הזה קובעים מול העסק. בחרו שירות אחר.' }, { status: 400 });
+  if (b.noLength.includes(String(body.serviceId ?? ''))) return noLength();
   const service = b.services.find((x) => x.id === body.serviceId);
   if (!service) return NextResponse.json({ code: 'bad_input', message: 'השירות לא נמצא' }, { status: 400 });
-  // 2.160.0 (migration 9500): a service with no length is booked only in the dashboard (loadBusiness leaves it out already)
-  if (!hasLength(service.minutes)) return NextResponse.json({ code: 'no_length', message: 'את השירות הזה קובעים מול העסק. בחרו שירות אחר.' }, { status: 400 });
+  if (!hasLength(service.minutes)) return noLength();
   const start = new Date(String(body.start ?? ''));
   if (Number.isNaN(+start)) return NextResponse.json({ code: 'bad_input', message: 'זמן לא תקין' }, { status: 400 });
   const end = new Date(+start + service.minutes * 60_000);
@@ -87,14 +90,20 @@ export async function POST(req: Request, ctx: { params: Promise<{ slug: string }
   }
 
   const whenHe = formatIL(start, { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
-  const leadId = await attachToCrm(userId, businessId, { name, phone, email, serviceName: service.name,
+  const crm = await attachToCrm(userId, businessId, { name, phone, email, serviceName: service.name,
     summary: `נקבע תור אונליין: ${service.name} · ${whenHe}${note ? ` · "${note}"` : ''}` });
   const ins = await adminDb().from('appointments').insert({
-    user_id: userId, business_id: businessId, service_id: service.id, service_name: service.name, lead_id: leadId ?? null,
+    user_id: userId, business_id: businessId, service_id: service.id, service_name: service.name, lead_id: crm.id ?? null,
     name, phone, email, note, start_at: start.toISOString(), end_at: end.toISOString(), status: 'booked', source: 'public',
     ...(where ? { location_id: where } : {}),
   }).select('id').single();
   if (ins.error) {
+    // not booked: what was written on the card for it is taken back (a contact created for it, its line) — 2.160.0
+    await undoAttachToCrm(businessId, crm);
+    // the owner cleared the service's length between the read and the insert (the database refuses it — 9500)
+    if (ins.error.code === '22023' || /service_no_length/.test(ins.error.message ?? '')) {
+      return NextResponse.json({ code: 'no_length', message: 'את השירות הזה כבר לא קובעים אונליין. בחרו שירות אחר.' }, { status: 409 });
+    }
     if (ins.error.code === '23P01') return NextResponse.json({ code: 'slot_taken', message: 'השעה הזו נתפסה הרגע. בחרו שעה אחרת.' }, { status: 409 });
     console.error('[book]', ins.error.message);
     return NextResponse.json({ code: 'error', message: 'לא הצלחנו לקבוע את התור. נסו שוב.' }, { status: 500 });

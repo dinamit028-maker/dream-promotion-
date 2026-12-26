@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { fakeDb } from './fakedb';
 import { israelParts } from '../src/lib/il-time';
 import { normName, similarService } from '../src/features/booking/service-names';
-import { NO_LENGTH, lengthInput, serviceLength } from '../src/features/booking/appt-times';
+import { BAD_LENGTH, NO_LENGTH, lengthFieldValue, lengthInput, serviceLength, shownLength } from '../src/features/booking/appt-times';
 import { hasLength } from '../src/lib/server/booking';
 import { bookingError } from '../src/features/booking/booking.service';
 
@@ -63,6 +63,13 @@ test('the length field: empty = no length; else 5..480', () => {
   assert.equal(lengthInput('500').problem, 'משך של 5 עד 480 דקות.');
   assert.equal(lengthInput('7.5').problem, 'משך של 5 עד 480 דקות.');
   assert.equal(lengthInput('abc').problem, 'משך של 5 עד 480 דקות.');
+  // a number field with text it cannot read ("45 דק" — validity.badInput, its value '') is never "ללא משך"
+  assert.equal(lengthFieldValue({ value: '', validity: { badInput: true } }), BAD_LENGTH);
+  assert.equal(lengthFieldValue({ value: '', validity: { badInput: false } }), '', 'really empty — no length');
+  assert.equal(lengthFieldValue({ value: '45' }), '45');
+  assert.equal(lengthInput(BAD_LENGTH).problem, 'משך של 5 עד 480 דקות.');
+  assert.equal(shownLength(BAD_LENGTH), '', 'shown as the browser has it');
+  assert.equal(shownLength('45'), '45');
   assert.equal(serviceLength(null), NO_LENGTH);
   assert.equal(serviceLength(undefined), 'ללא משך');
   assert.equal(serviceLength(45), '45 דק׳');
@@ -89,10 +96,14 @@ const tables: Record<string, any[]> = {
   booking_services: [
     { id: 'svc-len', user_id: OWNER, name: 'לייזר פנים', minutes: 45, price: 250, active: true, sort: 0 },
     { id: 'svc-free', user_id: OWNER, name: 'ייעוץ', minutes: null, price: null, active: true, sort: 1 },
+    // its length is cleared by the owner between the page's read and the insert — the database refuses (9500, 22023)
+    { id: 'svc-race', user_id: OWNER, name: 'מדידה', minutes: 30, price: null, active: true, sort: 2 },
   ],
   appointments: [], leads: [], lead_activities: [],
 };
-before(() => { (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb(tables); });
+const raced = (t: string, r: any) => t === 'appointments' && r.service_id === 'svc-race' && r.source === 'public'
+  ? { code: '22023', message: 'service_no_length' } : null;
+before(() => { (globalThis as any).__DP_TEST_ADMIN_DB__ = fakeDb(tables, { onInsert: raced }); });
 const ctx = { params: Promise.resolve({ slug: 'sagaboot' }) };
 const day = israelParts(Date.now() + 2 * 864e5).date;
 
@@ -100,7 +111,7 @@ test('the public page: a service with no length is not offered, its times and it
   const card = await import('../src/app/api/book/[slug]/route');
   const slotsR = await import('../src/app/api/book/[slug]/slots/route');
   const g = await (await card.GET(new Request('http://x'), ctx)).json();
-  assert.deepEqual(g.services.map((s: any) => s.id), ['svc-len'], 'only the service with a length');
+  assert.deepEqual(g.services.map((s: any) => s.id), ['svc-len', 'svc-race'], 'only the services with a length');
   assert.ok(g.services.every((s: any) => typeof s.minutes === 'number' && s.minutes >= 5));
 
   const none = await slotsR.GET(new Request(`http://x/s?service=svc-free&date=${day}`), ctx);
@@ -111,5 +122,29 @@ test('the public page: a service with no length is not offered, its times and it
   const start = ok.slots[0].start;
   const refused = await card.POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ serviceId: 'svc-free', start, name: 'דנה', phone: '052-1112233' }) }), ctx);
   assert.equal(refused.status, 400, 'not booked');
+  assert.equal((await refused.json()).code, 'no_length', 'said so — not "not found"');
   assert.equal(tables.appointments.length, 0, 'nothing written');
+  assert.equal(tables.leads.length, 0, 'no contact created');
+  assert.equal(tables.lead_activities.length, 0, 'no line on a card');
+});
+
+test('the public page: a length cleared a moment before the insert — 409 no_length, and nothing left on the card', async () => {
+  const card = await import('../src/app/api/book/[slug]/route');
+  const slotsR = await import('../src/app/api/book/[slug]/slots/route');
+  const ok = await (await slotsR.GET(new Request(`http://x/s?service=svc-race&date=${day}`), ctx)).json();
+  const post = (phone: string) => card.POST(new Request('http://x', { method: 'POST', body: JSON.stringify({ serviceId: 'svc-race', start: ok.slots[0].start, name: 'רותם', phone }) }), ctx);
+  const r = await post('052-7778899');
+  assert.equal(r.status, 409);
+  const j = await r.json();
+  assert.equal(j.code, 'no_length');
+  assert.match(j.message, /בחרו שירות אחר/);
+  assert.equal(tables.appointments.length, 0, 'no appointment');
+  assert.equal(tables.leads.length, 0, 'the contact created for it is taken back');
+  assert.equal(tables.lead_activities.length, 0, 'and its "נקבע תור אונליין" line');
+  // an existing contact: only the line goes, the contact stays as it was
+  tables.leads.push({ id: 'lead-x', user_id: OWNER, name: 'רותם', phone: '052-7778899', status: 'מעוניין' });
+  const again = await post('052-7778899');
+  assert.equal(again.status, 409);
+  assert.deepEqual(tables.leads.map((l) => [l.id, l.status]), [['lead-x', 'מעוניין']], 'the existing contact is untouched');
+  assert.equal(tables.lead_activities.length, 0, 'no line left on its card');
 });

@@ -40,6 +40,14 @@ export function lengthInput(raw: string): { minutes: number | null; problem: str
   const m = Number(t);
   return { minutes: m, problem: lengthProblem(m) };
 }
+/**
+ * A number field with text it cannot read ("45 דק" — Firefox keeps it, `validity.badInput`) reads as '' — that must never pass as
+ * "ללא משך": the field's value is kept as BAD_LENGTH (lengthInput → "משך של 5 עד 480 דקות."), and shown as '' (the browser's own
+ * value then — React writes nothing, the typed text stays for the user to fix).
+ */
+export const BAD_LENGTH = 'bad-input';
+export const lengthFieldValue = (el: { value: string; validity?: { badInput?: boolean } }) => (el.validity?.badInput ? BAD_LENGTH : el.value);
+export const shownLength = (raw: string) => (raw === BAD_LENGTH ? '' : raw);
 /** a treatment's length as shown: "45 דק׳", or "ללא משך" */
 export const serviceLength = (m: number | null | undefined) => (m == null ? NO_LENGTH : `${m} דק׳`);
 

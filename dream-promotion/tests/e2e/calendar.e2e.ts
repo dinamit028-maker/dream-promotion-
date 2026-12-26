@@ -1052,11 +1052,19 @@ async function main() {
       await o.page.getByLabel('שם הטיפול').fill('  לייזר-פנים ');
       await o.page.getByRole('status').filter({ hasText: 'כבר יש שירות דומה: לייזר פנים' }).waitFor();
       await o.page.getByRole('button', { name: 'הוספה בכל זאת', exact: true }).waitFor();
+      // text the number field cannot read ("4e" — validity.badInput, its value '') is refused, never saved as "ללא משך"
+      await o.page.getByLabel('שם הטיפול').fill('בדיקה');
+      await o.page.getByLabel('משך (דקות)').fill('');
+      await o.page.getByLabel('משך (דקות)').pressSequentially('4e');
+      await o.page.getByText('משך של 5 עד 480 דקות.').waitFor();
+      assert.equal(await o.page.getByRole('button', { name: 'הוספה', exact: true }).isDisabled(), true, 'not added');
+      assert.equal(await o.page.getByRole('button', { name: 'ללא משך', exact: true }).getAttribute('aria-pressed'), 'false');
       // "ללא משך": the length left empty
       await o.page.getByLabel('שם הטיפול').fill('ייעוץ');
       assert.equal(await o.page.getByText(/כבר יש שירות דומה/).count(), 0, 'nothing like "ייעוץ"');
       await o.page.getByRole('button', { name: 'ללא משך', exact: true }).click();
       assert.equal(await o.page.getByLabel('משך (דקות)').inputValue(), '', 'the length emptied');
+      assert.equal(await o.page.getByLabel('משך (דקות)').evaluate((e: any) => e.validity.badInput), false, 'the unreadable "4e" cleared from the screen too');
       assert.equal(await o.page.getByLabel('משך (דקות)').getAttribute('placeholder'), 'ללא משך');
       await o.page.getByRole('button', { name: 'הוספה', exact: true }).click();
       await svcCard(o.page, 'ייעוץ', 'עריכה').getByText('ללא משך', { exact: true }).waitFor();
@@ -1087,6 +1095,11 @@ async function main() {
       await o.page.getByText('לייזר פנים', { exact: true }).waitFor({ state: 'detached' });
       assert.equal(svcRow(o.fake, 'לייזר פנים'), undefined, 'deleted');
       assert.equal(appt(o.fake, 'עדי ק.').service_name, 'לייזר פנים', 'the appointment keeps its service\'s name');
+      assert.equal(appt(o.fake, 'עדי ק.').service_id, null, 'on delete set null');
+      // deleted already (another device) — the owner is told the list is old, not "only the owner"
+      o.fake.tables.booking_services = (o.fake.tables.booking_services as Row[]).filter((x) => x.name !== 'קרבון');
+      await svcCard(o.page, 'קרבון', 'מחיקה').getByRole('button', { name: 'מחיקה', exact: true }).click();
+      await o.page.getByText('השירות כבר לא קיים — רעננו את הדף.').waitFor();
     });
 
     await step('2.160.0 — a new appointment of a service with no length: "להשתמש בקיים", the length picked first, nothing booked without it', async () => {

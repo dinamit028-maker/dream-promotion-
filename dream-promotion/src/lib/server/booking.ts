@@ -20,9 +20,10 @@ export async function loadBusiness(slug: string) {
   if (res.error) res = await list('id, name, minutes, price');
   // 2.160.0 (migration 9500): a service without a length ("ללא משך") is booked only in the dashboard, where the length is
   // chosen — the page never offers it, and its times and booking refuse it (not found); the database refuses it too
+  const noLength = ((res.data ?? []) as any[]).filter((x) => !hasLength(x.minutes)).map((x) => String(x.id));
   const services = ((res.data ?? []) as any[]).filter((x) => hasLength(x.minutes)).map((x) => ({ id: x.id as string, name: x.name as string, minutes: Number(x.minutes), price: x.price == null ? null : Number(x.price),
     deposit: x.deposit == null ? null : Number(x.deposit) }));
-  return { settings: s as any, services };
+  return { settings: s as any, services, noLength };
 }
 
 /**
@@ -120,9 +121,24 @@ export async function attachToCrm(userId: string, businessId: string,
       lead = (await db.from('leads').insert({ user_id: userId, business_id: businessId, name: p.name, phone: p.phone, source: 'הזמנת תור אונליין', status: 'נקבע תור' }).select('id').single()).data;
     }
   }
+  let activityId: string | null = null;
   if (lead?.id) {
-    await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting',
-      body: existing ? existingLeadNote(p.serviceName) : p.summary }).then(() => {}, () => {});
+    activityId = await db.from('lead_activities').insert({ user_id: userId, business_id: businessId, lead_id: lead.id, kind: 'meeting',
+      body: existing ? existingLeadNote(p.serviceName) : p.summary }).select('id').single()
+      .then((r: any) => (r?.data?.id as string | undefined) ?? null, () => null);
   }
-  return lead?.id as string | undefined;
+  return { id: lead?.id as string | undefined, created: !existing && Boolean(lead?.id), activityId };
+}
+
+/**
+ * 2.160.0: the appointment was not written after all (taken a moment ago, the service lost its length, an error) — what
+ * attachToCrm wrote for it is taken back: its line on the card, and the contact itself only when it was created for this booking
+ * (an existing contact is never touched). Best effort: a failure here is logged, the visitor gets the booking's answer.
+ */
+export async function undoAttachToCrm(businessId: string, a: { id?: string; created: boolean; activityId: string | null }) {
+  const db = adminDb();
+  try {
+    if (a.activityId) await db.from('lead_activities').delete().eq('id', a.activityId).eq('business_id', businessId);
+    if (a.created && a.id) await db.from('leads').delete().eq('id', a.id).eq('business_id', businessId);
+  } catch (e: any) { console.error('[book] undo crm', e?.message ?? e); }
 }
