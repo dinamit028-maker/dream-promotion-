@@ -140,7 +140,11 @@ test('Gmail\'s mail verified: only an Authentication-Results of OUR receiver (it
   // every value: an array, or joined by a new line / a comma — ours may be any of them; the others never count
   assert.equal(gmailVerified({ 'authentication-results': ['evil.example; dkim=pass header.d=google.com', ok] }, ID), true);
   assert.equal(gmailVerified({ 'authentication-results': `evil.example; dkim=none\n${ok}` }, ID), true);
-  assert.equal(gmailVerified({ 'authentication-results': `${ok}, evil.example; dkim=none` }, ID), true);
+  // a comma never splits: a foreign header (which our receiver does not strip) can not carry our authserv-id after a comma
+  // the comma-joined case: a foreign header first, ours after the comma — one header (the foreign one): not verified
+  assert.equal(gmailVerified({ 'authentication-results': `evil.example; dkim=none, ${ok}` }, ID), false, 'never split on a comma');
+  assert.equal(gmailVerified({ 'authentication-results': 'evil.example; none, mx.receiver.example; dkim=pass header.d=google.com' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': ['evil.example; none, mx.receiver.example; dkim=pass header.d=google.com'] }, ID), false, 'an array element is one header');
   assert.equal(gmailVerified({ 'authentication-results': ['evil.example; dkim=pass header.d=google.com', 'mx.receiver.example; dkim=none'] }, ID), false);
   assert.equal(gmailVerified({}, ID), false);
   assert.equal(gmailVerified(null, ID), false);

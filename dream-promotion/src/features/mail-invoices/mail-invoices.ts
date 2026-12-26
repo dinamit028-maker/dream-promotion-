@@ -93,7 +93,7 @@ export function googleLink(raw: string): string | null {
  * Gmail's confirmation mail is trusted (its link shown) only by an Authentication-Results header that OUR receiver stamped: its
  * authserv-id (the first token before the first ';' — RFC 8601 §2.2) equals `authservId` (MAIL_INVOICES_AUTHSERV_ID, set by Aviv
  * after looking at a real confirmation in Resend; exact, case-insensitive), with dkim=pass and header.d=google.com. Every
- * Authentication-Results value is checked (an array, or several joined by a new line / a comma); one of another receiver (or a
+ * Authentication-Results value is checked (an array's element = one header; one string — split at new lines only, never a comma); one of another receiver (or a
  * sender's own) never counts. No authservId → never verified (the code only).
  */
 export function gmailVerified(headers: unknown, authservId: string | null | undefined): boolean {
@@ -102,7 +102,10 @@ export function gmailVerified(headers: unknown, authservId: string | null | unde
   const values: string[] = [];
   for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
     if (k.toLowerCase() !== 'authentication-results') continue;
-    for (const x of Array.isArray(v) ? v : [v]) values.push(...splitHeaders(String(x ?? '')));
+    // an array's element = exactly one header; one string = headers joined by new lines only (never split on a comma — a
+    // foreign header's own text could then carry our authserv-id)
+    if (Array.isArray(v)) values.push(...v.map((x) => String(x ?? '')));
+    else values.push(...splitHeaders(String(v ?? '')));
   }
   return values.some((one) => {
     const parts = splitTop(one, (t, i) => t[i] === ';').map(stripCfws);
@@ -132,9 +135,8 @@ function splitTop(s: string, sep: (t: string, i: number) => boolean): string[] {
   out.push(cur);
   return out;
 }
-/** several Authentication-Results joined into one value: a new line that does not fold, or a comma before "<authserv-id>;" */
-const splitHeaders = (s: string) => splitTop(s, (t, i) => (t[i] === '\n' && /\S/.test(t[i + 1] ?? ''))
-  || (t[i] === ',' && /^,\s*[^\s;,()"]+\s*;/.test(t.slice(i, i + 300))));
+/** several Authentication-Results joined into one value: only at a new line that does not fold (outside quotes / comments) */
+const splitHeaders = (s: string) => splitTop(s, (t, i) => t[i] === '\n' && /\S/.test(t[i + 1] ?? ''));
 /** a result without its comments and quoted strings (their text is never a property of the result) */
 function stripCfws(s: string): string {
   let t = s.replace(/"(?:\\.|[^"\\])*"/g, '""');
