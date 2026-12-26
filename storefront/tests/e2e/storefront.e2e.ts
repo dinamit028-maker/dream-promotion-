@@ -2049,6 +2049,9 @@ async function main() {
             await page.locator('details.menu > summary').click();
             const panel = page.locator('.menu-panel');
             await panel.waitFor();
+            // the panel unrolls (a short clip-path transition — the motion polish): measure only once it is fully open
+            await panel.evaluate((p: HTMLElement) => Promise.all(p.getAnimations().map((x) => x.finished.catch(() => null))));
+            await page.waitForFunction(() => { const c = getComputedStyle(document.querySelector('.menu-panel')!).clipPath; return c === 'none' || c === 'inset(0px)'; }, null, { timeout: 5_000 });
             assert.equal(await panel.locator('a').count(), 10);
             assert.equal(await page.locator('.sticky-cta').isVisible(), false, 'menu open: no bar');
             assert.equal(await page.locator('.sticky-cta-space').isVisible(), false, 'menu open: no space for the bar');

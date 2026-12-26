@@ -11,6 +11,7 @@ import { CLIENT_FILE_CHANGED } from './photos';
 import { REQUEST_LABEL, copyMessage, declarationMessage, initialPick, requestState, validOn, type RequestStatus } from './declarations';
 import { PhoneAsk } from '@/features/links/PhoneAsk';
 import { PHONE_NEEDED, cardPhoneOk } from '@/features/links/factor';
+import { PURGE_SCRUB_HINT, PURGE_SCRUB_LABEL, ScrubCheckbox, useLedgerOwner } from '@/features/staff-ledger/ScrubChoice';
 
 /**
  * Health declarations in the client card (docs/CLIENT FILE ENGINEERING HE.md §5.2, 5.4): a badge at the top ("בתוקף
@@ -45,6 +46,10 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
   const [msg, setMsg] = useState<{ text: string; link?: string } | null>(null);
   const [purging, setPurging] = useState(false);
   const [confirmName, setConfirmName] = useState('');
+  // 2.159.0: "למחוק גם מהרישומים של הצוות" — asked only once the purge's confirmation is open, shown only to the owner with "סגירת יום" on;
+  // the server takes the name off the staff's lines only after it checked the typed name, and before the purge (scrubLedger)
+  const ledgerOwnerNow = useLedgerOwner(purging);
+  const [scrub, setScrub] = useState(false);
   // 2.157.0: the copy link opens only with the last 4 digits of the phone it is sent to — no phone on the card: ask first
   const [askCopy, setAskCopy] = useState<string | null>(null);
 
@@ -156,11 +161,11 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
     const name = useApp.getState().leads.find((l) => l.id === leadId)?.name ?? '';
     setBusy(true);
     try {
-      const r = await fetch('/api/client-file/purge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ leadId, confirmName: confirmName }) });
+      const r = await fetch('/api/client-file/purge', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ leadId, confirmName: confirmName, ...(ledgerOwnerNow && scrub ? { scrubLedger: true } : {}) }) });
       const j = await r.json().catch(() => null);
       if (!r.ok) { setMsg({ text: j?.message ?? 'המחיקה לא הצליחה — נסו שוב.' }); return; }
       setMsg({ text: `תיק הלקוח של ${name} נמחק: ${j.counts.photos} צילומים, ${j.counts.declarations} הצהרות, ${j.counts.treatments} טיפולים. המחיקה נרשמה ביומן, בלי התוכן. עותק מוצפן נשאר בגיבוי עד 12 חודשים, ואז נמחק.` });
-      setConfirmName(''); setPurging(false);
+      setConfirmName(''); setPurging(false); setScrub(false);
       window.dispatchEvent(new CustomEvent(CLIENT_FILE_CHANGED, { detail: leadId }));
       const { userId, businessId, hydrate } = useApp.getState();
       if (userId) void hydrate(userId, businessId);   // the timeline note
@@ -304,9 +309,10 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
               <p className="mb-2 text-xs text-muted">המחיקה נרשמת ביומן (מי ומתי), בלי התוכן. פרטי הקשר וההיסטוריה בכרטיס נשארים.</p>
               <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder="הקלידו את שם הלקוח/ה לאישור"
                 className="mb-2 w-full rounded-xl border border-line bg-surface px-3 py-2" aria-label="שם הלקוח/ה לאישור המחיקה" />
+              {ledgerOwnerNow && <ScrubCheckbox checked={scrub} disabled={busy} onChange={setScrub} label={PURGE_SCRUB_LABEL} hint={PURGE_SCRUB_HINT} />}
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="primary" className="bg-red-600 shadow-none" disabled={busy || !confirmName.trim()} onClick={purge}>{busy ? <><Spinner />מוחק…</> : 'מחיקה מהמערכת'}</Button>
-                <Button size="sm" variant="ghost" onClick={() => { setPurging(false); setConfirmName(''); }}>ביטול</Button>
+                <Button size="sm" variant="ghost" onClick={() => { setPurging(false); setConfirmName(''); setScrub(false); }}>ביטול</Button>
               </div>
             </div>
           )}

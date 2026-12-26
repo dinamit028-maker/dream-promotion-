@@ -22,6 +22,8 @@ import { ClientDeclarations } from '@/features/client-file/ClientDeclarations';
 import { ClientTimeline } from '@/features/client-file/ClientTimeline';
 import { ClientSessions } from '@/features/client-file/ClientSessions';
 import { ClientCards } from '@/features/client-file/ClientCards';
+import { DELETE_SCRUB_HINT, DELETE_SCRUB_LABEL, ScrubCheckbox, deleteContact, deleteOutcome, deleteRouteReady, ledgerOwner } from '@/features/staff-ledger/ScrubChoice';
+import { isBusinessOwner } from '@/features/finance/plans-data';
 
 /** what the reply box says it answers in, per inbox channel */
 const REPLY_IN = { messenger: 'תשובה במסנג׳ר', fb: 'תשובה לתגובה בפייסבוק', ig: 'תשובה לתגובה באינסטגרם' } as const;
@@ -35,7 +37,7 @@ const LOG_KINDS: LeadActivityKind[] = ['note', 'call', 'whatsapp', 'meeting', 'p
  * customer or when something is already there (otherwise folded). Without it — the card exactly as before.
  */
 export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: string | null; onClose: () => void; leadView?: boolean }) {
-  const { leads, activities, brand, updateLead, deleteLead, addActivity, deleteActivity } = useApp();
+  const { leads, activities, brand, updateLead, deleteLead, forgetLead, addActivity, deleteActivity } = useApp();
   // 2.109: a calendar member ("יומן ולידים") — 2.111: the whole card but money (the owner of the system, 31.10.2026): the
   // client file, the AI follow-up and the messages are theirs too; no money, routing (the owner's) or deleting
   const calendarOnly = useApp((x) => calendarAccess(x.access));
@@ -346,10 +348,9 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
-          {!calendarOnly && <button type="button" className="min-h-11 text-xs text-(--danger) hover:underline"
-            onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
-            מחיקת איש הקשר
-          </button>}
+          {!calendarOnly && <DeleteContact className="min-h-11 text-xs text-(--danger) hover:underline" id={lead.id} name={lead.name}
+            onDelete={() => { deleteLead(lead.id); onClose(); }}
+            onDeleted={() => { forgetLead(lead.id); onClose(); }} />}
         </div>
       </details>
       </> : <>
@@ -499,10 +500,9 @@ export function ContactSheet({ leadId, onClose, leadView = false }: { leadId: st
         <Field label="הערות"><Textarea value={draft.notes ?? ''} onChange={(e) => setDraft({ ...draft, notes: e.target.value })} className="min-h-[70px]" /></Field>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" variant="primary" onClick={save} disabled={!dirty}>{dirty ? 'שמירת פרטים' : 'נשמר'}</Button>
-          {!calendarOnly && <button type="button" className="text-xs text-(--danger) hover:underline"
-            onClick={() => { if (window.confirm(`למחוק את ${lead.name} וכל ההיסטוריה שלו/ה?`)) { deleteLead(lead.id); onClose(); } }}>
-            מחיקת איש הקשר
-          </button>}
+          {!calendarOnly && <DeleteContact className="text-xs text-(--danger) hover:underline" id={lead.id} name={lead.name}
+            onDelete={() => { deleteLead(lead.id); onClose(); }}
+            onDeleted={() => { forgetLead(lead.id); onClose(); }} />}
         </div>
       </details>
       </>}
@@ -517,4 +517,55 @@ function DeptLine({ departmentId }: { departmentId: string | null }) {
   if (!view || view.departments.length === 0) return null;
   const d = view.departments.find((x) => x.id === departmentId);
   return <p className="-mt-3 mb-3 text-sm font-semibold text-ink-2">🏷️ {d ? `${d.name}${d.active ? '' : ' (הוסרה)'}` : 'בלי מחלקה'}</p>;
+}
+
+/**
+ * "מחיקת איש הקשר" — the owner only (2.159.0, the owner's decision 26.12.2026; the database refuses anyone else).
+ * With migration 9410 the server deletes (/api/leads/delete → client_delete_as, in one go): the screen waits for its answer,
+ * and only then takes the contact off (forgetLead) and closes; a refusal stays in the confirmation, nothing removed. The owner
+ * of a business with "סגירת יום" on gets "למחוק גם מהרישומים של הצוות ומהיומן" (unchecked) in a small confirmation; every
+ * other owner — the browser's confirmation as before. Before 9410 — the browser's deletion as before, never the box.
+ */
+function DeleteContact({ id, name, className, onDelete, onDeleted }: {
+  id: string; name: string; className: string; onDelete: () => void; onDeleted: () => void;
+}) {
+  const userId = useApp((x) => x.userId), businessId = useApp((x) => x.businessId);
+  const [owner, setOwner] = useState(!isCloudConfigured);
+  useEffect(() => {
+    if (!isCloudConfigured || !userId) return;
+    let live = true;
+    isBusinessOwner(userId, businessId).then((v) => { if (live) setOwner(v); }, () => { if (live) setOwner(false); });
+    return () => { live = false; };
+  }, [userId, businessId]);
+  const [ask, setAsk] = useState<{ box: boolean; scrub: boolean; busy: boolean; error: string | null } | null>(null);
+  const question = `למחוק את ${name} וכל ההיסטוריה שלו/ה?`;
+  async function viaServer(scrub: boolean, box: boolean) {
+    setAsk({ box, scrub, busy: true, error: null });
+    const o = deleteOutcome(await deleteContact(id, scrub), scrub);
+    if (o === 'done') { onDeleted(); return; }
+    if (o === 'fallback') { setAsk(null); onDelete(); return; }   // 9410 not there after all: as before
+    setAsk({ box, scrub, busy: false, error: o.error });
+  }
+  async function start() {
+    const [server, ledger] = await Promise.all([deleteRouteReady(), ledgerOwner()]);
+    if (server && ledger) { setAsk({ box: true, scrub: false, busy: false, error: null }); return; }
+    if (!window.confirm(question)) return;
+    if (server) await viaServer(false, false); else onDelete();
+  }
+  if (!owner) return null;
+  if (!ask) return <button type="button" className={className} onClick={() => void start()}>מחיקת איש הקשר</button>;
+  return (
+    <div role="group" aria-label="אישור מחיקה" className="w-full rounded-xl bg-(--warn-soft) p-3 text-sm">
+      <p className="mb-2 font-semibold">{question}</p>
+      {ask.box && <>
+        <ScrubCheckbox checked={ask.scrub} disabled={ask.busy} onChange={(on) => setAsk({ ...ask, scrub: on })} label={DELETE_SCRUB_LABEL} hint={DELETE_SCRUB_HINT} />
+        {!ask.scrub && <p className="mb-2 text-xs text-ink-2">בלי הסימון — השם נשאר ברישומים של סגירת היום של הצוות.</p>}
+      </>}
+      {ask.error && <p role="alert" className="mb-2 text-(--danger)">{ask.error}</p>}
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" className="bg-red-600 shadow-none" disabled={ask.busy} onClick={() => void viaServer(ask.scrub, ask.box)}>{ask.busy ? <Spinner /> : 'מחיקה'}</Button>
+        <Button variant="ghost" disabled={ask.busy} onClick={() => setAsk(null)}>ביטול</Button>
+      </div>
+    </div>
+  );
 }
