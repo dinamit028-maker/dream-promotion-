@@ -44,13 +44,16 @@
 --        staff_ledger_month_approve_as(user, business, staff, month)                   → jsonb (the approval)  owner only
 --        staff_ledger_month_reopen_as(user, business, staff, month, reason)            → jsonb (the approval)  owner only
 --        staff_ledger_settings_as(user, business, day_fee, staff_ids, owner_label)     → jsonb (the settings)  owner only
---        staff_ledger_client_scrub_as(user, business, lead)                            → int (lines changed)   owner only
---          — "remove the client from everyone": the client card's lines lose the name (also in an approved month)
+--        staff_ledger_client_scrub_as(user, business, lead)                            → int (rows changed)    owner only
+--          — "remove the client from everyone", before the card is removed: its ledger lines (by the card and by its
+--            appointments) and its appointments lose the name (also in an approved month); see section 11
+--   8. replaces 5700's appointment_log() (the appointments' history trigger) — the same, but the client's removal writes no
+--      history row (the old name never copied). Running 5700 again brings the old one back: then run this one again.
 --      Dates by Israel time (il_today(), at time zone 'Asia/Jerusalem'); money numeric(10,2), exact.
 --
--- Replaces no function. Runs after 20261226009300 (client_package_uses.appointment_id) — it stops at the top, changing
+-- Replaces one function: appointment_log() of 20261018005700 (section 10b). Runs after 20261226009300 (client_package_uses.appointment_id) — it stops at the top, changing
 -- nothing, without it. Additions only, idempotent: five new tables, their indexes, triggers and functions; no existing table,
--- column, function, policy or row is touched. The rollback notes at the end are in words only (the Supabase MCP can apply it).
+-- column, policy or row is touched (no existing row changes when it runs). The rollback notes at the end are in words only (the Supabase MCP can apply it).
 -- ============================================================================================================================
 set local lock_timeout = '5s';
 
@@ -61,7 +64,9 @@ do $$ begin
      or not exists (select 1 from pg_attribute where attrelid = to_regclass('public.appointments') and attname = 'staff_id' and attnum > 0)
      or not exists (select 1 from pg_attribute where attrelid = to_regclass('public.lead_staff') and attname = 'practitioner' and attnum > 0)
      or to_regclass('public.client_packages') is null
-     or to_regprocedure('public.business_is_active(uuid)') is null or to_regprocedure('public.il_today()') is null then
+     or to_regprocedure('public.business_is_active(uuid)') is null or to_regprocedure('public.il_today()') is null
+     or to_regprocedure('public.appointment_log()') is null
+     or not exists (select 1 from pg_attribute where attrelid = to_regclass('public.appointments') and attname = 'location_id' and attnum > 0) then
     raise exception '9400: run migration 20261226009300 (package cards) first; nothing changed';
   end if;
 end $$;
@@ -387,7 +392,7 @@ language sql stable security definer set search_path = public as $$
     when exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
                     and m.role = 'owner' and m.access = 'full') then 'owner'
     when exists (select 1 from public.business_members m join public.lead_staff s on s.business_id = m.business_id
-                  where m.business_id = p_business and m.user_id = p_user and m.role <> 'viewer'
+                  where m.business_id = p_business and m.user_id = p_user and m.role <> 'viewer' and m.access <> 'register'
                     and s.id = p_staff and s.member_user_id = p_user) then 'self'
   end;
 $$;
@@ -498,7 +503,14 @@ begin
    where a.business_id = p_business and a.staff_id = p_staff
      and a.start_at >= (p_day::timestamp at time zone 'Asia/Jerusalem')
      and a.start_at <  ((p_day + 1)::timestamp at time zone 'Asia/Jerusalem');
-  select coalesce(jsonb_agg(public.staff_ledger_line_json(x) order by x.created_at, x.id), '[]'::jsonb) into lines
+  -- moved: the line's appointment is no longer this practitioner's on this day (moved / given to another / gone) — the screen
+  -- shows such lines apart ("תורים שהוזזו")
+  select coalesce(jsonb_agg(public.staff_ledger_line_json(x) || jsonb_build_object('moved',
+           x.appointment_id is not null and not exists (
+             select 1 from public.appointments a where a.id = x.appointment_id and a.business_id = p_business and a.staff_id = p_staff
+                and a.start_at >= (p_day::timestamp at time zone 'Asia/Jerusalem')
+                and a.start_at <  ((p_day + 1)::timestamp at time zone 'Asia/Jerusalem')))
+           order by x.created_at, x.id), '[]'::jsonb) into lines
     from public.staff_ledger_lines x where x.business_id = p_business and x.staff_id = p_staff and x.day = p_day;
   return jsonb_build_object('staff_id', p_staff, 'staff_name', sname, 'date', p_day, 'role', who,
            'owner_label', (select g.owner_label from public.staff_ledger_settings g where g.business_id = p_business),
@@ -786,32 +798,115 @@ end $$;
 revoke execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[], text) from public, anon, authenticated;
 grant execute on function public.staff_ledger_settings_as(uuid, uuid, numeric, uuid[], text) to service_role;
 
--- ---- 11. the owner removes a client "from everyone": the ledger's lines of that client card lose the name ----------------------
--- Only the business's owner (role owner, access full) — whether or not the ledger is on, and whether or not the client card is
--- still there (lead_id is a plain uuid). Without it, a removed client's lines keep the name (the history stays with the staff).
--- The amounts, methods, receivers, days, appointments and cancellations stay; approved months too (the one change a lock
--- allows). Logged once: entity 'line', action 'client_scrub', the line ids (never the name). Again → 0.
+-- ---- 10b. the appointments' history: nothing for a client's removal ---------------------------------------------------------
+-- Replaces 5700's appointment_log() (20261018005700_appointment_staff.sql — the same body, one check added at the top): the
+-- update staff_ledger_client_scrub_as makes (dp.client_scrub on; the name becomes 'לקוח/ה שנמחק/ה'; times, practitioner,
+-- status, service, client card, location and note unchanged) writes no history row — otherwise 'edited' would copy the old name
+-- and phone into appointment_events. Every other insert / update logs exactly as before. Running 5700 again brings the old one
+-- back — then run this one again.
+create or replace function public.appointment_log() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare
+  who constant uuid := auth.uid();
+  who_name text := '';
+  fields constant text[] := array['name', 'phone', 'email', 'note', 'service_id', 'service_name', 'lead_id', 'location_id'];
+  o jsonb; n jsonb; b jsonb := '{}'::jsonb; a jsonb := '{}'::jsonb; f text;
+begin
+  if tg_op = 'UPDATE' and coalesce(current_setting('dp.client_scrub', true), '') = 'on' and new.name = 'לקוח/ה שנמחק/ה'
+     and (new.start_at, new.end_at, new.staff_id, new.status, new.service_id, new.service_name, new.lead_id, new.location_id, new.note)
+         is not distinct from (old.start_at, old.end_at, old.staff_id, old.status, old.service_id, old.service_name, old.lead_id, old.location_id, old.note) then
+    return null;
+  end if;
+  if who is not null then
+    who_name := coalesce(
+      (select s.name from public.lead_staff s where s.business_id = new.business_id and s.member_user_id = who and s.active
+        order by s.created_at limit 1),
+      (select nullif(btrim(p.full_name), '') from public.profiles p where p.id = who),
+      (select nullif(btrim(p.email), '') from public.profiles p where p.id = who),
+      '');
+  end if;
+  if tg_op = 'INSERT' then
+    insert into public.appointment_events (business_id, appointment_id, actor, actor_name, kind, after)
+    values (new.business_id, new.id, who, who_name, 'created', jsonb_build_object(
+      'start', new.start_at, 'end', new.end_at, 'status', new.status, 'source', new.source,
+      'staff_id', new.staff_id, 'staff', (select s.name from public.lead_staff s where s.id = new.staff_id)));
+    return null;
+  end if;
+  if new.start_at is distinct from old.start_at or new.end_at is distinct from old.end_at then
+    insert into public.appointment_events (business_id, appointment_id, actor, actor_name, kind, before, after)
+    values (new.business_id, new.id, who, who_name, 'moved',
+      jsonb_build_object('start', old.start_at, 'end', old.end_at), jsonb_build_object('start', new.start_at, 'end', new.end_at));
+  end if;
+  if new.staff_id is distinct from old.staff_id then
+    insert into public.appointment_events (business_id, appointment_id, actor, actor_name, kind, before, after)
+    values (new.business_id, new.id, who, who_name, 'staff',
+      jsonb_build_object('staff_id', old.staff_id, 'staff', (select s.name from public.lead_staff s where s.id = old.staff_id)),
+      jsonb_build_object('staff_id', new.staff_id, 'staff', (select s.name from public.lead_staff s where s.id = new.staff_id)));
+  end if;
+  if new.status is distinct from old.status then
+    insert into public.appointment_events (business_id, appointment_id, actor, actor_name, kind, before, after)
+    values (new.business_id, new.id, who, who_name, 'status', jsonb_build_object('status', old.status), jsonb_build_object('status', new.status));
+  end if;
+  o := to_jsonb(old); n := to_jsonb(new);
+  foreach f in array fields loop
+    if (o -> f) is distinct from (n -> f) then
+      b := b || jsonb_build_object(f, o -> f);
+      a := a || jsonb_build_object(f, n -> f);
+    end if;
+  end loop;
+  if a <> '{}'::jsonb then
+    insert into public.appointment_events (business_id, appointment_id, actor, actor_name, kind, before, after)
+    values (new.business_id, new.id, who, who_name, 'edited', b, a);
+  end if;
+  return null;
+end $$;
+revoke execute on function public.appointment_log() from public, anon, authenticated;
+
+-- ---- 11. the owner removes a client "from everyone" ------------------------------------------------------------------------
+-- Run BEFORE the client card is removed (appointments.lead_id goes null with it, and its appointments could not be found).
+-- Only the business's owner (role owner, access full) — whether or not the ledger is on. In that business:
+--   * the ledger's lines of the client card, and the lines on its appointments: name 'לקוח/ה שנמחק/ה', no client card — the
+--     amounts, methods, receivers, days, appointments and cancellations stay; approved months too (the one change a lock
+--     allows, dp.ledger_scrub);
+--   * the client card's appointments: name 'לקוח/ה שנמחק/ה', phone '' and email '' — the times, practitioner, status, service,
+--     location and everything else stay; their history (appointment_events) gets nothing (dp.client_scrub — the old name is
+--     never copied into it).
+-- Logged once in staff_ledger_events: entity 'line', action 'client_scrub', {line_ids, appointment_ids, lines, appointments} —
+-- ids only, never a name. Returns the number of rows changed (lines + appointments). Again → 0.
+-- Without it, a removed client's lines keep the name (the history stays with the staff).
 create or replace function public.staff_ledger_client_scrub_as(p_user uuid, p_business uuid, p_lead uuid) returns integer
 language plpgsql security definer set search_path = public as $$
-declare ids uuid[];
+declare appts uuid[]; ids uuid[]; changed uuid[];
 begin
   if p_user is null or p_business is null or p_lead is null
      or not exists (select 1 from public.business_members m where m.business_id = p_business and m.user_id = p_user
                        and m.role = 'owner' and m.access = 'full') then
     raise exception 'not allowed' using errcode = '42501';
   end if;
-  perform set_config('dp.ledger_actor', p_user::text, true), set_config('dp.ledger_scrub', 'on', true);
+  select coalesce(array_agg(a.id order by a.id), '{}') into appts
+    from public.appointments a where a.business_id = p_business and a.lead_id = p_lead;
+  perform set_config('dp.ledger_actor', p_user::text, true), set_config('dp.ledger_scrub', 'on', true),
+          set_config('dp.client_scrub', 'on', true);
   with x as (
-    update public.staff_ledger_lines set client_name = 'לקוח/ה שנמחק/ה', lead_id = null
-     where business_id = p_business and lead_id = p_lead
-    returning id)
+    update public.staff_ledger_lines l set client_name = 'לקוח/ה שנמחק/ה', lead_id = null
+     where l.business_id = p_business and (l.lead_id = p_lead or l.appointment_id = any (appts))
+       and (l.client_name <> 'לקוח/ה שנמחק/ה' or l.lead_id is not null)
+    returning l.id)
   select coalesce(array_agg(id order by id), '{}') into ids from x;
-  perform set_config('dp.ledger_scrub', '', true);
-  if cardinality(ids) > 0 then
+  with y as (
+    update public.appointments a set name = 'לקוח/ה שנמחק/ה', phone = '', email = ''
+     where a.id = any (appts) and a.business_id = p_business
+       and (a.name <> 'לקוח/ה שנמחק/ה' or a.phone <> '' or a.email <> '')
+    returning a.id)
+  select coalesce(array_agg(id order by id), '{}') into changed from y;
+  perform set_config('dp.ledger_scrub', '', true), set_config('dp.client_scrub', '', true);
+  if cardinality(ids) + cardinality(changed) > 0 then
     insert into public.staff_ledger_events (business_id, entity, action, actor, details)
-    values (p_business, 'line', 'client_scrub', p_user, jsonb_build_object('line_ids', to_jsonb(ids), 'count', cardinality(ids)));
+    values (p_business, 'line', 'client_scrub', p_user,
+            jsonb_build_object('line_ids', to_jsonb(ids), 'appointment_ids', to_jsonb(changed),
+                               'lines', cardinality(ids), 'appointments', cardinality(changed)));
   end if;
-  return cardinality(ids);
+  return cardinality(ids) + cardinality(changed);
 end $$;
 revoke execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) from public, anon, authenticated;
 grant execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) to service_role;
@@ -822,6 +917,7 @@ grant execute on function public.staff_ledger_client_scrub_as(uuid, uuid, uuid) 
 --      staff_ledger_client_scrub_as, staff_ledger_settings_as, _month_reopen_as, _month_approve_as, _month_as, _line_cancel_as, _line_add_as, _day_fee_as,
 --      _day_set_as, _day_as, _approval_json, _totals, _day_json, _line_json, _me_as, _role, _owner, _log, _events_guard,
 --      _months_guard, _lines_guard, _days_guard, _settings_guard, _month_gate, _locked, _actor.
+--   1b. appointment_log(): run 5700's create or replace function public.appointment_log() again (the history as before).
 --   2. the five tables staff_ledger_events, _months, _lines, _days, _settings — export them first: they are the only copy of
 --      the practitioners' records. The index appointments_staff_start_idx may stay (it harms nothing).
 -- ============================================================================================================================
