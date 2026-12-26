@@ -607,13 +607,13 @@ async function main() {
 
     await step('a sold package in the client card: counts only — no "שירותים" button and no services line', async () => {
       const id = randomUUID();
-      packages().push({ id, business_id: BIZ, lead_id: NOA, item_id: null, name: 'חבילה שנמכרה', sessions_total: 3, price: 600, status: 'active',
+      packages().push({ id, business_id: BIZ, lead_id: NOA, item_id: null, name: 'חבילה לבדיקת כפתור', sessions_total: 3, price: 600, status: 'active',
         sold_on: TODAY, valid_until: null, notes: '', treatment_type_id: null, document_id: null, kind: 'sale', booking_service_ids: [], created_at: new Date().toISOString() });
       try {
         for (const [vp, tag] of [[PHONE, 'phone'], [TABLET, 'tablet']] as const) {
           const p = await open('owner', vp);
           await clientCard(p);
-          const li = section(p).locator('li').filter({ hasText: 'חבילה שנמכרה' });
+          const li = section(p).locator('li').filter({ hasText: 'חבילה לבדיקת כפתור' });
           await li.getByText('נשארו 3 מתוך 3').waitFor();
           await li.getByRole('button', { name: 'מעקב טיפולים' }).waitFor();
           assert.equal(await li.getByRole('button', { name: 'שירותים' }).count(), 0, 'no services button on a sold package');
