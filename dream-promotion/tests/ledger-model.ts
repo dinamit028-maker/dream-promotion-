@@ -20,7 +20,7 @@ const cents = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && /^-
 let seq = 0;
 const uid = () => `00000000-0000-4000-9000-${String(++seq).padStart(12, '0')}`;
 
-export const LEDGER_FUNCTIONS = /^staff_ledger_(me|day|day_set|day_fee|line_add|line_cancel|month|month_approve|month_reopen|settings|client_scrub)_as$/;
+export const LEDGER_FUNCTIONS = /^staff_ledger_(me|day|day_set|day_fee|line_add|line_cancel|month|month_approve|month_reopen|settings|client_scrub|client_scrub_lines)_as$/;
 
 export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, now = () => new Date().toISOString()): Answer {
   const settings = () => t(tb, 'staff_ledger_settings').find((g) => g.business_id === a.p_business);
@@ -219,21 +219,51 @@ export function ledgerRpc(tb: LedgerTables, fn: string, a: Row, today: string, n
     if (lbl !== null) g.owner_label = lbl;
     return ok({ enabled: g.enabled, day_fee: g.day_fee, owner_label: label(), staff_ids: g.staff_ids });
   }
-  if (fn === 'staff_ledger_client_scrub_as') {
+  if (fn === 'staff_ledger_client_scrub_as' || fn === 'staff_ledger_client_scrub_lines_as') {
     // the owner (role owner + access full) only — also when the feature is off, and after the lead is gone; locked months too
-    const m = member();
-    if (!a.p_user || !a.p_lead || !m || m.role !== 'owner' || (m.access ?? 'full') !== 'full') return refuse;
-    // as the SQL: the card's appointments, the lines of the card or on those appointments, then the appointments (name, phone,
-    // email); only what really changes is counted (again → 0)
-    const DEL = 'לקוח/ה שנמחק/ה';
-    const appts = t(tb, 'appointments').filter((x) => x.business_id === a.p_business && x.lead_id === a.p_lead);
-    const ids = new Set(appts.map((x) => x.id));
-    const hit = t(tb, 'staff_ledger_lines').filter((l) => l.business_id === a.p_business && (l.lead_id === a.p_lead || ids.has(l.appointment_id))
-      && (l.client_name !== DEL || l.lead_id !== null));
-    for (const l of hit) Object.assign(l, { client_name: DEL, lead_id: null });
-    const changed = appts.filter((x) => x.name !== DEL || (x.phone ?? '') !== '' || (x.email ?? '') !== '');
-    for (const x of changed) Object.assign(x, { name: DEL, phone: '', email: '' });
-    return ok(hit.length + changed.length);
+    if (!isFullOwner(tb, a.p_user, a.p_business) || !a.p_lead) return refuse;
+    return ok(scrub(tb, a.p_business, a.p_lead, fn === 'staff_ledger_client_scrub_as'));
   }
   return no('PGRST202', `Could not find the function public.${fn}`);
+}
+
+const DEL = 'לקוח/ה שנמחק/ה';
+const isFullOwner = (tb: LedgerTables, user: string, business: string) => {
+  const m = t(tb, 'business_members').find((x) => x.business_id === business && x.user_id === user);
+  return Boolean(user && m && m.role === 'owner' && (m.access ?? 'full') === 'full');
+};
+/**
+ * as the SQL: the card's appointments, the lines of the card or on those appointments; with `appointments` (the full scrub —
+ * "from everyone") the appointments too (name, phone, email). Only what really changes is counted (again → 0).
+ */
+function scrub(tb: LedgerTables, business: string, lead: string, appointments: boolean): number {
+  const appts = t(tb, 'appointments').filter((x) => x.business_id === business && x.lead_id === lead);
+  const ids = new Set(appts.map((x) => x.id));
+  const hit = t(tb, 'staff_ledger_lines').filter((l) => l.business_id === business && (l.lead_id === lead || ids.has(l.appointment_id))
+    && (l.client_name !== DEL || l.lead_id !== null));
+  for (const l of hit) Object.assign(l, { client_name: DEL, lead_id: null });
+  if (!appointments) return hit.length;
+  const changed = appts.filter((x) => x.name !== DEL || (x.phone ?? '') !== '' || (x.email ?? '') !== '');
+  for (const x of changed) Object.assign(x, { name: DEL, phone: '', email: '' });
+  return hit.length + changed.length;
+}
+
+/** the tables that keep a client card (a foreign key with no action) — and the journal (RESTRICT) */
+const RECORD_TABLES = ['client_packages', 'client_declarations', 'client_photos', 'client_sessions', 'client_treatments', 'recurring_plans'];
+/**
+ * client_delete_as of migration 20261227009410 — the owner's removal of a client card in one go: with p_scrub the full scrub
+ * first, then the card; a card that cannot go → nothing changed at all (the scrub included). `ledger`: is 9400 there.
+ */
+export function clientDeleteRpc(tb: LedgerTables, a: Row, ledger: boolean): Answer {
+  if (!a.p_business || !isFullOwner(tb, a.p_user, a.p_business)) return refuse;
+  const lead = t(tb, 'leads').find((l) => l.id === a.p_lead && l.business_id === a.p_business);
+  if (!a.p_lead || !lead) return no('22023', 'client_not_found');
+  if (a.p_scrub && !ledger) return no('22023', 'ledger_missing');
+  if (t(tb, 'journal_entries').some((x) => x.lead_id === a.p_lead)) return no('22023', 'client_has_journal');
+  if (RECORD_TABLES.some((k) => t(tb, k).some((x) => x.lead_id === a.p_lead))) return no('22023', 'client_has_records');
+  const n = a.p_scrub ? scrub(tb, a.p_business, a.p_lead, true) : 0;
+  tb.leads = t(tb, 'leads').filter((l) => l !== lead);
+  tb.lead_activities = t(tb, 'lead_activities').filter((x) => x.lead_id !== a.p_lead);
+  for (const x of t(tb, 'appointments')) if (x.lead_id === a.p_lead) x.lead_id = null;   // on delete set null
+  return ok({ deleted: true, scrubbed: n });
 }

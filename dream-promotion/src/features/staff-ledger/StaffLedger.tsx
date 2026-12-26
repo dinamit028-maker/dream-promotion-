@@ -1,5 +1,5 @@
 'use client';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Button, Chip, Field, Input, Select, Textarea } from '@/components/ui/primitives';
 import { CloseButton, Modal, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
@@ -309,22 +309,9 @@ function AddLine({ staff, day, appt, who, onClose, onDone }: { staff: string; da
       <div className="grid gap-1">
         {!appt && <Field label="שם הלקוח/ה"><Input value={client} maxLength={LEDGER_MAX_NAME} onChange={(e) => setClient(e.target.value)} dir="auto" autoComplete="off" /></Field>}
         <Field label="סכום ₪"><Input value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" dir="ltr" className="text-start" placeholder="0" autoComplete="off" /></Field>
-        <fieldset className="mb-4">
-          <legend className="mb-2 text-sm font-semibold text-ink-2">איך שולם</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="איך שולם">
-            {LEDGER_METHODS.map((m) => (
-              <Chip key={m.id} role="radio" aria-checked={method === m.id} on={method === m.id} onClick={() => setMethod(m.id)}>{m.label}</Chip>
-            ))}
-          </div>
-        </fieldset>
-        <fieldset className="mb-4">
-          <legend className="mb-2 text-sm font-semibold text-ink-2">מי קיבל/ה?</legend>
-          <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="מי קיבל/ה?">
-            {LEDGER_RECEIVERS.map((r) => (
-              <Chip key={r} role="radio" aria-checked={receivedBy === r} on={receivedBy === r} onClick={() => setReceivedBy(r)}><span dir="auto">{nameOf(r, who)}</span></Chip>
-            ))}
-          </div>
-        </fieldset>
+        <RadioChips label="איך שולם" value={method} onChange={setMethod} options={LEDGER_METHODS.map((m) => ({ id: m.id, label: m.label }))} />
+        <RadioChips label="מי קיבל/ה?" value={receivedBy} onChange={(v) => setReceivedBy(v as LedgerReceiver)}
+          options={LEDGER_RECEIVERS.map((r) => ({ id: r, label: <span dir="auto">{nameOf(r, who)}</span> }))} />
         <Field label="הערה (לא חובה)"><Input value={note} maxLength={LEDGER_MAX_NOTE} onChange={(e) => setNote(e.target.value)} dir="auto" /></Field>
         {errors.length > 0 && <div role="alert" className="mb-2 text-sm text-(--danger)">{errors.map((e) => <p key={e}>{e}</p>)}</div>}
         <div className="flex flex-wrap gap-2">
@@ -333,6 +320,35 @@ function AddLine({ staff, day, appt, who, onClose, onDone }: { staff: string; da
         </div>
       </div>
     </Modal>
+  );
+}
+
+/**
+ * one choice of a few chips: a radio group named by its visible label (once — no second aria-label), one stop for Tab (the
+ * chosen chip, else the first), the arrow keys move and choose (right-to-left: ← is the next one), Home / End
+ */
+function RadioChips({ label, value, onChange, options }: { label: string; value: string; onChange: (v: string) => void; options: { id: string; label: ReactNode }[] }) {
+  const id = useId();
+  const at = Math.max(0, options.findIndex((o) => o.id === value));
+  function key(e: React.KeyboardEvent<HTMLDivElement>) {
+    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl';
+    const step = { ArrowDown: 1, ArrowUp: -1, ArrowLeft: rtl ? 1 : -1, ArrowRight: rtl ? -1 : 1 }[e.key];
+    const n = options.length;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : step === undefined ? null : (at + step + n) % n;
+    if (next === null) return;
+    e.preventDefault();
+    onChange(options[next].id);
+    (e.currentTarget.querySelectorAll<HTMLButtonElement>('[role=radio]')[next])?.focus();
+  }
+  return (
+    <div className="mb-4">
+      <p id={id} className="mb-2 text-sm font-semibold text-ink-2">{label}</p>
+      <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-labelledby={id} onKeyDown={key}>
+        {options.map((o, i) => (
+          <Chip key={o.id} role="radio" aria-checked={value === o.id} on={value === o.id} tabIndex={i === at ? 0 : -1} onClick={() => onChange(o.id)}>{o.label}</Chip>
+        ))}
+      </div>
+    </div>
   );
 }
 

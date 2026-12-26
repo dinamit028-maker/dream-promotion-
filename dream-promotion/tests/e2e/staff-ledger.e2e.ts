@@ -117,6 +117,9 @@ async function main() {
   server.staffLedger9400 = true;
   serverSide(server);
   const route = await import('../../src/app/api/staff-ledger/route') as Record<string, any>;
+  // 2.159.0 round 4: the contact's deletion by the server (client_delete_as, migration 9410 — on in this fake)
+  const deleteRoute = await import('../../src/app/api/leads/delete/route') as Record<string, any>;
+  server.clientDelete9410 = true;
   const routeLog: { method: string; url: string; status: number; body: string }[] = [];
 
   const pw: any = await import(process.env.PLAYWRIGHT_PATH ?? 'playwright').catch(() => import('/opt/node-tools/node_modules/playwright/index.js' as string));
@@ -166,6 +169,16 @@ async function main() {
       const h = await req.allHeaders();
       const res: Response = await route[req.method()](new Request(req.url(), { method: req.method(),
         headers: { authorization: h.authorization ?? '', 'content-type': 'application/json', 'x-forwarded-for': `192.0.2.${Object.keys(ids).indexOf(who) + 1}` },
+        body: req.method() === 'GET' ? undefined : req.postData() }));
+      const body = await res.text();
+      routeLog.push({ method: req.method(), url: req.url().replace(BASE, ''), status: res.status, body });
+      return r.fulfill({ status: res.status, contentType: 'application/json', body });
+    });
+    await ctx.route(`${BASE}/api/leads/delete`, async (r: any) => {
+      const req = r.request();
+      const h = await req.allHeaders();
+      const res: Response = await deleteRoute[req.method()](new Request(req.url(), { method: req.method(),
+        headers: { authorization: h.authorization ?? '', 'content-type': 'application/json', 'x-forwarded-for': `192.0.2.${Object.keys(ids).indexOf(who) + 11}` },
         body: req.method() === 'GET' ? undefined : req.postData() }));
       const body = await res.text();
       routeLog.push({ method: req.method(), url: req.url().replace(BASE, ''), status: res.status, body });
@@ -303,6 +316,19 @@ async function main() {
       const got = d.getByRole('radiogroup', { name: 'מי קיבל/ה?' });
       assert.equal(await got.getByRole('radio', { name: 'קרין בדיקה' }).getAttribute('aria-checked'), 'true');
       assert.equal(await got.getByRole('radio', { name: 'בעלת העסק' }).getAttribute('aria-checked'), 'false');
+      // the keyboard (round 4): one Tab stop per group (the chosen chip), the arrows move and choose — ← is the next one (RTL)
+      const tabStops = () => got.getByRole('radio').evaluateAll((bs: Element[]) => bs.map((b) => b.getAttribute('tabindex')));
+      assert.deepEqual(await tabStops(), ['0', '-1']);
+      await got.getByRole('radio', { name: 'קרין בדיקה' }).focus();
+      await owner.keyboard.press('ArrowLeft');
+      assert.equal(await got.getByRole('radio', { name: 'בעלת העסק' }).getAttribute('aria-checked'), 'true');
+      assert.equal(await owner.evaluate(() => document.activeElement?.textContent), 'בעלת העסק', 'the focus moved with the choice');
+      assert.deepEqual(await tabStops(), ['-1', '0']);
+      await owner.keyboard.press('Home');
+      assert.equal(await got.getByRole('radio', { name: 'קרין בדיקה' }).getAttribute('aria-checked'), 'true');
+      const how = d.getByRole('radiogroup', { name: 'איך שולם' });
+      assert.deepEqual(await how.getByRole('radio').evaluateAll((bs: Element[]) => bs.map((b) => b.getAttribute('tabindex'))), ['0', '-1', '-1', '-1', '-1'], 'nothing chosen: the first chip');
+      assert.equal(await how.getAttribute('aria-label'), null, 'named once — by its visible label');
       await fits(owner, 'the amount sheet');
       await shot(owner, 'phone-owner-sheet-errors', false);
       await d.getByRole('button', { name: 'ביטול' }).click();
@@ -474,7 +500,7 @@ async function main() {
       await shot(t, 'tablet-light-owner-day');
     });
 
-    await step('deleting a client (owner): the name stays in the staff\'s lines — unless "delete from everyone"; a failed scrub stops it', async () => {
+    await step('deleting a client (owner, by the server): the name stays in the staff\'s lines — unless "from everyone"; a refusal deletes nothing', async () => {
       const p = await open('owner', PHONE);
       const card = async (who: RegExp) => {
         await goto(p, '/leads');
@@ -484,13 +510,14 @@ async function main() {
         await c.getByRole('button', { name: 'מחיקת איש הקשר' }).click();
         return c;
       };
-      // the scrub fails → nothing deleted, the error shown
-      await p.route(`${BASE}/api/staff-ledger`, (r: any) => (r.request().method() === 'POST' && String(r.request().postData()).includes('client.scrub')
-        ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'failed', message: 'הפעולה נכשלה. נסו שוב.' }) }) : r.fallback()));
+      // the server fails → nothing deleted, the error shown in the box
+      await p.route(`${BASE}/api/leads/delete`, (r: any) => (r.request().method() === 'POST'
+        ? r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ code: 'error', message: 'הפעולה נכשלה. נסו שוב.' }) }) : r.fallback()));
       let c = await card(/רוני בדיקה/);
       const box = c.getByRole('group', { name: 'אישור מחיקה' });
-      const scrub = box.getByRole('checkbox', { name: 'למחוק גם מהרישומים של הצוות (סגירת יום)' });
+      const scrub = box.getByRole('checkbox', { name: 'למחוק גם מהרישומים של הצוות ומהיומן' });
       assert.equal(await scrub.isChecked(), false, 'unchecked by default');
+      await box.getByText("בתורים ביומן (גם עתידיים) השם יוחלף ב'לקוח/ה שנמחק/ה' והטלפון יימחק").waitFor();
       await scrub.check();
       // the card's own older fields (date / time of the follow-up) are not this change's: only the new box is measured
       for (const h of [await scrub.evaluate((e: Element) => e.closest('label')!.getBoundingClientRect().height),
@@ -501,35 +528,48 @@ async function main() {
       await axe(p, '[role=group][aria-label="אישור מחיקה"]', 'dark phone: delete confirmation');   // the card's own dialog (unnamed, older) is not this change's
       await box.getByRole('button', { name: 'מחיקה' }).click();
       await box.getByText(/איש הקשר לא נמחק/).waitFor();
-      assert.ok(tables.leads.some((l: Row) => l.id === RONI), 'not deleted half');
-      await p.unroute(`${BASE}/api/staff-ledger`);
-      // ticked: the name off the lines first, then the deletion
+      assert.ok(tables.leads.some((l: Row) => l.id === RONI), 'not deleted');
+      assert.ok(lines().filter((x) => x.appointment_id === A11).every((x) => x.client_name === 'רוני בדיקה'), 'nothing scrubbed');
+      await p.unroute(`${BASE}/api/leads/delete`);
+      // ticked: client_delete_as with the full scrub — the lines and her appointments lose the name and phone, then the card
       await box.getByRole('button', { name: 'מחיקה' }).click();
       await c.waitFor({ state: 'detached' });
-      await p.waitForTimeout(800);
+      assert.ok(routeLog.some((x) => x.url === '/api/leads/delete' && x.method === 'POST' && x.status === 200 && x.body.includes('"deleted":true')), 'deleted by the server');
       assert.ok(!tables.leads.some((l: Row) => l.id === RONI), 'Roni deleted');
+      assert.equal(await p.getByRole('button', { name: /רוני בדיקה/ }).count(), 0, 'off the screen');
       const roni = lines().filter((x) => x.appointment_id === A11 || x.appointment_id === A13);
       assert.ok(roni.length >= 2 && roni.every((x) => x.client_name === 'לקוח/ה שנמחק/ה' && x.lead_id === null), JSON.stringify(roni.map((x) => x.client_name)));
-      // not ticked: Noa deleted, her name stays in the staff's lines
+      assert.ok((tables.appointments as Row[]).filter((x) => x.id === A11 || x.id === A13).every((x) => x.name === 'לקוח/ה שנמחק/ה' && x.phone === ''), 'the calendar too');
+      // Noa has a punch card (a record keeps the card): refused, nothing removed — the error in the box
       c = await card(/נועה בדיקה/);
-      await c.getByRole('group', { name: 'אישור מחיקה' }).getByRole('button', { name: 'מחיקה' }).click();
+      const nbox = c.getByRole('group', { name: 'אישור מחיקה' });
+      await nbox.getByRole('button', { name: 'מחיקה' }).click();
+      await nbox.getByText(/קודם מוחקים את התיק/).waitFor();
+      assert.ok(tables.leads.some((l: Row) => l.id === NOA));
+      // the card gone (as after a purge): not ticked — deleted, her name stays in the staff's lines
+      const keep = { packages: tables.client_packages, uses: tables.client_package_uses };
+      tables.client_packages = []; tables.client_package_uses = [];
+      await nbox.getByRole('button', { name: 'מחיקה' }).click();
       await c.waitFor({ state: 'detached' });
-      await p.waitForTimeout(800);
       assert.ok(!tables.leads.some((l: Row) => l.id === NOA));
       assert.ok(lines().filter((x) => x.appointment_id === A9).every((x) => x.client_name === 'נועה בדיקה'), 'the staff keep her name');
-      // a business without "סגירת יום": the browser's confirmation as before, no box
-      tables.staff_ledger_settings[0].enabled = false;
-      const q = await open('owner', PHONE);
-      const asked: string[] = [];
-      q.on('dialog', (d: any) => asked.push(d.message()));
-      await goto(q, '/leads');
-      await q.getByRole('button', { name: /מאיה בדיקה/ }).first().click({ timeout: 120_000 });
-      await dialog(q).getByText('פרטים', { exact: true }).click();
-      await dialog(q).getByRole('button', { name: 'מחיקת איש הקשר' }).click();
-      await dialog(q).waitFor({ state: 'detached' });
-      assert.deepEqual(asked, ['למחוק את מאיה בדיקה וכל ההיסטוריה שלו/ה?']);
-      assert.equal(await q.getByRole('group', { name: 'אישור מחיקה' }).count(), 0);
-      tables.staff_ledger_settings[0].enabled = true;
+      tables.client_packages = keep.packages; tables.client_package_uses = keep.uses;
+      // before migration 9410: the browser's confirmation and deletion as before — never the box
+      server.clientDelete9410 = false;
+      try {
+        const q = await open('owner', PHONE);
+        const asked: string[] = [];
+        q.on('dialog', (d: any) => asked.push(d.message()));
+        await goto(q, '/leads');
+        await q.getByRole('button', { name: /מאיה בדיקה/ }).first().click({ timeout: 120_000 });
+        await dialog(q).getByText('פרטים', { exact: true }).click();
+        await dialog(q).getByRole('button', { name: 'מחיקת איש הקשר' }).click();
+        await dialog(q).waitFor({ state: 'detached' });
+        assert.deepEqual(asked, ['למחוק את מאיה בדיקה וכל ההיסטוריה שלו/ה?']);
+        assert.equal(await q.getByRole('group', { name: 'אישור מחיקה' }).count(), 0);
+        await q.waitForTimeout(800);
+        assert.ok(!tables.leads.some((l: Row) => l.id === MAYA), 'deleted from the browser, as before');
+      } finally { server.clientDelete9410 = true; }
     });
 
     await step('the month label and the totals are of this month', async () => {

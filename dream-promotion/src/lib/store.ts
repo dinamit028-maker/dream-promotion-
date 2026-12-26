@@ -65,6 +65,8 @@ interface AppState {
   addLeadNow: (l: Omit<Lead, 'id'>) => Promise<string>;
   updateLead: (id: string, patch: Partial<Lead>) => void;
   deleteLead: (id: string) => void;
+  /** 2.159.0: a contact the server already deleted (/api/leads/delete) — off the screen only, nothing sent */
+  forgetLead: (id: string) => void;
   /** logs an event on a contact; calls / messages / meetings also update "last contact" */
   addActivity: (leadId: string, kind: LeadActivityKind, body: string) => void;
   deleteActivity: (id: string) => void;
@@ -233,6 +235,9 @@ export const useApp = create<AppState>()(
       deleteLead: (id) => {
         set((s) => ({ leads: s.leads.filter((l) => l.id !== id), activities: s.activities.filter((a) => a.leadId !== id) }));
         if (get().userId) void Repo.deleteLead(id);
+      },
+      forgetLead: (id) => {
+        set((s) => ({ leads: s.leads.filter((l) => l.id !== id), activities: s.activities.filter((a) => a.leadId !== id) }));
       },
       addActivity: (leadId, kind, body) => {
         const a: LeadActivity = { id: crypto.randomUUID(), leadId, kind, body, at: new Date().toISOString() };

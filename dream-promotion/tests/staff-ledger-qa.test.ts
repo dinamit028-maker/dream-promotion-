@@ -202,6 +202,7 @@ test('qa: client.scrub — the practitioner, other members and another business 
   assert.equal(other.body.count, 0); assert.equal(lastArgs('staff_ledger_client_scrub_as').p_business, B2);
   assert.equal((await post(OWN, { action: 'client.scrub', leadId: 'nope' })).status, 400);
   assert.equal(snapshot(), before);
+  assert.ok(tables.appointments.every((x) => x.name === 'נועה'), 'a refused scrub leaves the appointments as they were');
   const rest = () => JSON.stringify(tables.staff_ledger_lines.map(({ client_name, lead_id, ...l }) => l));
   const unchanged = rest();
   const r = await post(OWN, { action: 'client.scrub', leadId: NOA });

@@ -1,7 +1,8 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { isCloudConfigured } from '@/lib/supabase/client';
 import { useApp } from '@/lib/store';
+import { authHeaders } from '@/lib/services/http';
 import { loadLedgerMe } from './ledger-data';
 
 /**
@@ -35,13 +36,51 @@ export function useLedgerOwner(active: boolean) {
   return owner;
 }
 
-export const SCRUB_LABEL = 'למחוק גם מהרישומים של הצוות (סגירת יום)';
+/** the client file's purge: the card and the calendar stay — the name comes off the staff's lines only */
+export const PURGE_SCRUB_LABEL = 'למחוק את השם גם מהרישומים של הצוות (סגירת יום)';
+export const PURGE_SCRUB_HINT = 'התורים ביומן והכרטיס נשארים';
+/** deleting the contact: the staff's lines and the calendar (client_delete_as with p_scrub) */
+export const DELETE_SCRUB_LABEL = 'למחוק גם מהרישומים של הצוות ומהיומן';
+export const DELETE_SCRUB_HINT = "בתורים ביומן (גם עתידיים) השם יוחלף ב'לקוח/ה שנמחק/ה' והטלפון יימחק";
 
-export function ScrubCheckbox({ checked, onChange, disabled }: { checked: boolean; onChange: (on: boolean) => void; disabled?: boolean }) {
+export function ScrubCheckbox({ checked, onChange, disabled, label, hint }: {
+  checked: boolean; onChange: (on: boolean) => void; disabled?: boolean; label: string; hint: string;
+}) {
+  const id = useId();
   return (
-    <label className="mb-2 flex min-h-11 cursor-pointer items-center gap-2 text-sm">
-      <input type="checkbox" className="h-5 w-5 shrink-0" checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
-      <span>{SCRUB_LABEL}</span>
-    </label>
+    <div className="mb-2">
+      <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" className="h-5 w-5 shrink-0" checked={checked} disabled={disabled} aria-describedby={id} onChange={(e) => onChange(e.target.checked)} />
+        <span>{label}</span>
+      </label>
+      <p id={id} className="text-xs text-ink-2">{hint}</p>
+    </div>
   );
+}
+
+let ready: { key: string; at: number; ok: Promise<boolean> } | null = null;
+/** is /api/leads/delete working (client_delete_as in the database, migration 9410)? — per user and business, a minute at most */
+export function deleteRouteReady(): Promise<boolean> {
+  if (!isCloudConfigured) return Promise.resolve(false);
+  const { userId, businessId } = useApp.getState();
+  const key = `${userId ?? ''}:${businessId ?? ''}`;
+  if (ready && ready.key === key && Date.now() - ready.at < 60_000) return ready.ok;
+  const ok = (async () => {
+    try {
+      const r = await fetch('/api/leads/delete', { headers: await authHeaders() });
+      const j = await r.json().catch(() => null);
+      return r.ok && j?.ready === true;
+    } catch { return false; }
+  })();
+  ready = { key, at: Date.now(), ok };
+  return ok;
+}
+
+/** the contact's deletion through the server — the answer's Hebrew message on a refusal */
+export async function deleteContact(id: string, scrubLedger: boolean): Promise<{ ok: true } | { ok: false; code: string; error: string }> {
+  try {
+    const r = await fetch('/api/leads/delete', { method: 'POST', headers: { 'Content-Type': 'application/json', ...(await authHeaders()) }, body: JSON.stringify({ id, scrubLedger }) });
+    const j = await r.json().catch(() => null);
+    return r.ok ? { ok: true } : { ok: false, code: String(j?.code ?? ''), error: String(j?.message ?? 'הפעולה נכשלה. נסו שוב.') };
+  } catch { return { ok: false, code: 'offline', error: 'אין חיבור כרגע — נסו שוב.' }; }
 }

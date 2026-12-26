@@ -8,7 +8,7 @@
 import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { fakeDb } from './fakedb';
-import { ledgerRpc, LEDGER_FUNCTIONS } from './ledger-model';
+import { clientDeleteRpc, ledgerRpc, LEDGER_FUNCTIONS } from './ledger-model';
 import { resetRateLimits } from '../src/lib/server/rate-limit';
 import { GENERIC_FAIL } from '../src/lib/server/fail';
 import {
@@ -117,11 +117,12 @@ const tables: Record<string, any[]> = {};
 const current: Record<string, string> = { [OWN]: B1, [KARIN]: B1, [CAL2]: B1, [CASH]: B1, [VIEW]: B1, [OTHER]: B2, [AGENDA]: B1 };
 const calls: { fn: string; args: any }[] = [];
 let installed = true;
+let deleteInstalled = true;
 let failNext: { code?: string; message: string } | null = null;
 
 function reset() {
   for (const k of Object.keys(tables)) delete tables[k];
-  calls.length = 0; installed = true; failNext = null;
+  calls.length = 0; installed = true; deleteInstalled = true; failNext = null;
   resetRateLimits();
   Object.assign(tables, {
     profiles: Object.keys(current).map((id) => ({ id, is_super_admin: false })),
@@ -153,6 +154,11 @@ const rpc = async (fn: string, a: any) => {
     if (!installed) return { data: null, error: { code: 'PGRST202', message: 'function not found' } };
     if (failNext) { const e = failNext; failNext = null; return { data: null, error: e }; }
     return ledgerRpc(tables, fn, a, TODAY);
+  }
+  if (fn === 'client_delete_as') {
+    if (!deleteInstalled) return { data: null, error: { code: 'PGRST202', message: 'function not found' } };
+    if (failNext) { const e = failNext; failNext = null; return { data: null, error: e }; }
+    return clientDeleteRpc(tables, a, installed);
   }
   return { data: null, error: null };
 };
@@ -406,4 +412,73 @@ test('round 3: a moved appointment\'s line is kept on its day ("תורים שה�
   assert.equal((await post(OWN, { action: 'day.fee', staff: S_KARIN, day: TODAY, fee: '350' })).status, 200);
   const other = await post(OWN, { action: 'day.fee', staff: S_KARIN, day: TODAY, fee: '400' });
   assert.equal(other.status, 400); assert.match(other.body.message, /נעול/);
+});
+
+// ---- round 4: the contact's deletion by the server (/api/leads/delete → client_delete_as, migration 9410) --------------------
+const del = async (user: string | null, body: unknown) => {
+  const { POST } = await import('../src/app/api/leads/delete/route');
+  return out(await POST(new Request('http://x/api/leads/delete', { method: 'POST', headers: user ? { authorization: `Bearer ${user}` } : {}, body: JSON.stringify(body) })));
+};
+const ready = async (user: string) => {
+  const { GET } = await import('../src/app/api/leads/delete/route');
+  return out(await GET(new Request('http://x/api/leads/delete', { headers: { authorization: `Bearer ${user}` } })));
+};
+
+test('route /api/leads/delete: the owner deletes (with "from everyone" — the lines and the calendar), nobody else; in one go', async () => {
+  tables.business_members.push({ business_id: B1, user_id: 'user-editor', role: 'editor', access: 'full' });
+  current['user-editor'] = B1; tables.profiles.push({ id: 'user-editor', is_super_admin: false });
+  try {
+    await post(KARIN, { action: 'line.add', id: L1, staff: S_KARIN, day: TODAY, appointmentId: A1, leadId: NOA, client: '', amount: '120', method: 'cash', note: '' });
+    assert.deepEqual((await ready(OWN)).body, { ready: true });
+    assert.equal(lastArgs('client_delete_as').p_user, '00000000-0000-0000-0000-000000000000', 'the probe asks as nobody — refused before anything');
+    // an editor with full access: the database refuses (only the owner deletes a client); calendar / cashier / viewer: before it
+    const ed = await del('user-editor', { id: NOA, scrubLedger: true });
+    assert.equal(ed.status, 403); assert.equal(ed.body.code, 'owner_only');
+    for (const who of [KARIN, CASH, VIEW, AGENDA]) assert.equal((await del(who, { id: NOA })).status, 403, who);
+    assert.equal((await del(null, { id: NOA })).status, 401);
+    assert.ok(tables.leads.some((l) => l.id === NOA), 'nothing deleted by a refusal');
+    assert.equal((await del(OWN, { id: 'x' })).status, 404);
+    assert.equal((await del(OWN, { id: NOA, scrubLedger: 'yes' })).status, 400);
+    // another business's owner: asked in her own business — "not found", nothing of ours moves
+    const other = await del(OTHER, { id: NOA, business: B1 });
+    assert.equal(other.status, 404); assert.equal(lastArgs('client_delete_as').p_business, B2);
+    // a client with records keeps the card: refused, nothing changed (the scrub included)
+    tables.client_sessions = [{ id: 's', business_id: B1, lead_id: NOA }];
+    const rec = await del(OWN, { id: NOA, scrubLedger: true });
+    assert.equal(rec.status, 409); assert.match(rec.body.message, /קודם מוחקים את התיק/);
+    assert.equal(tables.staff_ledger_lines[0].client_name, 'נועה בדיקה', 'the scrub was undone with the refusal');
+    tables.client_sessions = [];
+    tables.journal_entries = [{ id: 'j', business_id: B1, lead_id: NOA }];
+    assert.match((await del(OWN, { id: NOA })).body.message, /פקודות יומן/);
+    tables.journal_entries = [];
+    // an unknown failure: the general message, never the database's text
+    failNext = { code: 'XX000', message: 'relation leads secret' };
+    const odd = await del(OWN, { id: NOA, scrubLedger: true });
+    assert.equal(odd.status, 500); assert.equal(odd.body.message, GENERIC_FAIL);
+    assert.ok(tables.leads.some((l) => l.id === NOA));
+    // the owner, ticked: the lines and her appointments lose the name, then the card goes
+    const r = await del(OWN, { id: NOA, scrubLedger: true });
+    assert.equal(r.status, 200); assert.deepEqual(r.body.result, { deleted: true, scrubbed: 3 });
+    assert.deepEqual(lastArgs('client_delete_as'), { p_user: OWN, p_business: B1, p_lead: NOA, p_scrub: true });
+    assert.ok(!tables.leads.some((l) => l.id === NOA));
+    assert.equal(tables.staff_ledger_lines[0].client_name, 'לקוח/ה שנמחק/ה');
+    assert.ok(tables.appointments.filter((x) => x.id === A1 || x.id === A2).every((x) => x.name === 'לקוח/ה שנמחק/ה' && x.lead_id === null));
+  } finally { delete current['user-editor']; }
+});
+
+test('route /api/leads/delete: not ticked keeps the name; before 9410 "not ready" (the screen deletes as before); ledger_missing — general', async () => {
+  await post(KARIN, { action: 'line.add', id: L1, staff: S_KARIN, day: TODAY, appointmentId: A1, leadId: NOA, client: '', amount: '120', method: 'cash', note: '' });
+  deleteInstalled = false;
+  assert.deepEqual((await ready(OWN)).body, { ready: false });
+  const nr = await del(OWN, { id: NOA });
+  assert.equal(nr.status, 404); assert.equal(nr.body.code, 'not_ready');
+  deleteInstalled = true;
+  installed = false;   // 9400 missing: a scrub cannot be done — refused as a whole, nothing deleted
+  const lm = await del(OWN, { id: NOA, scrubLedger: true });
+  assert.equal(lm.status, 500); assert.equal(lm.body.code, 'ledger_missing'); assert.equal(lm.body.message, GENERIC_FAIL);
+  assert.ok(tables.leads.some((l) => l.id === NOA));
+  installed = true;
+  const r = await del(OWN, { id: NOA });
+  assert.equal(r.status, 200); assert.equal(lastArgs('client_delete_as').p_scrub, false);
+  assert.equal(tables.staff_ledger_lines[0].client_name, 'נועה בדיקה', 'the staff keep the name');
 });

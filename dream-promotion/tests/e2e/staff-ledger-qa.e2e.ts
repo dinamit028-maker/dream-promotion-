@@ -112,6 +112,9 @@ async function main() {
   server.staffLedger9400 = true;
   serverSide(server);
   const route = await import('../../src/app/api/staff-ledger/route') as Record<string, any>;
+  // 2.159.0 round 4: the contact's deletion by the server (client_delete_as, migration 9410 — on in this fake)
+  const deleteRoute = await import('../../src/app/api/leads/delete/route') as Record<string, any>;
+  server.clientDelete9410 = true;
   const routeLog: { method: string; url: string; status: number; body: string }[] = [];
 
   const pw: any = await import(process.env.PLAYWRIGHT_PATH ?? 'playwright').catch(() => import('/opt/node-tools/node_modules/playwright/index.js' as string));
@@ -161,6 +164,16 @@ async function main() {
       const h = await req.allHeaders();
       const res: Response = await route[req.method()](new Request(req.url(), { method: req.method(),
         headers: { authorization: h.authorization ?? '', 'content-type': 'application/json', 'x-forwarded-for': `192.0.2.${Object.keys(ids).indexOf(who) + 1}` },
+        body: req.method() === 'GET' ? undefined : req.postData() }));
+      const body = await res.text();
+      routeLog.push({ method: req.method(), url: req.url().replace(BASE, ''), status: res.status, body });
+      return r.fulfill({ status: res.status, contentType: 'application/json', body });
+    });
+    await ctx.route(`${BASE}/api/leads/delete`, async (r: any) => {
+      const req = r.request();
+      const h = await req.allHeaders();
+      const res: Response = await deleteRoute[req.method()](new Request(req.url(), { method: req.method(),
+        headers: { authorization: h.authorization ?? '', 'content-type': 'application/json', 'x-forwarded-for': `192.0.2.${Object.keys(ids).indexOf(who) + 11}` },
         body: req.method() === 'GET' ? undefined : req.postData() }));
       const body = await res.text();
       routeLog.push({ method: req.method(), url: req.url().replace(BASE, ''), status: res.status, body });
@@ -360,7 +373,7 @@ async function main() {
       const c = await card(p, /רוני בדיקה/);
       await c.getByRole('button', { name: /מחיקת תיק הלקוח/ }).first().click();
       await c.getByLabel('שם הלקוח/ה לאישור המחיקה').fill('שם שגוי');
-      await c.getByRole('checkbox', { name: /למחוק גם מהרישומים/ }).check();
+      await c.getByRole('checkbox', { name: /גם מהרישומים של הצוות/ }).check();   // round 4: "למחוק את השם גם מהרישומים של הצוות (סגירת יום)"
       await shot(p, 'phone-owner-purge-scrub', false);
       await c.getByRole('button', { name: 'מחיקה מהמערכת' }).click();
       await c.getByText(/בדיוק כמו בכרטיס/).waitFor();
@@ -383,6 +396,48 @@ async function main() {
       await openLedger(k);
       await shot(k, 'phone-after-delete-from-everyone');
       assert.equal(await ledger(k).getByText('רוני בדיקה').count(), 0, 'the deleted client is still named on the day (her appointments)');
+    });
+
+    await step('settings saved without the practitioner on screen: the day shown is of one who is still in the list', async () => {
+      const was = [...settings().staff_ids];
+      try {
+        const p = await open('owner', DESKTOP);
+        await openLedger(p);
+        const l = ledger(p);
+        await l.getByRole('button', { name: 'הגדרות סגירת יום' }).click();
+        const group = l.getByRole('group', { name: 'מי רושמת סגירת יום' });
+        await group.getByRole('checkbox', { name: 'דנה בדיקה' }).check();
+        await group.getByRole('checkbox', { name: 'קרין בדיקה' }).uncheck();
+        await l.getByRole('button', { name: 'שמירת ההגדרות' }).click();
+        await p.getByText(/ההגדרות נשמרו/).waitFor();
+        await p.waitForTimeout(2500);
+        await shot(p, 'desktop-settings-switched-practitioner');
+        assert.deepEqual(settings().staff_ids, [S_DANA]);
+        const last = routeLog.filter((x) => x.method === 'GET' && /day=/.test(x.url)).at(-1)!;
+        assert.ok(last.url.includes(S_DANA), `the screen still asks for the removed practitioner: ${last.status} ${last.url} ${last.body.slice(0, 120)}`);
+      } finally { settings().staff_ids = was; }
+    });
+
+    await step('purge of a client file: the request carries scrubLedger only when the box is ticked', async () => {
+      const p = await open('owner', PHONE);
+      const bodies: any[] = [];
+      await p.route(`${BASE}/api/client-file/**`, (r: any) => {
+        const url = r.request().url(), body = String(r.request().postData() ?? '');
+        if (url.includes('/purge')) { bodies.push(JSON.parse(body)); return r.fulfill({ status: 500, json: { code: 'purge_failed', message: 'המחיקה לא הצליחה — נסו שוב.' } }); }
+        if (body.includes('"action":"lead"')) return r.fulfill({ json: { declarations: [], requests: [], templates: [], types: [], copies: [], owner: true } });
+        return r.fulfill({ status: 403, json: { code: 'no_access', message: 'אין גישה' } });
+      });
+      const c = await card(p, /נועה בדיקה/);
+      await c.getByRole('button', { name: /מחיקת תיק הלקוח/ }).first().click();
+      await c.getByLabel('שם הלקוח/ה לאישור המחיקה').fill('נועה בדיקה');
+      const box = c.getByRole('checkbox', { name: 'למחוק את השם גם מהרישומים של הצוות (סגירת יום)' });
+      await box.waitFor();
+      assert.equal(await box.isChecked(), false, 'unchecked until chosen');
+      const send = async () => { const n = bodies.length; await c.getByRole('button', { name: 'מחיקה מהמערכת' }).click(); for (let i = 0; i < 50 && bodies.length === n; i++) await p.waitForTimeout(100); await p.waitForTimeout(300); };
+      await send();
+      await box.check();
+      await send();
+      assert.deepEqual(bodies.map((b) => b.scrubLedger ?? false), [false, true]);
     });
 
     await step('no page errors', async () => { assert.deepEqual(errors, []); });

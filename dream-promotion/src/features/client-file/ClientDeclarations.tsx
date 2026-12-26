@@ -11,7 +11,7 @@ import { CLIENT_FILE_CHANGED } from './photos';
 import { REQUEST_LABEL, copyMessage, declarationMessage, initialPick, requestState, validOn, type RequestStatus } from './declarations';
 import { PhoneAsk } from '@/features/links/PhoneAsk';
 import { PHONE_NEEDED, cardPhoneOk } from '@/features/links/factor';
-import { ScrubCheckbox, useLedgerOwner } from '@/features/staff-ledger/ScrubChoice';
+import { PURGE_SCRUB_HINT, PURGE_SCRUB_LABEL, ScrubCheckbox, useLedgerOwner } from '@/features/staff-ledger/ScrubChoice';
 
 /**
  * Health declarations in the client card (docs/CLIENT FILE ENGINEERING HE.md §5.2, 5.4): a badge at the top ("בתוקף
@@ -309,7 +309,7 @@ export function ClientDeclarations({ leadId }: { leadId: string }) {
               <p className="mb-2 text-xs text-muted">המחיקה נרשמת ביומן (מי ומתי), בלי התוכן. פרטי הקשר וההיסטוריה בכרטיס נשארים.</p>
               <input value={confirmName} onChange={(e) => setConfirmName(e.target.value)} placeholder="הקלידו את שם הלקוח/ה לאישור"
                 className="mb-2 w-full rounded-xl border border-line bg-surface px-3 py-2" aria-label="שם הלקוח/ה לאישור המחיקה" />
-              {ledgerOwnerNow && <ScrubCheckbox checked={scrub} disabled={busy} onChange={setScrub} />}
+              {ledgerOwnerNow && <ScrubCheckbox checked={scrub} disabled={busy} onChange={setScrub} label={PURGE_SCRUB_LABEL} hint={PURGE_SCRUB_HINT} />}
               <div className="flex flex-wrap gap-2">
                 <Button size="sm" variant="primary" className="bg-red-600 shadow-none" disabled={busy || !confirmName.trim()} onClick={purge}>{busy ? <><Spinner />מוחק…</> : 'מחיקה מהמערכת'}</Button>
                 <Button size="sm" variant="ghost" onClick={() => { setPurging(false); setConfirmName(''); setScrub(false); }}>ביטול</Button>

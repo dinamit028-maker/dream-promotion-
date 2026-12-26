@@ -31,7 +31,7 @@ import { duplicateReasons } from '../../src/features/finance/expenses';
 import { firstCharge, onOrAfter } from '../../src/features/finance/recurring';
 import { MANUAL_KEY, partyKey } from '../../src/features/finance/statements';
 import { booksScreensRpc } from './fake-books';
-import { LEDGER_FUNCTIONS, ledgerRpc } from '../ledger-model';
+import { LEDGER_FUNCTIONS, clientDeleteRpc, ledgerRpc } from '../ledger-model';
 import { ATT_FUNCTION_ONLY, ATT_TABLES, F101_TABLES, attDefaults, attendanceRpc, form101AfterInsert, form101Insert, form101Update } from './fake-attendance';
 
 type Row = Record<string, any>;
@@ -108,6 +108,9 @@ export class FakeSupabase {
   /** 2.159.0: migration 20261227009400 is in the database ("סגירת יום": staff_ledger_*_as, tests/ledger-model.ts) — false (the
    *  default): as before it (no such functions — the appointments screen shows no "סגירת יום") */
   staffLedger9400 = false;
+  /** 2.159.0: migration 20261227009410 is in the database (client_delete_as — the owner deletes a client card by the server, in
+   *  one go) — false (the default): as before it (the screen deletes from the browser) */
+  clientDelete9410 = false;
   /** 2.89: the signed-in user is the business's owner (turns reminders on) */
   owner = true;
   /** 2.90: migration 4500 is in the database (recurring_plans, recurring_charges and their functions) — false: as before it */
@@ -2560,6 +2563,12 @@ export class FakeSupabase {
     if (LEDGER_FUNCTIONS.test(fn)) {
       if (!this.staffLedger9400) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
       const r = ledgerRpc(this.tables, fn, args, this.today(), () => new Date(this.opts.clock?.() ?? Date.now()).toISOString());
+      return r.error ? { status: 400, body: r.error } : { status: 200, body: r.data };
+    }
+    // 2.159.0 (migration 9410): the owner's removal of a client card, for the service role (tests/ledger-model.ts)
+    if (fn === 'client_delete_as') {
+      if (!this.clientDelete9410) return { status: 404, body: { code: 'PGRST202', message: `Could not find the function public.${fn} in the schema cache` } };
+      const r = clientDeleteRpc(this.tables, args, this.staffLedger9400);
       return r.error ? { status: 400, body: r.error } : { status: 200, body: r.data };
     }
     // 2.158.0 (migration 9300): the punch cards, for the service role — counts only (never price / document / payments)
