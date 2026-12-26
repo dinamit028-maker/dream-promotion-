@@ -139,7 +139,7 @@ function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (
           {inbox.gmail.code && <p className="mt-1">קוד האישור: <bdi dir="ltr" className="font-mono text-base font-bold" data-testid="gmail-code">{inbox.gmail.code}</bdi></p>}
           {inbox.gmail.verified && inbox.gmail.url
             ? <p className="mt-1">או: <a href={inbox.gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>
-            : <p className="mt-1 text-xs" data-testid="gmail-unverified">לא הצלחנו לוודא שהמייל הזה באמת נשלח מ-Google, ולכן אין כאן קישור. מקלידים את הקוד ב-Gmail בעצמכם — ורק אם ביקשתם להוסיף את הכתובת להעברה.</p>}
+            : <p className="mt-1 text-xs" data-testid="gmail-unverified">לא הצלחנו לוודא שהמייל הזה באמת נשלח מ-Google, ולכן אין כאן קישור. בדקו את הקוד גם ב-Gmail, והקלידו אותו שם — רק אם ביקשתם להוסיף את הכתובת להעברה.</p>}
         </div>
       )}
       <details className="rounded-2xl bg-surface-2 p-3 text-sm" open={!inbox.gmail}>

@@ -90,18 +90,25 @@ export function googleLink(raw: string): string | null {
   } catch { return null; }
 }
 /**
- * Did Google send it? The receiving server's Authentication-Results (the first one — a header the sender wrote lower down is not
- * read): dkim=pass for the domain google.com (header.d=google.com, or header.i=@google.com). Anything else — not verified: the code
- * is shown with a note, never a link.
+ * Gmail's confirmation mail is trusted (its link shown) only by an Authentication-Results header that OUR receiver stamped: its
+ * authserv-id (the first token before the first ';' — RFC 8601 §2.2) equals `authservId` (MAIL_INVOICES_AUTHSERV_ID, set by Aviv
+ * after looking at a real confirmation in Resend; exact, case-insensitive), with dkim=pass and header.d=google.com. Every
+ * Authentication-Results value is checked (an array, or several joined by a new line / a comma); one of another receiver (or a
+ * sender's own) never counts. No authservId → never verified (the code only).
  */
-export function gmailVerified(headers: unknown): boolean {
-  if (!headers || typeof headers !== 'object') return false;
-  const entry = Object.entries(headers as Record<string, unknown>).find(([k]) => k.toLowerCase() === 'authentication-results');
-  const raw = Array.isArray(entry?.[1]) ? String((entry![1] as unknown[])[0] ?? '') : String(entry?.[1] ?? '');
-  // several headers joined into one value: the receiver's own (the first) only
-  const first = raw.split(/\r?\n(?=\S)|,\s*(?=[a-z0-9.-]+;\s)/i)[0] ?? '';
-  return first.split(';').some((part) => /^\s*dkim=pass\b/i.test(part)
-    && /\bheader\.(?:d=google\.com|i=@google\.com)(?=$|[\s;)])/i.test(part));
+export function gmailVerified(headers: unknown, authservId: string | null | undefined): boolean {
+  const want = String(authservId ?? '').trim().toLowerCase();
+  if (!want || !headers || typeof headers !== 'object') return false;
+  const values: string[] = [];
+  for (const [k, v] of Object.entries(headers as Record<string, unknown>)) {
+    if (k.toLowerCase() !== 'authentication-results') continue;
+    for (const x of Array.isArray(v) ? v : [v]) values.push(...String(x ?? '').split(/\r?\n(?=\S)|\r?\n\s*(?=[^\s;,]+\s*;)|,\s*(?=[^\s;,]+\s*;)/));
+  }
+  return values.some((one) => {
+    const parts = one.split(';');
+    const id = (parts[0] ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    return id === want && parts.slice(1).some((part) => /^\s*dkim=pass\b/i.test(part) && /\bheader\.d=google\.com(?=$|[\s;)])/i.test(part));
+  });
 }
 /**
  * The confirmation code (a run of digits — Gmail sends 9; 6–12 accepted) and the confirmation link (only https mail.google.com /

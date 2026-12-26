@@ -384,9 +384,9 @@ $$;
 
 -- Gmail's forwarding confirmation, kept on the address. The code (digits) — kept also unverified (gmail_confirm_verified
 -- false); the link — only when p_verified (the server checked the mail's DKIM: Google sent it), and only https on
--- mail.google.com or mail-settings.google.com with a path /mail/vf-…. A confirmation saved less than 24 hours ago is never
--- overwritten — but a verified one replaces an unverified one. → true saved; false — an address that is not active, nothing
--- valid, or a confirmation of the last 24 hours kept.
+-- mail.google.com or mail-settings.google.com with a path /mail/vf-…. A verified save replaces anything; an unverified one
+-- replaces an unverified one; only a verified confirmation of the last 24 hours blocks the unverified ones. → true saved;
+-- false — an address that is not active, nothing valid, or a verified confirmation of the last 24 hours kept.
 create or replace function public.mail_invoice_gmail_confirm_save(p_inbox uuid, p_code text, p_url text, p_verified boolean) returns boolean
 language plpgsql security definer set search_path = public as $$
 declare c text := nullif(btrim(coalesce(p_code, '')), ''); u text := nullif(btrim(coalesce(p_url, '')), '');
@@ -397,8 +397,9 @@ begin
   if c is null and u is null then return false; end if;
   select * into ib from public.mail_invoice_inboxes x where x.id = p_inbox and x.active for update;
   if not found then return false; end if;
-  if (ib.gmail_confirm_code is not null or ib.gmail_confirm_url is not null) and ib.gmail_confirm_at > now() - interval '24 hours'
-     and not (v and not coalesce(ib.gmail_confirm_verified, false)) then
+  -- only a verified confirmation of the last 24 hours blocks, and only an unverified one: a verified save replaces anything,
+  -- an unverified one replaces an unverified one (so a fake first mail never locks the real one out)
+  if not v and coalesce(ib.gmail_confirm_verified, false) and ib.gmail_confirm_at > now() - interval '24 hours' then
     return false;
   end if;
   -- one confirmation mail = one pair (the code and the link of the same mail)
@@ -444,8 +445,12 @@ begin
   select * into m from public.mail_invoice_messages x where x.business_id = ib.business_id and x.provider_email_id = pid;
   if found then
     if m.status = 'processing' and m.processing_until <= now() then
-      update public.mail_invoice_messages set processing_until = now() + interval '90 seconds' where id = m.id returning * into m;
-      return public.mail_invoice_message_json(m, false) || jsonb_build_object('retake', true);
+      -- conditional: the timer (mail_invoice_messages_claim) may have taken it a moment ago — then it is busy
+      update public.mail_invoice_messages x set processing_until = now() + interval '90 seconds'
+       where x.id = m.id and x.status = 'processing' and x.processing_until <= now()
+      returning * into m;
+      if found then return public.mail_invoice_message_json(m, false) || jsonb_build_object('retake', true); end if;
+      select * into m from public.mail_invoice_messages x where x.business_id = ib.business_id and x.provider_email_id = pid;
     end if;
     return public.mail_invoice_message_json(m, false);
   end if;
@@ -506,7 +511,9 @@ end $$;
 
 -- the timer's retry of a mail that failed for a passing reason ('timeout' / 'download' / 'provider' / 'storage'), or that stayed
 -- 'processing' after its lease (the server stopped): up to p_limit (1..20), oldest first, of active businesses, fewer than 3
--- retries — each leased 90 seconds ('processing'), retry_attempts + 1; two timers at once never get the same mail (skip locked).
+-- retries — each leased 90 seconds ('processing'), retry_attempts + 1; two timers at once never get the same mail (skip locked,
+-- and the update is conditional — a webhook's retake of the same moment wins one of them). A mail left 'processing' after its
+-- lease with 3 retries spent: failed, reason 'attempts' (first, every call).
 -- The server handles it as the webhook does, then mail_invoice_message_finish.
 create or replace function public.mail_invoice_messages_claim(p_limit int default 3)
 returns table (id uuid, business_id uuid, inbox_id uuid, provider_email_id text, attempt int)
@@ -514,6 +521,9 @@ language plpgsql security definer set search_path = public as $$
 #variable_conflict use_column
 begin
   if p_limit is null or p_limit < 1 or p_limit > 20 then raise exception 'mail_claim: limit 1 to 20' using errcode = '22023'; end if;
+  -- a mail left 'processing' after its lease with its 3 retries spent: failed for good ('attempts' — never retried)
+  update public.mail_invoice_messages m set status = 'failed', reason = 'attempts', processing_until = null
+   where m.status = 'processing' and m.processing_until <= now() and m.retry_attempts >= 3;
   return query
   with picked as (
     select m.id from public.mail_invoice_messages m
@@ -525,7 +535,9 @@ begin
      for update of m skip locked)
   update public.mail_invoice_messages m set status = 'processing', reason = null, processing_until = now() + interval '90 seconds',
          retry_attempts = m.retry_attempts + 1
-    from picked where m.id = picked.id
+    from picked where m.id = picked.id and m.retry_attempts < 3
+     and ((m.status = 'failed' and m.reason in ('timeout', 'download', 'provider', 'storage'))
+          or (m.status = 'processing' and m.processing_until <= now()))
   returning m.id, m.business_id, m.inbox_id, m.provider_email_id, m.retry_attempts;
 end $$;
 

@@ -84,7 +84,8 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!c && !u) return ok(false);
       const i = inboxes().find((x) => x.id === a.p_inbox && x.active);
       if (!i) return ok(false);
-      if ((i.gmail_confirm_code || i.gmail_confirm_url) && i.gmail_confirm_at > new Date(now() - 864e5).toISOString() && !(v && !i.gmail_confirm_verified)) return ok(false);
+      // only a verified one of the last 24 hours blocks, and only an unverified save (a fake first mail never locks the real one out)
+      if (!v && i.gmail_confirm_verified && i.gmail_confirm_at > new Date(now() - 864e5).toISOString()) return ok(false);
       Object.assign(i, { gmail_confirm_code: c, gmail_confirm_url: u, gmail_confirm_verified: v, gmail_confirm_at: iso() });
       return ok(true);
     }

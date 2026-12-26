@@ -52,7 +52,8 @@ test('the settings: all three or nothing (never read in a log)', () => {
   assert.equal(mailEnv({}), null);
   assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: 'invoices.example.test', RESEND_INBOUND_WEBHOOK_SECRET: 'whsec_x' }), null);
   assert.deepEqual(mailEnv({ MAIL_INVOICES_DOMAIN: 'Invoices.example.test', RESEND_INBOUND_WEBHOOK_SECRET: 'whsec_x', RESEND_API_KEY: 're_x' }),
-    { domain: 'invoices.example.test', secret: 'whsec_x', apiKey: 're_x' });
+    { domain: 'invoices.example.test', secret: 'whsec_x', apiKey: 're_x', authservId: null }, 'MAIL_INVOICES_AUTHSERV_ID is optional (no Gmail link without it)');
+  assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: 'invoices.example.test', RESEND_INBOUND_WEBHOOK_SECRET: 'whsec_x', RESEND_API_KEY: 're_x', MAIL_INVOICES_AUTHSERV_ID: 'mx.example.test' })?.authservId, 'mx.example.test');
 });
 
 // ---- the signature ---------------------------------------------------------------------------------------------------------
@@ -113,16 +114,27 @@ test('Gmail\'s link: the same rule in TypeScript and in the migration (text comp
   }
 });
 
-test('Gmail\'s mail verified: Authentication-Results (the receiver\'s — the first) with dkim=pass of google.com; else no link', () => {
-  assert.equal(gmailVerified({ 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com header.s=20230601; spf=pass' }), true);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.i=@google.com' }), true);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=fail header.d=google.com' }), false);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.d=google.com.evil.example' }), false);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=pass header.d=evil.example; spf=pass smtp.mailfrom=google.com' }), false);
-  assert.equal(gmailVerified({ 'authentication-results': 'mx.example.test; dkim=none\nevil.example; dkim=pass header.d=google.com' }), false, 'a header the sender added below — not ours');
-  assert.equal(gmailVerified({ 'authentication-results': ['mx.example.test; dkim=none', 'x; dkim=pass header.d=google.com'] }), false, 'the first only');
-  assert.equal(gmailVerified({}), false);
-  assert.equal(gmailVerified(null), false);
+test('Gmail\'s mail verified: only an Authentication-Results of OUR receiver (its authserv-id), dkim=pass of google.com; else no link', () => {
+  const ID = 'mx.receiver.example';
+  const ok = 'mx.receiver.example; dkim=pass header.d=google.com header.s=20230601; spf=pass smtp.mailfrom=google.com';
+  assert.equal(gmailVerified({ 'Authentication-Results': ok }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': ok.replace(ID, 'MX.Receiver.Example') }, ID), true, 'case-insensitive');
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example 1; dkim=pass header.d=google.com' }, ID), true, 'with a version');
+  assert.equal(gmailVerified({ 'authentication-results': ok }, null), false, 'no MAIL_INVOICES_AUTHSERV_ID — never verified');
+  assert.equal(gmailVerified({ 'authentication-results': ok }, ''), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'evil.example; dkim=pass header.d=google.com' }, ID), false, 'another receiver\'s (or the sender\'s own)');
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example.evil; dkim=pass header.d=google.com' }, ID), false, 'exact, not a prefix');
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=fail header.d=google.com' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.d=google.com.evil.example' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.d=evil.example; spf=pass smtp.mailfrom=google.com' }, ID), false);
+  assert.equal(gmailVerified({ 'authentication-results': 'mx.receiver.example; dkim=pass header.i=@google.com' }, ID), false, 'header.d only');
+  // every value: an array, or joined by a new line / a comma — ours may be any of them; the others never count
+  assert.equal(gmailVerified({ 'authentication-results': ['evil.example; dkim=pass header.d=google.com', ok] }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': `evil.example; dkim=none\n${ok}` }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': `${ok}, evil.example; dkim=none` }, ID), true);
+  assert.equal(gmailVerified({ 'authentication-results': ['evil.example; dkim=pass header.d=google.com', 'mx.receiver.example; dkim=none'] }, ID), false);
+  assert.equal(gmailVerified({}, ID), false);
+  assert.equal(gmailVerified(null, ID), false);
 });
 
 // ---- the attachments -------------------------------------------------------------------------------------------------------

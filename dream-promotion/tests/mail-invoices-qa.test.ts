@@ -18,7 +18,7 @@ const uid = (n: number) => `a0000000-0000-4000-8000-0000000000${String(n).padSta
 const OWNER = uid(1), EDITOR = uid(2), VIEWER = uid(3), CASHIER = uid(4), CALENDAR = uid(5), AGENDA = uid(6), LIMITED = uid(7), SA = uid(8), SA_NOGRANT = uid(9), OTHER_OWNER = uid(10), STRANGER = uid(11);
 const DOMAIN = 'invoices.example.test';
 const KEY = Buffer.from('made-up-webhook-key-for-qa');
-const ENV = { domain: DOMAIN, secret: `whsec_${KEY.toString('base64')}`, apiKey: 're_qa_not_real' };
+const ENV = { domain: DOMAIN, secret: `whsec_${KEY.toString('base64')}`, apiKey: 're_qa_not_real', authservId: 'mx.example.test' };
 const enc = (s: string) => new TextEncoder().encode(s);
 const pdf = (s: string) => enc(`%PDF-1.4 ${s}`);
 const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);

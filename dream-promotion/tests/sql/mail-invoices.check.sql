@@ -166,12 +166,15 @@ select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting(
 select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, null, 'https://mail.google.com/mail/vf-abc', false), 'an unverified link alone: nothing');
 select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '123456789', 'https://mail.google.com/mail/vf-abc', false), 'unverified: saved');
 select pg_temp.check((select gmail_confirm_code = '123456789' and gmail_confirm_url is null and not gmail_confirm_verified and gmail_confirm_at is not null from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'unverified: the code only, never the link');
-select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '555555', null, false), 'another unverified one within 24 hours: kept as it was');
+select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '555555', null, false), 'a newer unverified one replaces an unverified one (no lock)');
+select pg_temp.check((select gmail_confirm_code = '555555' and not gmail_confirm_verified from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'the newer code');
 select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '987654321', 'https://mail-settings.google.com/mail/vf-%5Babc%5D-xyz?k=1', true), 'a verified one replaces an unverified one');
 select pg_temp.check((select gmail_confirm_code = '987654321' and gmail_confirm_url = 'https://mail-settings.google.com/mail/vf-%5Babc%5D-xyz?k=1' and gmail_confirm_verified from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'verified: the code and the link');
-select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '111111', 'https://mail.google.com/mail/vf-other', true), 'another verified one within 24 hours: kept');
 select pg_temp.check(not public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '222222', null, false), 'an unverified one within 24 hours of a verified one: kept');
 select pg_temp.check((select gmail_confirm_code = '987654321' from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'nothing overwritten');
+select pg_temp.check(public.mail_invoice_gmail_confirm_save(current_setting('mi.inbox_a1')::uuid, '111111', 'https://mail.google.com/mail/vf-other', true), 'a verified one replaces even a verified one');
+select pg_temp.check((select gmail_confirm_code = '111111' and gmail_confirm_url = 'https://mail.google.com/mail/vf-other' and gmail_confirm_verified
+  from public.mail_invoice_inboxes where id = current_setting('mi.inbox_a1')::uuid), 'the newest verified pair');
 select pg_temp.su();
 update public.mail_invoice_inboxes set gmail_confirm_at = now() - interval '25 hours' where id = current_setting('mi.inbox_a1')::uuid;
 select pg_temp.refused_with(format('update public.mail_invoice_inboxes set gmail_confirm_verified = false where id = %L', current_setting('mi.inbox_a1')), 'check', 'a link is never kept unverified (the table)');
@@ -200,6 +203,9 @@ select pg_temp.check((select (r ->> 'id') = current_setting('mi.m1') and not (r 
     and (r ->> 'retake')::boolean from (select current_setting('mi.r')::jsonb r) s)
   and (select processing_until > now() and retry_attempts = 0 from public.mail_invoice_messages where id = current_setting('mi.m1')::uuid),
   'a retry after the lease: taken over (retake), leased again; the timer''s count untouched');
+select pg_temp.check((select not (r ->> 'retake')::boolean and r ->> 'status' = 'processing'
+  from (select public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-1', 'x', 'y', now()) r) s),
+  'right after a retake: busy again (one takes it, never two)');
 select set_config('mi.m2', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-2', 'a@supplier.example.test', 'שוב', '2026-11-12 09:00 Asia/Jerusalem') ->> 'id'), true);
 select set_config('mi.m3', (public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-3', 'a@supplier.example.test', 'בלי קובץ', '2026-11-13 09:00 Asia/Jerusalem') ->> 'id'), true);
 select set_config('mi.mb', (public.mail_invoice_message_register((select inbox_id from public.mail_invoice_inbox_lookup(current_setting('mi.code_b'))),
@@ -288,6 +294,14 @@ update public.mail_invoice_messages set processing_until = now() - interval '1 s
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check((select count(*) = 1 and bool_and(id = current_setting('mi.m2')::uuid and attempt = 1) from public.mail_invoice_messages_claim(3)),
   'processing with its lease over: retried by the timer');
+select pg_temp.su();
+update public.mail_invoice_messages set processing_until = now() - interval '1 second', retry_attempts = 3 where id = current_setting('mi.m2')::uuid;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_messages_claim(3)), 'processing past its lease with 3 retries: not taken');
+select pg_temp.check((select status = 'failed' and reason = 'attempts' and processing_until is null from public.mail_invoice_messages where id = current_setting('mi.m2')::uuid),
+  'failed for good: attempts');
+select pg_temp.check((select r ->> 'status' = 'failed' and not (r ->> 'retake')::boolean
+  from (select public.mail_invoice_message_register(current_setting('mi.inbox_a1')::uuid, 'em-a-2', '', '', now()) r) s), 'a webhook retry then: failed, not taken over');
 select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m2')::uuid, 'received') ->> 'status') = 'received', 'm2 received');
 select pg_temp.check((public.mail_invoice_message_finish(current_setting('mi.m4')::uuid, 'no_file') ->> 'status') = 'no_file', 'm4: no file (September)');
 -- a replaced address stops receiving

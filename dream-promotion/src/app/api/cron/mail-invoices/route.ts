@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cronAllowed } from '@/lib/server/secret-check';
 import { adminDb } from '@/lib/server/admin';
-import { mailEnv, retryMessages, runAi } from '@/lib/server/mail-invoices';
+import { FILE_BUDGET_MS, mailEnv, retryMessages, runAi } from '@/lib/server/mail-invoices';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -14,16 +14,19 @@ export const maxDuration = 60;
  *   2. a few files that wait for reading ('pending') — the expense scan's prompt and checks, the business's AI cap (runAi).
  * Until migration 9600 is in the database: { skipped: 'migration' }. No key: { skipped: 'no_key' }.
  */
-const RETRY_MS = 22_000;
-const RUN_MS = 50_000;
+// the 60 seconds split: the retries START files only in the first ~12 s (each file has FILE_BUDGET_MS = 20 s — so they are done
+// by ~32 s, ~20 s in practice); the AI then gets a fixed 25 s, never past 58 s
+const RETRY_UNTIL_MS = 12_000 + FILE_BUDGET_MS;
+const AI_MS = 25_000;
+const HARD_END_MS = 58_000;
 export async function POST(req: Request) { return GET(req); }
 export async function GET(req: Request) {
   if (!cronAllowed(req)) return NextResponse.json({ code: 'forbidden' }, { status: 403 });
   const started = Date.now();
   try {
     const db = adminDb();
-    const mails = await retryMessages(db, { env: mailEnv(), until: started + RETRY_MS + 20_000 }).catch(() => ({ skipped: 'error', done: 0, stopped: 0 }));
-    const r = await runAi(db, { key: process.env.ANTHROPIC_API_KEY, until: started + RUN_MS });
+    const mails = await retryMessages(db, { env: mailEnv(), until: started + RETRY_UNTIL_MS }).catch(() => ({ skipped: 'error', done: 0, stopped: 0 }));
+    const r = await runAi(db, { key: process.env.ANTHROPIC_API_KEY, until: Math.min(Date.now() + AI_MS, started + HARD_END_MS) });
     return NextResponse.json({ ok: true, mails: { done: mails.done, stopped: mails.stopped, ...(mails.skipped ? { skipped: mails.skipped } : {}) },
       ...(r.skipped ? { skipped: r.skipped } : {}), runs: r.runs.map((x) => x.result) });
   } catch (e) {

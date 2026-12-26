@@ -20,7 +20,7 @@ const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-40
 const CASHIER = 'a0000000-0000-4000-8000-000000000004', LIMITED = 'a0000000-0000-4000-8000-000000000005';
 const DOMAIN = 'invoices.example.test';
 const SECRET_KEY = Buffer.from('made-up-webhook-key-for-tests');
-const ENV = { domain: DOMAIN, secret: `whsec_${SECRET_KEY.toString('base64')}`, apiKey: 're_test_not_real' };
+const ENV = { domain: DOMAIN, secret: `whsec_${SECRET_KEY.toString('base64')}`, apiKey: 're_test_not_real', authservId: 'mx.example.test' };
 const enc = (s: string) => new TextEncoder().encode(s);
 const PDF_A = enc('%PDF-1.4 demo invoice A'), PDF_B = enc('%PDF-1.4 demo invoice B');
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
@@ -220,9 +220,44 @@ test('the webhook: a Gmail confirmation not signed by Google — the code only (
   await asIn(OWNER);
   const j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual([j.inbox.gmail.code, j.inbox.gmail.url, j.inbox.gmail.verified], ['482910375', null, false]);
-  // within 24 hours another unverified confirmation does not replace the first
+  // an unverified confirmation never locks: the next one (unverified too) replaces it
   await receive(event('em_v', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
-  assert.equal(i.gmail_confirm_code, '482910375');
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_verified], ['111222333', false]);
+});
+
+test('the webhook: no MAIL_INVOICES_AUTHSERV_ID — a Gmail mail with dkim=pass is still not verified (the code only); a verified one is not replaced by an unverified one', async () => {
+  const code = await open();
+  const pass = { 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com' };
+  const r = resend({ em_a: { text: 'Confirmation code: 482910375\nhttps://mail-settings.google.com/mail/vf-demo-link', headers: pass },
+    em_b: { text: 'Confirmation code: 482910376\nhttps://mail-settings.google.com/mail/vf-demo-2', headers: pass }, em_c: { text: 'Confirmation code: 999888777', headers: {} } });
+  await receive(event('em_a', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: { ...ENV, authservId: null }, ...r, until: Date.now() + 30_000 });
+  const i = tables.mail_invoice_inboxes.find((x) => x.active);
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_url, i.gmail_confirm_verified], ['482910375', null, false]);
+  // with the setting: verified replaces the unverified one; then an unverified one does not replace it (24 hours)
+  await receive(event('em_b', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_url, i.gmail_confirm_verified], ['482910376', 'https://mail-settings.google.com/mail/vf-demo-2', true]);
+  await receive(event('em_c', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(i.gmail_confirm_code, '482910376');
+  const { mailEnv } = await import('../src/lib/server/mail-invoices');
+  assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: DOMAIN, RESEND_INBOUND_WEBHOOK_SECRET: ENV.secret, RESEND_API_KEY: 'k', MAIL_INVOICES_AUTHSERV_ID: ' mx.example.test ' })?.authservId, 'mx.example.test');
+  assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: DOMAIN, RESEND_INBOUND_WEBHOOK_SECRET: ENV.secret, RESEND_API_KEY: 'k' })?.authservId, null, 'optional: receiving works, Gmail is never verified');
+});
+
+test('the timer: an AI call our timeout stopped is still in the ledger (failed, the estimated cost) — the business cap is not under-counted', async () => {
+  await twoFiles();
+  // the model never answers; our timeout (the time left — 5 s at the least) aborts the call
+  (globalThis as any).__DP_TEST_AI_FETCH__ = (_u: any, init: any) => new Promise((_ok, no) => {
+    init?.signal?.addEventListener('abort', () => no(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })));
+  });
+  const base = Date.now();
+  let calls = 0;
+  const now = () => (++calls <= 4 ? base : base + 12_000);   // 16 s at the checks, then 4 s left → the 5-second floor
+  const r = await runAi(db, { key: 'sk-test-not-real', until: base + 16_000, now, limit: 1 });
+  assert.deepEqual(r.runs.map((x) => x.result), ['later']);
+  const g = (tables.ai_generations ?? []) as any[];
+  assert.equal(g.length, 1);
+  assert.deepEqual([g[0].status, g[0].business_id, g[0].actual_cost_usd, g[0].error], ['failed', BIZ, null, 'timeout']);
+  assert.ok(Number(g[0].estimated_cost_usd) > 0, 'the estimated cost counts');
 });
 
 test('the webhook route: no settings — 503; a bad or old signature — 401; nothing about the mail in the console', async () => {

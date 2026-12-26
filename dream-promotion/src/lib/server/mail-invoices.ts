@@ -13,6 +13,7 @@ import { estimateUsd, releaseHold, spendGate } from './ai/spend';
 import { adminDb, userFromRequest } from './admin';
 import { blockedFor, canUseBusiness, readBlockedFor, workBusiness } from './business';
 import { logGeneration } from './ai/ledger';
+import { SCAN_MODEL } from './ai/config';
 import { dosTime, zipWriter } from './zip-store';
 
 /**
@@ -49,11 +50,16 @@ export const FN = {
   fileReread: 'mail_invoice_file_reread_as',
 } as const;
 
-export interface MailEnv { domain: string; secret: string; apiKey: string }
+export interface MailEnv {
+  domain: string; secret: string; apiKey: string;
+  /** MAIL_INVOICES_AUTHSERV_ID — the authserv-id our receiver (Resend) stamps on Authentication-Results; none → Gmail never verified */
+  authservId?: string | null;
+}
 /** the three settings of Vercel (never in code or a log): without all of them nothing is received and the screen says so */
 export function mailEnv(env: Record<string, string | undefined> = process.env): MailEnv | null {
   const domain = cleanDomain(env.MAIL_INVOICES_DOMAIN), secret = String(env.RESEND_INBOUND_WEBHOOK_SECRET ?? '').trim(), apiKey = String(env.RESEND_API_KEY ?? '').trim();
-  return domain && secret && apiKey ? { domain, secret, apiKey } : null;
+  const authservId = String(env.MAIL_INVOICES_AUTHSERV_ID ?? '').trim() || null;
+  return domain && secret && apiKey ? { domain, secret, apiKey, authservId } : null;
 }
 
 /** a table / function of 9600 that is not there yet */
@@ -204,7 +210,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       if (r.status < 200 || r.status >= 300) return stop('provider');
       const body = `${text(r.json?.subject ?? msg.subject, 300)}\n${typeof r.json?.text === 'string' && r.json.text ? r.json.text : stripHtml(String(r.json?.html ?? ''))}`;
       const got = parseGmailConfirmation(body);
-      const verified = gmailVerified(r.json?.headers);
+      const verified = gmailVerified(r.json?.headers, deps.env.authservId);
       if (got.code || (verified && got.url)) {
         const { error } = await db.rpc(FN.gmailSave, { p_inbox: msg.inbox, p_code: got.code, p_url: verified ? got.url : null, p_verified: verified });
         if (error) { log(`gmail save failed ${String(error.code ?? '')}`); return stop('storage'); }
@@ -340,13 +346,17 @@ export async function runAi(db: SupabaseClient, o: { key: string | undefined; un
     }
     let hold: string | null = gate.check?.hold_id ?? null;
     const started = now();
+    const estimate = estimateUsd('text', 1, { task: 'mail_invoice_scan' });
+    let calling = false;
     try {
       const file = await db.storage.from(BUCKET).download(String(f.storage_path));
       if (file.error || !file.data) throw Object.assign(new Error('storage'), { code: 'storage' });
       const bytes = new Uint8Array(await file.data.arrayBuffer());
       const today = israelParts(now()).date;
       const left = Math.max(5_000, o.until - now());
+      calling = true;
       const read = await readSupplierDocument({ key: o.key, mime: String(f.content_type), bytes, prompt: supplierDocPrompt(today, MAIL_EXTRA_KEYS), timeoutMs: left, maxRetries: 0 });
+      calling = false;
       const cost = read.costUsd;
       // the ledger row (with the business — what the cap counts) first, then the hold goes (S-1: never counted as nothing)
       await logGeneration({ userId: null, businessId: f.business_id, contentId: null, type: 'text', provider: 'anthropic', model: read.model, status: 'succeeded',
@@ -357,9 +367,18 @@ export async function runAi(db: SupabaseClient, o: { key: string | undefined; un
       await finishAi(f.id, 'done', aiValues(fields as any, { currency: read.raw.currency, mailCategory: read.raw.mailCategory }));
       runs.push({ id: f.id, result: 'done' });
     } catch (e: any) {
+      // our timeout stopped a call the model may already have billed: a 'failed' row with the estimated cost (the cap counts
+      // coalesce(actual, estimated) of every row not 'cancelled' — migration 20261224009200), before the hold goes
+      // the SDK's own timeout is an APIConnectionTimeoutError — name 'Error', message 'Request timed out.'
+      const what = `${String(e?.constructor?.name ?? '')} ${String(e?.name ?? '')} ${String(e?.message ?? '')}`;
+      const timedOut = /timeout|timed out|abort/i.test(what);
+      if (calling && timedOut) {
+        await logGeneration({ userId: null, businessId: f.business_id, contentId: null, type: 'text', provider: 'anthropic', model: SCAN_MODEL, status: 'failed',
+          estimatedCostUsd: estimate, actualCostUsd: null, latencyMs: now() - started, error: 'timeout', meta: { task: 'mail_invoice_scan' } });
+      }
       if (hold) await releaseHold(spend, hold);
       // busy / a network or storage failure / out of time: the lease runs out and a later run tries again (3 tries — the database)
-      const later = e?.status === 429 || Number(e?.status) >= 500 || /timeout|abort|ECONN|fetch/i.test(String(e?.name ?? '') + String(e?.message ?? '')) || e?.code === 'storage';
+      const later = e?.status === 429 || Number(e?.status) >= 500 || timedOut || /ECONN|fetch|connection/i.test(what) || e?.code === 'storage';
       if (later) runs.push({ id: f.id, result: 'later' });
       else { await finishAi(f.id, 'failed', {}, 'ai_error'); runs.push({ id: f.id, result: 'failed' }); }
     }

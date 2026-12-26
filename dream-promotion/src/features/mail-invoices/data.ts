@@ -17,6 +17,8 @@ export function mailInvoicesAccess(): Promise<MailRole | null> {
   access ??= (async () => {
     try {
       const r = await fetch('/api/mail-invoices?who=1', { headers: await authHeaders() });
+      // 5xx: not an answer — asked again on the next navigation (never cached); 401 / 403 / 404: the answer is "no"
+      if (r.status >= 500) { access = null; return null; }
       if (!r.ok) return null;
       const j = await r.json().catch(() => ({}));
       return j?.role === 'owner' || j?.role === 'write' || j?.role === 'read' ? j.role : null;
