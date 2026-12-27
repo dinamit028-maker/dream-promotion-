@@ -509,12 +509,15 @@ export function zipPlan(files: MailFile[], receivedDay: (f: MailFile) => string)
   }
   return out;
 }
+/** the CSV's state — the same rule as the screen (isEstimate): checked only when a person set or confirmed all five values */
+export const csvState = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' ? (isEstimate(f) ? 'הערכה' : 'נבדק')
+  : CHECKED_ALL.every((k) => f.editedFields.includes(k)) ? 'נבדק' : AI_STATUS_LABEL[f.aiStatus];
 export const SUMMARY_NAME = 'סיכום.csv';
 /** the summary of the ZIP — with a BOM, so Excel reads the Hebrew */
 export function summaryCsv(entries: ZipEntry[], receivedDay: (f: MailFile) => string): string {
   const head = ['תיקייה', 'קובץ', 'ספק', 'תאריך המסמך', 'התקבל', 'סכום', 'מטבע', 'מצב'];
   const rows = entries.map(({ file: f, folder, name }) => [folder, name, f.supplier ?? '', f.docDate ?? '', receivedDay(f),
-    f.totalAgorot == null ? '' : agorotText(f.totalAgorot), f.currency, f.editedFields.length ? 'נבדק' : f.aiStatus === 'done' ? 'הערכה' : AI_STATUS_LABEL[f.aiStatus]]);
+    f.totalAgorot == null ? '' : agorotText(f.totalAgorot), f.currency, csvState(f)]);
   return `\uFEFF${[head, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
 export const zipFileName = (month: string, category?: string | null) =>

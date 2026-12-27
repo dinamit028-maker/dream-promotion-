@@ -14,7 +14,7 @@ import {
   AI_READ_MAX_BYTES, AI_READ_TYPES, GMAIL_LINK_RE, GMAIL_LINK_SQL, MAIL_CATEGORIES, agorotText, aiStatusNote, aiValues, bareAddress, canReread, categoryBars,
   changedFields, cleanDomain, codesFor, editPatch, readFields, editProblem, foldersOf, gmailVerified, googleLink, isEstimate, isGmailConfirmation, keptAttachments, last12, messageNote,
   monthOf, monthRange, monthSummaries, parseAmount, parseGmailConfirmation, planAttachments, readEdit, safeName, skippedNote, sniffType, suggestedCategory,
-  summariesFromDb, summaryCsv, toMailFile, toMailMessage, yearBars, zipPlan, type MailFile,
+  summariesFromDb, summaryCsv, csvState, toMailFile, toMailMessage, yearBars, zipPlan, type MailFile,
 } from '../src/features/mail-invoices/mail-invoices';
 import { mailEnv, verifySignature } from '../src/lib/server/mail-invoices';
 import { SCAN_MAX_BYTES, SCAN_TYPES, supplierDocPrompt } from '../src/lib/server/supplier-doc-reader';
@@ -312,6 +312,16 @@ test('ZIP names: Hebrew folders, "<date> <supplier>.<ext>", safe, each once; the
   assert.ok(csv.includes('"לא נקרא — נגמרה מכסת ה-AI החודש"'));
   assert.ok(!csv.includes('2026-12-02 ללא ספק.pdf","","","2026-12-02","0'), 'no amount — empty, not 0');
   assert.equal(summaryCsv([{ file: file({ id: 'x', supplier: '=HYPERLINK("x")' }), folder: 'אחר', name: 'n.pdf' }], day).includes('"\'=HYPERLINK(""x"")"'), true, 'CSV injection');
+});
+test('the CSV state follows isEstimate — a partly filled file is still "הערכה", never "נבדק"', () => {
+  const all = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'];
+  assert.equal(csvState(file({ id: 'p1', editedFields: ['supplier'] })), 'הערכה', 'done, one value a person set — still an estimate');
+  assert.equal(csvState(file({ id: 'p2', editedFields: all })), 'נבדק');
+  assert.equal(csvState(file({ id: 'p3', aiStatus: 'pending', editedFields: ['supplier'] })), 'בקריאה…', 'pending, partly filled — not checked');
+  assert.equal(csvState(file({ id: 'p4', aiStatus: 'pending', editedFields: all })), 'נבדק');
+  const day = (f: MailFile) => f.createdAt.slice(0, 10);
+  const csv = summaryCsv([{ file: file({ id: 'p5', editedFields: ['supplier'] }), folder: 'אחר', name: 'n.pdf' }], day);
+  assert.ok(csv.includes('"הערכה"') && !csv.includes('"נבדק"'));
 });
 test('the store-only ZIP: read back by JSZip — Hebrew names (UTF-8 flag), the bytes and the CRC', async () => {
   assert.equal(crc32(new TextEncoder().encode('123456789')), 0xcbf43926, 'the standard check value');
