@@ -117,14 +117,16 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
     case 'mail_invoice_bulk_progress': {
       // 9700 (2c): the cursor of a bulk forward — forward only; the step's counts only when it moves; a move resets the tries
       if (!mailModel.v9700) return no('PGRST202', 'Could not find the function public.mail_invoice_bulk_progress');
-      const d = a.p_done, fa = a.p_files_added, da = a.p_dups_added;
+      const d = a.p_done, fa = a.p_files_added, da = a.p_dups_added, sa = a.p_skips_added;
       if (!(Number.isInteger(d) && d >= 0 && d <= 1000)) return no('22023', 'mail_bulk: done is 0 to 1000');
-      if (![fa, da].every((x) => Number.isInteger(x) && x >= 0 && x <= 1000)) return no('22023', 'mail_bulk: files and duplicates added are 0 to 1000');
+      if (![fa, da, sa].every((x) => Number.isInteger(x) && x >= 0 && x <= 1000)) return no('22023', 'mail_bulk: files, duplicates and skips added are 0 to 1000');
       const m = msgs().find((x) => x.id === a.p_message);
       if (!m || !a.p_business || m.business_id !== a.p_business) return no('42501', 'not allowed');
       const moved = d > (m.bulk_done ?? 0);
-      if (moved) Object.assign(m, { bulk_done: d, bulk_files: Math.min(100000, (m.bulk_files ?? 0) + fa), bulk_duplicates: Math.min(100000, (m.bulk_duplicates ?? 0) + da), retry_attempts: 0 });
-      return ok({ id: m.id, bulk_done: m.bulk_done ?? 0, bulk_files: m.bulk_files ?? 0, bulk_duplicates: m.bulk_duplicates ?? 0, retry_attempts: m.retry_attempts ?? 0, advanced: moved });
+      if (moved) Object.assign(m, { bulk_done: d, bulk_files: Math.min(100000, (m.bulk_files ?? 0) + fa), bulk_duplicates: Math.min(100000, (m.bulk_duplicates ?? 0) + da), retry_attempts: 0,
+        skipped_files: Math.min(1000, (m.skipped_files ?? 0) + sa) });
+      return ok({ id: m.id, bulk_done: m.bulk_done ?? 0, bulk_files: m.bulk_files ?? 0, bulk_duplicates: m.bulk_duplicates ?? 0, retry_attempts: m.retry_attempts ?? 0, advanced: moved,
+        skipped_files: m.skipped_files ?? 0 });
     }
     case 'mail_invoice_message_finish': {
       const r = String(a.p_reason ?? '').trim() || null;

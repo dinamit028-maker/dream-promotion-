@@ -7,7 +7,7 @@ import {
   gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, isInlineLogo, sniffType, summariesFromDb, summaryCsv, toMailFile,
   toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, type MailFile,
 } from '@/features/mail-invoices/mail-invoices';
-import { safeFetchPublic } from './safe-fetch';
+import { BlockedUrlError, safeFetchPublic } from './safe-fetch';
 import { SCAN_MAX_BYTES, SCAN_TYPES, readSupplierDocument, supplierDocPrompt, type ExtraKey } from './supplier-doc-reader';
 import { estimateUsd, releaseHold, spendGate } from './ai/spend';
 import { adminDb, userFromRequest } from './admin';
@@ -105,9 +105,26 @@ export const resendGet = (apiKey: string): ResendGet => async (path) => {
   return { status: r.status, json: await r.json().catch(() => ({})) };
 };
 /** a file of a signed link (Resend's, any public https host): safeFetchPublic — https, a public address, size and time capped */
+/** a download that failed: `passing` — worth another try later (5xx, 408/429, the network, the time); otherwise for good (4xx, too big, a blocked link) */
+export class DownloadError extends Error {
+  constructor(message: string, readonly passing: boolean) { super(message); this.name = 'DownloadError'; }
+}
+const PASSING_CODES = /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_[A-Z_]+)$/;
+/**
+ * Is a failed download worth another try (a 5xx, 408 / 429, the network, the time)? A 4xx, a file over the size cap or a link that
+ * is not allowed — no: it will fail the same way. An error of an unknown kind is taken as for good (a step is not held up forever).
+ */
+export function downloadPassing(e: unknown): boolean {
+  if (e instanceof DownloadError) return e.passing;
+  const x = e as any;
+  if (x instanceof BlockedUrlError) return /^(timeout|cannot resolve)/.test(String(x.message));
+  if (x?.name === 'AbortError' || x?.name === 'TimeoutError') return true;
+  const code = String(x?.code ?? x?.cause?.code ?? '');
+  return PASSING_CODES.test(code) || (x?.name === 'TypeError' && /fetch failed|network/i.test(String(x?.message)));
+}
 export const downloadPublic = async (url: string, timeoutMs: number, maxBytes = MAX_FILE_BYTES): Promise<Uint8Array> => {
   const r = await safeFetchPublic(url, { maxBytes, timeoutMs });
-  if (r.status !== 200) throw new Error(`download ${r.status}`);
+  if (r.status !== 200) throw new DownloadError(`download ${r.status}`, r.status >= 500 || r.status === 408 || r.status === 429);
   return r.bytes;
 };
 
@@ -450,7 +467,9 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'skip') skipped++; else if (r === 'limit') { limited++; break; }
       }
     }
-    type Opened = { files: ReturnType<typeof mimeFiles>['files']; truncated: boolean } | null;
+    /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
+     *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
+    type Opened = { files: ReturnType<typeof mimeFiles>['files']; truncated: boolean } | null | 'timeout' | 'download';
     /**
      * The forwarded mails, one step each, from the cursor on: its files kept (a file of an earlier try found by its id), then the
      * cursor moved with the step's counts in ONE call (mail_invoice_bulk_progress — forward only, so a step is never counted
@@ -461,6 +480,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       for (let k = bulk.done; k < n; k++) {
         if (timeUp()) { failedReason = 'timeout'; return; }
         const got = await open(k);
+        if (got === 'timeout' || got === 'download') { failedReason = got; return; }
         let files = 0, dups = 0, skips = 0;
         if (!got) skips++;
         else {
@@ -478,21 +498,30 @@ async function processMessage(msg: { id: string; business: string; inbox: string
             else if (r === 'limit') { limited++; return; }
           }
         }
-        const pr = await db.rpc(FN.bulkProgress, { p_message: msg.id, p_business: business, p_done: k + 1, p_files_added: Math.min(1000, files), p_dups_added: Math.min(1000, dups) });
+        // the step's files, duplicates and the files it left out — with the cursor, in one call (counted only when it moves)
+        const pr = await db.rpc(FN.bulkProgress, { p_message: msg.id, p_business: business, p_done: k + 1, p_files_added: Math.min(1000, files),
+          p_dups_added: Math.min(1000, dups), p_skips_added: Math.min(1000, skips) });
         if (pr.error) { log(`bulk progress failed ${String(pr.error.code ?? '')}`); failedReason ??= 'storage'; return; }
         const row = firstRow(pr.data);
         bulk.done = Math.max(k + 1, Number(row?.bulk_done) || 0); bulk.files = Number(row?.bulk_files ?? bulk.files + files);
         skipped += skips; bulkMails++; bulkFiles += files;
+        // the database's count is the mail's (its earlier runs too). finish SETS skipped_files (9600), so it gets the mail's total —
+        // the count it started from (the database's, on a resumed run) + this run's — never less than the database's
+        if (Number.isFinite(Number(row?.skipped_files))) skipped = Math.max(skipped, Number(row.skipped_files));
       }
     };
     if (!limited && !failedReason && emls.length) {
       const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
-      await steps(emls.length, (k) => ids[k], async (k) => {
-        // two tries; then this forwarded mail is counted as not kept and the next ones go on (a broken link, over the size cap)
-        for (let t = 0; t < 2; t++) {
-          try { return mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch { /* once more */ }
+      await steps(emls.length, (k) => ids[k], async (k): Promise<Opened> => {
+        // a failure for good (4xx, over the size cap, a blocked link): counted as not kept, the next ones go on. A passing one
+        // (5xx, the network): once more if there is time; then the run stops here ('download') and the timer tries again
+        for (let t = 0; ; t++) {
+          try { return mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch (e) {
+            if (!downloadPassing(e)) return null;
+            if (t >= 1) return 'download';
+            if (timeUp()) return 'timeout';
+          }
         }
-        return null;
       });
     }
     // nothing listed at all: the forwarded mails may be only in the raw message (Resend's list of message/rfc822 parts is not known

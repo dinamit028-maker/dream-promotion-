@@ -804,15 +804,18 @@ test('the cursor (mail_invoice_bulk_progress): forward only, a step counted once
   await receive(event('em_c', [`${code}@${DOMAIN}`]), { db, env: ENV, ...resend({ em_c: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } }), until: Date.now() + 30_000 });
   const m = tables.mail_invoice_messages[0];
   m.retry_attempts = 2;
-  const step = (done: number, files: number, dups: number, business = BIZ) => db.rpc('mail_invoice_bulk_progress', { p_message: m.id, p_business: business, p_done: done, p_files_added: files, p_dups_added: dups });
-  assert.deepEqual((await step(3, 2, 1)).data, { id: m.id, bulk_done: 3, bulk_files: 2, bulk_duplicates: 1, retry_attempts: 0, advanced: true });
-  assert.equal((await step(3, 2, 1)).data.advanced, false, 'the same step again (its answer lost) — not counted twice');
+  const step = (done: number, files: number, dups: number, business = BIZ, skips = 0) => db.rpc('mail_invoice_bulk_progress',
+    { p_message: m.id, p_business: business, p_done: done, p_files_added: files, p_dups_added: dups, p_skips_added: skips });
+  assert.deepEqual((await step(3, 2, 1, BIZ, 2)).data, { id: m.id, bulk_done: 3, bulk_files: 2, bulk_duplicates: 1, retry_attempts: 0, advanced: true, skipped_files: 2 });
+  assert.equal((await step(3, 2, 1, BIZ, 2)).data.advanced, false, 'the same step again (its answer lost) — not counted twice');
+  assert.equal(m.skipped_files, 2, 'its skips not counted twice either');
   assert.equal((await step(2, 5, 5)).data.bulk_files, 2, 'never back');
   assert.equal((await step(4, 0, 9)).data.bulk_duplicates, 10, 'all duplicates — still progress');
   assert.equal((await step(5, 0, 0, 'b0000000-0000-4000-8000-0000000000ff')).error?.code, '42501');
   assert.equal((await step(1001, 0, 0)).error?.code, '22023');
   assert.equal((await step(5, 1001, 0)).error?.code, '22023');
-  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [4, 2, 10]);
+  assert.equal((await step(5, 0, 0, BIZ, 1001)).error?.code, '22023');
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates, m.skipped_files], [4, 2, 10, 2]);
 });
 
 test('the raw message: each forwarded mail by its own limits (20 files each), the rest counted "not kept" — none dropped silently', async () => {
@@ -858,4 +861,76 @@ test('the files of one bulk forward: the cap counts the files kept on earlier ru
   m.bulk_files = MAX_BULK_FILES - 1;                              // as if earlier runs kept all but one
   await retryMessages(db, { env: ENV, get: r.get, download: r.download, until: Date.now() + 30_000 });
   assert.deepEqual([tables.mail_invoice_files.length, m.status, m.skipped_files, m.bulk_files], [1, 'received', 2, MAX_BULK_FILES]);
+});
+
+// ---- re-review of 30ea7a1: skips kept with the cursor; a passing download stops, one for good is passed ----------------------
+const emlOf = (i: number) => ({ filename: `${i}.eml`, content_type: 'message/rfc822', bytes: emlBytes(message(`m${i}`, [{ type: 'application/pdf', disposition: `attachment; filename="${i}.pdf"`, bytes: PDF(`rr ${i}`) }])) });
+
+test('a .eml that fails for good (404, over the size cap): counted as not kept with the cursor, the next ones go on', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const { BlockedUrlError } = await import('../src/lib/server/safe-fetch');
+  const code = await open();
+  const r = resend({ em_g: { atts: [0, 1, 2, 3].map(emlOf) } });
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!);
+    if (u.endsWith('/1')) throw new DownloadError('download 404', false);
+    if (u.endsWith('/2')) throw new BlockedUrlError('file too large');
+    return r.download(u); };
+  await receive(event('em_g', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1', '2', '3'], 'a failure for good is not tried twice');
+  assert.deepEqual([m.status, m.bulk_done, m.bulk_files, m.skipped_files, tables.mail_invoice_files.length], ['received', 4, 2, 2, 2]);
+});
+
+test('a .eml that fails for now (503, the network): once more, then the run stops — the cursor stays, the timer goes on from it', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_n: { atts: [0, 1, 2].map(emlOf) } });
+  let down = true;
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!);
+    if (down && u.endsWith('/1')) throw Object.assign(new Error('socket'), { code: 'ECONNRESET' });
+    if (down && u.endsWith('/2')) throw new DownloadError('download 503', true);
+    return r.download(u); };
+  await receive(event('em_n', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1', '1'], 'tried twice, then stopped — the third not started');
+  assert.deepEqual([m.status, m.reason, m.bulk_done, m.skipped_files], ['failed', 'download', 1, 0]);
+  down = false; tries.length = 0;
+  await retryMessages(db, { env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  assert.deepEqual(tries, ['1', '2'], 'from the cursor');
+  assert.deepEqual([m.status, m.bulk_done, tables.mail_invoice_files.length, m.skipped_files], ['received', 3, 3, 0]);
+});
+
+test('a passing failure with no time left for the second try: stops with "timeout", the cursor does not move', async () => {
+  const code = await open();
+  const r = resend({ em_tt: { atts: [0, 1].map(emlOf) } });
+  let t = 1_000_000;
+  const download = async (u: string) => { t += 16_000; if (u.endsWith('/1')) throw new (await import('../src/lib/server/mail-invoices')).DownloadError('download 502', true); return r.download(u); };
+  await receive(event('em_tt', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 50_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.reason, m.bulk_done], ['failed', 'timeout', 1]);
+});
+
+test('the skips of a resumed bulk forward: kept with each step, never written smaller by a later run', async () => {
+  const code = await open();
+  const big = (i: number) => ({ filename: `${i}.eml`, content_type: 'message/rfc822', bytes: emlBytes(message(`b${i}`,
+    Array.from({ length: 22 }, (_, k) => ({ type: 'application/pdf', disposition: `attachment; filename="${k}.pdf"`, bytes: PDF(`sk ${i} ${k}`) })))) });
+  const r = resend({ em_s: { atts: [0, 1, 2].map(big) } });
+  let t = 1_000_000;
+  const download = async (u: string) => { t += 15_000; return r.download(u); };
+  // the first run: one .eml (2 over the 20 of a mail), then out of time
+  await receive(event('em_s', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 36_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.bulk_done, m.skipped_files], ['failed', 1, 2]);
+  await retryMessages(db, { env: ENV, get: r.get, download, now: () => t, until: t + 200_000 });
+  assert.deepEqual([m.status, m.bulk_done, m.skipped_files, tables.mail_invoice_files.length], ['received', 3, 6, 60]);
+});
+
+test('which failures are for now: 5xx / 408 / 429, the network, the time — not a 4xx, too big or a blocked link', async () => {
+  const { DownloadError, downloadPassing } = await import('../src/lib/server/mail-invoices');
+  const { BlockedUrlError } = await import('../src/lib/server/safe-fetch');
+  for (const e of [new DownloadError('download 500', true), new BlockedUrlError('timeout'), new BlockedUrlError('cannot resolve x.example'),
+    Object.assign(new Error('x'), { code: 'ETIMEDOUT' }), Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })]) assert.equal(downloadPassing(e), true, e.message);
+  for (const e of [new DownloadError('download 404', false), new BlockedUrlError('file too large'), new BlockedUrlError('host not allowed: x'), new Error('download')]) assert.equal(downloadPassing(e), false, e.message);
 });
