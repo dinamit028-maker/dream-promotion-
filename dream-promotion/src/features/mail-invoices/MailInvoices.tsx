@@ -62,11 +62,15 @@ export function MailInvoices() {
   }, []);
   const flashApi = useMemo<Flash>(() => ({ fail: (m) => show(m, true), say: (m) => show(m, false) }), [show]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // a reload that fails after the screen is shown (a refresh while files are read, after an edit) keeps the screen — a short note only
+  const shown = useRef(false);
   const load = useCallback(async () => {
-    setError(null);
+    if (!shown.current) setError(null);
     const r = await loadOverview();
-    if (r.ok) setOv(r.data); else setError({ text: r.code === 'not_ready' ? MAIL_MIGRATION : r.error, notReady: r.code === 'not_ready' });
-  }, []);
+    if (r.ok) { shown.current = true; setOv(r.data); setError(null); return; }
+    if (shown.current) { show('לא הצלחנו לעדכן את הסיכום — נסו שוב בעוד רגע.', true); return; }
+    setError({ text: r.code === 'not_ready' ? MAIL_MIGRATION : r.error, notReady: r.code === 'not_ready' });
+  }, [show]);
   useEffect(() => { void load(); }, [load]);
   const open = (m: string | null) => router.push(m ? `${pathname}?month=${m}` : pathname, { scroll: true });
 
@@ -299,7 +303,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
           <button type="button" onClick={onBack} className="min-h-11 text-sm font-semibold text-primary underline">כל החודשים</button>
           <h2 className="text-lg font-bold">{monthLabel(month)}</h2>
         </div>
-        {folders.length > 0 && <Button variant="primary" disabled={zipping !== null} onClick={() => void zip(null)}><DownloadSimple aria-hidden />{zipping === 'all' ? 'מכין…' : 'הורדת החודש'}</Button>}
+        {(folders.length > 0 || reading.length > 0) && <Button variant="primary" disabled={zipping !== null} onClick={() => void zip(null)}><DownloadSimple aria-hidden />{zipping === 'all' ? 'מכין…' : 'הורדת החודש'}</Button>}
       </div>
       {error && <LoadFailed message={error} onRetry={() => void load()} />}
       {!data && !error && <div className="py-6 text-center"><Spinner /></div>}
@@ -321,11 +325,9 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
                   <Button size="sm" variant="ghost" onClick={() => { setPolls(0); void refresh(); }}>רענון</Button>
                 </div>
               )}
+              {/* still a file of the archive: opened, filled by hand (a person's value wins over the reading — edited_fields) or hidden */}
               <ul className="grid grid-cols-1 gap-2">{reading.map((f) => (
-                <li key={f.id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-surface-2 p-2 text-sm">
-                  <span className="min-w-0 truncate"><bdi>{f.filename || 'קובץ'}</bdi></span>
-                  <span className="flex shrink-0 items-center gap-2"><span className="text-xs text-muted">{aiStatusNote(f)}</span><OpenButton id={f.id} /></span>
-                </li>
+                <FileItem key={f.id} file={f} reading canEdit={canEdit} onEdit={setEditing} onHide={(x) => void setHidden(x, true)} onReread={(x) => void reread(x)} />
               ))}</ul>
             </Card></section>
           )}
@@ -390,17 +392,30 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
         <strong className="tabular-nums">{ilsAgorot(folder.totalAgorot)}{folder.otherCurrency ? <span className="text-xs font-normal text-muted"> + {folder.otherCurrency} במטבע אחר</span> : null}</strong>
       </summary>
       <ul className="mt-2 grid grid-cols-1 gap-2">
-        {folder.files.map((f) => (
-          <li key={f.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
+        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} />)}
+      </ul>
+      <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
+    </details>
+  );
+}
+
+/** one file — in a folder, or in "בקריאה…" (`reading`: no amount and no "הערכה" — nothing is read yet; what a person typed is shown) */
+function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread }: {
+  file: MailFile; reading?: boolean; canEdit: boolean; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
+}) {
+  return (
+          <li className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="min-w-0 flex-1">
                 <strong className="block truncate"><bdi>{f.supplier ?? (f.filename || 'ספק לא ידוע')}</bdi></strong>
                 <span className="text-xs text-muted">{f.docDate ? ddmmyyyy(f.docDate) : 'בלי תאריך'}</span>
               </span>
-              <span className="flex shrink-0 items-center gap-2">
-                {isEstimate(f) && <Pill tone="info">הערכה</Pill>}
-                <strong className="tabular-nums">{f.totalAgorot == null ? '—' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : <bdi dir="ltr">{agorotText(f.totalAgorot)} {f.currency}</bdi>}</strong>
-              </span>
+              {!reading && (
+                <span className="flex shrink-0 items-center gap-2">
+                  {isEstimate(f) && <Pill tone="info">הערכה</Pill>}
+                  <strong className="tabular-nums">{f.totalAgorot == null ? '—' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : <bdi dir="ltr">{agorotText(f.totalAgorot)} {f.currency}</bdi>}</strong>
+                </span>
+              )}
             </div>
             {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
@@ -410,10 +425,6 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
               {canEdit && <Button size="sm" variant="ghost" onClick={() => { if (confirm('לסמן שזו לא חשבונית? הקובץ יוסתר מהתיקיות, מההורדה ומהגרף (אפשר להחזיר).')) onHide(f); }}>לא חשבונית</Button>}
             </div>
           </li>
-        ))}
-      </ul>
-      <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
-    </details>
   );
 }
 

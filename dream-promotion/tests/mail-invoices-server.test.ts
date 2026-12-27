@@ -620,11 +620,28 @@ test('decodeMime (review of 2.161.1): base64 parts line by line, quoted-printabl
   let t = performance.now();
   decodeMime(hostile);
   assert.ok(performance.now() - t < 500, 'a 1MB line after a base64 header');
-  // many headers and many "<a " / "<style" with no ">" — still linear
-  const many = 'Content-Transfer-Encoding: base64\n\n'.repeat(20_000) + '<a href="x'.repeat(20_000) + '<style'.repeat(20_000);
-  t = performance.now();
-  decodeMime(many);
-  assert.ok(performance.now() - t < 500, 'many headers / unclosed tags');
+  // unclosed tags that are really read (under the cap, in an HTML body): each kind alone fills ~200KB — under 200ms
+  for (const unit of ['<a href="x"', '<a ', '<style', '<a href="', '<x' + ' '.repeat(1990) + '>']) {
+    const body = '<b>' + unit.repeat(Math.floor((MAIL_TEXT_MAX - 10) / unit.length));
+    assert.ok(body.length <= MAIL_TEXT_MAX);
+    t = performance.now();
+    decodeMime(`Content-Type: text/html\r\n\r\n${body}`);
+    decodeMime(body);
+    assert.ok(performance.now() - t < 400, `${JSON.stringify(unit.slice(0, 12))}: ${Math.round(performance.now() - t)} ms for two reads`);
+  }
+  // the text around tags is kept, a link's href too; <style> left out
+  assert.equal(decodeMime('Content-Type: text/html\n\n<style>p{}</style><p>קוד אישור: <b>123456789</b></p><a class="x" href="https://mail-settings.google.com/mail/vf-1">x</a> a < b').replace(/\s+/g, ' ').trim(),
+    'קוד אישור: 123456789 https://mail-settings.google.com/mail/vf-1 x a < b');
+  // header lines give no digits (only the Subject is kept, last); the body's code first
+  const withHeaders = 'X-Error-Code: 555555555\r\nReceived: from 10.0.0.1 id 666666666\r\nSubject: =?UTF-8?B?' + Buffer.from('(#444444444) אישור', 'utf8').toString('base64') + '?=\r\n\r\nConfirmation code: 123456789\r\n';
+  const d = decodeMime(withHeaders);
+  assert.doesNotMatch(d, /555555555|666666666/);
+  assert.ok(d.indexOf('123456789') < d.indexOf('444444444'), 'the body before the subject');
+  assert.match(d, /\(#444444444\) אישור/);
+  // quoted-printable bytes are UTF-8: Hebrew, and in the subject's Q words
+  const qpHe = [...Buffer.from('קוד אישור: 123456789', 'utf8')].map((x) => (x > 126 ? `=${x.toString(16).toUpperCase()}` : String.fromCharCode(x))).join('');
+  assert.match(decodeMime(`Content-Transfer-Encoding: quoted-printable\r\n\r\n${qpHe.slice(0, 20)}=\r\n${qpHe.slice(20)}\r\n`), /קוד אישור: 123456789/);
+  assert.match(decodeMime(`Subject: =?UTF-8?Q?${qpHe.replace(/ /g, '_')}?=\r\n\r\n`), /קוד אישור: 123456789/);
   // only the first MAIL_TEXT_MAX characters are read
   assert.equal(decodeMime('x'.repeat(MAIL_TEXT_MAX) + ' Confirmation code: 111222333').includes('111222333'), false);
 });

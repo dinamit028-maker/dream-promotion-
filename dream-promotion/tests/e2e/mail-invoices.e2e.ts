@@ -272,7 +272,12 @@ async function main() {
         await months.getByRole('button').first().click();
         await p.getByTestId('mail-reading').waitFor();
         assert.match(await p.getByTestId('mail-reading').innerText(), /בקריאה… \(1\)[\s\S]*עובר לחודש של החשבונית/);
-        assert.equal(await p.getByTestId('mail-file').count(), 0, 'not in a folder before it is read');
+        // not in a folder before it is read — the one file is in "בקריאה…", and can already be opened, edited or hidden
+        assert.equal(await p.getByTestId('mail-reading').getByTestId('mail-file').count(), 1);
+        assert.equal(await p.getByTestId('mail-file').count(), 1, 'in no folder');
+        assert.doesNotMatch(await p.getByTestId('mail-reading').innerText(), /₪/, 'no amount while reading');
+        for (const b of ['פתיחה', 'עריכה', 'לא חשבונית']) assert.equal(await p.getByTestId('mail-reading').getByRole('button', { name: b }).count(), 1, b);
+        assert.equal(await p.getByRole('button', { name: 'הורדת החודש' }).count(), 1, 'the month can be downloaded before the reading');
         assert.equal(await p.getByText('הערכה', { exact: true }).count(), 0);
         await fits(p, 'reading (phone)');
         await shot(p, 'owner-reading-phone');
