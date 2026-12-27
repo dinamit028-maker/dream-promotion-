@@ -122,7 +122,9 @@ const EMAIL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const firstRow = (data: any) => (Array.isArray(data) ? data[0] : data) ?? null;
 const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
-const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<a\s[^>]*href="([^"]+)"[^>]*>/gi, ' $1 ')
+/** the most of an HTML body / raw message read for Gmail's code (a confirmation is a few KB; the cap keeps every regex linear-cost) */
+export const MAIL_TEXT_MAX = 200_000;
+const stripHtml = (html: string) => html.slice(0, MAIL_TEXT_MAX).replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<a\s[^>]*href="([^"]+)"[^>]*>/gi, ' $1 ')
   .replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 
 export interface ReceiveResult { status: number; body: Record<string, unknown> }
@@ -178,12 +180,22 @@ function gmailSources(j: any, eventSubject: unknown): string[] {
 const mergeGot = (a: { code: string | null; url: string | null }, b: { code: string | null; url: string | null }) => ({ code: a.code ?? b.code, url: a.url ?? b.url });
 /** a raw message (RFC 5322 / MIME) → text enough to find a code: quoted-printable soft breaks and =XX undone, base64 parts decoded */
 export function decodeMime(raw: string): string {
-  const s = raw.slice(0, 1_000_000);
+  const s = raw.slice(0, MAIL_TEXT_MAX);
   const parts: string[] = [s.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))];
-  for (const m of s.matchAll(/content-transfer-encoding:\s*base64[^\n]*\r?\n(?:[^\n]*\S[^\n]*\r?\n)*?\r?\n([A-Za-z0-9+/=\r\n]{8,})/gi)) {
-    try { parts.push(Buffer.from(m[1].replace(/\s+/g, ''), 'base64').toString('utf8')); } catch { /* not base64 */ }
+  // base64 parts, line by line (no nested regex — the message is the sender's): the header, then the part's headers up to the
+  // blank line, then base64 lines until the first line that is not one
+  const lines = s.split('\n');
+  const B64 = /^[A-Za-z0-9+/=]+$/;
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^content-transfer-encoding:\s*base64\b/i.test(lines[i].slice(0, 100))) continue;
+    let j = i + 1;
+    while (j < lines.length && lines[j].trim() !== '') j++;
+    const body: string[] = [];
+    for (j++; j < lines.length; j++) { const l = lines[j].trim(); if (!l || !B64.test(l)) break; body.push(l); }
+    if (body.join('').length >= 8) { try { parts.push(Buffer.from(body.join(''), 'base64').toString('utf8')); } catch { /* not base64 */ } }
+    i = j - 1;
   }
-  return parts.map((p) => (/<[a-z][\s\S]*>/i.test(p) ? stripHtml(p) : p)).join('\n');
+  return parts.map((p) => (/<[a-z]/i.test(p) && p.includes('>') ? stripHtml(p) : p)).join('\n');
 }
 /**
  * The attachments a mail already kept: by Resend's attachment id (provider_attachment_id); a row without one (the database before

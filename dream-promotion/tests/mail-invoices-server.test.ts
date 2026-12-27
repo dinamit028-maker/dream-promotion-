@@ -13,7 +13,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailServerDb, type Bucket } from './mail-invoices-model';
-import { receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
+import { MAIL_TEXT_MAX, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
 const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
@@ -604,4 +604,27 @@ test('files not read yet: counted per month ("בקריאה…"), with no amount;
   assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'other', 52318], ['2026-06', 'other', 52318]], 'a gas bill — "other", its month');
   j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending ?? 0]), [['2026-06', 2, 0]]);
+});
+
+test('decodeMime (review of 2.161.1): base64 parts line by line, quoted-printable, HTML; linear on a hostile message; capped', () => {
+  const b64 = Buffer.from('קוד אישור: 987654321\n', 'utf8').toString('base64');
+  const msg = ['Subject: x', 'Content-Type: multipart/alternative; boundary="b"', '', '--b', 'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64', '', b64.slice(0, 20), b64.slice(20), '', '--b', 'Content-Type: text/html',
+    'Content-Transfer-Encoding: quoted-printable', '', '<p>Confirmation code: 12345=', '6789</p>', '--b--'].join('\r\n');
+  const out = decodeMime(msg);
+  assert.match(out, /קוד אישור: 987654321/);
+  assert.match(out, /Confirmation code: 123456789/);
+  assert.doesNotMatch(out, /<p>/, 'the HTML part stripped');
+  // hostile: a base64 header, then 1MB on one line (no newline) — returns quickly
+  const hostile = 'Content-Transfer-Encoding: base64\n' + 'a '.repeat(500_000);
+  let t = performance.now();
+  decodeMime(hostile);
+  assert.ok(performance.now() - t < 500, 'a 1MB line after a base64 header');
+  // many headers and many "<a " / "<style" with no ">" — still linear
+  const many = 'Content-Transfer-Encoding: base64\n\n'.repeat(20_000) + '<a href="x'.repeat(20_000) + '<style'.repeat(20_000);
+  t = performance.now();
+  decodeMime(many);
+  assert.ok(performance.now() - t < 500, 'many headers / unclosed tags');
+  // only the first MAIL_TEXT_MAX characters are read
+  assert.equal(decodeMime('x'.repeat(MAIL_TEXT_MAX) + ' Confirmation code: 111222333').includes('111222333'), false);
 });

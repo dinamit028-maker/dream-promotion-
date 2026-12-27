@@ -231,6 +231,9 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
 }
 
 // ---- a month ----------------------------------------------------------------------------------------------------------------
+const READING_POLL_MS = 20_000;
+const READING_POLLS = 15;
+
 function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; onBack: () => void; onChanged: () => void }) {
   const { fail, say } = useFlash();
   const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[] } | null>(null);
@@ -246,12 +249,26 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
   // not read yet: apart ("בקריאה…" — no amount, no folder), in the month received until the AI reads the document's date
   const reading = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.aiStatus === 'pending') : []), [data]);
   const folders = useMemo(() => (data ? foldersOf(data.files.filter((f) => f.aiStatus !== 'pending')) : []), [data]);
-  // while files are being read: asked again every 20 seconds (a file whose date is another month leaves this one)
+  // while files are being read: asked again every 20 seconds (a file whose date is another month leaves this one) — not while the
+  // tab is hidden, and at most READING_POLLS times (≈5 minutes); then "רענון" asks again by hand and starts the count over
+  const [polls, setPolls] = useState(0);
+  const [visible, setVisible] = useState(true);
   useEffect(() => {
-    if (!reading.length) return;
-    const t = setTimeout(() => { void loadMonth(month).then((r) => { if (r.ok) { setData(r.data); onChanged(); } }); }, 20_000);
+    const on = () => setVisible(!document.hidden);
+    on();
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  useEffect(() => { setPolls(0); }, [month]);
+  const refresh = useCallback(async () => {
+    const r = await loadMonth(month);
+    if (r.ok) { setData(r.data); onChanged(); }
+  }, [month, onChanged]);
+  useEffect(() => {
+    if (!reading.length || !visible || polls >= READING_POLLS) return;
+    const t = setTimeout(() => { setPolls((n) => n + 1); void refresh(); }, READING_POLL_MS);
     return () => clearTimeout(t);
-  }, [reading, month, onChanged]);
+  }, [reading, visible, polls, refresh]);
   const hidden = useMemo(() => (data ? data.files.filter((f) => f.hidden) : []), [data]);
   const zip = async (category: string | null) => {
     setZipping(category ?? 'all');
@@ -298,6 +315,12 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
             <section data-testid="mail-reading" aria-label="בקריאה"><Card className="stack-y-2 p-4">
               <h3 className="font-bold">בקריאה… ({reading.length})</h3>
               <p className="text-xs text-muted">הקריאה האוטומטית לוקחת כמה דקות. אחרי שהתאריך שבחשבונית נקרא, הקובץ עובר לחודש של החשבונית ולתיקייה שלו.</p>
+              {polls >= READING_POLLS && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  <span>הדף הפסיק להתעדכן לבד.</span>
+                  <Button size="sm" variant="ghost" onClick={() => { setPolls(0); void refresh(); }}>רענון</Button>
+                </div>
+              )}
               <ul className="grid grid-cols-1 gap-2">{reading.map((f) => (
                 <li key={f.id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-surface-2 p-2 text-sm">
                   <span className="min-w-0 truncate"><bdi>{f.filename || 'קובץ'}</bdi></span>
