@@ -1,0 +1,80 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { authHeaders } from '@/lib/services/http';
+import type { EditForm, MailFile, MailMessage, MonthSummary } from './mail-invoices';
+/** the server sends files and mails already in the screen's shape (toMailFile / toMailMessage on the server — never the storage path) */
+const asFile = (x: unknown) => x as MailFile;
+const asMessage = (x: unknown) => x as MailMessage;
+
+/**
+ * 2.161.0 — "חשבוניות מהמייל" in the browser — an archive of its own (not the money's area, not the register). Everything goes
+ * through the server (/api/mail-invoices — the session's user, the business they work in, and the database's mail_invoice_role);
+ * the menu asks the server once whether the person has a part in it (and whether migration 20261228009600 is there).
+ */
+export type MailRole = 'owner' | 'write' | 'read';
+let access: Promise<MailRole | null> | null = null;
+export function mailInvoicesAccess(): Promise<MailRole | null> {
+  access ??= (async () => {
+    try {
+      const r = await fetch('/api/mail-invoices?who=1', { headers: await authHeaders() });
+      // 5xx: not an answer — asked again on the next navigation (never cached); 401 / 403 / 404: the answer is "no"
+      if (r.status >= 500) { access = null; return null; }
+      if (!r.ok) return null;
+      const j = await r.json().catch(() => ({}));
+      return j?.role === 'owner' || j?.role === 'write' || j?.role === 'read' ? j.role : null;
+    } catch { access = null; return null; }
+  })();
+  return access;
+}
+/** null while asking (or when `enabled` is false), then whether the person may open the screen */
+export function useMailInvoicesAccess(enabled = true): boolean | null {
+  const [ok, setOk] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true; void mailInvoicesAccess().then((v) => { if (alive) setOk(v !== null); }); return () => { alive = false; };
+  }, [enabled]);
+  return enabled ? ok : null;
+}
+
+export type Res<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
+const FAIL = 'הנתונים לא נטענו — בדקו את החיבור לאינטרנט ונסו שוב.';
+async function call<T>(init: { method: 'GET' | 'POST'; query?: string; body?: unknown }, map: (j: any) => T): Promise<Res<T>> {
+  try {
+    const r = await fetch(`/api/mail-invoices${init.query ?? ''}`, {
+      method: init.method, headers: { ...(await authHeaders()), ...(init.body ? { 'Content-Type': 'application/json' } : {}) },
+      body: init.body ? JSON.stringify(init.body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: typeof j?.message === 'string' ? j.message : FAIL, code: j?.code };
+    return { ok: true, data: map(j) };
+  } catch { return { ok: false, error: FAIL }; }
+}
+/** Gmail's confirmation: `verified` — the mail was signed by google.com (DKIM); only then is there a link */
+export interface InboxView { address: string | null; createdAt: string; gmail: { code: string | null; url: string | null; at: string; verified: boolean } | null }
+export interface Overview { configured: boolean; inbox: InboxView | null; canSetup: boolean; canEdit: boolean; summaries: MonthSummary[] }
+export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
+  configured: j.configured === true, inbox: j.inbox ?? null, canSetup: j.canSetup === true, canEdit: j.canEdit === true, summaries: Array.isArray(j.summaries) ? j.summaries : [],
+}));
+export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
+  (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage) }));
+export const setupInbox = (replace: boolean) => call<InboxView | null>({ method: 'POST', body: { action: replace ? 'inbox.replace' : 'inbox.open' } }, (j) => j.inbox ?? null);
+export const editFile = (id: string, f: EditForm) =>
+  call<MailFile | null>({ method: 'POST', body: { action: 'file.edit', id, ...f } }, (j) => (j.file ? asFile(j.file) : null));
+export const hideFile = (id: string, hidden: boolean) =>
+  call<MailFile | null>({ method: 'POST', body: { action: 'file.hide', id, hidden } }, (j) => (j.file ? asFile(j.file) : null));
+export const rereadFile = (id: string) => call<MailFile | null>({ method: 'POST', body: { action: 'file.reread', id } }, (j) => (j.file ? asFile(j.file) : null));
+export const fileLink = (id: string) => call<string>({ method: 'POST', body: { action: 'file.open', id } }, (j) => String(j.url ?? ''));
+/** the ZIP of a month (one folder when asked) — a blob, saved by the browser */
+export async function downloadZip(month: string, category: string | null, name: string): Promise<string | null> {
+  try {
+    const q = new URLSearchParams({ month, ...(category ? { category } : {}) });
+    const r = await fetch(`/api/mail-invoices/zip?${q}`, { headers: await authHeaders() });
+    if (!r.ok) { const j = await r.json().catch(() => ({})); return typeof j?.message === 'string' ? j.message : 'ההורדה נכשלה. נסו שוב.'; }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = name; a.rel = 'noopener'; document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 30_000);
+    return null;
+  } catch { return 'ההורדה נכשלה — בדקו את החיבור לאינטרנט ונסו שוב.'; }
+}

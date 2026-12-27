@@ -1,5 +1,5 @@
 import type { ComponentType } from 'react';
-import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_STOCK } from './app-nav';
+import { NAV, NAV_ADMIN, NAV_BOTTOM_ALL, NAV_MAIL, NAV_STOCK, withMail } from './app-nav';
 import type { ModuleGroup } from './module-nav';
 import { FINANCE_MODULE, financeGroups } from '@/features/finance/module';
 import { STORE_MODULE } from '@/features/store/module';
@@ -35,6 +35,8 @@ export const KEYWORDS: Record<string, string[]> = {
   '/declarations': ['הצהרה', 'טופס', 'חתימה'],
   '/register': ['מכירה', 'POS', 'סגירת יום', 'עסקה'],
   '/stock': ['העברה בין סניפים', 'ספירת מלאי', 'מחסן'],
+  // 2.161.0: an archive of its own — not a money screen
+  [NAV_MAIL.href]: ['מייל', 'אימייל', 'ג׳ימייל', 'Gmail', 'העברה', 'חשבוניות ספקים', 'ארכיון', 'קבלות במייל', 'הורדת חשבוניות', 'ZIP', 'קבלות'],
   '/finance': ['חשבונות', 'כסף', 'הנהלת חשבונות', 'לובי'],
   '/store/products': ['אתר', 'חנות אונליין', 'קטלוג', 'מוצר'],
   '/attendance': ['שעון נוכחות', 'משמרות', 'עובדים'],
@@ -98,8 +100,9 @@ export function moduleEntries(name: string, groups: ModuleGroup[]): MenuEntry[] 
  * every screen the person may open from the app's menu: the app's own (מלאי only with several locations, ניהול only for the
  * system's admins), the modules' (כספים — with what this business turned on, when known; חנות), and the reports inside כספים
  */
-export function appEntries(o: { multi?: boolean; admin?: boolean; cash?: boolean; journal?: boolean; books?: boolean } = {}): MenuEntry[] {
-  const own = [...NAV.flatMap((n) => (n.href === '/register' && o.multi ? [n, NAV_STOCK] : [n])), ...NAV_BOTTOM_ALL, ...(o.admin ? [NAV_ADMIN] : [])]
+export function appEntries(o: { multi?: boolean; admin?: boolean; cash?: boolean; journal?: boolean; books?: boolean; mail?: boolean } = {}): MenuEntry[] {
+  // 2.161.0: "חשבוניות מהמייל" (NAV_MAIL) only when the menu shows it
+  const own = [...withMail(NAV, Boolean(o.mail)).flatMap((n) => (n.href === '/register' && o.multi ? [n, NAV_STOCK] : [n])), ...NAV_BOTTOM_ALL, ...(o.admin ? [NAV_ADMIN] : [])]
     .map((n) => entry(n.href, n.label, '', n.Icon));
   return dedupe([...own, ...moduleEntries(FINANCE_MODULE.name, financeGroups({ cash: Boolean(o.cash), journal: Boolean(o.journal), books: Boolean(o.books) })),
     ...moduleEntries(STORE_MODULE.name, STORE_MODULE.groups), ...moduleEntries(ATTENDANCE_MODULE.name, ATTENDANCE_MODULE.groups), ...DEEP_LINKS]);

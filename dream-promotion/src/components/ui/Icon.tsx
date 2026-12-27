@@ -20,6 +20,7 @@ export {
   InstagramLogo, FacebookLogo, Globe, ChartBar, Sun, Moon, CornersOut, CornersIn, Wallet, Receipt, Camera,
   ArrowRight, CaretDown, List, ArrowsLeftRight, FileText, Coins, HandCoins, Hourglass, ClipboardText, Briefcase, ChartPieSlice, ShoppingCart, Tag, Package,
   Bank, Vault, Truck, Notebook, BookOpen, Star, MagnifyingGlass, Buildings, CheckSquareOffset, ClockCounterClockwise, DownloadSimple, MapPin, Prohibit,
+  EnvelopeSimple,
 } from '@phosphor-icons/react/dist/ssr';
 export { ImageGlyph };
 

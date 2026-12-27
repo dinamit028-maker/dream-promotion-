@@ -1,0 +1,525 @@
+/**
+ * 2.161.0 — "חשבוניות מהמייל", the server end to end on the model of migration 9600's functions (tests/mail-invoices-model.ts,
+ * through FakeSupabase with mailInvoices9600): the webhook's receive (unknown address, a retry, the same file twice, the type
+ * and size filter, Gmail's confirmation, the limits), the timer's AI (a fake provider — __DP_TEST_AI_FETCH__; the quota; a
+ * person's values never overwritten), the screen's route (who — mail_invoice_role; the edit's patch) and the ZIP route.
+ * No sender, subject, file name or amount in the console. A demo business only; every value invented.
+ */
+import { test, before, after, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import JSZip from 'jszip';
+import { FakeSupabase } from './e2e/fake-supabase';
+import { mailServerDb, type Bucket } from './mail-invoices-model';
+import { receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
+
+const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
+const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
+const CASHIER = 'a0000000-0000-4000-8000-000000000004', LIMITED = 'a0000000-0000-4000-8000-000000000005';
+const DOMAIN = 'invoices.example.test';
+const SECRET_KEY = Buffer.from('made-up-webhook-key-for-tests');
+const ENV = { domain: DOMAIN, secret: `whsec_${SECRET_KEY.toString('base64')}`, apiKey: 're_test_not_real', authservId: 'mx.example.test' };
+const enc = (s: string) => new TextEncoder().encode(s);
+const PDF_A = enc('%PDF-1.4 demo invoice A'), PDF_B = enc('%PDF-1.4 demo invoice B');
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+const HTML = enc('<html>not a pdf</html>');
+
+let tables: Record<string, any[]>, fake: FakeSupabase, bucket: Bucket, db: any;
+const logs: string[] = [];
+const orig = { log: console.log, error: console.error, warn: console.warn };
+before(() => {
+  for (const k of ['log', 'error', 'warn'] as const) (console as any)[k] = (...a: unknown[]) => { logs.push(a.map(String).join(' ')); };
+  process.env.MAIL_INVOICES_DOMAIN = DOMAIN; process.env.RESEND_INBOUND_WEBHOOK_SECRET = ENV.secret; process.env.RESEND_API_KEY = ENV.apiKey;
+  process.env.CRON_SECRET = 'cron-secret-for-tests-only';
+});
+after(() => { Object.assign(console, orig); delete (globalThis as any).__DP_TEST_ADMIN_DB__; delete (globalThis as any).__DP_TEST_AI_FETCH__; delete (globalThis as any).__DP_TEST_QUOTA_DB__; });
+beforeEach(() => {
+  tables = {
+    businesses: [{ id: BIZ, name: 'עסק דמו', status: 'active', paid_until: null, grace_days: 0 }, { id: OTHER, name: 'עסק דמו 2', status: 'active' }],
+    business_members: [{ business_id: BIZ, user_id: OWNER, role: 'owner', access: 'full' }, { business_id: BIZ, user_id: EDITOR, role: 'editor', access: 'full' },
+      { business_id: BIZ, user_id: VIEWER, role: 'viewer', access: 'full' }, { business_id: BIZ, user_id: CASHIER, role: 'editor', access: 'register' },
+      { business_id: BIZ, user_id: LIMITED, role: 'editor', access: 'full', locations: [BIZ] }],
+    profiles: [{ id: OWNER }, { id: EDITOR }, { id: VIEWER }, { id: CASHIER }, { id: LIMITED }],
+  };
+  fake = new FakeSupabase(tables as any, { businessId: BIZ, userId: OWNER, email: 'owner@example.test' });
+  fake.mailInvoices9600 = true;
+  bucket = new Map();
+  db = mailServerDb(fake as any, bucket);
+  (globalThis as any).__DP_TEST_ADMIN_DB__ = db;
+  logs.length = 0;
+});
+
+const open = async (biz = BIZ, user = OWNER) => (await db.rpc('mail_invoice_inbox_open_as', { p_user: user, p_business: biz })).data as string;
+/** a Resend API: the mails by id, each with its attachments (download_url → the bytes) */
+function resend(mails: Record<string, { atts?: { filename: string; content_type: string; size?: number; bytes: Uint8Array }[]; text?: string; status?: number; headers?: Record<string, string> }>) {
+  const files = new Map<string, Uint8Array>();
+  const calls: string[] = [];
+  const get = async (p: string) => {
+    calls.push(p);
+    const m = /^\/emails\/receiving\/([^/?]+)(\/attachments)?/.exec(p);
+    const mail = m && mails[decodeURIComponent(m[1])];
+    if (!mail) return { status: 404, json: null };
+    if (mail.status) return { status: mail.status, json: null };
+    if (!m![2]) return { status: 200, json: { subject: 'Gmail Forwarding Confirmation', text: mail.text ?? '', headers: mail.headers ?? null } };
+    return { status: 200, json: { has_more: false, data: (mail.atts ?? []).map((a, i) => {
+      const url = `https://files.resend.example/${m![1]}/${i}`; files.set(url, a.bytes);
+      return { id: `att_${i}`, filename: a.filename, content_type: a.content_type, size: a.size ?? a.bytes.length, content_disposition: 'attachment', download_url: url, expires_at: '2099-01-01T00:00:00Z' };
+    }) } };
+  };
+  const download = async (u: string) => { const b = files.get(u); if (!b) throw new Error('download'); return b; };
+  return { get, download, calls };
+}
+const event = (id: string, to: string[], o: Record<string, unknown> = {}) => ({ type: 'email.received', created_at: '2026-12-01T08:00:00.000Z',
+  data: { email_id: id, created_at: '2026-11-30T23:30:00.000Z', from: 'ספק דמו <billing@supplier.example>', to, received_for: [], subject: 'חשבונית מס 1001 — סכום 118.00',
+    attachments: [], message_id: '<x@supplier.example>', ...o } });
+
+test('the webhook: an address that is not ours / not active is ignored; a mail is kept with its files, in Israel\'s month', async () => {
+  const code = await open();
+  const r0 = resend({});
+  assert.deepEqual((await receive(event('em_1', ['someone@other.example']), { db, env: ENV, ...r0, until: Date.now() + 30_000 })).body, { ok: true, ignored: 'address' });
+  assert.deepEqual((await receive(event('em_1', [`zzzzzzzzzz@${DOMAIN}`]), { db, env: ENV, ...r0, until: Date.now() + 30_000 })).body, { ok: true, businesses: 0 }, 'our domain, no such code');
+  assert.equal(tables.mail_invoice_messages?.length ?? 0, 0, 'nothing kept for an unknown code');
+  const r = resend({ em_2: { atts: [{ filename: 'חשבונית 1001.pdf', content_type: 'application/pdf', bytes: PDF_A }, { filename: 'logo.png', content_type: 'image/png', bytes: PNG },
+    { filename: 'fake.pdf', content_type: 'application/pdf', bytes: HTML }, { filename: 'big.pdf', content_type: 'application/pdf', size: 16 * 1024 * 1024, bytes: PDF_B },
+    { filename: 'a.gif', content_type: 'image/gif', bytes: enc('GIF89a') }] } });
+  const res = await receive(event('em_2', [`Invoices <${code}@${DOMAIN}>`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(res.status, 200);
+  const m = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_2');
+  assert.equal(m.status, 'received'); assert.equal(m.business_id, BIZ); assert.equal(m.files_count, 2);
+  const f = tables.mail_invoice_files.filter((x) => x.message_id === m.id);
+  assert.deepEqual(f.map((x) => x.content_type).sort(), ['application/pdf', 'image/png'], 'the HTML called a PDF, the 16 MB one and the GIF are not kept');
+  assert.ok(f.every((x) => x.month === '2026-12'), '30.11 23:30 UTC is 1.12 in Israel');
+  assert.ok(f.every((x) => bucket.has(x.storage_path) && x.storage_path.startsWith(`${BIZ}/2026-12/`)));
+  assert.ok(f.every((x) => x.ai_status === 'pending'));
+  assert.ok(!r.calls.some((c) => !c.startsWith('/emails/receiving/em_2')), 'only this mail asked of Resend');
+});
+
+test('the webhook: a retry is the same mail; the same file in another mail is a pointer ("כפילות"), stored once', async () => {
+  const code = await open();
+  const r = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] }, em_2: { atts: [{ filename: 'a again.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+  const deps = { db, env: ENV, ...r, until: Date.now() + 30_000 };
+  await receive(event('em_1', [`${code}@${DOMAIN}`]), deps);
+  await receive(event('em_1', [`${code}@${DOMAIN}`]), deps);
+  assert.equal(tables.mail_invoice_messages.length, 1); assert.equal(tables.mail_invoice_files.length, 1); assert.equal(bucket.size, 1);
+  await receive(event('em_2', [`${code}@${DOMAIN}`]), deps);
+  const m2 = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_2');
+  assert.equal(tables.mail_invoice_files.length, 1, 'one file'); assert.equal(bucket.size, 1, 'never uploaded twice');
+  assert.equal(m2.status, 'received'); assert.equal(m2.reason, 'duplicate'); assert.deepEqual(m2.duplicate_file_ids, [tables.mail_invoice_files[0].id]);
+});
+
+test('the webhook: an unfinished mail (download failed) is "failed" for the timer; the timer finishes it with a fresh list (3 tries)', async () => {
+  const code = await open();
+  const ok = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+  const broken = { ...ok, download: async () => { throw new Error('download'); } };
+  const a = await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...broken, until: Date.now() + 30_000 });
+  // round 2: the failure is kept — the timer tries again (Resend is not asked to)
+  assert.equal(a.status, 200);
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.reason, m.processing_until], ['failed', 'download', null]);
+  const b = await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...ok, until: Date.now() + 30_000 });
+  assert.equal(b.status, 200, 'Resend\'s own retry of a failed mail: nothing (the timer\'s)');
+  assert.equal(tables.mail_invoice_files?.length ?? 0, 0);
+  const before = ok.calls.length;
+  const t = await retryMessages(db, { env: ENV, get: ok.get, download: ok.download, until: Date.now() + 30_000 });
+  assert.deepEqual([t.done, t.stopped], [1, 0]);
+  assert.ok(ok.calls.slice(before).some((c) => c.startsWith('/emails/receiving/em_1/attachments')), 'a fresh list of the attachments (new signed links)');
+  assert.deepEqual([m.status, m.retry_attempts, tables.mail_invoice_files.length], ['received', 1, 1]);
+  assert.deepEqual((await retryMessages(db, { env: ENV, get: ok.get, download: ok.download, until: Date.now() + 30_000 })), { done: 0, stopped: 0 }, 'nothing left');
+  // Resend did not answer: failed / provider — and after 3 tries the timer stops (the screen says to send it again)
+  const r500 = resend({ em_3: { status: 500 } });
+  assert.equal((await receive(event('em_3', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r500, until: Date.now() + 30_000 })).status, 200);
+  const m3 = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_3');
+  assert.deepEqual([m3.status, m3.reason], ['failed', 'provider']);
+  for (let i = 0; i < 4; i++) await retryMessages(db, { env: ENV, get: r500.get, download: r500.download, until: Date.now() + 30_000 });
+  assert.deepEqual([m3.status, m3.reason, m3.retry_attempts], ['failed', 'provider', 3]);
+});
+
+test('the webhook: a mail another call handles right now — 503 (Resend tries again); its lease over — taken over and finished', async () => {
+  const code = await open();
+  const ok = resend({ em_p: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+  void receive(event('em_p', [`${code}@${DOMAIN}`]), { db, env: ENV, ...ok, download: () => new Promise<Uint8Array>(() => {}), until: Date.now() + 30_000 });
+  await new Promise((r) => setTimeout(r, 50));
+  const m = tables.mail_invoice_messages[0];
+  assert.equal(m.status, 'processing');
+  assert.equal((await receive(event('em_p', [`${code}@${DOMAIN}`]), { db, env: ENV, ...ok, until: Date.now() + 30_000 })).status, 503);
+  m.processing_until = new Date(Date.now() - 1000).toISOString();   // the first call's function was stopped: its lease ran out
+  assert.equal((await receive(event('em_p', [`${code}@${DOMAIN}`]), { db, env: ENV, ...ok, until: Date.now() + 30_000 })).status, 200);
+  assert.deepEqual([m.status, tables.mail_invoice_files.length], ['received', 1]);
+});
+
+test('the webhook: no new file is started with less than 20 seconds left — "timeout", and the timer goes on from there', async () => {
+  const code = await open();
+  const r = resend({ em_t: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }, { filename: 'b.pdf', content_type: 'application/pdf', bytes: PDF_B }] } });
+  let clock = 1_000_000;
+  const download = async (u: string) => { clock += 15_000; return r.download(u); };   // each file takes 15 seconds
+  await receive(event('em_t', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => clock, until: 1_000_000 + 30_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.reason, tables.mail_invoice_files.length], ['failed', 'timeout', 1], 'the first file is in; the second was not started');
+  await retryMessages(db, { env: ENV, get: r.get, download: r.download, until: Date.now() + 30_000 });
+  assert.deepEqual([m.status, tables.mail_invoice_files.length], ['received', 2], 'the same first file again is not a second copy');
+  assert.equal(bucket.size, 2);
+});
+
+test('the webhook: a forwarded mail with a foreign To — our address only in received_for — is kept', async () => {
+  const code = await open();
+  const r = resend({ em_f: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+  const res = await receive(event('em_f', ['someone@supplier.example'], { received_for: [`${code}@${DOMAIN}`] }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(res.status, 200);
+  assert.deepEqual([tables.mail_invoice_messages.length, tables.mail_invoice_files.length], [1, 1]);
+});
+
+test('the webhook: skipped attachments are counted on the mail; a small inline logo is not a file (counted); a PDF labelled octet-stream is kept', async () => {
+  const code = await open();
+  const r = resend({ em_s: { atts: [{ filename: 'a.pdf', content_type: 'application/octet-stream', bytes: PDF_A }, { filename: 'page.pdf', content_type: 'application/pdf', bytes: HTML },
+    { filename: 'big.pdf', content_type: 'application/pdf', size: 16 * 1024 * 1024, bytes: PDF_B }] } });
+  // the logo: inline + content id
+  const get = async (p: string) => { const x: any = await r.get(p); if (x.json?.data) x.json.data.push({ id: 'logo', filename: 'logo.png', content_type: 'image/png', size: 10,
+    content_disposition: 'inline', content_id: '<logo@supplier.example>', download_url: 'https://files.resend.example/logo' }); return x; };
+  await receive(event('em_s', [`${code}@${DOMAIN}`]), { db, env: ENV, get, download: r.download, until: Date.now() + 30_000 });
+  const m = tables.mail_invoice_messages[0];
+  // round 3: the small inline logo is counted too (HTML "PDF", the 16 MB one, the logo)
+  assert.deepEqual([m.status, m.skipped_files, tables.mail_invoice_files.length, tables.mail_invoice_files[0].content_type], ['received', 3, 1, 'application/pdf']);
+});
+
+test('the webhook: no usable file → "no_file"; a replaced address no longer receives; a locked business neither', async () => {
+  const code = await open();
+  const r = resend({ em_1: { atts: [{ filename: 'x.gif', content_type: 'image/gif', bytes: enc('GIF89a') }] }, em_2: { atts: [] } });
+  await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_messages[0].status, 'no_file');
+  await db.rpc('mail_invoice_inbox_replace_as', { p_user: OWNER, p_business: BIZ });
+  const x = await receive(event('em_2', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(x.status, 200); assert.equal(tables.mail_invoice_messages.length, 1, 'the old address is ignored');
+  const fresh = tables.mail_invoice_inboxes.find((i) => i.active).code;
+  tables.businesses[0].status = 'locked';
+  await receive(event('em_2', [`${fresh}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_messages.length, 1, 'a locked business receives nothing');
+});
+
+test('the webhook: Gmail\'s forwarding confirmation — its code and link on the address, not a mail with files', async () => {
+  const code = await open();
+  const r = resend({ em_g: { text: `owner@example.test has requested to automatically forward mail to ${code}@${DOMAIN}.\nConfirmation code: 482910375\nhttps://mail-settings.google.com/mail/vf-demo-link`,
+    headers: { 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com header.s=20230601; spf=pass' } } });
+  await receive(event('em_g', [`${code}@${DOMAIN}`], { from: 'Gmail Team <forwarding-noreply@google.com>', subject: '(#482910375) Gmail Forwarding Confirmation' }),
+    { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  const i = tables.mail_invoice_inboxes.find((x) => x.active);
+  assert.equal(i.gmail_confirm_code, '482910375'); assert.equal(i.gmail_confirm_url, 'https://mail-settings.google.com/mail/vf-demo-link');
+  assert.equal(i.gmail_confirm_verified, true);
+  const m = tables.mail_invoice_messages[0];
+  assert.equal(m.status, 'no_file'); assert.equal(m.reason, 'gmail');
+});
+
+test('the webhook: a Gmail confirmation not signed by Google — the code only (no link), and the screen shows no link', async () => {
+  const code = await open();
+  const text = 'Confirmation code: 482910375\nhttps://mail-settings.google.com/mail/vf-demo-link';
+  const r = resend({ em_u: { text, headers: { 'authentication-results': 'mx.example.test; dkim=fail header.d=google.com' } }, em_v: { text: 'Confirmation code: 111222333', headers: {} } });
+  await receive(event('em_u', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  const i = tables.mail_invoice_inboxes.find((x) => x.active);
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_url, i.gmail_confirm_verified], ['482910375', null, false]);
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const j = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual([j.inbox.gmail.code, j.inbox.gmail.url, j.inbox.gmail.verified], ['482910375', null, false]);
+  // an unverified confirmation never locks: the next one (unverified too) replaces it
+  await receive(event('em_v', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_verified], ['111222333', false]);
+});
+
+test('the webhook: no MAIL_INVOICES_AUTHSERV_ID — a Gmail mail with dkim=pass is still not verified (the code only); a verified one is not replaced by an unverified one', async () => {
+  const code = await open();
+  const pass = { 'Authentication-Results': 'mx.example.test; dkim=pass header.d=google.com' };
+  const r = resend({ em_a: { text: 'Confirmation code: 482910375\nhttps://mail-settings.google.com/mail/vf-demo-link', headers: pass },
+    em_b: { text: 'Confirmation code: 482910376\nhttps://mail-settings.google.com/mail/vf-demo-2', headers: pass }, em_c: { text: 'Confirmation code: 999888777', headers: {} } });
+  await receive(event('em_a', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: { ...ENV, authservId: null }, ...r, until: Date.now() + 30_000 });
+  const i = tables.mail_invoice_inboxes.find((x) => x.active);
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_url, i.gmail_confirm_verified], ['482910375', null, false]);
+  // with the setting: verified replaces the unverified one; then an unverified one does not replace it (24 hours)
+  await receive(event('em_b', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.deepEqual([i.gmail_confirm_code, i.gmail_confirm_url, i.gmail_confirm_verified], ['482910376', 'https://mail-settings.google.com/mail/vf-demo-2', true]);
+  await receive(event('em_c', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  assert.equal(i.gmail_confirm_code, '482910376');
+  const { mailEnv } = await import('../src/lib/server/mail-invoices');
+  assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: DOMAIN, RESEND_INBOUND_WEBHOOK_SECRET: ENV.secret, RESEND_API_KEY: 'k', MAIL_INVOICES_AUTHSERV_ID: ' mx.example.test ' })?.authservId, 'mx.example.test');
+  assert.equal(mailEnv({ MAIL_INVOICES_DOMAIN: DOMAIN, RESEND_INBOUND_WEBHOOK_SECRET: ENV.secret, RESEND_API_KEY: 'k' })?.authservId, null, 'optional: receiving works, Gmail is never verified');
+});
+
+test('the timer: an AI call our timeout stopped is still in the ledger (failed, the estimated cost) — the business cap is not under-counted', async () => {
+  await twoFiles();
+  // the model never answers; our timeout (the time left — 5 s at the least) aborts the call
+  (globalThis as any).__DP_TEST_AI_FETCH__ = (_u: any, init: any) => new Promise((_ok, no) => {
+    init?.signal?.addEventListener('abort', () => no(Object.assign(new Error('The operation was aborted.'), { name: 'AbortError' })));
+  });
+  const base = Date.now();
+  let calls = 0;
+  const now = () => (++calls <= 4 ? base : base + 12_000);   // 16 s at the checks, then 4 s left → the 5-second floor
+  const r = await runAi(db, { key: 'sk-test-not-real', until: base + 16_000, now, limit: 1 });
+  assert.deepEqual(r.runs.map((x) => x.result), ['later']);
+  const g = (tables.ai_generations ?? []) as any[];
+  assert.equal(g.length, 1);
+  assert.deepEqual([g[0].status, g[0].business_id, g[0].actual_cost_usd, g[0].error], ['failed', BIZ, null, 'timeout']);
+  assert.ok(Number(g[0].estimated_cost_usd) > 0, 'the estimated cost counts');
+});
+
+test('the webhook route: no settings — 503; a bad or old signature — 401; nothing about the mail in the console', async () => {
+  const { POST } = await import('../src/app/api/mail-invoices/webhook/route');
+  const body = JSON.stringify(event('em_1', [`abcdefghij@${DOMAIN}`]));
+  const ts = Math.floor(Date.now() / 1000);
+  const sig = (t: number, b = body) => `v1,${createHmac('sha256', SECRET_KEY).update(`msg_1.${t}.${b}`).digest('base64')}`;
+  const req = (h: Record<string, string>) => new Request('http://localhost/api/mail-invoices/webhook', { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-forwarded-for': '203.0.113.9', ...h } });
+  assert.equal((await POST(req({ 'webhook-id': 'msg_1', 'webhook-timestamp': String(ts), 'webhook-signature': 'v1,AAAA' }))).status, 401);
+  assert.equal((await POST(req({ 'webhook-id': 'msg_1', 'webhook-timestamp': String(ts - 600), 'webhook-signature': sig(ts - 600) }))).status, 401);
+  const okRes = await POST(req({ 'webhook-id': 'msg_1', 'webhook-timestamp': String(ts), 'webhook-signature': sig(ts) }));
+  assert.equal(okRes.status, 200, 'a valid signature for an address that is not anyone\'s — 200, nothing kept');
+  const keep = process.env.RESEND_API_KEY; delete process.env.RESEND_API_KEY;
+  assert.equal((await POST(req({ 'webhook-id': 'msg_1', 'webhook-timestamp': String(ts), 'webhook-signature': sig(ts) }))).status, 503);
+  process.env.RESEND_API_KEY = keep;
+  const all = logs.join('\n');
+  for (const secret of ['supplier.example', 'חשבונית', '118.00', 'billing@', ENV.apiKey, ENV.secret, 'abcdefghij']) assert.ok(!all.includes(secret), `the console has no ${secret}`);
+});
+
+// ---- the timer ---------------------------------------------------------------------------------------------------------------
+const aiAnswer = (o: Record<string, unknown>) => async () => new Response(JSON.stringify({ id: 'msg_t', type: 'message', role: 'assistant', model: 'claude-test',
+  content: [{ type: 'text', text: JSON.stringify(o) }], stop_reason: 'end_turn', usage: { input_tokens: 100, output_tokens: 40 } }), { status: 200, headers: { 'content-type': 'application/json' } });
+async function twoFiles() {
+  const code = await open();
+  const r = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }, { filename: 'b.pdf', content_type: 'application/pdf', bytes: PDF_B }] } });
+  await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  return tables.mail_invoice_files;
+}
+
+test('the timer: the AI\'s reading (the scan\'s prompt + sanitizeExtraction) → supplier, date, agorot, currency, our category', async () => {
+  const files = await twoFiles();
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'ניקיון דמו בע"מ', docDate: '2026-11-28', total: 118, category: 'other', currency: 'ILS', mailCategory: 'cleaning', supplierDealer: '123' });
+  // a person already set the category of the second file: the AI never writes over it
+  await db.rpc('mail_invoice_file_edit_as', { p_user: OWNER, p_business: BIZ, p_file: files[1].id, p_patch: { category: 'private' } });
+  const r = await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+  assert.deepEqual(r.runs.map((x) => x.result), ['done', 'done']);
+  assert.deepEqual([files[0].supplier, files[0].doc_date, files[0].total_agorot, files[0].currency, files[0].category, files[0].month], ['ניקיון דמו בע"מ', '2026-11-28', 11800, 'ILS', 'cleaning', '2026-11']);
+  assert.equal(files[1].category, 'private', 'the person\'s category stays');
+  assert.equal(files[1].total_agorot, 11800, 'what the person did not set is filled');
+  assert.ok(!('supplier_dealer' in files[0]), 'no dealer number kept');
+  assert.equal(tables.ai_generations?.length, 2, 'each reading in the AI ledger');
+  assert.deepEqual((await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 })).runs, [], 'nothing left');
+  assert.deepEqual(await runAi(db, { key: undefined, until: Date.now() + 30_000 }), { skipped: 'no_key', runs: [] });
+});
+
+test('the timer: over the business\'s AI cap → "skipped_quota" (no value); "קריאה מחדש" brings it back', async () => {
+  const files = await twoFiles();
+  const spent: string[] = [];
+  (globalThis as any).__DP_TEST_QUOTA_DB__ = { rpc: async (fn: string, a: any) => { spent.push(`${fn}:${a.p_business ?? ''}`);
+    return fn === 'ai_spend_check' ? { data: { allowed: false, reason: 'business_cap', month: '2026-12', hold_id: null, alerts_due: [] }, error: null } : { data: null, error: null }; } };
+  try {
+    (globalThis as any).__DP_TEST_AI_FETCH__ = async () => { throw new Error('the AI must not be called over the cap'); };
+    const r = await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+    assert.deepEqual(r.runs.map((x) => x.result), ['skipped_quota', 'skipped_quota']);
+    assert.ok(spent.every((s) => s === `ai_spend_check:${BIZ}` || s.startsWith('ai_spend_release')), 'the cap of this business');
+    assert.ok(!spent.some((s) => s.startsWith('reserve_usage')), 'never a person\'s quota (round 2: the business\'s cap only)');
+    assert.ok(files.every((f) => f.ai_status === 'skipped_quota' && f.total_agorot === null));
+  } finally { delete (globalThis as any).__DP_TEST_QUOTA_DB__; }
+  const { POST } = await import('../src/app/api/mail-invoices/route');
+  const res = await POST(asUser(OWNER, { action: 'file.reread', id: files[0].id }));
+  assert.equal(res.status, 200); assert.equal(files[0].ai_status, 'pending');
+});
+
+test('the timer route: only with the cron secret; the S-1 order (the ledger row before the commit) in the server module', async () => {
+  const { GET } = await import('../src/app/api/cron/mail-invoices/route');
+  assert.equal((await GET(new Request('http://localhost/api/cron/mail-invoices'))).status, 403);
+  assert.equal((await GET(new Request('http://localhost/api/cron/mail-invoices', { headers: { authorization: 'Bearer wrong' } }))).status, 403);
+  const ok = await GET(new Request('http://localhost/api/cron/mail-invoices', { headers: { authorization: `Bearer ${process.env.CRON_SECRET}` } }));
+  assert.equal(ok.status, 200);
+  const src = readFileSync(path.join(__dirname, '../src/lib/server/mail-invoices.ts'), 'utf8');
+  // round 2: the business's cap only (spendGate) — the ledger row before the hold goes; never a person's quota
+  assert.ok(src.indexOf('await logGeneration(') > 0 && src.indexOf('await logGeneration(') < src.indexOf('await releaseHold(spend, hold); hold = null;'), 'logGeneration before releaseHold');
+  assert.ok(!/reserveUsage|commitUsage/.test(src), 'no personal quota in the mail\'s AI');
+});
+
+test('the timer: a claimed file not started is given back (time ran out / the cap could not be checked); the AI call — the time left, no retry', async () => {
+  const files = await twoFiles();
+  // the cap can not be checked: both given back, their attempts not counted
+  (globalThis as any).__DP_TEST_QUOTA_DB__ = { rpc: async () => ({ data: null, error: { code: '08006' } }) };
+  try {
+    const r = await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+    assert.deepEqual(r.runs.map((x) => x.result), ['later', 'later']);
+    assert.deepEqual(files.map((f) => [f.ai_status, f.ai_attempts, f.ai_lease_until]), [['pending', 0, null], ['pending', 0, null]]);
+  } finally { delete (globalThis as any).__DP_TEST_QUOTA_DB__; }
+  // time for one only: the second is given back
+  let clock = 1_000_000;
+  const seen: any[] = [];
+  (globalThis as any).__DP_TEST_AI_FETCH__ = async (_u: any, init: any) => { seen.push(init); clock += 20_000; return aiAnswer({ supplierName: 'ספק דמו', total: 10 })(); };
+  const r = await runAi(db, { key: 'sk-test-not-real', until: 1_000_000 + 30_000, now: () => clock });
+  assert.deepEqual(r.runs.map((x) => x.result), ['done', 'later']);
+  assert.deepEqual([files[1].ai_status, files[1].ai_attempts, files[1].ai_lease_until], ['pending', 0, null]);
+  assert.equal(seen.length, 1, 'one call — no retry');
+  const src = readFileSync(path.join(__dirname, '../src/lib/server/mail-invoices.ts'), 'utf8');
+  assert.match(src, /readSupplierDocument\(\{[^}]*timeoutMs: left, maxRetries: 0 \}\)/, 'the time left, and no retry (the scan keeps its own)');
+  const scan = readFileSync(path.join(__dirname, '../src/app/api/finance/expenses/scan/route.ts'), 'utf8');
+  assert.ok(!/timeoutMs|maxRetries/.test(scan), 'the scan route unchanged — its 50 s and 1 retry');
+});
+
+test('the timer: a credit note read by the AI is kept as a negative total', async () => {
+  const files = await twoFiles();
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'ספק דמו', docDate: '2026-11-28', total: 118, supplierDocType: 'credit', currency: 'ILS' });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+  assert.deepEqual(files.map((f) => f.total_agorot), [-11800, -11800]);
+});
+
+// ---- the screen's route ------------------------------------------------------------------------------------------------
+const token = (sub: string) => `${Buffer.from('{"alg":"HS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ sub })).toString('base64url')}.sig`;
+function asUser(user: string, body?: unknown, url = 'http://localhost/api/mail-invoices') {
+  return new Request(url, { method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${token(user)}`, 'content-type': 'application/json', 'x-forwarded-for': `198.51.100.${user.slice(-1)}` },
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+}
+const asIn = async (user: string, biz = BIZ) => { tables.profiles.find((p) => p.id === user)!.current_business_id = biz; (fake as any).opts.businessId = biz; };
+
+test('the screen\'s route: the owner opens the address; an editor edits but never sees the address; a viewer reads; a cashier nothing', async () => {
+  const { GET, POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  let r = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual([r.ready, r.configured, r.inbox, r.canSetup, r.canEdit], [true, true, null, true, true]);
+  const opened = await (await POST(asUser(OWNER, { action: 'inbox.open' }))).json() as any;
+  assert.match(opened.inbox.address, new RegExp(`^[a-z0-9]{10}@${DOMAIN.replace(/\./g, '\\.')}$`));
+  assert.equal((await (await POST(asUser(OWNER, { action: 'inbox.open' }))).json() as any).inbox.address, opened.inbox.address, 'open twice — the same address');
+  const files = await (async () => { const code = opened.inbox.address.split('@')[0]; const rr = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+    await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...rr, until: Date.now() + 30_000 }); return tables.mail_invoice_files; })();
+  r = await (await GET(asUser(EDITOR))).json() as any;
+  assert.deepEqual([r.inbox, r.canSetup, r.canEdit], [null, false, true], 'an editor never sees the address');
+  assert.equal(r.summaries[0].month, '2026-12'); assert.equal(r.summaries[0].count, 1);
+  assert.equal((await POST(asUser(EDITOR, { action: 'inbox.replace' }))).status, 403);
+  const e = await POST(asUser(EDITOR, { action: 'file.edit', id: files[0].id, category: 'equipment', supplier: 'ציוד דמו', docDate: '2026-11-20', total: '1,234.50', currency: 'ils' }));
+  assert.equal(e.status, 200);
+  assert.deepEqual([files[0].category, files[0].supplier, files[0].doc_date, files[0].total_agorot, files[0].currency, files[0].month], ['equipment', 'ציוד דמו', '2026-11-20', 123450, 'ILS', '2026-11']);
+  assert.deepEqual(files[0].edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot'], 'saved = checked');
+  assert.equal((await POST(asUser(EDITOR, { action: 'file.edit', id: files[0].id, category: '', supplier: '', docDate: '', total: '12.345', currency: 'ILS' }))).status, 400);
+  assert.equal((await POST(asUser(EDITOR, { action: 'file.hide', id: files[0].id, hidden: true }))).status, 200);
+  assert.equal(files[0].hidden, true);
+  r = await (await GET(asUser(VIEWER, undefined, 'http://localhost/api/mail-invoices?month=2026-11'))).json() as any;
+  assert.equal(r.files.length, 1, 'a viewer reads the month');
+  assert.equal((await POST(asUser(VIEWER, { action: 'file.edit', id: files[0].id, category: 'other', supplier: '', docDate: '', total: '', currency: 'ILS' }))).status, 403);
+  const link = await POST(asUser(VIEWER, { action: 'file.open', id: files[0].id }));
+  assert.equal(link.status, 200); assert.match(((await link.json()) as any).url, /token=/);
+  assert.equal((await GET(asUser(CASHIER))).status, 403, 'a cashier — nothing');
+  assert.equal((await GET(asUser(LIMITED))).status, 403, 'a member limited to locations — nothing');
+  assert.deepEqual(await (await GET(asUser(VIEWER, undefined, 'http://localhost/api/mail-invoices?who=1'))).json(), { ready: true, role: 'read' });
+  assert.deepEqual(await (await GET(asUser(EDITOR, undefined, 'http://localhost/api/mail-invoices?who=1'))).json(), { ready: true, role: 'write' });
+  assert.equal((await GET(asUser(CASHIER, undefined, 'http://localhost/api/mail-invoices?who=1'))).status, 403);
+  // another business's file is not there
+  assert.equal((await POST(asUser(EDITOR, { action: 'file.open', id: 'c0000000-0000-4000-8000-000000000099' }))).status, 404);
+});
+
+test('the ZIP route: the month\'s folders in Hebrew + סיכום.csv; one folder; an empty month 404', async () => {
+  const { GET: ZIP } = await import('../src/app/api/mail-invoices/zip/route');
+  await asIn(OWNER);
+  const code = await open();
+  const r = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }, { filename: 'b.png', content_type: 'image/png', bytes: PNG }] } });
+  await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  const [a, b] = tables.mail_invoice_files;
+  await db.rpc('mail_invoice_file_edit_as', { p_user: OWNER, p_business: BIZ, p_file: a.id, p_patch: { category: 'cleaning', supplier: 'ניקיון דמו', doc_date: '2026-12-03', total_agorot: 11800 } });
+  const res = await ZIP(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-12'));
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-disposition') ?? '', /filename\*=UTF-8''/);
+  const zip = await JSZip.loadAsync(new Uint8Array(await res.arrayBuffer()));
+  const names = Object.keys(zip.files).filter((n) => !zip.files[n].dir).sort();
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+  assert.deepEqual(names, [`ללא קטגוריה/${today} ללא ספק.png`, 'ניקיון/2026-12-03 ניקיון דמו.pdf', 'סיכום.csv'].sort());
+  assert.equal(await zip.file('ניקיון/2026-12-03 ניקיון דמו.pdf')!.async('string'), '%PDF-1.4 demo invoice A');
+  const csv = await zip.file('סיכום.csv')!.async('string');
+  assert.ok(csv.startsWith('\uFEFF') && csv.includes('"118.00"'));
+  const one = await ZIP(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-12&category=cleaning'));
+  const z1 = await JSZip.loadAsync(new Uint8Array(await one.arrayBuffer()));
+  assert.deepEqual(Object.keys(z1.files).filter((n) => !z1.files[n].dir).sort(), ['ניקיון/2026-12-03 ניקיון דמו.pdf', 'סיכום.csv'].sort());
+  assert.equal((await ZIP(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-05'))).status, 404);
+  assert.equal((await ZIP(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices/zip?month=bad'))).status, 400);
+  assert.equal((await ZIP(asUser(CASHIER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-12'))).status, 403);
+  // round 2 (the blocker): the ZIP asks the database's mail_invoice_role as the screen's route — a member limited to locations: 403
+  assert.equal((await ZIP(asUser(LIMITED, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-12'))).status, 403);
+  assert.equal((await ZIP(asUser(VIEWER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-12'))).status, 200, 'a reader downloads');
+  void b;
+});
+
+test('not the money\'s area: the routes work for a business without the money set up, and never ask financeCaller', async () => {
+  // a business that never set up the money (no finance_settings, no finance table of any kind in this database)
+  assert.ok(!Object.keys(tables).some((k) => k.startsWith('finance_') && k !== 'finance_access_grants'));
+  const { GET, POST } = await import('../src/app/api/mail-invoices/route');
+  const { GET: ZIP } = await import('../src/app/api/mail-invoices/zip/route');
+  await asIn(OWNER);
+  const r = await GET(asUser(OWNER));
+  assert.equal(r.status, 200);
+  assert.equal((await POST(asUser(OWNER, { action: 'inbox.open' }))).status, 200);
+  assert.equal((await ZIP(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices/zip?month=2026-05'))).status, 404, 'asked, and an empty month — not refused');
+  for (const f of ['src/app/api/mail-invoices/route.ts', 'src/app/api/mail-invoices/zip/route.ts', 'src/lib/server/mail-invoices.ts']) {
+    const imports = readFileSync(path.join(__dirname, '..', f), 'utf8').split('\n').filter((l) => l.startsWith('import ')).join('\n');
+    assert.ok(!/financeCaller|server\/finance'|'\.\/finance'/.test(imports), f);
+  }
+});
+
+test('the edit sends the five values as the form shows them + confirm; a credit note typed by a person; a date of another month moves the file', async () => {
+  const { POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  const seen: any[] = [];
+  const rpc = db.rpc.bind(db);
+  db.rpc = (fn: string, a: any) => { if (fn === 'mail_invoice_file_edit_as') seen.push(a.p_patch); return rpc(fn, a); };
+  try {
+    const res = await POST(asUser(OWNER, { action: 'file.edit', id: files[0].id, category: 'other', supplier: 'ספק דמו', docDate: '2026-10-05', total: '-50', currency: 'ILS' }));
+    assert.equal(res.status, 200);
+    assert.deepEqual(seen[0], { category: 'other', supplier: 'ספק דמו', doc_date: '2026-10-05', total_agorot: -5000, currency: 'ILS', confirm: true });
+    const j = await res.json() as any;
+    assert.deepEqual([j.file.month, j.file.totalAgorot], ['2026-10', -5000], 'the screen gets the new month (and takes the file out of the month shown)');
+  } finally { db.rpc = rpc; }
+});
+
+test('"קריאה מחדש" of a file the AI can not read (HEIC) — refused with what to do', async () => {
+  const { POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  Object.assign(files[0], { content_type: 'image/heic', ai_status: 'failed' });
+  const res = await POST(asUser(OWNER, { action: 'file.reread', id: files[0].id }));
+  assert.equal(res.status, 409);
+  assert.match(String(((await res.json()) as any).message), /למלא ביד/);
+  assert.equal(files[0].ai_status, 'failed');
+});
+
+test('the summary: months with only hidden / no-file / failed mails are listed (mail_invoice_summary_as)', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  for (const f of files) { f.hidden = true; }
+  const code = tables.mail_invoice_inboxes[0].code;
+  await receive(event('em_n', [`${code}@${DOMAIN}`], { created_at: '2026-09-15T08:00:00.000Z' }), { db, env: ENV, ...resend({ em_n: { atts: [] } }), until: Date.now() + 30_000 });
+  const j = await (await GET(asUser(VIEWER))).json() as any;
+  assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.hidden, s.noFile]), [['2026-12', 0, 2, 0], ['2026-09', 0, 0, 1]]);
+});
+
+test('before the migration: the screen says what to run; the webhook and the timer do nothing', async () => {
+  fake.mailInvoices9600 = false;
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const res = await GET(asUser(OWNER));
+  const j = await res.json() as any;
+  assert.equal(res.status, 404); assert.equal(j.code, 'not_ready'); assert.match(String(j.message ?? ''), /20261228009600/);
+  assert.deepEqual((await receive(event('em_1', [`abcdefghij@${DOMAIN}`]), { db, env: ENV, ...resend({}), until: Date.now() + 30_000 })).body, { ok: true, ignored: 'not_ready' });
+  assert.deepEqual(await runAi(db, { key: 'sk-test', until: Date.now() + 30_000 }), { skipped: 'migration', runs: [] });
+});
+
+test('a retry never downloads again what the mail already kept (by Resend\'s attachment id; before that column — by name and size)', async () => {
+  for (const withColumn of [true, false]) {
+    tables.mail_invoice_files = []; tables.mail_invoice_messages = [];
+    const code = await open();
+    const r = resend({ em_r: { atts: Array.from({ length: 5 }, (_, i) => ({ filename: `${i}.pdf`, content_type: 'application/pdf', bytes: enc(`%PDF-1.4 r${i}`) })) } });
+    const got: string[] = [];
+    let clock = 1_000_000;
+    const download = async (u: string) => { got.push(u); clock += 5_000; return r.download(u); };
+    const rpc = db.rpc.bind(db);
+    // the database before provider_attachment_id: file_register refuses the argument (PGRST202) — the server registers without it
+    const dbx = withColumn ? db : { ...db, from: db.from.bind(db), storage: db.storage,
+      rpc: (fn: string, a: any) => (fn === 'mail_invoice_file_register' && 'p_provider_attachment_id' in a ? Promise.resolve({ data: null, error: { code: 'PGRST202', message: 'x' } }) : rpc(fn, a)) };
+    await receive(event('em_r', [`${code}@${DOMAIN}`]), { db: dbx, env: ENV, get: r.get, download, now: () => clock, until: 1_000_000 + 30_000 });
+    assert.equal(tables.mail_invoice_files.length, 3, 'three in the time');
+    assert.deepEqual(tables.mail_invoice_files.map((f: any) => f.provider_attachment_id), withColumn ? ['att_0', 'att_1', 'att_2'] : [null, null, null]);
+    got.length = 0;
+    await retryMessages(dbx as any, { env: ENV, get: r.get, download, now: () => clock, until: clock + 32_000 });
+    assert.deepEqual(got.map((u) => u.split('/').pop()), ['3', '4'], `only the two not kept (${withColumn ? 'by id' : 'by name and size'})`);
+    assert.deepEqual([tables.mail_invoice_messages[0].status, tables.mail_invoice_files.length], ['received', 5]);
+  }
+});
