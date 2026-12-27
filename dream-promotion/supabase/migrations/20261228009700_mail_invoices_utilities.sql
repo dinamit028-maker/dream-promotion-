@@ -27,8 +27,8 @@
 --        - the server's cursor of a bulk mail (for a re-forward of mostly old invoices — duplicates keep no new file):
 --          mail_invoice_messages + bulk_done (how many .eml are finished, in the server's stable order), bulk_files (files
 --          kept over all the runs), bulk_duplicates (already in the archive) — int, not null, default 0 (every existing row: 0);
---          NEW mail_invoice_bulk_progress(message, business, done, files_added, dups_added) → jsonb (service role only):
---          moves the cursor forward only; when it moves — adds the two counters and sets retry_attempts back to 0; a call that
+--          NEW mail_invoice_bulk_progress(message, business, done, files_added, dups_added, skips_added) → jsonb (service role
+--          only): moves the cursor forward only; when it moves — adds the counters (and the step's skipped to skipped_files) and sets retry_attempts back to 0; a call that
 --          does not move it (a retry of the same step) changes nothing. mail_invoice_message_json — REPLACED: + the three
 --          (what mail_invoice_message_register / _finish answer — where a retaken mail resumes; the month's list reads the
 --          table's columns).
@@ -214,16 +214,20 @@ language sql stable set search_path = public as $$
                             'bulk_done', m.bulk_done, 'bulk_files', m.bulk_files, 'bulk_duplicates', m.bulk_duplicates);
 $$;
 
--- {id, bulk_done, bulk_files, bulk_duplicates, retry_attempts, advanced}. p_business — the mail's business (the server's, from
--- the inbox): another business's mail is refused ('not allowed'). p_done 0..1000; p_files_added / p_dups_added 0..1000.
+-- {id, bulk_done, bulk_files, bulk_duplicates, skipped_files, retry_attempts, advanced}. p_business — the mail's business (the
+-- server's, from the inbox): another business's mail is refused ('not allowed'). p_done 0..1000; p_files_added / p_dups_added /
+-- p_skips_added 0..1000 — the step's, added only when the cursor moves (skipped_files: up to 1,000, its check).
+-- (An earlier draft of 9700 had five arguments, never on the live database — removed, so only this one is left.)
+drop function if exists public.mail_invoice_bulk_progress(uuid, uuid, int, int, int);
 create or replace function public.mail_invoice_bulk_progress(p_message uuid, p_business uuid, p_done int, p_files_added int,
-  p_dups_added int) returns jsonb
+  p_dups_added int, p_skips_added int) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare m public.mail_invoice_messages; moved boolean;
 begin
   if p_done is null or p_done < 0 or p_done > 1000 then raise exception 'mail_bulk: done is 0 to 1000' using errcode = '22023'; end if;
-  if coalesce(p_files_added, -1) < 0 or p_files_added > 1000 or coalesce(p_dups_added, -1) < 0 or p_dups_added > 1000 then
-    raise exception 'mail_bulk: files and duplicates added are 0 to 1000' using errcode = '22023'; end if;
+  if coalesce(p_files_added, -1) < 0 or p_files_added > 1000 or coalesce(p_dups_added, -1) < 0 or p_dups_added > 1000
+     or coalesce(p_skips_added, -1) < 0 or p_skips_added > 1000 then
+    raise exception 'mail_bulk: files, duplicates and skipped added are 0 to 1000' using errcode = '22023'; end if;
   select * into m from public.mail_invoice_messages x where x.id = p_message for update;
   if not found or p_business is null or m.business_id is distinct from p_business then
     raise exception 'not allowed' using errcode = '42501'; end if;
@@ -231,12 +235,13 @@ begin
   if moved then
     update public.mail_invoice_messages
        set bulk_done = p_done, bulk_files = least(100000, bulk_files + p_files_added),
-           bulk_duplicates = least(100000, bulk_duplicates + p_dups_added), retry_attempts = 0
+           bulk_duplicates = least(100000, bulk_duplicates + p_dups_added), skipped_files = least(1000, skipped_files + p_skips_added),
+           retry_attempts = 0
      where id = m.id
      returning * into m;
   end if;
   return jsonb_build_object('id', m.id, 'bulk_done', m.bulk_done, 'bulk_files', m.bulk_files, 'bulk_duplicates', m.bulk_duplicates,
-                            'retry_attempts', m.retry_attempts, 'advanced', moved);
+                            'skipped_files', m.skipped_files, 'retry_attempts', m.retry_attempts, 'advanced', moved);
 end $$;
 
 -- ============================================================================================================================
@@ -244,8 +249,8 @@ end $$;
 -- ============================================================================================================================
 revoke execute on function public.mail_invoice_summary_as(uuid, uuid) from public, anon, authenticated;
 grant execute on function public.mail_invoice_summary_as(uuid, uuid) to service_role;
-revoke execute on function public.mail_invoice_bulk_progress(uuid, uuid, int, int, int) from public, anon, authenticated;
-grant execute on function public.mail_invoice_bulk_progress(uuid, uuid, int, int, int) to service_role;
+revoke execute on function public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int) from public, anon, authenticated;
+grant execute on function public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int) to service_role;
 -- mail_invoice_message_json — a helper, as in 9600: nobody calls it directly (create or replace keeps 9600's revokes)
 revoke execute on function public.mail_invoice_message_json(public.mail_invoice_messages, boolean) from public, anon, authenticated, service_role;
 
@@ -257,6 +262,6 @@ revoke execute on function public.mail_invoice_message_json(public.mail_invoice_
 --   3. Only once no row has 'utilities': add back the six-id check and remove mail_invoice_files_category_9700_check — or let
 --      the wider check stay (it allows all that 9600's did).
 --   4. mail_invoice_file_register: run 9600's again (copy it from that file — create or replace, the grants stay).
---   5. the cursor: remove mail_invoice_bulk_progress(uuid, uuid, int, int, int), run 9600's mail_invoice_message_json again,
+--   5. the cursor: remove mail_invoice_bulk_progress(uuid, uuid, int, int, int, int), run 9600's mail_invoice_message_json again,
 --      and only then (the old app does not read them) remove the columns bulk_done, bulk_files and bulk_duplicates of
 --      mail_invoice_messages — or let them stay (default 0, nobody else writes them).

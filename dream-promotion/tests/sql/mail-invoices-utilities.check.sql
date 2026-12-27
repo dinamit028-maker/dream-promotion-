@@ -260,13 +260,14 @@ select pg_temp.check((select array_agg(format('%s:%s>%s', run, attempt, after) o
 -- ======================================================================================================================
 insert into public.mail_invoice_messages (id, business_id, provider_email_id, status, received_at, processing_until) values
   ('00000000-0000-0000-0000-00009700c0b1', :'U1', 'u1-bulk-old', 'processing', '2026-11-22 09:00 Asia/Jerusalem', now() - interval '1 second');
-select pg_temp.check(has_function_privilege('service_role', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int)', 'execute')
-  and not has_function_privilege('authenticated', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int)', 'execute')
-  and not has_function_privilege('anon', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int)', 'execute')
+select pg_temp.check(has_function_privilege('service_role', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int)', 'execute')
+  and not has_function_privilege('authenticated', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int)', 'execute')
+  and not has_function_privilege('anon', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int)', 'execute')
   and not exists (select 1 from information_schema.routine_privileges where routine_schema = 'public' and routine_name = 'mail_invoice_bulk_progress'
                     and grantee = 'PUBLIC')
   and not has_function_privilege('service_role', 'public.mail_invoice_message_json(public.mail_invoice_messages, boolean)', 'execute')
-  and (select count(*) from pg_proc where proname in ('mail_invoice_bulk_progress', 'mail_invoice_message_json') and pronamespace = 'public'::regnamespace) = 2,
+  and (select count(*) from pg_proc where proname in ('mail_invoice_bulk_progress', 'mail_invoice_message_json') and pronamespace = 'public'::regnamespace) = 2
+  and to_regprocedure('public.mail_invoice_bulk_progress(uuid, uuid, int, int, int)') is null,
   'mail_invoice_bulk_progress: the server only; the json helper: nobody directly (as in 9600); no overload');
 create temp table u_bulk (step text, r jsonb);
 grant all on u_bulk to service_role;
@@ -277,7 +278,7 @@ begin
   for k in 1 .. 5 loop
     perform set_config('role', 'service_role', true);
     for c in select x.id, x.attempt from public.mail_invoice_messages_claim(20) x where x.id = me loop
-      r := public.mail_invoice_bulk_progress(me, b, 40 * k, 0, 40);
+      r := public.mail_invoice_bulk_progress(me, b, 40 * k, 0, 40, 0);
       insert into u_bulk values ('run ' || k || ' attempt ' || c.attempt, r);
     end loop;
     perform set_config('role', 'none', true);
@@ -291,39 +292,51 @@ select pg_temp.check((select array_agg(step || ' ' || (r ->> 'bulk_done') || '/'
   'a re-forward of 200 old invoices over 5 runs: the cursor moves, every run is the first retry — never ''attempts''');
 select pg_temp.as_(null, 'service_role');
 select pg_temp.check((select (r ->> 'bulk_done')::int = 200 and (r ->> 'bulk_duplicates')::int = 200 and (r ->> 'bulk_files')::int = 0
-                         and not (r ->> 'advanced')::boolean
-  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 120, 7, 7) r) s),
+                         and (r ->> 'skipped_files')::int = 0 and not (r ->> 'advanced')::boolean
+  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 120, 7, 7, 7) r) s),
   'the cursor never goes back (120 < 200): nothing changes, not the counters either');
 select pg_temp.check((select (r ->> 'bulk_done')::int = 200 and (r ->> 'bulk_duplicates')::int = 200 and not (r ->> 'advanced')::boolean
-  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 200, 0, 40) r) s),
+                         and (r ->> 'skipped_files')::int = 0
+  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 200, 0, 40, 5) r) s),
   'the same step again (its answer lost): not counted twice');
 select pg_temp.su();
 update public.mail_invoice_messages set retry_attempts = 2 where id = '00000000-0000-0000-0000-00009700c0b1';
 select pg_temp.as_(null, 'service_role');
-select pg_temp.check((select (r ->> 'retry_attempts')::int = 2 from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 200, 3, 0) r) s),
+select pg_temp.check((select (r ->> 'retry_attempts')::int = 2 from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 200, 3, 0, 2) r) s),
   'no move — the retries stay');
 select pg_temp.check((select (r ->> 'bulk_done')::int = 203 and (r ->> 'bulk_files')::int = 3 and (r ->> 'bulk_duplicates')::int = 200
-                         and (r ->> 'retry_attempts')::int = 0 and (r ->> 'advanced')::boolean
-  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 203, 3, 0) r) s),
-  'a move: the counters added, the retries back to 0');
-select pg_temp.check((select bulk_done = 203 and bulk_files = 3 and bulk_duplicates = 200 and retry_attempts = 0
+                         and (r ->> 'retry_attempts')::int = 0 and (r ->> 'advanced')::boolean and (r ->> 'skipped_files')::int = 2
+  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 203, 3, 0, 2) r) s),
+  'a move: the counters added (skipped_files too), the retries back to 0');
+select pg_temp.check((select bulk_done = 203 and bulk_files = 3 and bulk_duplicates = 200 and skipped_files = 2 and retry_attempts = 0
          from public.mail_invoice_messages where id = '00000000-0000-0000-0000-00009700c0b1'),
   'a move: saved on the mail');
-select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 300, 0, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U2'),
+select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 300, 0, 0, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U2'),
   'not allowed', 'another business''s mail: refused');
-select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 1, 0, 0)', gen_random_uuid(), :'U1'),
+select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 1, 0, 0, 0)', gen_random_uuid(), :'U1'),
   'not allowed', 'no such mail: refused the same way');
-select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 300, -1, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U1'),
+select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 300, -1, 0, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U1'),
   'mail_bulk', 'a negative count: refused');
-select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 1001, 0, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U1'),
+select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 300, 0, 0, 1001)', '00000000-0000-0000-0000-00009700c0b1', :'U1'),
+  'mail_bulk', 'past 1,000 skipped in a step: refused');
+select pg_temp.su();
+update public.mail_invoice_messages set skipped_files = 999 where id = '00000000-0000-0000-0000-00009700c0b1';
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select (r ->> 'skipped_files')::int = 1000 and (r ->> 'bulk_done')::int = 204
+  from (select public.mail_invoice_bulk_progress('00000000-0000-0000-0000-00009700c0b1', :'U1', 204, 0, 0, 50) r) s),
+  'skipped_files: up to 1,000 (its check)');
+select pg_temp.su();
+update public.mail_invoice_messages set skipped_files = 2 where id = '00000000-0000-0000-0000-00009700c0b1';
+select pg_temp.as_(null, 'service_role');
+select pg_temp.refused_with(format('select public.mail_invoice_bulk_progress(%L, %L, 1001, 0, 0, 0)', '00000000-0000-0000-0000-00009700c0b1', :'U1'),
   'mail_bulk', 'past 1,000 .eml: refused');
-select pg_temp.check((select bulk_done = 203 from public.mail_invoice_messages where id = '00000000-0000-0000-0000-00009700c0b1')
+select pg_temp.check((select bulk_done = 204 and skipped_files = 2 from public.mail_invoice_messages where id = '00000000-0000-0000-0000-00009700c0b1')
   and (select bulk_done = 0 from public.mail_invoice_messages where id = :'M7'), 'nothing moved by the refused calls; U2''s mail untouched');
-select pg_temp.check((select r ->> 'bulk_done' = '203' and r ->> 'bulk_files' = '3' and r ->> 'bulk_duplicates' = '200' and r ->> 'status' = 'received'
+select pg_temp.check((select r ->> 'bulk_done' = '204' and r ->> 'bulk_files' = '3' and r ->> 'bulk_duplicates' = '200' and r ->> 'status' = 'received'
   from (select public.mail_invoice_message_finish('00000000-0000-0000-0000-00009700c0b1', 'received') r) s),
   'the server''s answer for a mail (mail_invoice_message_finish) carries the cursor');
 select pg_temp.su();
-select pg_temp.check((select j ->> 'bulk_done' = '203' and j ->> 'bulk_files' = '3' and j ->> 'bulk_duplicates' = '200' and j ? 'skipped_files'
+select pg_temp.check((select j ->> 'bulk_done' = '204' and j ->> 'bulk_files' = '3' and j ->> 'bulk_duplicates' = '200' and j ? 'skipped_files'
   from (select public.mail_invoice_message_json(m, false) j from public.mail_invoice_messages m where m.id = '00000000-0000-0000-0000-00009700c0b1') s),
   'the answer for a mail (register / finish) carries the cursor: bulk_done, bulk_files, bulk_duplicates');
 
@@ -332,6 +345,9 @@ select pg_temp.check((select j ->> 'bulk_done' = '203' and j ->> 'bulk_files' = 
 -- ======================================================================================================================
 select pg_temp.su();
 create temp table u_again as select * from pg_temp.rows_now();
+-- the earlier draft of 9700 (five arguments) on a database that ran it: running 9700 again leaves only the six-argument one
+create function public.mail_invoice_bulk_progress(p_message uuid, p_business uuid, p_done int, p_files_added int, p_dups_added int)
+returns jsonb language sql as $$ select '{}'::jsonb $$;
 create temp table u_md5_again as select pg_temp.md5_of('public.mail_invoice_summary_as(uuid, uuid)') s, pg_temp.md5_of('public.mail_invoice_categories()') c;
 \i supabase/migrations/20261228009700_mail_invoices_utilities.sql
 select pg_temp.check((select count(*) from u_again) = (select count(*) from pg_temp.rows_now())
@@ -341,7 +357,11 @@ select pg_temp.check((select s = pg_temp.md5_of('public.mail_invoice_summary_as(
   and (select count(*) from pg_constraint k where k.conrelid = 'public.mail_invoice_files'::regclass and k.contype = 'c' and pg_get_constraintdef(k.oid) like '%renovation%') = 1
   and (select count(*) from pg_proc where proname = 'mail_invoice_summary_as' and pronamespace = 'public'::regnamespace) = 1
   and has_function_privilege('service_role', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute')
-  and not has_function_privilege('authenticated', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute'),
-  'run again: the same functions, one check, the same grants');
+  and not has_function_privilege('authenticated', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute')
+  and to_regprocedure('public.mail_invoice_bulk_progress(uuid, uuid, int, int, int)') is null
+  and (select count(*) from pg_proc where proname = 'mail_invoice_bulk_progress' and pronamespace = 'public'::regnamespace) = 1
+  and has_function_privilege('service_role', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int)', 'execute')
+  and not has_function_privilege('authenticated', 'public.mail_invoice_bulk_progress(uuid, uuid, int, int, int, int)', 'execute'),
+  'run again: the same functions, one check, the same grants; the five-argument draft gone');
 
 rollback;
