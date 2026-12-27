@@ -63,6 +63,9 @@ alter table public.mail_invoice_files drop constraint if exists mail_invoice_fil
 alter table public.mail_invoice_files add constraint mail_invoice_files_category_check
   check (category is null or category in ('business', 'cleaning', 'equipment', 'renovation', 'private', 'other'));
 drop function public.mail_invoice_summary_as(uuid, uuid);
+-- (and 9800's register / AI answer, with their new arguments — 9600 makes its own again; 9800 runs on top in its own check)
+drop function if exists public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text);
+drop function if exists public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint);
 \i supabase/migrations/20261228009600_mail_invoices.sql
 select pg_temp.check(public.mail_invoice_categories() = array['business', 'cleaning', 'equipment', 'renovation', 'private', 'other']::text[]
   and pg_temp.md5_of('public.mail_invoice_categories()') = '4f592cea38675c4a470c76275fcbdcd9'

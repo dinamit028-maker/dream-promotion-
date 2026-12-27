@@ -498,7 +498,9 @@ select pg_temp.check((select (r ->> 'supplier') is null and (r ->> 'currency') =
   'the super admin with an open access edits; an empty supplier is none');
 select pg_temp.check((select edited_fields = array['category', 'currency', 'doc_date', 'supplier'] and total_agorot = 11700
   from public.mail_invoice_files where id = current_setting('mi.f1')::uuid), 'what was set is listed; the total — still the AI''s');
-select pg_temp.check((select (r -> 'edited_fields') = '["category", "currency", "doc_date", "supplier", "total_agorot"]'::jsonb and (r ->> 'total_agorot')::bigint = 11700
+-- (from 9800 confirm also locks the five values of the document's identity)
+select pg_temp.check((select (r -> 'edited_fields') = '["amount_before_vat_agorot", "category", "currency", "doc_date", "doc_type", "invoice_number", "supplier", "supplier_tax_id", "total_agorot", "vat_agorot"]'::jsonb
+     and (r -> 'edited_fields') @> '["category", "currency", "doc_date", "supplier", "total_agorot"]'::jsonb and (r ->> 'total_agorot')::bigint = 11700
   from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f1')::uuid, '{"confirm": true}') r) s), 'confirm: no longer an estimate, nothing changed');
 select pg_temp.check((select (r ->> 'total_agorot')::bigint = -5000 from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"total_agorot": -5000}') r) s),
   'a credit note: a total below 0');
@@ -616,11 +618,12 @@ create temp table mi_before as
   union all select 'inboxes', to_jsonb(x) from public.mail_invoice_inboxes x
   union all select 'messages', to_jsonb(x) from public.mail_invoice_messages x
   union all select 'files', to_jsonb(x) from public.mail_invoice_files x;
--- the live order: 9600, then 9700 (which changed mail_invoice_summary_as's columns — 9600 again first needs it removed;
--- the header of 9700). Inside this transaction, rolled back at its end.
+-- the live order: 9600, then 9700, then 9800 (mail_invoice_summary_as's columns changed — 9600 again first needs it removed;
+-- 9800 removes the old register / AI answer 9600 makes again: the headers of 9700 and 9800). In this transaction, rolled back.
 drop function public.mail_invoice_summary_as(uuid, uuid);
 \i supabase/migrations/20261228009600_mail_invoices.sql
 \i supabase/migrations/20261228009700_mail_invoices_utilities.sql
+\i supabase/migrations/20261228009800_mail_invoice_links.sql
 select pg_temp.check((select count(*) from mi_before) = (select count(*) from (
     select to_jsonb(x) j from public.backup_files x union all select to_jsonb(x) from public.mail_invoice_inboxes x
     union all select to_jsonb(x) from public.mail_invoice_messages x union all select to_jsonb(x) from public.mail_invoice_files x) s)
@@ -633,6 +636,6 @@ select pg_temp.check(not exists (select 1 from pg_constraint where conrelid = 'p
   '9200''s check of five buckets replaced by the check of six (validated over the rows there)');
 select pg_temp.refused_with(format('insert into public.backup_files (business_id, source_bucket, source_name, source_id, object_path) values (%L, ''store-media'', %L, gen_random_uuid(), ''mi-test/c.enc'')',
   :'A', :'A' || '/x/y.webp'), 'backup_files_source_bucket_9600_check', 'a bucket that is not backed up is still refused');
-select pg_temp.check((select count(*) = 27 from pg_policies p where p.tablename like 'mail_invoice_%' and p.policyname not like '%_owner_only'), 'no policy twice');
+select pg_temp.check((select count(*) = 27 from pg_policies p where p.tablename in ('mail_invoice_inboxes', 'mail_invoice_messages', 'mail_invoice_files') and p.policyname not like '%_owner_only'), 'no policy twice');
 
 rollback;
