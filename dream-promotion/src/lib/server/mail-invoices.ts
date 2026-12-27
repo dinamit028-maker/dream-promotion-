@@ -122,8 +122,42 @@ const EMAIL_ID = /^[A-Za-z0-9_-]{1,100}$/;
 const sha256 = (b: Uint8Array) => createHash('sha256').update(b).digest('hex');
 const firstRow = (data: any) => (Array.isArray(data) ? data[0] : data) ?? null;
 const text = (v: unknown, max: number) => String(v ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, max);
-const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, ' ').replace(/<a\s[^>]*href="([^"]+)"[^>]*>/gi, ' $1 ')
-  .replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+/** the most of an HTML body / raw message read for Gmail's code (a confirmation is a few KB; the cap keeps every regex linear-cost) */
+export const MAIL_TEXT_MAX = 200_000;
+/** the longest tag read as a tag; a longer "<…" is text (a hostile body cannot make the scan go back over it) */
+const TAG_MAX = 2000;
+const CLOSE_RAW = /<\/(?:style|script)\s*>/gi;
+/**
+ * HTML → text, in one pass (the sender chose every byte): <style> / <script> left out, a link's href kept, every other tag a space,
+ * a few entities undone. Each "<" looks for its ">" at most TAG_MAX characters on, and the next ">" is found once and reused — linear.
+ */
+export function stripHtml(html: string): string {
+  const h = html.slice(0, MAIL_TEXT_MAX), n = h.length, out: string[] = [];
+  let i = 0, gt = -2; // gt: the next ">" at or after the current "<" (-1 = none left; -2 = not looked for yet)
+  while (i < n) {
+    const lt = h.indexOf('<', i);
+    if (lt < 0) { out.push(h.slice(i)); break; }
+    out.push(h.slice(i, lt));
+    if (gt !== -1 && gt <= lt) gt = h.indexOf('>', lt + 1);
+    if (gt < 0 || gt - lt > TAG_MAX) { out.push('<'); i = lt + 1; continue; }
+    const tag = h.slice(lt + 1, gt);
+    const name = /^\/?([a-zA-Z][a-zA-Z0-9]{0,20})/.exec(tag)?.[1]?.toLowerCase() ?? '';
+    i = gt + 1;
+    if (!name) { out.push(`<${tag}>`); continue; } // "a < b > c" — text
+    if ((name === 'style' || name === 'script') && tag[0] !== '/') {
+      CLOSE_RAW.lastIndex = i;
+      const c = CLOSE_RAW.exec(h);
+      i = c ? c.index + c[0].length : n;
+      out.push(' ');
+      continue;
+    }
+    let href: string | undefined;
+    const at = name === 'a' && tag[0] !== '/' ? /\bhref\s*=\s*"/i.exec(tag) : null;
+    if (at) { const from = at.index + at[0].length, to = tag.indexOf('"', from); if (to > from) href = tag.slice(from, to); }
+    out.push(href ? ` ${href} ` : ' ');
+  }
+  return out.join('').replace(/&amp;/g, '&').replace(/&nbsp;/g, ' ').replace(/&#(\d{1,7});/g, (_, d) => String.fromCodePoint(Math.min(Number(d), 0x10ffff)));
+}
 
 export interface ReceiveResult { status: number; body: Record<string, unknown> }
 /**
@@ -160,6 +194,90 @@ export async function receive(event: any, deps: ReceiveDeps): Promise<ReceiveRes
 }
 
 type Outcome = 'done' | 'busy' | 'stopped';
+/** the texts of Gmail's confirmation that may carry the code (each place Resend may give it), the event's subject last */
+function gmailSources(j: any, eventSubject: unknown): string[] {
+  const out: string[] = [];
+  const add = (v: unknown, max = 20000) => { if (typeof v === 'string' && v) out.push(v.slice(0, max)); };
+  add(j.subject, 500);
+  const h = j.headers;
+  if (h && typeof h === 'object') {
+    if (Array.isArray(h)) { for (const x of h) if (x && typeof x === 'object' && /^subject$/i.test(String(x.name ?? ''))) add(String(x.value ?? ''), 500); }
+    else for (const [k, v] of Object.entries(h)) if (/^subject$/i.test(k)) add(Array.isArray(v) ? v.join(' ') : String(v ?? ''), 500);
+  }
+  add(j.text);
+  if (typeof j.html === 'string') add(stripHtml(j.html));
+  add(text(eventSubject, 500));
+  return out;
+}
+const mergeGot = (a: { code: string | null; url: string | null }, b: { code: string | null; url: string | null }) => ({ code: a.code ?? b.code, url: a.url ?? b.url });
+/** quoted-printable → text: soft breaks undone, =XX taken as bytes and the bytes read as UTF-8 (a Hebrew confirmation) */
+export function qpDecode(q: string): string {
+  const t = q.replace(/=\r?\n/g, ''), te = new TextEncoder(), chunks: Uint8Array[] = [];
+  let from = 0;
+  for (let i = t.indexOf('='); i >= 0; i = t.indexOf('=', i + 1)) {
+    const hex = t.slice(i + 1, i + 3);
+    if (!/^[0-9A-Fa-f]{2}$/.test(hex)) continue;
+    if (i > from) chunks.push(te.encode(t.slice(from, i)));
+    chunks.push(Uint8Array.of(parseInt(hex, 16)));
+    from = i + 3; i += 2;
+  }
+  chunks.push(te.encode(t.slice(from)));
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+/**
+ * "=?UTF-8?Q?…?=" / "=?UTF-8?B?…?=" in a header (the subject). The charset named in the word is not read — the bytes are taken as
+ * UTF-8 (Gmail's confirmations are UTF-8; another charset gives replacement characters around the digits, never other digits).
+ */
+const decodeWords = (v: string) => v.replace(/=\?[^?\s]{1,40}\?([QqBb])\?([^?\s]{0,1000})\?=/g, (_, e: string, t: string) =>
+  (e.toUpperCase() === 'B' ? Buffer.from(t, 'base64').toString('utf8') : qpDecode(t.replace(/_/g, ' '))));
+const B64_LINE = /^[A-Za-z0-9+/=]+$/;
+function decodeBody(lines: string[], cte: string): string {
+  let t: string;
+  if (cte === 'base64') {
+    const b: string[] = [];
+    for (const l of lines) { const x = l.trim(); if (!x) { if (b.length) break; continue; } if (!B64_LINE.test(x)) break; b.push(x); }
+    t = Buffer.from(b.join(''), 'base64').toString('utf8');
+  } else t = cte === 'quoted-printable' ? qpDecode(lines.join('\n')) : lines.join('\n');
+  return /<[a-z]/i.test(t) && t.includes('>') ? stripHtml(t) : t;
+}
+/**
+ * A raw message (RFC 5322 / MIME) → the text of its parts, decoded (base64 / quoted-printable, HTML stripped), then its subject.
+ * Read line by line, no nested regex (the sender chose every byte), only the first MAIL_TEXT_MAX characters. Header lines are left
+ * out (a digit run in "X-Error-Code" is not a code) — only the message's Subject is kept, last.
+ */
+export function decodeMime(raw: string): string {
+  const lines = raw.slice(0, MAIL_TEXT_MAX).split('\n');
+  const boundaries = new Set<string>(), parts: string[] = [];
+  let subject = '', inHead = true, top = true, header = '', cte = '', body: string[] = [];
+  const endHeader = () => {
+    const m = /^([A-Za-z0-9-]{1,60}):[ \t]*/.exec(header);
+    if (m) {
+      const k = m[1].toLowerCase(), v = header.slice(m[0].length, 4000);
+      if (k === 'content-transfer-encoding') cte = v.trim().toLowerCase();
+      else if (k === 'content-type') { const b = /boundary="?([^";\s]{1,200})/i.exec(v); if (b) boundaries.add(b[1]); }
+      else if (k === 'subject' && top) subject = decodeWords(v.trim());
+    }
+    header = '';
+  };
+  const endPart = () => { if (body.length) parts.push(decodeBody(body, cte)); body = []; };
+  for (const raw0 of lines) {
+    const l = raw0.endsWith('\r') ? raw0.slice(0, -1) : raw0;
+    if (inHead) {
+      if (l === '') { endHeader(); inHead = false; }
+      else if ((l[0] === ' ' || l[0] === '\t') && header) { if (header.length < 4000) header += ' ' + l.trim().slice(0, 4000); }
+      else { endHeader(); header = l.slice(0, 4000); }
+      continue;
+    }
+    if (boundaries.size && l.length <= 210 && l.startsWith('--')) {
+      const b = (l.endsWith('--') ? l.slice(2, -2) : l.slice(2)).trim();
+      if (boundaries.has(b)) { endPart(); inHead = true; top = false; cte = ''; continue; }
+    }
+    body.push(l);
+  }
+  if (inHead) endHeader();
+  endPart();
+  return [...parts, subject].filter(Boolean).join('\n');
+}
 /**
  * The attachments a mail already kept: by Resend's attachment id (provider_attachment_id); a row without one (the database before
  * that column) by its name and size — then two different attachments of the same name and size in one mail are one (rare).
@@ -222,9 +340,21 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     if (isGmailConfirmation(msg.from)) {
       const r = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}`);
       if (r.status < 200 || r.status >= 300) return stop('provider');
-      const body = `${text(r.json?.subject ?? msg.subject, 300)}\n${typeof r.json?.text === 'string' && r.json.text ? r.json.text : stripHtml(String(r.json?.html ?? ''))}`;
-      const got = parseGmailConfirmation(body);
-      const verified = gmailVerified(r.json?.headers, deps.env.authservId);
+      // the mail may come wrapped ({ data: {...} }); every place a code can be: the subject (Resend's, the headers', the event's),
+      // the text, the HTML (stripped) — and when none has one, the raw message (MIME, decoded)
+      const j: any = r.json && typeof r.json === 'object' && r.json.data && typeof r.json.data === 'object' && !Array.isArray(r.json.data) ? { ...r.json.data, ...r.json } : (r.json ?? {});
+      const sources = gmailSources(j, msg.subject);
+      let got = parseGmailConfirmation(sources.join('\n'));
+      let rawUsed = false;
+      if (!got.code && typeof j.raw?.download_url === 'string') {
+        try { got = mergeGot(got, parseGmailConfirmation(decodeMime(new TextDecoder().decode(await deps.download(j.raw.download_url))))); rawUsed = true; } catch { /* the raw message is a fallback */ }
+      }
+      // a privacy-safe picture of what Resend gave (keys, types and lengths — no value, no content): the pilot's code never arrived
+      log(`gmail payload keys=${Object.keys(j).slice(0, 30).sort().join(',')} text=${typeof j.text}:${typeof j.text === 'string' ? j.text.length : 0}`
+        + ` html=${typeof j.html}:${typeof j.html === 'string' ? j.html.length : 0} headers=${j.headers === null ? 'null' : Array.isArray(j.headers) ? 'array' : typeof j.headers}`
+        + `:${j.headers && typeof j.headers === 'object' ? Object.keys(j.headers).length : 0} raw=${typeof j.raw?.download_url === 'string' ? 'link' : typeof j.raw}`
+        + ` digits=${/\d{6,12}/.test(sources.join(' ')) ? 'yes' : 'no'} code=${got.code ? 'found' : 'none'}${rawUsed ? ' (raw)' : ''}`);
+      const verified = gmailVerified(j.headers, deps.env.authservId);
       if (got.code || (verified && got.url)) {
         const { error } = await db.rpc(FN.gmailSave, { p_inbox: msg.inbox, p_code: got.code, p_url: verified ? got.url : null, p_verified: verified });
         if (error) { log(`gmail save failed ${String(error.code ?? '')}`); return stop('storage'); }
@@ -320,8 +450,8 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
 /** the two keys the mail asks besides the expense's — in the SAME call, the same prompt (supplier-doc-reader.ts) */
 export const MAIL_EXTRA_KEYS: ExtraKey[] = [
   { key: 'currency', shape: 'string | null', note: 'the ISO 4217 code of the total\'s currency (₪ / ש"ח / NIS = "ILS")' },
-  { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')} | null`,
-    note: `one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; null when not clear` },
+  { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')}`,
+    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; "other" when none fits (a utility bill — gas, electricity, water, phone, internet — is "other")` },
 ];
 export const AI_PER_RUN = 4;
 /** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */
@@ -480,7 +610,22 @@ export const inboxJson = (r: any, env: MailEnv | null) => {
 /** every month's summary (the list and the 12-month graph) — the database's (mail_invoice_summary_as), never all the rows */
 export async function readSummaries(db: SupabaseClient, user: string, business: string) {
   const { data, error } = await db.rpc(FN.summary, { p_user: user, p_business: business });
-  return { summaries: error ? [] : summariesFromDb(data), error };
+  if (error) return { summaries: [], error };
+  const summaries = summariesFromDb(data);
+  // until the database's summary does it (a follow-up migration — asked): Gmail's confirmations are not "mails without a file",
+  // and the files not read yet are counted apart ("בקריאה…" — their month may still change)
+  const [gm, pend] = await Promise.all([
+    db.from('mail_invoice_messages').select('received_at').eq('business_id', business).eq('status', 'no_file').eq('reason', 'gmail').limit(1000),
+    db.from('mail_invoice_files').select('month').eq('business_id', business).eq('ai_status', 'pending').eq('hidden', false).limit(5000),
+  ]);
+  const by = new Map(summaries.map((m) => [m.month, m]));
+  for (const r of (gm.error ? [] : gm.data ?? []) as any[]) {
+    const m = by.get(monthOf(null, String(r.received_at)));
+    if (m && m.noFile) m.noFile -= 1;
+  }
+  for (const r of (pend.error ? [] : pend.data ?? []) as any[]) { const m = by.get(String(r.month)); if (m) m.pending = (m.pending ?? 0) + 1; }
+  // a month that had nothing but Gmail's confirmations — not a month of the archive
+  return { summaries: summaries.filter((m) => m.count || m.hidden || m.noFile || m.failed || m.pending), error: null };
 }
 /** a month: its files (hidden ones too — the screen lists them apart) and the mails of that month with no file / that failed */
 export async function readMonth(db: SupabaseClient, business: string, month: string) {
@@ -489,7 +634,7 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
   if (files.error) return { error: files.error };
   const { from, to } = monthRange(month);
   const msgs = await db.from('mail_invoice_messages').select('*')
-    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
+    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').or('reason.is.null,reason.neq.gmail').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
   if (msgs.error) return { error: msgs.error };
   return { files: files.rows.map(toMailFile), messages: (msgs.data ?? []).map(toMailMessage), error: null };
 }

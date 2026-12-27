@@ -13,7 +13,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailServerDb, type Bucket } from './mail-invoices-model';
-import { receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
+import { MAIL_TEXT_MAX, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
 const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
@@ -522,4 +522,163 @@ test('a retry never downloads again what the mail already kept (by Resend\'s att
     assert.deepEqual(got.map((u) => u.split('/').pop()), ['3', '4'], `only the two not kept (${withColumn ? 'by id' : 'by name and size'})`);
     assert.deepEqual([tables.mail_invoice_messages[0].status, tables.mail_invoice_files.length], ['received', 5]);
   }
+});
+
+// ---- the pilot (27.12.2026): Gmail's code never saved; confirmations counted as "no file"; unread files ---------------------
+const GMAIL_EN = (code: string, addr: string) => `sagit.demo@example.test has requested to automatically forward mail to your email
+address ${addr}.
+Confirmation code: ${code}
+
+To allow sagit.demo@example.test to automatically forward mail to your address,
+please click the link below to confirm the request:
+
+https://mail-settings.google.com/mail/vf-%5BANGjdJ8demo%5D-demo
+
+If you click the link and it appears to be broken, please copy and paste it
+into a new browser window. If you aren't able to access the link, you can send
+the confirmation code ${code} to sagit.demo@example.test.`;
+const GMAIL_HE = (code: string, addr: string) => `sagit.demo@example.test ביקש/ה להעביר באופן אוטומטי דואר לכתובת האימייל שלך ${addr}.
+קוד אישור: ${code}
+
+כדי לאפשר ל-sagit.demo@example.test להעביר באופן אוטומטי דואר לכתובת שלך, יש ללחוץ על הקישור הבא לאישור הבקשה:
+https://mail-settings.google.com/mail/vf-%5BANGjdJ8demo%5D-he`;
+const gmailEvent = (id: string, code: string, subject = '(Gmail Forwarding Confirmation - Receive Mail from sagit.demo@example.test)') =>
+  event(id, [`${code}@${DOMAIN}`], { from: 'Gmail Team <forwarding-noreply@google.com>', subject });
+
+test('Gmail\'s confirmation (the pilot): the code from the text, the HTML, a wrapped payload, the headers\' subject, or the raw message', async () => {
+  const code = await open();
+  const addr = `${code}@${DOMAIN}`;
+  const html = `<div dir="rtl"><p>${GMAIL_HE('222333444', addr).replace(/\n/g, '<br>')}</p></div>`;
+  const raw = `Subject: =?UTF-8?Q?Gmail_Forwarding_Confirmation?=\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n`
+    + 'Confirmation code: 55566=\r\n6777\r\nhttps://mail-settings.google.com/mail/vf-%5BANGjdJ8demo%5D-raw\r\n';
+  const cases: [string, any, string][] = [
+    ['text', { subject: null, text: GMAIL_EN('111222333', addr), html: null, headers: {} }, '111222333'],
+    ['html only (Hebrew)', { subject: null, text: null, html, headers: {} }, '222333444'],
+    ['wrapped in data', { object: 'email', data: { text: GMAIL_EN('333444555', addr), html: null, headers: {} } }, '333444555'],
+    ['the subject in the headers', { text: '', html: '', headers: { Subject: '(#444555666) Gmail Forwarding Confirmation - Receive Mail from x' } }, '444555666'],
+    ['the raw message only (quoted-printable)', { text: null, html: null, headers: null, raw: { download_url: 'https://files.resend.example/raw/1', expires_at: '2099-01-01T00:00:00Z' } }, '555666777'],
+  ];
+  for (const [what, json, want] of cases) {
+    tables.mail_invoice_inboxes.forEach((i) => Object.assign(i, { gmail_confirm_code: null, gmail_confirm_url: null, gmail_confirm_verified: null, gmail_confirm_at: null }));
+    const id = `em_${want}`;
+    const get = async (p: string) => (p.startsWith(`/emails/receiving/${id}`) ? { status: 200, json } : { status: 404, json: null });
+    const download = async (u: string) => { if (u !== 'https://files.resend.example/raw/1') throw new Error('download'); return enc(raw); };
+    logs.length = 0;
+    await receive(gmailEvent(id, code), { db, env: ENV, get, download, until: Date.now() + 30_000 });
+    const i = tables.mail_invoice_inboxes.find((x) => x.active);
+    assert.equal(i.gmail_confirm_code, want, what);
+    // the diagnostic line: keys and lengths only — never the code, the address or any text
+    const line = logs.find((l) => l.includes('gmail payload'));
+    assert.ok(line && /keys=/.test(line) && (/digits=yes/.test(line) || /\(raw\)/.test(line)) && /code=found/.test(line), `${what}: ${line}`);
+    assert.ok(!logs.join('\n').includes(want) && !logs.join('\n').includes(code) && !logs.join('\n').includes('sagit'), `${what}: no value in the log`);
+  }
+});
+
+test('Gmail\'s confirmations are not "mails without a file": not on the month\'s list, not in the month\'s count, no month of their own', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const code = await open();
+  const get = async () => ({ status: 200, json: { text: GMAIL_EN('111222333', `${code}@${DOMAIN}`), headers: {} } });
+  await receive(gmailEvent('em_g1', code), { db, env: ENV, get, download: async () => enc(''), until: Date.now() + 30_000 });
+  await receive(gmailEvent('em_g2', code), { db, env: ENV, get, download: async () => enc(''), until: Date.now() + 30_000 });
+  // one real mail without a file, the same month
+  await receive(event('em_n', [`${code}@${DOMAIN}`]), { db, env: ENV, ...resend({ em_n: { atts: [] } }), until: Date.now() + 30_000 });
+  const j = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual(j.summaries.map((s: any) => [s.month, s.noFile]), [['2026-12', 1]], 'the two confirmations are not counted');
+  const m = await (await GET(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices?month=2026-12'))).json() as any;
+  assert.deepEqual(m.messages.map((x: any) => x.reason), [null], 'only the real one on the list');
+  // a month that had only Gmail's confirmations — no month at all
+  tables.mail_invoice_messages = tables.mail_invoice_messages.filter((x: any) => x.reason === 'gmail');
+  const j2 = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual(j2.summaries, []);
+});
+
+test('files not read yet: counted per month ("בקריאה…"), with no amount; after the reading they move to their document\'s month', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  let j = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending, s.totalAgorot]), [['2026-12', 2, 2, 0]]);
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'גז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS' });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+  assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'other', 52318], ['2026-06', 'other', 52318]], 'a gas bill — "other", its month');
+  j = await (await GET(asUser(OWNER))).json() as any;
+  assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending ?? 0]), [['2026-06', 2, 0]]);
+});
+
+test('decodeMime (review of 2.161.1): base64 parts line by line, quoted-printable, HTML; linear on a hostile message; capped', () => {
+  const b64 = Buffer.from('קוד אישור: 987654321\n', 'utf8').toString('base64');
+  const msg = ['Subject: x', 'Content-Type: multipart/alternative; boundary="b"', '', '--b', 'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64', '', b64.slice(0, 20), b64.slice(20), '', '--b', 'Content-Type: text/html',
+    'Content-Transfer-Encoding: quoted-printable', '', '<p>Confirmation code: 12345=', '6789</p>', '--b--'].join('\r\n');
+  const out = decodeMime(msg);
+  assert.match(out, /קוד אישור: 987654321/);
+  assert.match(out, /Confirmation code: 123456789/);
+  assert.doesNotMatch(out, /<p>/, 'the HTML part stripped');
+  // hostile: a base64 header, then 1MB on one line (no newline) — returns quickly
+  const hostile = 'Content-Transfer-Encoding: base64\n' + 'a '.repeat(500_000);
+  let t = performance.now();
+  decodeMime(hostile);
+  assert.ok(performance.now() - t < 500, 'a 1MB line after a base64 header');
+  // unclosed tags that are really read (under the cap, in an HTML body): each kind alone fills ~200KB — under 200ms
+  for (const unit of ['<a href="x"', '<a ', '<style', '<a href="', '<x' + ' '.repeat(1990) + '>']) {
+    const body = '<b>' + unit.repeat(Math.floor((MAIL_TEXT_MAX - 10) / unit.length));
+    assert.ok(body.length <= MAIL_TEXT_MAX);
+    t = performance.now();
+    decodeMime(`Content-Type: text/html\r\n\r\n${body}`);
+    decodeMime(body);
+    assert.ok(performance.now() - t < 400, `${JSON.stringify(unit.slice(0, 12))}: ${Math.round(performance.now() - t)} ms for two reads`);
+  }
+  // the combined one of the first review: 20,000 base64 headers, then unclosed tags (cut at the cap — still under 400ms)
+  const combined = 'Content-Transfer-Encoding: base64\n\n'.repeat(20_000) + '<a href="x'.repeat(20_000) + '<style'.repeat(20_000);
+  t = performance.now();
+  decodeMime(combined);
+  decodeMime(combined.slice(combined.length - MAIL_TEXT_MAX)); // and its tail alone — only tags, all read
+  assert.ok(performance.now() - t < 400, `combined: ${Math.round(performance.now() - t)} ms`);
+  // the text around tags is kept, a link's href too; <style> left out
+  assert.equal(decodeMime('Content-Type: text/html\n\n<style>p{}</style><p>קוד אישור: <b>123456789</b></p><a class="x" href="https://mail-settings.google.com/mail/vf-1">x</a> a < b').replace(/\s+/g, ' ').trim(),
+    'קוד אישור: 123456789 https://mail-settings.google.com/mail/vf-1 x a < b');
+  // header lines give no digits (only the Subject is kept, last); the body's code first
+  const withHeaders = 'X-Error-Code: 555555555\r\nReceived: from 10.0.0.1 id 666666666\r\nSubject: =?UTF-8?B?' + Buffer.from('(#444444444) אישור', 'utf8').toString('base64') + '?=\r\n\r\nConfirmation code: 123456789\r\n';
+  const d = decodeMime(withHeaders);
+  assert.doesNotMatch(d, /555555555|666666666/);
+  assert.ok(d.indexOf('123456789') < d.indexOf('444444444'), 'the body before the subject');
+  assert.match(d, /\(#444444444\) אישור/);
+  // quoted-printable bytes are UTF-8: Hebrew, and in the subject's Q words
+  const qpHe = [...Buffer.from('קוד אישור: 123456789', 'utf8')].map((x) => (x > 126 ? `=${x.toString(16).toUpperCase()}` : String.fromCharCode(x))).join('');
+  assert.match(decodeMime(`Content-Transfer-Encoding: quoted-printable\r\n\r\n${qpHe.slice(0, 20)}=\r\n${qpHe.slice(20)}\r\n`), /קוד אישור: 123456789/);
+  assert.match(decodeMime(`Subject: =?UTF-8?Q?${qpHe.replace(/ /g, '_')}?=\r\n\r\n`), /קוד אישור: 123456789/);
+  // only the first MAIL_TEXT_MAX characters are read
+  assert.equal(decodeMime('x'.repeat(MAIL_TEXT_MAX) + ' Confirmation code: 111222333').includes('111222333'), false);
+});
+
+test('editing a file "בקריאה…" (final review): only what the person filled, no confirm — the AI fills the rest as "הערכה"; nothing blanked', async () => {
+  const { POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  const [a, b] = files;
+  const blank = { category: '', supplier: '', docDate: '', total: '', currency: 'ILS' };
+  // (1) the form opened on a pending file; the person typed only the supplier
+  let res = await POST(asUser(OWNER, { action: 'file.edit', id: a.id, ...blank, supplier: 'גז דמו', fields: ['supplier'] }));
+  assert.equal(res.status, 200);
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month, a.ai_status], ['גז דמו', null, null, null, '2026-12', 'pending'], 'stays in the month received, unread');
+  assert.deepEqual(a.edited_fields, ['supplier'], 'only the supplier is locked');
+  // (2) the form opened on the other file while it was pending; the AI reads both before the person saves
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'other' });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'other', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
+  const { isEstimate, toMailFile } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(isEstimate(toMailFile(a)), true, 'the AI\'s values — still "הערכה"');
+  // the form of b still shows blanks (opened before the reading); the person changes only the category
+  res = await POST(asUser(OWNER, { action: 'file.edit', id: b.id, ...blank, category: 'business', fields: ['category'] }));
+  assert.equal(res.status, 200);
+  assert.deepEqual([b.category, b.supplier, b.doc_date, b.total_agorot, b.month], ['business', 'אמישראגז דמו', '2026-06-15', 52318, '2026-06'], 'the AI\'s values are not blanked');
+  assert.deepEqual(b.edited_fields, ['category']);
+  // a list that is not ours, or empty — refused; a file read and saved from its form — all five + confirm, as before
+  for (const fields of [['hidden'], ['supplier', 'supplier'], [], 'supplier']) {
+    assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, ...blank, fields }))).status, 400, JSON.stringify(fields));
+  }
+  assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, category: 'business', supplier: 'אמישראגז דמו', docDate: '2026-06-15', total: '523.18', currency: 'ILS' }))).status, 200);
+  assert.deepEqual(b.edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
+  assert.equal(isEstimate(toMailFile(b)), false);
 });

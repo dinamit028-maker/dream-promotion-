@@ -6,7 +6,7 @@ import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
 import { Copy, DownloadSimple, EnvelopeSimple } from '@/components/ui/Icon';
 import { formatIL, israelParts } from '@/lib/il-time';
 import {
-  MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
+  MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary,
 } from './mail-invoices';
@@ -62,11 +62,15 @@ export function MailInvoices() {
   }, []);
   const flashApi = useMemo<Flash>(() => ({ fail: (m) => show(m, true), say: (m) => show(m, false) }), [show]);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+  // a reload that fails after the screen is shown (a refresh while files are read, after an edit) keeps the screen — a short note only
+  const shown = useRef(false);
   const load = useCallback(async () => {
-    setError(null);
+    if (!shown.current) setError(null);
     const r = await loadOverview();
-    if (r.ok) setOv(r.data); else setError({ text: r.code === 'not_ready' ? MAIL_MIGRATION : r.error, notReady: r.code === 'not_ready' });
-  }, []);
+    if (r.ok) { shown.current = true; setOv(r.data); setError(null); return; }
+    if (shown.current) { show('לא הצלחנו לעדכן את הסיכום — נסו שוב בעוד רגע.', true); return; }
+    setError({ text: r.code === 'not_ready' ? MAIL_MIGRATION : r.error, notReady: r.code === 'not_ready' });
+  }, [show]);
   useEffect(() => { void load(); }, [load]);
   const open = (m: string | null) => router.push(m ? `${pathname}?month=${m}` : pathname, { scroll: true });
 
@@ -189,6 +193,7 @@ export function monthLine(s: MonthSummary): string {
   const n = (s.noFile ?? 0) + (s.failed ?? 0);
   if (n) parts.push(`${n} ${n === 1 ? 'מייל' : 'מיילים'} בלי קובץ`);
   if (s.hidden) parts.push(`${s.hidden} ${s.hidden === 1 ? 'סומן' : 'סומנו'} "לא חשבונית"`);
+  if (s.pending) parts.push(`${s.pending} בקריאה…`);
   return parts.join(' · ');
 }
 
@@ -219,7 +224,8 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
           <li key={s.month}>
             <button type="button" onClick={() => onOpen(s.month)} className="flex min-h-14 w-full items-center justify-between gap-2 rounded-2xl border border-line bg-surface p-3 text-start hover:border-primary">
               <span className="min-w-0"><strong className="block">{monthLabel(s.month)}</strong><span className="block text-xs text-muted">{monthLine(s)}</span></span>
-              <strong className="tabular-nums">{ilsAgorot(s.totalAgorot)}</strong>
+              {/* every file of the month not read yet: no amount (its total is not known — never ₪0) */}
+              <strong className="tabular-nums">{s.pending && s.pending >= s.count ? <span className="text-sm font-semibold text-muted">בקריאה…</span> : ilsAgorot(s.totalAgorot)}</strong>
             </button>
           </li>
         ))}
@@ -229,6 +235,9 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
 }
 
 // ---- a month ----------------------------------------------------------------------------------------------------------------
+const READING_POLL_MS = 20_000;
+const READING_POLLS = 15;
+
 function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; onBack: () => void; onChanged: () => void }) {
   const { fail, say } = useFlash();
   const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[] } | null>(null);
@@ -241,7 +250,29 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
     if (r.ok) setData(r.data); else setError(r.error);
   }, [month]);
   useEffect(() => { void load(); }, [load]);
-  const folders = useMemo(() => (data ? foldersOf(data.files) : []), [data]);
+  // not read yet: apart ("בקריאה…" — no amount, no folder), in the month received until the AI reads the document's date
+  const reading = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.aiStatus === 'pending') : []), [data]);
+  const folders = useMemo(() => (data ? foldersOf(data.files.filter((f) => f.aiStatus !== 'pending')) : []), [data]);
+  // while files are being read: asked again every 20 seconds (a file whose date is another month leaves this one) — not while the
+  // tab is hidden, and at most READING_POLLS times (≈5 minutes); then "רענון" asks again by hand and starts the count over
+  const [polls, setPolls] = useState(0);
+  const [visible, setVisible] = useState(true);
+  useEffect(() => {
+    const on = () => setVisible(!document.hidden);
+    on();
+    document.addEventListener('visibilitychange', on);
+    return () => document.removeEventListener('visibilitychange', on);
+  }, []);
+  useEffect(() => { setPolls(0); }, [month]);
+  const refresh = useCallback(async () => {
+    const r = await loadMonth(month);
+    if (r.ok) { setData(r.data); onChanged(); }
+  }, [month, onChanged]);
+  useEffect(() => {
+    if (!reading.length || !visible || polls >= READING_POLLS) return;
+    const t = setTimeout(() => { setPolls((n) => n + 1); void refresh(); }, READING_POLL_MS);
+    return () => clearTimeout(t);
+  }, [reading, visible, polls, refresh]);
   const hidden = useMemo(() => (data ? data.files.filter((f) => f.hidden) : []), [data]);
   const zip = async (category: string | null) => {
     setZipping(category ?? 'all');
@@ -272,7 +303,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
           <button type="button" onClick={onBack} className="min-h-11 text-sm font-semibold text-primary underline">כל החודשים</button>
           <h2 className="text-lg font-bold">{monthLabel(month)}</h2>
         </div>
-        {folders.length > 0 && <Button variant="primary" disabled={zipping !== null} onClick={() => void zip(null)}><DownloadSimple aria-hidden />{zipping === 'all' ? 'מכין…' : 'הורדת החודש'}</Button>}
+        {(folders.length > 0 || reading.length > 0) && <Button variant="primary" disabled={zipping !== null} onClick={() => void zip(null)}><DownloadSimple aria-hidden />{zipping === 'all' ? 'מכין…' : 'הורדת החודש'}</Button>}
       </div>
       {error && <LoadFailed message={error} onRetry={() => void load()} />}
       {!data && !error && <div className="py-6 text-center"><Spinner /></div>}
@@ -284,7 +315,23 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               <Bars bars={categoryBars(summary)} label="סכום לפי קטגוריה" />
             </Card>
           )}
-          {!folders.length && !data.messages.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
+          {reading.length > 0 && (
+            <section data-testid="mail-reading" aria-label="בקריאה"><Card className="stack-y-2 p-4">
+              <h3 className="font-bold">בקריאה… ({reading.length})</h3>
+              <p className="text-xs text-muted">הקריאה האוטומטית לוקחת כמה דקות. אחרי שהתאריך שבחשבונית נקרא, הקובץ עובר לחודש של החשבונית ולתיקייה שלו.</p>
+              {polls >= READING_POLLS && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+                  <span>הדף הפסיק להתעדכן לבד.</span>
+                  <Button size="sm" variant="ghost" onClick={() => { setPolls(0); void refresh(); }}>רענון</Button>
+                </div>
+              )}
+              {/* still a file of the archive: opened, filled by hand (a person's value wins over the reading — edited_fields) or hidden */}
+              <ul className="grid grid-cols-1 gap-2">{reading.map((f) => (
+                <FileItem key={f.id} file={f} reading canEdit={canEdit} onEdit={setEditing} onHide={(x) => void setHidden(x, true)} onReread={(x) => void reread(x)} />
+              ))}</ul>
+            </Card></section>
+          )}
+          {!folders.length && !reading.length && !data.messages.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
           {folders.map((g) => <FolderBox key={g.category ?? 'none'} folder={g} canEdit={canEdit} zipping={zipping === (g.category ?? 'none')}
             onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} />)}
           {hidden.length > 0 && (
@@ -345,17 +392,30 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
         <strong className="tabular-nums">{ilsAgorot(folder.totalAgorot)}{folder.otherCurrency ? <span className="text-xs font-normal text-muted"> + {folder.otherCurrency} במטבע אחר</span> : null}</strong>
       </summary>
       <ul className="mt-2 grid grid-cols-1 gap-2">
-        {folder.files.map((f) => (
-          <li key={f.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
+        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} />)}
+      </ul>
+      <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
+    </details>
+  );
+}
+
+/** one file — in a folder, or in "בקריאה…" (`reading`: no amount and no "הערכה" — nothing is read yet; what a person typed is shown) */
+function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread }: {
+  file: MailFile; reading?: boolean; canEdit: boolean; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
+}) {
+  return (
+          <li className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="min-w-0 flex-1">
                 <strong className="block truncate"><bdi>{f.supplier ?? (f.filename || 'ספק לא ידוע')}</bdi></strong>
                 <span className="text-xs text-muted">{f.docDate ? ddmmyyyy(f.docDate) : 'בלי תאריך'}</span>
               </span>
-              <span className="flex shrink-0 items-center gap-2">
-                {isEstimate(f) && <Pill tone="info">הערכה</Pill>}
-                <strong className="tabular-nums">{f.totalAgorot == null ? '—' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : <bdi dir="ltr">{agorotText(f.totalAgorot)} {f.currency}</bdi>}</strong>
-              </span>
+              {!reading && (
+                <span className="flex shrink-0 items-center gap-2">
+                  {isEstimate(f) && <Pill tone="info">הערכה</Pill>}
+                  <strong className="tabular-nums">{f.totalAgorot == null ? '—' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : <bdi dir="ltr">{agorotText(f.totalAgorot)} {f.currency}</bdi>}</strong>
+                </span>
+              )}
             </div>
             {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
@@ -365,10 +425,6 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
               {canEdit && <Button size="sm" variant="ghost" onClick={() => { if (confirm('לסמן שזו לא חשבונית? הקובץ יוסתר מהתיקיות, מההורדה ומהגרף (אפשר להחזיר).')) onHide(f); }}>לא חשבונית</Button>}
             </div>
           </li>
-        ))}
-      </ul>
-      <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
-    </details>
   );
 }
 
@@ -376,6 +432,10 @@ const formOf = (f: MailFile): EditForm => ({ category: f.category ?? '', supplie
   currency: f.currency || 'ILS' });
 
 function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () => void; onSaved: (f: MailFile | null) => void }) {
+  // a file "בקריאה…" when the form opened: only what the person changes is saved (no confirm) — the rest the AI fills, as "הערכה",
+  // and a value it wrote while the form was open is never blanked by a field the person did not touch
+  const [shown] = useState(() => formOf(file));
+  const reading = file.aiStatus === 'pending';
   const [f, setF] = useState(() => formOf(file));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -383,8 +443,10 @@ function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () =>
   const save = async () => {
     const r = readEdit(f, todayIL());
     if ('problem' in r) { setProblem(r.problem); return; }
+    const fields = reading ? changedFields(shown, f) : undefined;
+    if (fields && !fields.length) { onClose(); return; }
     setBusy(true);
-    const s = await editFile(file.id, f);
+    const s = await editFile(file.id, f, fields);
     setBusy(false);
     if (!s.ok) { setProblem(s.error); return; }
     onSaved(s.data);
@@ -392,6 +454,7 @@ function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () =>
   return (
     <Modal open onClose={onClose} labelledBy={titleId}>
       <h2 id={titleId} className="text-lg font-bold">עריכת חשבונית</h2>
+      {reading && <p className="mt-1 text-sm text-muted">הקובץ עוד בקריאה — נשמר רק מה שתמלאו או תשנו. את השאר הקריאה האוטומטית תמלא (כ"הערכה"), ולא תשנה את מה שמילאתם.</p>}
       {isEstimate(file) && <p className="mt-1 text-sm text-muted">הערכים נקראו אוטומטית — בודקים ומתקנים. אחרי שמירה הם כבר לא "הערכה", והקריאה האוטומטית לא תשנה אותם.</p>}
       <div className="mt-3 grid gap-3">
         <Field label="קטגוריה"><Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>

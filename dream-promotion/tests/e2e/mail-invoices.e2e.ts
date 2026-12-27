@@ -261,6 +261,27 @@ async function main() {
     await step('three invoices arrive and the AI reads them: months, the graph, "הערכה"', async () => {
       const pdf = (s: string) => enc(`%PDF-1.4 ${s}`);
       await arrive('em_1', address, [{ filename: 'invoice-1.pdf', content_type: 'application/pdf', bytes: pdf('clean') }]);
+      {
+        // the pilot: not read yet — "בקריאה…", never ₪0, no folder and no "הערכה"
+        const p = await open('owner', PHONE);
+        await screen(p);
+        const months = p.getByRole('list', { name: 'חודשים' });
+        await months.getByRole('button').first().waitFor();
+        assert.match(await months.innerText(), /1 בקריאה…/);
+        assert.doesNotMatch(await months.innerText(), /₪\s?0(\.00)?\b|0\.00\s?₪/, 'a month of unread files shows no ₪0');
+        await months.getByRole('button').first().click();
+        await p.getByTestId('mail-reading').waitFor();
+        assert.match(await p.getByTestId('mail-reading').innerText(), /בקריאה… \(1\)[\s\S]*עובר לחודש של החשבונית/);
+        // not in a folder before it is read — the one file is in "בקריאה…", and can already be opened, edited or hidden
+        assert.equal(await p.getByTestId('mail-reading').getByTestId('mail-file').count(), 1);
+        assert.equal(await p.getByTestId('mail-file').count(), 1, 'in no folder');
+        assert.doesNotMatch(await p.getByTestId('mail-reading').innerText(), /₪/, 'no amount while reading');
+        for (const b of ['פתיחה', 'עריכה', 'לא חשבונית']) assert.equal(await p.getByTestId('mail-reading').getByRole('button', { name: b }).count(), 1, b);
+        assert.equal(await p.getByRole('button', { name: 'הורדת החודש' }).count(), 1, 'the month can be downloaded before the reading');
+        assert.equal(await p.getByText('הערכה', { exact: true }).count(), 0);
+        await fits(p, 'reading (phone)');
+        await shot(p, 'owner-reading-phone');
+      }
       aiSays({ supplierName: 'ניקיון הבית דמו', docDate: `${MONTH}-02`, total: 354, category: 'other', currency: 'ILS', mailCategory: 'cleaning' });
       await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
       await arrive('em_2', address, [{ filename: 'ציוד.pdf', content_type: 'application/pdf', bytes: pdf('equip') }, { filename: 'logo.gif', content_type: 'image/gif', bytes: enc('GIF89a') }]);
