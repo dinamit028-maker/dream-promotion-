@@ -75,8 +75,8 @@ insert into public.finance_access_grants (business_id, user_id, reason, expires_
 -- ======================================================================================================================
 -- 1. what the migration made
 -- ======================================================================================================================
-select pg_temp.check(public.mail_invoice_categories() = array['business', 'cleaning', 'equipment', 'renovation', 'private', 'other']::text[],
-  'the categories: the fixed list (the same as TS)');
+select pg_temp.check(public.mail_invoice_categories() = array['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other']::text[],
+  'the categories: the fixed list (the same as TS; ''utilities'' from 9700)');
 select pg_temp.check((select bool_and(c.relrowsecurity) and count(*) = 3 from pg_class c
    where c.oid in ('public.mail_invoice_inboxes'::regclass, 'public.mail_invoice_messages'::regclass, 'public.mail_invoice_files'::regclass)),
   'RLS on the three tables');
@@ -507,17 +507,18 @@ select pg_temp.check((select (r ->> 'hidden')::boolean from (select public.mail_
 select pg_temp.check((select count(*) from public.mail_invoice_files where business_id = :'A') = 3, 'A still has its three files');
 -- the summary: month × category of the visible files, the ILS total only, the estimates; per month the hidden files, the
 -- no-file and the failed mails
---   f1 — 2026-11, renovation, EUR 117.00, confirmed; f3 — 2026-11, no category, nothing read, an estimate; m3 — no file (Nov.);
+--   f1 — 2026-11, renovation, EUR 117.00, confirmed; f3 — 2026-11, no category, not read yet (pending — not an estimate, from 9700); m3 — no file (Nov.);
 --   m4 — no file (Sept., no file at all that month); f2 — hidden ("לא חשבונית"), moved to August (its only file);
 --   m5 — failed (July, nothing else that month)
 select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"doc_date": "2026-08-03"}');
 select set_config('mi.m5', (public.mail_invoice_message_register((select inbox_id from public.mail_invoice_inbox_lookup(current_setting('mi.code_a2'))), 'em-a-5', 'a@supplier.example.test', 'יולי', '2026-07-01 09:00 Asia/Jerusalem') ->> 'id'), true);
 select public.mail_invoice_message_finish(current_setting('mi.m5')::uuid, 'failed', 'bad_type');
-select pg_temp.check((select array_agg(format('%s|%s|%s|%s|%s|%s|%s|%s|%s', month, coalesce(category, '-'), files, total_agorot, estimates, foreign_files,
-                                              hidden_files, no_file_messages, failed_messages) order by month desc, category nulls last)
+-- (from 9700: an estimate is a file the AI read — f3 has not been read: not an estimate, one pending file — the tenth column)
+select pg_temp.check((select array_agg(format('%s|%s|%s|%s|%s|%s|%s|%s|%s|%s', month, coalesce(category, '-'), files, total_agorot, estimates, foreign_files,
+                                              hidden_files, no_file_messages, failed_messages, pending_files) order by month desc, category nulls last)
   from public.mail_invoice_summary_as(:'VA', :'A'))
-  = array['2026-11|renovation|1|0|0|1|0|1|0', '2026-11|-|1|0|1|0|0|1|0', '2026-09|-|0|0|0|0|0|1|0', '2026-08|-|0|0|0|0|1|0|0',
-          '2026-07|-|0|0|0|0|0|0|1'],
+  = array['2026-11|renovation|1|0|0|1|0|1|0|0', '2026-11|-|1|0|0|0|0|1|0|1', '2026-09|-|0|0|0|0|0|1|0|0', '2026-08|-|0|0|0|0|1|0|0|0',
+          '2026-07|-|0|0|0|0|0|0|1|0'],
   'summary (a viewer reads it): per month and category; a foreign currency apart from the total; months of hidden files only, no-file or failed mails only');
 select pg_temp.check((select hidden and month = '2026-08' and total_agorot = -5000 from public.mail_invoice_files where id = current_setting('mi.f2')::uuid),
   'a hidden file is still there, in its month (the server lists it and may restore it)');
@@ -525,7 +526,7 @@ select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f1')::u
 select pg_temp.check((select total_agorot = 11700 and estimates = 0 and foreign_files = 0 from public.mail_invoice_summary_as(:'OA', :'A')
   where month = '2026-11' and category = 'renovation'), 'in ILS: in the total');
 select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"hidden": false, "doc_date": "2026-11-20", "currency": "ILS"}');
-select pg_temp.check((select files = 2 and total_agorot = -5000 and estimates = 1 and hidden_files = 0 from public.mail_invoice_summary_as(:'OA', :'A')
+select pg_temp.check((select files = 2 and total_agorot = -5000 and estimates = 1 and pending_files = 1 and hidden_files = 0 from public.mail_invoice_summary_as(:'OA', :'A')
   where month = '2026-11' and category is null)
   and not exists (select 1 from public.mail_invoice_summary_as(:'OA', :'A') where month = '2026-08'),
   'restored to November: counted again, the credit note below 0 in the total; August is gone');
@@ -615,7 +616,11 @@ create temp table mi_before as
   union all select 'inboxes', to_jsonb(x) from public.mail_invoice_inboxes x
   union all select 'messages', to_jsonb(x) from public.mail_invoice_messages x
   union all select 'files', to_jsonb(x) from public.mail_invoice_files x;
+-- the live order: 9600, then 9700 (which changed mail_invoice_summary_as's columns — 9600 again first needs it removed;
+-- the header of 9700). Inside this transaction, rolled back at its end.
+drop function public.mail_invoice_summary_as(uuid, uuid);
 \i supabase/migrations/20261228009600_mail_invoices.sql
+\i supabase/migrations/20261228009700_mail_invoices_utilities.sql
 select pg_temp.check((select count(*) from mi_before) = (select count(*) from (
     select to_jsonb(x) j from public.backup_files x union all select to_jsonb(x) from public.mail_invoice_inboxes x
     union all select to_jsonb(x) from public.mail_invoice_messages x union all select to_jsonb(x) from public.mail_invoice_files x) s)
