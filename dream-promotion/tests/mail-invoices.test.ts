@@ -7,7 +7,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import {
@@ -26,13 +26,16 @@ const BIZ = 'b0000000-0000-4000-8000-0000000000a1';
 
 test('the categories: the same ids, in the same order, as the migration (check and mail_invoice_categories)', () => {
   assert.deepEqual(MAIL_CATEGORIES.map((c) => [c.id, c.label]), [['business', 'קניות לעסק'], ['cleaning', 'ניקיון'], ['equipment', 'ציוד'], ['renovation', 'שיפוץ'],
-    ['private', 'קניות פרטיות'], ['other', 'אחר']]);
-  const file = path.join(ROOT, 'supabase/migrations/20261228009600_mail_invoices.sql');
-  assert.ok(existsSync(file), 'migration 9600 is in the repository');
-  const sql = readFileSync(file, 'utf8');
+    ['utilities', 'חשבונות שוטפים'], ['private', 'קניות פרטיות'], ['other', 'אחר']]);
+  assert.ok(existsSync(path.join(ROOT, 'supabase/migrations/20261228009600_mail_invoices.sql')), 'migration 9600 is in the repository');
+  // the newest migration that sets mail_invoice_categories() (2.162.0: the one that adds 'utilities') — its list and its check
+  const dir = path.join(ROOT, 'supabase/migrations');
+  const latest = readdirSync(dir).filter((f) => f.endsWith('.sql')).sort().reverse()
+    .map((f) => readFileSync(path.join(dir, f), 'utf8')).find((sql) => /function public\.mail_invoice_categories\(/.test(sql));
+  assert.ok(latest, 'a migration sets mail_invoice_categories()');
   const ids = MAIL_CATEGORIES.map((c) => `'${c.id}'`).join(', ');
-  assert.ok(sql.includes(`select array[${ids}]::text[]`), 'mail_invoice_categories()');
-  assert.ok(sql.includes(`category in (${ids})`), 'the check of mail_invoice_files.category');
+  assert.ok(latest!.includes(`array[${ids}]`), `mail_invoice_categories() of the newest migration is [${ids}] (2.162.0 — waiting for the migration that adds 'utilities')`);
+  assert.ok(latest!.replace(/\s+/g, ' ').includes(`category in (${ids})`), 'the check of mail_invoice_files.category in that migration');
 });
 
 test('the address: our subdomain only, a valid code, "Name <a@b>" read, each code once', () => {
@@ -171,7 +174,7 @@ test('attachments: up to 15 MB, at most 20, no inline picture — the TYPE by th
   assert.deepEqual(inline.keep.map((a) => a.content_id ?? 'none'), ['<photo@x>', '<u@x>', '<p@x>', '<a@x>', 'none']);
   assert.deepEqual(inline.skipped, { tooLarge: 0, tooMany: 0, inline: 1 }, 'the logo is counted');
   assert.equal(skippedNote(0), '');
-  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, או תמונה קטנה בגוף המייל (לוגו)');
+  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, תמונה קטנה בגוף המייל (לוגו), או שלא הצלחנו להוריד');
   assert.ok(skippedNote(3).startsWith('3 קבצים לא נשמרו — '));
   assert.equal(toMailMessage({ id: 'm', skipped_files: 2 }).skipped, 2);
   const b = (...x: number[]) => new Uint8Array(x);
@@ -363,9 +366,11 @@ test('the shared reader: the expense scan\'s prompt is the same text; the mail a
   assert.ok(p.startsWith(scanPromptBefore('2026-12-26').split('  "description"')[0]), 'the same beginning');
   assert.match(p, /"description": string \| null,\s+\/\/ a few Hebrew words/);
   assert.match(p, /"currency": string \| null, {3}\/\/ the ISO 4217 code/);
-  // always one of ours (no null) — "other" for what fits none, a utility bill named
-  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "private" \| "other" {3}\/\/ always one of: business = קניות לעסק/);
-  assert.match(p, /"other" when none fits \(a utility bill — gas, electricity, water, phone, internet — is "other"\)/);
+  // always one of ours (no null); 2.162.0 — a utility bill is "utilities" (no longer "other"), "other" for what fits none
+  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "utilities" \| "private" \| "other" {3}\/\/ always one of: business = קניות לעסק/);
+  assert.match(p, /utilities = חשבונות שוטפים/);
+  assert.match(p, /a utility bill — electricity, water, gas, phone, internet, arnona \(municipal tax\) — is "utilities"; "other" when none fits/);
+  assert.doesNotMatch(p, /is "other"/);
   // valid JSON shape once the comments are removed
   const shape = p.slice(p.indexOf('{'), p.lastIndexOf('}') + 1).replace(/\/\/[^\n]*/g, '').replace(/: [^,\n]+/g, ': null');
   assert.deepEqual(Object.keys(JSON.parse(shape)).slice(-3), ['description', 'currency', 'mailCategory']);
@@ -386,7 +391,13 @@ test('the summary of the database (mail_invoice_summary_as): months of hidden / 
   ]);
   assert.deepEqual(s.map((m) => [m.month, m.count, m.totalAgorot, m.estimates, m.hidden, m.noFile, m.failed]),
     [['2026-12', 3, -7050, 2, 1, 2, 1], ['2026-11', 0, 0, 0, 3, 0, 0], ['2026-10', 0, 0, 0, 0, 0, 2]], 'the per-month numbers once, not per row');
-  assert.deepEqual(s[0].byCategory, { cleaning: { count: 2, totalAgorot: 5000 }, none: { count: 1, totalAgorot: -12050 } });
+  // 2.162.0: the estimates per category too (the month-vs-month comparison marks them)
+  assert.deepEqual(s[0].byCategory, { cleaning: { count: 2, totalAgorot: 5000, estimates: 1 }, none: { count: 1, totalAgorot: -12050, estimates: 1 } });
+  assert.equal(s[0].pending, undefined, 'before 9700 (no pending_files) — counted by the server');
+  // 9700: pending_files per row → the month's files not read yet
+  const v = summariesFromDb([{ month: '2026-12', category: null, files: 3, total_agorot: 0, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 2 },
+    { month: '2026-12', category: 'utilities', files: 1, total_agorot: 52318, estimates: 1, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0 }]);
+  assert.deepEqual([v[0].pending, v[0].byCategory.utilities], [2, { count: 1, totalAgorot: 52318, estimates: 1 }]);
   // a negative total: a bar by its size (the screen colors it)
   assert.deepEqual(categoryBars(s[0]).map((b) => [b.key, b.totalAgorot, b.pct]), [['cleaning', 5000, 41], ['none', -12050, 100]]);
   assert.deepEqual(yearBars(s, '2026-12').slice(-3).map((b) => [b.key, b.totalAgorot, b.pct]), [['2026-10', 0, 0], ['2026-11', 0, 0], ['2026-12', -7050, 100]]);
@@ -432,4 +443,63 @@ test('the menu: "חשבוניות מהמייל" in the app\'s own menu and its s
   const list = withMail(NAV, true);
   assert.equal(list[list.findIndex((n) => n.href === '/declarations') + 1]?.href, '/invoices', 'after "הצהרות"');
   assert.ok(!moduleEntries('כספים', FINANCE_MODULE.groups).some((e) => e.href.includes('invoices') || e.label.includes('מהמייל')), 'not in the money\'s menu');
+});
+
+test('month vs month (2.162.0): per category, ₪ and the change; 4 months; only amounts read; estimates marked', async () => {
+  const { compareMonths, lastMonths, shekelsShort, changeText, prevMonth, bulkNote } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(prevMonth('2027-01'), '2026-12'); assert.equal(prevMonth('2026-10'), '2026-09');
+  const s = summariesFromDb([
+    { month: '2027-01', category: 'utilities', files: 2, total_agorot: 60050, estimates: 1, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0 },
+    { month: '2027-01', category: null, files: 1, total_agorot: 0, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 1 },
+    { month: '2026-12', category: 'utilities', files: 1, total_agorot: 52318, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0 },
+    { month: '2026-12', category: 'cleaning', files: 1, total_agorot: 35400, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0 },
+    { month: '2026-10', category: 'equipment', files: 1, total_agorot: -12000, estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0 },
+  ]);
+  const c = compareMonths(s, '2027-01');
+  assert.equal(c.prev, '2026-12');
+  // the unread file (no amount) is no row; a category with an amount in either month is
+  assert.deepEqual(c.rows.map((r) => [r.key, r.cur, r.prev, r.diff, r.estimate]), [['cleaning', 0, 35400, -35400, false], ['utilities', 60050, 52318, 7732, true]]);
+  assert.deepEqual(c.total, { cur: 60050, prev: 87718, diff: -27668, estimate: true });
+  assert.deepEqual(compareMonths(s, '2026-06').rows, [], 'nothing in either month');
+  const f = lastMonths(s, '2027-01');
+  assert.deepEqual(f.months, ['2026-10', '2026-11', '2026-12', '2027-01']);
+  assert.deepEqual(f.rows.map((r) => [r.key, r.values, r.estimate]), [['cleaning', [0, 0, 35400, 0], false], ['equipment', [-12000, 0, 0, 0], false], ['utilities', [0, 0, 52318, 60050], true]]);
+  assert.deepEqual(f.totals, [-12000, 0, 87718, 60050]);
+  assert.equal(shekelsShort(123456), '₪1,235'); assert.equal(shekelsShort(-12000), '\u200e-₪120'); assert.equal(shekelsShort(0), '₪0'); assert.equal(shekelsShort(-40), '₪0');
+  assert.equal(changeText(7732), '▲ ₪77'); assert.equal(changeText(-35400), '▼ ₪354'); assert.equal(changeText(30), 'ללא שינוי');
+  assert.equal(bulkNote({ mails: 1, files: 1 }), 'הועברו חשבונית אחת ממייל אחד');
+  assert.equal(bulkNote({ mails: 10, files: 12, duplicates: 2 }), 'הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר היו שמורות');
+});
+
+test('month vs month: private purchases are their own line, never in the total; another currency and the unread — counted, not summed', async () => {
+  const { compareMonths, lastMonths, leftOutText } = await import('../src/features/mail-invoices/mail-invoices');
+  const row = (month: string, category: string | null, files: number, total: number, o: Record<string, number> = {}) => ({ month, category, files, total_agorot: total,
+    estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0, ...o });
+  const s = summariesFromDb([row('2027-01', 'utilities', 1, 10000), row('2027-01', 'private', 2, 25000, { estimates: 1 }),
+    row('2027-01', 'other', 3, 0, { foreign_files: 2, pending_files: 1 }), row('2026-12', 'utilities', 1, 8000), row('2026-12', 'private', 1, 5000)]);
+  const c = compareMonths(s, '2027-01');
+  assert.deepEqual(c.rows.map((r) => r.key), ['utilities'], 'private is not a row of the business');
+  assert.deepEqual(c.total, { cur: 10000, prev: 8000, diff: 2000, estimate: false }, 'the total without the private purchases');
+  assert.deepEqual(c.private, { cur: 25000, prev: 5000, diff: 20000, estimate: true });
+  assert.deepEqual(c.leftOut, { cur: { foreign: 2, pending: 1 }, prev: { foreign: 0, pending: 0 } });
+  assert.equal(leftOutText(c.leftOut.cur), '2 במטבע אחר — לא בסכום · 1 עוד בקריאה');
+  assert.equal(leftOutText(c.leftOut.prev), '');
+  assert.equal(compareMonths(summariesFromDb([row('2027-01', 'utilities', 1, 100)]), '2027-01').private, null);
+  const f = lastMonths(s, '2027-01', 2);
+  assert.deepEqual([f.totals, f.privateValues, f.leftOut], [[8000, 10000], [5000, 25000], [{ foreign: 0, pending: 0 }, { foreign: 2, pending: 1 }]]);
+  // a month with no file: "אין נתונים" (has false), not ₪0; the 4 months' total marked when a row of it is an estimate
+  assert.deepEqual(c.has, { cur: true, prev: true });
+  assert.deepEqual(compareMonths(s, '2027-02').has, { cur: false, prev: true });
+  const four = lastMonths(s, '2027-01', 4);
+  assert.deepEqual(four.has, [false, false, true, true]);
+  assert.equal(four.totalEstimate, false, 'only private has an estimate — not in the total');
+  assert.equal(lastMonths(summariesFromDb([row('2027-01', 'utilities', 1, 100, { estimates: 1 })]), '2027-01').totalEstimate, true);
+  const { fileDateText } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(fileDateText('2026-06-15', (d) => d.split('-').reverse().join('/')), '15/06/2026');
+  assert.equal(fileDateText(null, (d) => d), 'תאריך לא נקרא — בחודש הקבלה');
+  // a month of private purchases only: no row of the business, its total ₪0 — and the private line (the screen shows the table)
+  const po = compareMonths(summariesFromDb([row('2027-03', 'private', 1, 7700)]), '2027-03');
+  assert.deepEqual([po.rows, po.total.cur, po.private?.cur, po.has.cur], [[], 0, 7700, true]);
+  const pf = lastMonths(summariesFromDb([row('2027-03', 'private', 1, 7700)]), '2027-03', 4);
+  assert.deepEqual([pf.rows, pf.totals, pf.privateValues], [[], [0, 0, 0, 0], [0, 0, 0, 7700]]);
 });

@@ -7,7 +7,7 @@ import {
   gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, isInlineLogo, sniffType, summariesFromDb, summaryCsv, toMailFile,
   toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, type MailFile,
 } from '@/features/mail-invoices/mail-invoices';
-import { safeFetchPublic } from './safe-fetch';
+import { BlockedUrlError, safeFetchPublic } from './safe-fetch';
 import { SCAN_MAX_BYTES, SCAN_TYPES, readSupplierDocument, supplierDocPrompt, type ExtraKey } from './supplier-doc-reader';
 import { estimateUsd, releaseHold, spendGate } from './ai/spend';
 import { adminDb, userFromRequest } from './admin';
@@ -15,6 +15,7 @@ import { blockedFor, canUseBusiness, readBlockedFor, workBusiness } from './busi
 import { logGeneration } from './ai/ledger';
 import { SCAN_MODEL } from './ai/config';
 import { dosTime, zipWriter } from './zip-store';
+import { decodeWords, forwardedParts, isEmlAttachment, mimeFiles } from './mail-mime';
 
 /**
  * 2.161.0 — "חשבוניות מהמייל" on the server (migration 20261228009600). Resend receives the mail of the subdomain (MX on
@@ -48,6 +49,7 @@ export const FN = {
   aiFinish: 'mail_invoice_file_ai_finish',
   fileEdit: 'mail_invoice_file_edit_as',
   fileReread: 'mail_invoice_file_reread_as',
+  bulkProgress: 'mail_invoice_bulk_progress',
 } as const;
 
 export interface MailEnv {
@@ -103,15 +105,33 @@ export const resendGet = (apiKey: string): ResendGet => async (path) => {
   return { status: r.status, json: await r.json().catch(() => ({})) };
 };
 /** a file of a signed link (Resend's, any public https host): safeFetchPublic — https, a public address, size and time capped */
-export const downloadPublic = async (url: string, timeoutMs: number): Promise<Uint8Array> => {
-  const r = await safeFetchPublic(url, { maxBytes: MAX_FILE_BYTES, timeoutMs });
-  if (r.status !== 200) throw new Error(`download ${r.status}`);
+/** a download that failed: `passing` — worth another try later (5xx, 408/429, the network, the time); otherwise for good (4xx, too big, a blocked link) */
+export class DownloadError extends Error {
+  constructor(message: string, readonly passing: boolean) { super(message); this.name = 'DownloadError'; }
+}
+const PASSING_CODES = /^(ECONNRESET|ECONNREFUSED|ECONNABORTED|ETIMEDOUT|EPIPE|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|UND_ERR_[A-Z_]+)$/;
+/**
+ * Is a failed download worth another try (a 5xx, 408 / 429, the network, the time)? A 4xx, a file over the size cap or a link that
+ * is not allowed — no: it will fail the same way. An error of an unknown kind is taken as for good (a step is not held up forever).
+ */
+export function downloadPassing(e: unknown): boolean {
+  if (e instanceof DownloadError) return e.passing;
+  const x = e as any;
+  if (x instanceof BlockedUrlError) return /^(timeout|cannot resolve)/.test(String(x.message));
+  if (x?.name === 'AbortError' || x?.name === 'TimeoutError') return true;
+  const code = String(x?.code ?? x?.cause?.code ?? '');
+  return PASSING_CODES.test(code) || (x?.name === 'TypeError' && /fetch failed|network/i.test(String(x?.message)));
+}
+export const downloadPublic = async (url: string, timeoutMs: number, maxBytes = MAX_FILE_BYTES): Promise<Uint8Array> => {
+  const r = await safeFetchPublic(url, { maxBytes, timeoutMs });
+  if (r.status !== 200) throw new DownloadError(`download ${r.status}`, r.status >= 500 || r.status === 408 || r.status === 429);
   return r.bytes;
 };
 
 export interface ReceiveDeps {
   db: SupabaseClient; env: MailEnv; get: ResendGet;
-  download: (url: string) => Promise<Uint8Array>;
+  /** `maxBytes` — a forwarded mail (".eml") or a raw message may be larger than one file (EML_MAX_BYTES / RAW_MAX_BYTES) */
+  download: (url: string, maxBytes?: number) => Promise<Uint8Array>;
   /** the moment past which no new file is started (the webhook's / the timer's time budget) */
   until: number;
   now?: () => number;
@@ -224,12 +244,7 @@ export function qpDecode(q: string): string {
   chunks.push(te.encode(t.slice(from)));
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
-/**
- * "=?UTF-8?Q?…?=" / "=?UTF-8?B?…?=" in a header (the subject). The charset named in the word is not read — the bytes are taken as
- * UTF-8 (Gmail's confirmations are UTF-8; another charset gives replacement characters around the digits, never other digits).
- */
-const decodeWords = (v: string) => v.replace(/=\?[^?\s]{1,40}\?([QqBb])\?([^?\s]{0,1000})\?=/g, (_, e: string, t: string) =>
-  (e.toUpperCase() === 'B' ? Buffer.from(t, 'base64').toString('utf8') : qpDecode(t.replace(/_/g, ' '))));
+// RFC 2047 words of the subject: decodeWords (mail-mime.ts — in the word's charset when known, else UTF-8)
 const B64_LINE = /^[A-Za-z0-9+/=]+$/;
 function decodeBody(lines: string[], cte: string): string {
   let t: string;
@@ -289,9 +304,26 @@ async function keptOfMessage(db: SupabaseClient, business: string, message: stri
     if (f.provider_attachment_id) ids.add(String(f.provider_attachment_id));
     else named.add(`${text(f.filename, 255)}|${Number(f.size)}`);
   }
-  return { has: (a: { id?: unknown; filename?: unknown; size?: unknown }) =>
+  return { ids, has: (a: { id?: unknown; filename?: unknown; size?: unknown }) =>
     (typeof a.id === 'string' && ids.has(a.id.slice(0, 200))) || named.has(`${text(a.filename, 255)}|${Number(a.size)}`) };
 }
+/** 2.162.0 — forwarded mails (Gmail's "העבר כקובץ מצורף"): at most this many ".eml" attachments of one mail are opened */
+export const MAX_EML_PER_MAIL = 200;
+/** at most this many files are kept from the forwarded mails of one mail (each forwarded mail: MAX_FILES_PER_MAIL, as any mail) */
+export const MAX_BULK_FILES = 300;
+/** a header of Resend's `headers` (an object, or a list of {name, value}), case-insensitive; null when not there */
+export function headerValue(h: unknown, name: string): string | null {
+  if (!h || typeof h !== 'object') return null;
+  const want = name.toLowerCase();
+  if (Array.isArray(h)) { for (const x of h) if (x && typeof x === 'object' && String((x as any).name ?? '').toLowerCase() === want) return String((x as any).value ?? ''); return null; }
+  for (const [k, v] of Object.entries(h)) if (k.toLowerCase() === want) return Array.isArray(v) ? v.join(' ') : String(v ?? '');
+  return null;
+}
+/** an ".eml" downloaded up to this size (a mail with a 15 MB PDF is ~20 MB in base64); the raw message of a bulk forward — RAW_MAX_BYTES */
+export const EML_MAX_BYTES = 25 * 1024 * 1024;
+export const RAW_MAX_BYTES = 40 * 1024 * 1024;
+/** the id of a file inside a forwarded mail: "<the .eml's attachment id>#<its place in that mail>" (a retry finds it — kept once) */
+export const innerId = (emlId: string, n: number) => `${emlId.slice(0, 180)}#${n}`;
 /** register the mail for this business, then handle it — or not: done, over the limits, or another call's right now */
 async function registerAndProcess(inbox: { inbox_id: string; business_id: string }, d: any, emailId: string, deps: ReceiveDeps): Promise<Outcome> {
   const now = deps.now ?? Date.now;
@@ -312,7 +344,7 @@ async function registerAndProcess(inbox: { inbox_id: string; business_id: string
     // another call has it right now (its lease) — Resend tries again; received / no_file / failed (the timer's) — nothing here
     return m.status === 'processing' ? 'busy' : 'done';
   }
-  return processMessage({ id: String(m.id), business: inbox.business_id, inbox: inbox.inbox_id, emailId, from: d.from, subject: d.subject, receivedAt }, deps);
+  return processMessage({ id: String(m.id), business: inbox.business_id, inbox: inbox.inbox_id, emailId, from: d.from, subject: d.subject, receivedAt, bulk: bulkOf(m) }, deps);
 }
 
 /**
@@ -320,7 +352,10 @@ async function registerAndProcess(inbox: { inbox_id: string; business_id: string
  * only with FILE_BUDGET_MS left; the type by the bytes (sniffType); what is left out counted (skipped_files). Ends with
  * mail_invoice_message_finish. The webhook and the timer's retry both come here.
  */
-async function processMessage(msg: { id: string; business: string; inbox: string; emailId: string; from: unknown; subject: unknown; receivedAt: string },
+/** 9700: the cursor of a bulk forward — forwarded mails finished, files kept over all runs — and the mail's skipped files so far */
+interface BulkState { done: number; files: number; skipped: number }
+const bulkOf = (r: any): BulkState => ({ done: Math.max(0, Number(r?.bulk_done) || 0), files: Math.max(0, Number(r?.bulk_files) || 0), skipped: Math.max(0, Number(r?.skipped_files) || 0) });
+async function processMessage(msg: { id: string; business: string; inbox: string; emailId: string; from: unknown; subject: unknown; receivedAt: string; bulk?: BulkState },
   deps: ReceiveDeps): Promise<Outcome> {
   const { db } = deps;
   const now = deps.now ?? Date.now;
@@ -363,49 +398,170 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       return (await finish('no_file', 'gmail')) ? 'done' : 'busy';
     }
 
-    // the list now (its signed links fresh — a retry of the timer asks again)
-    const list = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}/attachments?limit=100`);
-    if (list.status < 200 || list.status >= 300) return stop('provider');
-    const all = (Array.isArray(list.json?.data) ? list.json.data : []) as any[];
-    const plan = planAttachments(all.filter((a) => typeof a?.download_url === 'string'));
-    skipped = plan.skipped.tooLarge + plan.skipped.tooMany + plan.skipped.inline;
+    // the list now (its signed links fresh — a retry of the timer asks again); paged by 100 (Resend's `after` cursor), 3 pages at most
+    const all: any[] = [];
+    let after = '';
+    for (let page = 0; page < 3; page++) {
+      const list = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}/attachments?limit=100${after ? `&after=${encodeURIComponent(after)}` : ''}`);
+      if (list.status < 200 || list.status >= 300) return stop('provider');
+      const data = (Array.isArray(list.json?.data) ? list.json.data : []) as any[];
+      all.push(...data);
+      after = typeof data[data.length - 1]?.id === 'string' ? data[data.length - 1].id : '';
+      if (list.json?.has_more !== true || !after) break;
+    }
+    const usable = all.filter((a) => typeof a?.download_url === 'string');
+    // 2.162.0: an attachment that is itself a mail (Gmail's "העבר כקובץ מצורף") is opened below — not a file of its own
+    const plan = planAttachments(usable.filter((a) => !isEmlAttachment(a)));
+    const emlAll = usable.filter((a) => isEmlAttachment(a))
+      .sort((a, b) => String(a.id ?? '').localeCompare(String(b.id ?? '')));      // one order on every try (the cursor, bulk_done)
+    const emls = emlAll.slice(0, MAX_EML_PER_MAIL);
+    // the cursor (9700): the forwarded mails before bulk_done are finished — not downloaded again; the direct attachments are
+    // counted on the first run only (a later run carries the mail's skipped files — the steps it finishes add theirs)
+    const bulk: BulkState = { ...(msg.bulk ?? { done: 0, files: 0, skipped: 0 }) };
+    const resuming = bulk.done > 0;
+    if (resuming) skipped = bulk.skipped;
+    else skipped = plan.skipped.tooLarge + plan.skipped.tooMany + plan.skipped.inline + (emlAll.length - emls.length);
     const month = monthOf(null, msg.receivedAt);
-    let stored = 0, dup = 0, limited = 0;
+    let stored = 0, dup = 0, limited = 0, bulkFiles = 0, bulkMails = 0;
     let failedReason: string | null = null;
+    const timeUp = () => deps.until - now() < FILE_BUDGET_MS;
     // a retry (Resend's, after a lease, or the timer's): the attachments this mail already kept are not downloaded again — else
     // a mail of many slow files never gets past its first ones
     const done = await keptOfMessage(db, business, msg.id);
-    for (const a of plan.keep) {
-      if (done.has(a)) { stored++; continue; }
-      if (deps.until - now() < FILE_BUDGET_MS) { failedReason = 'timeout'; break; }
-      let bytes: Uint8Array;
-      try { bytes = await deps.download(a.download_url); } catch { failedReason ??= 'download'; continue; }
+    /** one file's bytes → kept / a duplicate / left out; `quietInline` — a small inline picture of a forwarded mail is not counted */
+    const keep = async (bytes: Uint8Array, filename: unknown, meta: { content_type?: unknown; content_disposition?: unknown; content_id?: unknown },
+      attId: string | null, quietInline = false): Promise<'stored' | 'dup' | 'skip' | 'quiet' | 'limit' | 'fail'> => {
       // the bytes decide (the mail's content type is the sender's word); an inline picture this small — a logo
+      if (isInlineLogo(meta, bytes.length)) return quietInline ? 'quiet' : 'skip';
       const type = sniffType(bytes);
-      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES || isInlineLogo(a, bytes.length)) { skipped++; continue; }
+      if (!type || !KEEP_TYPES[type] || !bytes.length || bytes.length > MAX_FILE_BYTES) return 'skip';
       const sha = sha256(bytes);
       const path = `${business}/${month}/${randomUUID()}.${extOf(type)}`;
       const known = await db.rpc(FN.fileBySha, { p_business: business, p_sha256: sha });
-      if (known.error) { failedReason ??= 'storage'; continue; }
-      // a file the business has: registered without an upload (the database points this mail to it — "כפילות")
+      if (known.error) return 'fail';
+      // a file the business has: registered without an upload (the database points this mail to it — "כפילות"), never read again
       const uploaded = !known.data;
       if (uploaded) {
         const up = await db.storage.from(BUCKET).upload(path, bytes, { contentType: type, upsert: false });
-        if (up.error) { failedReason ??= 'storage'; continue; }
+        if (up.error) return 'fail';
       }
-      const args = { p_message: msg.id, p_storage_path: path, p_filename: text(a.filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha };
-      const attId = typeof a.id === 'string' && a.id ? a.id.slice(0, 200) : null;
+      const args = { p_message: msg.id, p_storage_path: path, p_filename: text(filename, 255), p_content_type: type, p_size: bytes.length, p_sha256: sha };
       let fr = await db.rpc(FN.fileRegister, attId ? { ...args, p_provider_attachment_id: attId } : args);
       // the database before provider_attachment_id: registered without it (a retry then matches by name and size)
       if (fr.error && attId && notReady(fr.error)) fr = await db.rpc(FN.fileRegister, args);
       const f = firstRow(fr.data);
       if (uploaded && (fr.error || f?.created !== true)) await db.storage.from(BUCKET).remove([path]);
-      if (fr.error || !f) { failedReason ??= 'storage'; continue; }
-      if (f.status === 'duplicate') dup++;
-      else if (f.status === 'limit' || f.status === 'refused') { limited++; break; }
-      else stored++;
+      if (fr.error || !f) return 'fail';
+      if (f.status === 'duplicate') return 'dup';
+      if (f.status === 'limit' || f.status === 'refused') return 'limit';
+      return 'stored';
+    };
+    // the direct attachments — on every run (a resumed one too: one that failed for now is tried again; the ones kept are not
+    // downloaded again). One that fails never holds up the forwarded mails: for good (4xx, too big, a blocked link) — not kept,
+    // counted; for now (5xx, the network) — once more if there is time, then the mail ends 'download' after the forwarded mails
+    // (the timer tries again). On a resumed run what was counted before is the database's (skipped_files) — not counted again.
+    let directPassing = false;
+    for (const a of plan.keep) {
+      if (done.has(a)) { stored++; continue; }
+      if (timeUp()) { failedReason = 'timeout'; break; }
+      let bytes: Uint8Array | null = null;
+      for (let t = 0; !bytes; t++) {
+        try { bytes = await deps.download(a.download_url); } catch (e) {
+          if (!downloadPassing(e)) { if (!resuming) skipped++; break; }
+          if (t >= 1 || timeUp()) { directPassing = true; break; }
+        }
+      }
+      if (!bytes) continue;
+      const r = await keep(bytes, a.filename, a, typeof a.id === 'string' && a.id ? a.id.slice(0, 200) : null);
+      if (r === 'fail') { failedReason ??= 'storage'; continue; }
+      if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'skip') { if (!resuming) skipped++; } else if (r === 'limit') { limited++; break; }
     }
-    log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
+    /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
+     *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
+    type Opened = { files: ReturnType<typeof mimeFiles>['files']; truncated: boolean } | null | 'timeout' | 'download';
+    /**
+     * The forwarded mails, one step each, from the cursor on: its files kept (a file of an earlier try found by its id), then the
+     * cursor moved with the step's counts in ONE call (mail_invoice_bulk_progress — forward only, so a step is never counted
+     * twice; a step that moves it resets the timer's tries — a re-forward of old invoices, all duplicates, still progresses).
+     * A forwarded mail that does not open (null — never downloads) is counted as not kept, and the next ones go on.
+     */
+    const steps = async (n: number, idOf: (k: number) => string, open: (k: number) => Promise<Opened>) => {
+      for (let k = bulk.done; k < n; k++) {
+        if (timeUp()) { failedReason = 'timeout'; return; }
+        const got = await open(k);
+        if (got === 'timeout' || got === 'download') { failedReason = got; return; }
+        let files = 0, dups = 0, skips = 0;
+        if (!got) skips++;
+        else {
+          if (got.truncated) skips++;                                     // "לא כל הקבצים נשמרו" — never dropped silently
+          const p = planAttachments(got.files.map((f, i) => ({ ...f, i })));
+          skips += p.skipped.tooLarge + p.skipped.tooMany;                // the inline logos of a forwarded mail: not counted
+          for (const f of p.keep) {
+            const id = innerId(idOf(k), f.i);
+            if (done.ids.has(id)) { stored++; files++; continue; }
+            if (bulk.files + files >= MAX_BULK_FILES) { skips++; continue; }   // over all the runs (bulk_files)
+            if (timeUp()) { failedReason = 'timeout'; return; }
+            const r = await keep(f.bytes, f.filename, f, id, true);
+            if (r === 'fail') { failedReason ??= 'storage'; return; }
+            if (r === 'stored') { stored++; files++; } else if (r === 'dup') { dup++; dups++; } else if (r === 'skip') skips++;
+            else if (r === 'limit') { limited++; return; }
+          }
+        }
+        // the step's files, duplicates and the files it left out — with the cursor, in one call (counted only when it moves)
+        const pr = await db.rpc(FN.bulkProgress, { p_message: msg.id, p_business: business, p_done: k + 1, p_files_added: Math.min(1000, files),
+          p_dups_added: Math.min(1000, dups), p_skips_added: Math.min(1000, skips) });
+        if (pr.error) { log(`bulk progress failed ${String(pr.error.code ?? '')}`); failedReason ??= 'storage'; return; }
+        const row = firstRow(pr.data);
+        bulk.done = Math.max(k + 1, Number(row?.bulk_done) || 0); bulk.files = Number(row?.bulk_files ?? bulk.files + files);
+        skipped += skips; bulkMails++; bulkFiles += files;
+        // the database's count is the mail's (its earlier runs too). finish SETS skipped_files (9600), so it gets the mail's total —
+        // the count it started from (the database's, on a resumed run) + this run's — never less than the database's
+        if (Number.isFinite(Number(row?.skipped_files))) skipped = Math.max(skipped, Number(row.skipped_files));
+      }
+    };
+    if (!limited && !failedReason && emls.length) {
+      const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
+      await steps(emls.length, (k) => ids[k], async (k): Promise<Opened> => {
+        // a failure for good (4xx, over the size cap, a blocked link): counted as not kept, the next ones go on. A passing one
+        // (5xx, the network): once more if there is time; then the run stops here ('download') and the timer tries again
+        for (let t = 0; ; t++) {
+          try { return mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch (e) {
+            if (!downloadPassing(e)) return null;
+            if (t >= 1) return 'download';
+            if (timeUp()) return 'timeout';
+          }
+        }
+      });
+    }
+    // nothing listed at all: the forwarded mails may be only in the raw message (Resend's list of message/rfc822 parts is not known
+    // — STATUS lists it to check). Only files INSIDE a forwarded mail are taken, each forwarded mail read on its own (its limits).
+    if (!all.length && !failedReason) {
+      const r = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}`);
+      if (r.status < 200 || r.status >= 300) return stop('provider');
+      const j: any = r.json?.data && typeof r.json.data === 'object' ? { ...r.json.data, ...r.json } : (r.json ?? {});
+      const ct = headerValue(j.headers, 'content-type');
+      // a mail of parts with none listed is a sign of a forward; no Content-Type known — tried once; a plain text mail — not
+      const forwardSign = ct !== null && /multipart\/(mixed|report)/i.test(ct);
+      if (typeof j.raw?.download_url === 'string' && (ct === null || forwardSign)) {
+        let raw: Uint8Array | null = null;
+        // two tries in the run (a passing 5xx of the file host); then a mail of parts waits for the timer, a plain one is "no file"
+        for (let t = 0; t < 2 && !raw && !timeUp(); t++) { try { raw = await deps.download(j.raw.download_url, RAW_MAX_BYTES); } catch { raw = null; } }
+        if (raw) {
+          const fw = forwardedParts(raw);
+          raw = null;                                                     // the parts are copies — the raw message can go
+          if (fw.truncated && !resuming) skipped++;
+          await steps(fw.parts.length, (k) => `raw${k + 1}`, async (k) => {
+            const got = mimeFiles(fw.parts[k]);
+            fw.parts[k] = new Uint8Array();                               // read — released
+            return got;
+          });
+        } else if (forwardSign) failedReason = 'download';             // clearly a mail of parts: the timer tries again
+        // otherwise (no sign): a plain mail with no file — "no file", as before
+      }
+    }
+    if (directPassing) failedReason ??= 'download';
+    log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${bulkMails ? `, ${bulkMails} forwarded mail(s) with ${bulkFiles} file(s)` : ''}`
+      + `${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
     if (limited) return 'done';                                   // the database marked the mail failed / 'limit'
     if (failedReason) return stop(failedReason);
     // stored, a duplicate, or this mail's own files of an earlier try: received; nothing usable — no_file
@@ -421,12 +577,12 @@ async function processMessage(msg: { id: string; business: string; inbox: string
  * The timer's retry of mails that did not finish (a passing failure, or 'processing' after its lease — the server was stopped):
  * mail_invoice_messages_claim leases them (3 tries at most), and each is handled again with a fresh list of its attachments.
  */
-export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null; get?: ResendGet; download?: (url: string) => Promise<Uint8Array>;
+export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null; get?: ResendGet; download?: (url: string, maxBytes?: number) => Promise<Uint8Array>;
   until: number; now?: () => number; limit?: number }): Promise<{ skipped?: string; done: number; stopped: number }> {
   const now = o.now ?? Date.now;
   if (!o.env) return { skipped: 'not_configured', done: 0, stopped: 0 };
   if (o.until - now() < FILE_BUDGET_MS) return { skipped: 'time', done: 0, stopped: 0 };
-  const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u) => downloadPublic(u, 15_000)), until: o.until, now };
+  const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u, max) => downloadPublic(u, 15_000, max)), until: o.until, now };
   let done = 0, stopped = 0;
   // one mail at a time, and only while there is time to work on it — a claim is a try (3 at most): never spent on no download
   for (let k = 0; k < (o.limit ?? 3) && o.until - now() >= FILE_BUDGET_MS; k++) {
@@ -437,9 +593,9 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
     }
     const c = (Array.isArray(data) ? data : [])[0] as any;
     if (!c) break;
-    const { data: row } = await db.from('mail_invoice_messages').select('from_addr, subject, received_at').eq('business_id', c.business_id).eq('id', c.id).maybeSingle();
+    const { data: row } = await db.from('mail_invoice_messages').select('*').eq('business_id', c.business_id).eq('id', c.id).maybeSingle();
     const r = await processMessage({ id: String(c.id), business: String(c.business_id), inbox: String(c.inbox_id), emailId: String(c.provider_email_id),
-      from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()) }, deps);
+      from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()), bulk: bulkOf(row) }, deps);
     if (r === 'done') done++; else stopped++;
   }
   if (done || stopped) log(`retried ${done + stopped} mail(s): ${done} done`);
@@ -451,7 +607,7 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
 export const MAIL_EXTRA_KEYS: ExtraKey[] = [
   { key: 'currency', shape: 'string | null', note: 'the ISO 4217 code of the total\'s currency (₪ / ש"ח / NIS = "ILS")' },
   { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')}`,
-    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; "other" when none fits (a utility bill — gas, electricity, water, phone, internet — is "other")` },
+    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; a utility bill — electricity, water, gas, phone, internet, arnona (municipal tax) — is "utilities"; "other" when none fits` },
 ];
 export const AI_PER_RUN = 4;
 /** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */
@@ -612,8 +768,13 @@ export async function readSummaries(db: SupabaseClient, user: string, business: 
   const { data, error } = await db.rpc(FN.summary, { p_user: user, p_business: business });
   if (error) return { summaries: [], error };
   const summaries = summariesFromDb(data);
-  // until the database's summary does it (a follow-up migration — asked): Gmail's confirmations are not "mails without a file",
-  // and the files not read yet are counted apart ("בקריאה…" — their month may still change)
+  const rows = (Array.isArray(data) ? data : []) as any[];
+  // 9700 on the database: its summary leaves Gmail's confirmations out and counts the files not read yet (pending_files)
+  if (!rows.length || rows.some((r) => r && r.pending_files !== undefined)) {
+    return { summaries: summaries.filter((m) => m.count || m.hidden || m.noFile || m.failed || m.pending), error: null };
+  }
+  // before 9700: Gmail's confirmations are not "mails without a file", and the files not read yet are counted apart ("בקריאה…" —
+  // their month may still change)
   const [gm, pend] = await Promise.all([
     db.from('mail_invoice_messages').select('received_at').eq('business_id', business).eq('status', 'no_file').eq('reason', 'gmail').limit(1000),
     db.from('mail_invoice_files').select('month').eq('business_id', business).eq('ai_status', 'pending').eq('hidden', false).limit(5000),
@@ -634,9 +795,11 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
   if (files.error) return { error: files.error };
   const { from, to } = monthRange(month);
   const msgs = await db.from('mail_invoice_messages').select('*')
-    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').or('reason.is.null,reason.neq.gmail').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
+    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0,bulk_done.gt.0').or('reason.is.null,reason.neq.gmail').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
   if (msgs.error) return { error: msgs.error };
-  return { files: files.rows.map(toMailFile), messages: (msgs.data ?? []).map(toMailMessage), error: null };
+  // 2.162.0: a bulk forward is listed by its cursor (bulk_done) — its counts are the mail's columns (toMailMessage)
+  const messages = (msgs.data ?? []).map(toMailMessage);
+  return { files: files.rows.map(toMailFile), messages, error: null };
 }
 
 // ---- the ZIP of a month ------------------------------------------------------------------------------------------------------

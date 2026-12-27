@@ -12,8 +12,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { FakeSupabase } from './e2e/fake-supabase';
-import { mailServerDb, type Bucket } from './mail-invoices-model';
-import { MAIL_TEXT_MAX, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
+import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
+import { PDF, message } from './mail-eml-fixture';
+import { EML_MAX_BYTES, MAIL_TEXT_MAX, RAW_MAX_BYTES, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
 const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
@@ -112,7 +113,8 @@ test('the webhook: a retry is the same mail; the same file in another mail is a 
 test('the webhook: an unfinished mail (download failed) is "failed" for the timer; the timer finishes it with a fresh list (3 tries)', async () => {
   const code = await open();
   const ok = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
-  const broken = { ...ok, download: async () => { throw new Error('download'); } };
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const broken = { ...ok, download: async () => { throw new DownloadError('download 503', true); } };   // the file host down for now
   const a = await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...broken, until: Date.now() + 30_000 });
   // round 2: the failure is kept — the timer tries again (Resend is not asked to)
   assert.equal(a.status, 200);
@@ -125,7 +127,8 @@ test('the webhook: an unfinished mail (download failed) is "failed" for the time
   const t = await retryMessages(db, { env: ENV, get: ok.get, download: ok.download, until: Date.now() + 30_000 });
   assert.deepEqual([t.done, t.stopped], [1, 0]);
   assert.ok(ok.calls.slice(before).some((c) => c.startsWith('/emails/receiving/em_1/attachments')), 'a fresh list of the attachments (new signed links)');
-  assert.deepEqual([m.status, m.retry_attempts, tables.mail_invoice_files.length], ['received', 1, 1]);
+  // 9700: the claim counted a try (1), and the file it kept is progress — the tries start again (register resets them)
+  assert.deepEqual([m.status, m.retry_attempts, tables.mail_invoice_files.length], ['received', 0, 1]);
   assert.deepEqual((await retryMessages(db, { env: ENV, get: ok.get, download: ok.download, until: Date.now() + 30_000 })), { done: 0, stopped: 0 }, 'nothing left');
   // Resend did not answer: failed / provider — and after 3 tries the timer stops (the screen says to send it again)
   const r500 = resend({ em_3: { status: 500 } });
@@ -599,9 +602,9 @@ test('files not read yet: counted per month ("בקריאה…"), with no amount;
   const files = await twoFiles();
   let j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending, s.totalAgorot]), [['2026-12', 2, 2, 0]]);
-  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'גז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS' });
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'גז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
-  assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'other', 52318], ['2026-06', 'other', 52318]], 'a gas bill — "other", its month');
+  assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'utilities', 52318], ['2026-06', 'utilities', 52318]], 'a gas bill — "חשבונות שוטפים" (2.162.0), its month');
   j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending ?? 0]), [['2026-06', 2, 0]]);
 });
@@ -664,9 +667,9 @@ test('editing a file "בקריאה…" (final review): only what the person fill
   assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month, a.ai_status], ['גז דמו', null, null, null, '2026-12', 'pending'], 'stays in the month received, unread');
   assert.deepEqual(a.edited_fields, ['supplier'], 'only the supplier is locked');
   // (2) the form opened on the other file while it was pending; the AI reads both before the person saves
-  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'other' });
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
-  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'other', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'utilities', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
   const { isEstimate, toMailFile } = await import('../src/features/mail-invoices/mail-invoices');
   assert.equal(isEstimate(toMailFile(a)), true, 'the AI\'s values — still "הערכה"');
   // the form of b still shows blanks (opened before the reading); the person changes only the category
@@ -681,4 +684,283 @@ test('editing a file "בקריאה…" (final review): only what the person fill
   assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, category: 'business', supplier: 'אמישראגז דמו', docDate: '2026-06-15', total: '523.18', currency: 'ILS' }))).status, 200);
   assert.deepEqual(b.edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
   assert.equal(isEstimate(toMailFile(b)), false);
+});
+
+
+// ---- 2.162.0: old invoices — Gmail's "העבר כקובץ מצורף" (one mail, the selected mails attached as .eml) --------------------------
+const emlBytes = (s: string) => new Uint8Array(Buffer.from(s, 'utf8'));
+const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+test('a bulk forward: each forwarded mail opened, its invoices kept one by one (Hebrew names); one the archive had — not kept or read again', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const code = await open();
+  const r0 = resend({ em_0: { atts: [{ filename: 'b.pdf', content_type: 'application/pdf', bytes: PDF_B }] } });
+  await receive(event('em_0', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r0, until: Date.now() + 30_000 });
+  const fileB = tables.mail_invoice_files[0];
+  const he = encodeURIComponent('חשבונית חשמל.pdf');
+  const r = resend({ em_b: { atts: [
+    { filename: 'חשבונית חשמל.eml', content_type: 'message/rfc822', bytes: emlBytes(message('חשבונית חשמל', [{ type: 'text/plain', text: 'מצורפת' },
+      { type: 'application/pdf', disposition: `attachment; filename*=UTF-8''${he}`, bytes: PDF('electric') }, { type: 'image/png', disposition: 'inline', cid: 'logo', bytes: PNG }])) },
+    { filename: 'again.eml', content_type: 'message/rfc822', bytes: emlBytes(message('again', [{ type: 'application/pdf', disposition: 'attachment; filename="b.pdf"', bytes: PDF_B }])) },
+    { filename: 'text.eml', content_type: 'message/rfc822', bytes: emlBytes(message('text only', [{ type: 'text/plain', text: 'no invoice' }])) },
+    { filename: 'water.eml', content_type: 'application/octet-stream', bytes: emlBytes(message('water', [{ type: 'application/pdf', disposition: 'attachment; filename="w1.pdf"', bytes: PDF('water 1') },
+      { type: 'image/jpeg', disposition: 'attachment; filename="w2.jpg"', bytes: JPG }])) },
+  ] } });
+  const maxes: (number | undefined)[] = [];
+  const download = async (u: string, max?: number) => { maxes.push(max); return r.download(u); };
+  logs.length = 0;
+  const res = await receive(event('em_b', [`${code}@${DOMAIN}`], { subject: 'Fwd: 4 חשבוניות' }), { db, env: ENV, get: r.get, download, until: Date.now() + 30_000 });
+  assert.equal(res.status, 200);
+  const m = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_b');
+  const mine = tables.mail_invoice_files.filter((f) => f.message_id === m.id);
+  assert.deepEqual(mine.map((f) => [f.provider_attachment_id, f.filename, f.content_type]),
+    [['att_0#0', 'חשבונית חשמל.pdf', 'application/pdf'], ['att_3#0', 'w1.pdf', 'application/pdf'], ['att_3#1', 'w2.jpg', 'image/jpeg']]);
+  assert.deepEqual([m.status, m.skipped_files, m.duplicate_file_ids], ['received', 0, [fileB.id]], 'a small inline logo of a forwarded mail is not "not kept"');
+  assert.equal(tables.mail_invoice_files.length, 4, 'b.pdf once'); assert.equal(bucket.size, 4, 'never uploaded twice');
+  assert.ok(mine.every((f) => f.ai_status === 'pending' && f.month === '2026-12'), 'the month received until read');
+  assert.deepEqual(maxes, [EML_MAX_BYTES, EML_MAX_BYTES, EML_MAX_BYTES, EML_MAX_BYTES], 'each .eml downloaded with its own size cap');
+  // every forwarded mail is a step of the cursor (the text-only one too); its files — the ones kept new
+  assert.ok(logs.some((l) => /3 stored, 1 duplicate\(s\), 0 skipped, 4 forwarded mail\(s\) with 3 file\(s\)/.test(l)), logs.join(' | '));
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [4, 3, 1], 'the cursor and its counts — the mail\'s columns (9700)');
+  assert.ok(!logs.join('\n').match(/חשמל|w1\.pdf|water|Fwd/), 'no name or subject in the log');
+  // the month: "הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר הייתה שמורה" — from the columns
+  const j = await (await GET(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices?month=2026-12'))).json() as any;
+  const row = j.messages.find((x: any) => x.id === m.id);
+  assert.deepEqual(row.bulk, { mails: 4, files: 3, duplicates: 1 });
+  const { bulkNote } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(bulkNote(row.bulk), 'הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר הייתה שמורה');
+  // Resend tries the same event again: nothing new, nothing counted twice
+  await receive(event('em_b', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_files.length, 4);
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [4, 3, 1]);
+});
+
+test('a bulk forward that runs out of time: the timer goes on from the cursor (bulk_done) — none downloaded or kept twice', async () => {
+  const code = await open();
+  const atts = ['X', 'Y', 'Z', 'W'].map((n) => ({ filename: `${n}.eml`, content_type: 'message/rfc822',
+    bytes: emlBytes(message(n, [{ type: 'application/pdf', disposition: `attachment; filename="${n}.pdf"`, bytes: PDF(`invoice ${n}`) }])) }));
+  const r = resend({ em_t: { atts } });
+  let t = 1_000_000;
+  const got: string[] = [];
+  const download = async (u: string) => { got.push(u.split('/').pop()!); t += 15_000; return r.download(u); };
+  await receive(event('em_t', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 50_000 });
+  const m = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_t');
+  assert.deepEqual([m.status, m.reason], ['failed', 'timeout']);
+  assert.deepEqual(tables.mail_invoice_files.map((f) => f.provider_attachment_id), ['att_0#0', 'att_1#0']);
+  assert.deepEqual(got, ['0', '1', '2']);
+  // Z was downloaded but its file not kept (the time): the cursor is after Y — X and Y finished, their counts in
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [2, 2, 0]);
+  got.length = 0;
+  const done = await retryMessages(db, { env: ENV, get: r.get, download, now: () => t, until: t + 200_000 });
+  assert.deepEqual(done, { done: 1, stopped: 0 });
+  assert.deepEqual(got, ['2', '3'], 'X and Y are finished (the cursor) — not downloaded again');
+  assert.deepEqual(tables.mail_invoice_files.map((f) => f.provider_attachment_id), ['att_0#0', 'att_1#0', 'att_2#0', 'att_3#0']);
+  assert.equal(m.status, 'received');
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [4, 4, 0]);
+});
+
+test('nothing in the list: forwarded mails only in the raw message — only the files INSIDE them are taken', async () => {
+  const code = await open();
+  const raw = message('Fwd', [{ type: 'application/pdf', disposition: 'attachment; filename="top.pdf"', bytes: PDF('top level — not forwarded') },
+    { type: 'message/rfc822', raw: `Content-Type: message/rfc822\r\n\r\n${message('one', [{ type: 'application/pdf', disposition: 'attachment; filename="one.pdf"', bytes: PDF('one') }], 'b-1')}` },
+    { type: 'message/rfc822', raw: `Content-Type: message/rfc822\r\n\r\n${message('two', [{ type: 'application/pdf', disposition: 'attachment; filename="two.pdf"', bytes: PDF('two') }], 'b-2')}` }]);
+  const maxes: (number | undefined)[] = [];
+  const get = async (p: string) => p.endsWith('/attachments?limit=100') ? { status: 200, json: { data: [] } }
+    : { status: 200, json: { object: 'email', raw: { download_url: 'https://files.resend.example/raw/em_r', expires_at: '2099-01-01T00:00:00Z' } } };
+  const download = async (u: string, max?: number) => { maxes.push(max); if (!u.endsWith('/raw/em_r')) throw new Error('download'); return emlBytes(raw); };
+  await receive(event('em_r', [`${code}@${DOMAIN}`]), { db, env: ENV, get, download, until: Date.now() + 30_000 });
+  assert.deepEqual(tables.mail_invoice_files.map((f) => [f.provider_attachment_id, f.filename]), [['raw1#0', 'one.pdf'], ['raw2#0', 'two.pdf']]);
+  assert.deepEqual(maxes, [RAW_MAX_BYTES]);
+  assert.equal(tables.mail_invoice_messages[0].status, 'received');
+  // a plain mail with no file and no forwarded mail: still "no file"
+  const plain = async (p: string) => p.endsWith('/attachments?limit=100') ? { status: 200, json: { data: [] } } : { status: 200, json: { object: 'email', raw: null } };
+  await receive(event('em_p', [`${code}@${DOMAIN}`]), { db, env: ENV, get: plain, download, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_p').status, 'no_file');
+});
+
+test('before migration 9700 (a summary of nine columns): the server leaves Gmail\'s confirmations out and counts the unread itself', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  mailModel.v9700 = false;
+  try {
+    await asIn(OWNER);
+    const code = await open();
+    const get = async () => ({ status: 200, json: { text: 'Confirmation code: 111222333', headers: {} } });
+    await receive(event('em_g', [`${code}@${DOMAIN}`], { from: 'Gmail Team <forwarding-noreply@google.com>', subject: 'Gmail Forwarding Confirmation' }),
+      { db, env: ENV, get, download: async () => enc(''), until: Date.now() + 30_000 });
+    await twoFiles();
+    const j = await (await GET(asUser(OWNER))).json() as any;
+    assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.noFile, s.pending]), [['2026-12', 2, 0, 2]]);
+  } finally { mailModel.v9700 = true; }
+});
+
+// ---- 2.162.0 review: the cursor of a bulk forward (9700), the raw message per forwarded mail ---------------------------------
+const fwdPart = (subject: string, n: number, b: string) => ({ type: 'x', raw: `Content-Type: message/rfc822\r\n\r\n${message(subject,
+  Array.from({ length: n }, (_, k) => ({ type: 'application/pdf', disposition: `attachment; filename="${b}-${k}.pdf"`, bytes: PDF(`${b} ${k}`) })), `b-${b}`)}` });
+const rawGet = (headers: Record<string, string> | null) => async (p: string) => p.includes('/attachments')
+  ? { status: 200, json: { data: [] } } : { status: 200, json: { object: 'email', headers, raw: { download_url: 'https://files.resend.example/raw/x' } } };
+
+test('the cursor (mail_invoice_bulk_progress): forward only, a step counted once, another business refused, its limits', async () => {
+  const code = await open();
+  await receive(event('em_c', [`${code}@${DOMAIN}`]), { db, env: ENV, ...resend({ em_c: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } }), until: Date.now() + 30_000 });
+  const m = tables.mail_invoice_messages[0];
+  m.retry_attempts = 2;
+  const step = (done: number, files: number, dups: number, business = BIZ, skips = 0) => db.rpc('mail_invoice_bulk_progress',
+    { p_message: m.id, p_business: business, p_done: done, p_files_added: files, p_dups_added: dups, p_skips_added: skips });
+  assert.deepEqual((await step(3, 2, 1, BIZ, 2)).data, { id: m.id, bulk_done: 3, bulk_files: 2, bulk_duplicates: 1, retry_attempts: 0, advanced: true, skipped_files: 2 });
+  assert.equal((await step(3, 2, 1, BIZ, 2)).data.advanced, false, 'the same step again (its answer lost) — not counted twice');
+  assert.equal(m.skipped_files, 2, 'its skips not counted twice either');
+  assert.equal((await step(2, 5, 5)).data.bulk_files, 2, 'never back');
+  assert.equal((await step(4, 0, 9)).data.bulk_duplicates, 10, 'all duplicates — still progress');
+  assert.equal((await step(5, 0, 0, 'b0000000-0000-4000-8000-0000000000ff')).error?.code, '42501');
+  assert.equal((await step(1001, 0, 0)).error?.code, '22023');
+  assert.equal((await step(5, 1001, 0)).error?.code, '22023');
+  assert.equal((await step(5, 0, 0, BIZ, 1001)).error?.code, '22023');
+  assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates, m.skipped_files], [4, 2, 10, 2]);
+});
+
+test('the raw message: each forwarded mail by its own limits (20 files each), the rest counted "not kept" — none dropped silently', async () => {
+  const code = await open();
+  const raw = emlBytes(message('Fwd', [fwdPart('one', 25, 'p'), fwdPart('two', 25, 'q'), fwdPart('three', 3, 'r')]));
+  await receive(event('em_rl', [`${code}@${DOMAIN}`]), { db, env: ENV, get: rawGet(null), download: async () => raw, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.equal(tables.mail_invoice_files.length, 43, '20 + 20 + 3 — not 60 for the whole raw message');
+  assert.deepEqual([m.status, m.skipped_files, m.bulk_done, m.bulk_files], ['received', 10, 3, 43]);
+  assert.ok(tables.mail_invoice_files.some((f) => f.provider_attachment_id === 'raw3#2'));
+});
+
+test('a forwarded mail of more files than are read (60): "not kept" is counted, in the list and in the raw message', async () => {
+  const code = await open();
+  const big = emlBytes(message('many', Array.from({ length: 70 }, (_, k) => ({ type: 'application/pdf', disposition: `attachment; filename="${k}.pdf"`, bytes: PDF(`m${k}`) }))));
+  await receive(event('em_big', [`${code}@${DOMAIN}`]), { db, env: ENV, ...resend({ em_big: { atts: [{ filename: 'many.eml', content_type: 'message/rfc822', bytes: big }] } }), until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.equal(tables.mail_invoice_files.length, 20);
+  assert.ok(m.skipped_files >= 41, `skipped ${m.skipped_files}: the 40 over 20 of the 60 read, and the ones not read`);
+});
+
+test('no attachment listed and the raw message does not download: a mail of parts — failed for the timer; a plain one — "no file"', async () => {
+  const code = await open();
+  const broken = async () => { throw new Error('download'); };
+  const downloads: string[] = [];
+  const counted = async (u: string) => { downloads.push(u); throw new Error('download'); };
+  await receive(event('em_mp', [`${code}@${DOMAIN}`]), { db, env: ENV, get: rawGet({ 'Content-Type': 'multipart/mixed; boundary="x"' }), download: broken, until: Date.now() + 30_000 });
+  await receive(event('em_tx', [`${code}@${DOMAIN}`]), { db, env: ENV, get: rawGet({ 'content-type': 'text/plain; charset=utf-8' }), download: counted, until: Date.now() + 30_000 });
+  assert.equal(downloads.length, 0, 'a plain text mail: the raw message is not fetched');
+  await receive(event('em_nh', [`${code}@${DOMAIN}`]), { db, env: ENV, get: rawGet(null), download: counted, until: Date.now() + 30_000 });
+  assert.equal(downloads.length, 2, 'no Content-Type known: tried (twice in the run — a passing 5xx), then "no file"');
+  const st = (id: string) => { const x = tables.mail_invoice_messages.find((y) => y.provider_email_id === id); return [x.status, x.reason]; };
+  assert.deepEqual([st('em_mp'), st('em_tx'), st('em_nh')], [['failed', 'download'], ['no_file', null], ['no_file', null]]);
+});
+
+test('the files of one bulk forward: the cap counts the files kept on earlier runs (bulk_files)', async () => {
+  const code = await open();
+  const atts = [1, 2, 3].map((i) => ({ filename: `${i}.eml`, content_type: 'message/rfc822', bytes: emlBytes(message(`m${i}`, [{ type: 'application/pdf', disposition: `attachment; filename="${i}.pdf"`, bytes: PDF(`cap ${i}`) }])) }));
+  const r = resend({ em_cap: { atts } });
+  await receive(event('em_cap', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, get: async () => ({ status: 500, json: null }), until: Date.now() + 30_000 });
+  const m = tables.mail_invoice_messages[0];
+  const { MAX_BULK_FILES } = await import('../src/lib/server/mail-invoices');
+  m.bulk_files = MAX_BULK_FILES - 1;                              // as if earlier runs kept all but one
+  await retryMessages(db, { env: ENV, get: r.get, download: r.download, until: Date.now() + 30_000 });
+  assert.deepEqual([tables.mail_invoice_files.length, m.status, m.skipped_files, m.bulk_files], [1, 'received', 2, MAX_BULK_FILES]);
+});
+
+// ---- re-review of 30ea7a1: skips kept with the cursor; a passing download stops, one for good is passed ----------------------
+const emlOf = (i: number) => ({ filename: `${i}.eml`, content_type: 'message/rfc822', bytes: emlBytes(message(`m${i}`, [{ type: 'application/pdf', disposition: `attachment; filename="${i}.pdf"`, bytes: PDF(`rr ${i}`) }])) });
+
+test('a .eml that fails for good (404, over the size cap): counted as not kept with the cursor, the next ones go on', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const { BlockedUrlError } = await import('../src/lib/server/safe-fetch');
+  const code = await open();
+  const r = resend({ em_g: { atts: [0, 1, 2, 3].map(emlOf) } });
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!);
+    if (u.endsWith('/1')) throw new DownloadError('download 404', false);
+    if (u.endsWith('/2')) throw new BlockedUrlError('file too large');
+    return r.download(u); };
+  await receive(event('em_g', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1', '2', '3'], 'a failure for good is not tried twice');
+  assert.deepEqual([m.status, m.bulk_done, m.bulk_files, m.skipped_files, tables.mail_invoice_files.length], ['received', 4, 2, 2, 2]);
+});
+
+test('a .eml that fails for now (503, the network): once more, then the run stops — the cursor stays, the timer goes on from it', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_n: { atts: [0, 1, 2].map(emlOf) } });
+  let down = true;
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!);
+    if (down && u.endsWith('/1')) throw Object.assign(new Error('socket'), { code: 'ECONNRESET' });
+    if (down && u.endsWith('/2')) throw new DownloadError('download 503', true);
+    return r.download(u); };
+  await receive(event('em_n', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1', '1'], 'tried twice, then stopped — the third not started');
+  assert.deepEqual([m.status, m.reason, m.bulk_done, m.skipped_files], ['failed', 'download', 1, 0]);
+  down = false; tries.length = 0;
+  await retryMessages(db, { env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  assert.deepEqual(tries, ['1', '2'], 'from the cursor');
+  assert.deepEqual([m.status, m.bulk_done, tables.mail_invoice_files.length, m.skipped_files], ['received', 3, 3, 0]);
+});
+
+test('a passing failure with no time left for the second try: stops with "timeout", the cursor does not move', async () => {
+  const code = await open();
+  const r = resend({ em_tt: { atts: [0, 1].map(emlOf) } });
+  let t = 1_000_000;
+  const download = async (u: string) => { t += 16_000; if (u.endsWith('/1')) throw new (await import('../src/lib/server/mail-invoices')).DownloadError('download 502', true); return r.download(u); };
+  await receive(event('em_tt', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 50_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.reason, m.bulk_done], ['failed', 'timeout', 1]);
+});
+
+test('the skips of a resumed bulk forward: kept with each step, never written smaller by a later run', async () => {
+  const code = await open();
+  const big = (i: number) => ({ filename: `${i}.eml`, content_type: 'message/rfc822', bytes: emlBytes(message(`b${i}`,
+    Array.from({ length: 22 }, (_, k) => ({ type: 'application/pdf', disposition: `attachment; filename="${k}.pdf"`, bytes: PDF(`sk ${i} ${k}`) })))) });
+  const r = resend({ em_s: { atts: [0, 1, 2].map(big) } });
+  let t = 1_000_000;
+  const download = async (u: string) => { t += 15_000; return r.download(u); };
+  // the first run: one .eml (2 over the 20 of a mail), then out of time
+  await receive(event('em_s', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 36_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual([m.status, m.bulk_done, m.skipped_files], ['failed', 1, 2]);
+  await retryMessages(db, { env: ENV, get: r.get, download, now: () => t, until: t + 200_000 });
+  assert.deepEqual([m.status, m.bulk_done, m.skipped_files, tables.mail_invoice_files.length], ['received', 3, 6, 60]);
+});
+
+test('which failures are for now: 5xx / 408 / 429, the network, the time — not a 4xx, too big or a blocked link', async () => {
+  const { DownloadError, downloadPassing } = await import('../src/lib/server/mail-invoices');
+  const { BlockedUrlError } = await import('../src/lib/server/safe-fetch');
+  for (const e of [new DownloadError('download 500', true), new BlockedUrlError('timeout'), new BlockedUrlError('cannot resolve x.example'),
+    Object.assign(new Error('x'), { code: 'ETIMEDOUT' }), Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })]) assert.equal(downloadPassing(e), true, e.message);
+  for (const e of [new DownloadError('download 404', false), new BlockedUrlError('file too large'), new BlockedUrlError('host not allowed: x'), new Error('download')]) assert.equal(downloadPassing(e), false, e.message);
+});
+
+test('a direct attachment that fails for good (404) beside a forwarded mail: counted, the forwarded mail kept, the mail received', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_d: { atts: [{ filename: 'gone.pdf', content_type: 'application/pdf', bytes: PDF('gone') }, emlOf(7)] } });
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!); if (u.endsWith('/0')) throw new DownloadError('download 404', false); return r.download(u); };
+  await receive(event('em_d', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1'], 'not tried twice');
+  assert.deepEqual([m.status, m.reason, m.skipped_files, tables.mail_invoice_files.length], ['received', null, 1, 1]);
+});
+
+test('a direct attachment that fails for now: the forwarded mails still kept; the mail waits for the timer, which tries only it again', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_dn: { atts: [{ filename: 'later.pdf', content_type: 'application/pdf', bytes: PDF('later') }, emlOf(8), emlOf(9)] } });
+  let down = true;
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!); if (down && u.endsWith('/0')) throw new DownloadError('download 503', true); return r.download(u); };
+  await receive(event('em_dn', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '0', '1', '2']);
+  assert.deepEqual([m.status, m.reason, m.bulk_done, tables.mail_invoice_files.length, m.skipped_files], ['failed', 'download', 2, 2, 0]);
+  down = false; tries.length = 0;
+  await retryMessages(db, { env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  assert.deepEqual(tries, ['0'], 'the forwarded mails are finished (the cursor)');
+  assert.deepEqual([m.status, tables.mail_invoice_files.length, m.skipped_files], ['received', 3, 0]);
 });

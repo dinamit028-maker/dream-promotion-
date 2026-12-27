@@ -16,6 +16,7 @@ import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { FakeSupabase, session, type Tables } from './fake-supabase';
 import { mailServerDb, type Bucket } from '../mail-invoices-model';
+import { PDF, message } from '../mail-eml-fixture';
 
 const ROOT = path.resolve(__dirname, '../..');
 const PORT = Number(process.env.E2E_MAIL_PORT ?? 3271);
@@ -29,6 +30,7 @@ const DESK = { width: 1280, height: 900 };
 const DOMAIN = 'invoices.example.test';
 const TODAY = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 const MONTH = TODAY.slice(0, 7);
+const PREV = (([y, m]) => (m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`))(MONTH.split('-').map(Number));
 const enc = (s: string) => new TextEncoder().encode(s);
 
 function seed(): Tables {
@@ -379,6 +381,52 @@ async function main() {
       await p.getByRole('list', { name: 'חודשים' }).getByRole('button').first().click();
       await p.getByTestId('mail-file').first().getByRole('button', { name: 'עריכה' }).waitFor();
       await shot(p, 'editor-month-desktop');
+    });
+
+    await step('2.162.0 — old invoices: the help; a bulk forward ("העבר כקובץ מצורף") — each invoice kept, "חשבונות שוטפים", month vs month', async () => {
+      const eml = (name: string, s: string) => ({ filename: `${name}.eml`, content_type: 'message/rfc822',
+        bytes: new Uint8Array(Buffer.from(message(name, [{ type: 'text/plain', text: 'מצורפת חשבונית' }, { type: 'application/pdf', disposition: `attachment; filename="${name}.pdf"`, bytes: PDF(s) }]), 'utf8')) });
+      await arrive('em_bulk', address, [eml('חשמל', 'electric'), eml('מים', 'water')], { subject: 'Fwd: חשבוניות' });
+      const kept = (tables.mail_invoice_files as Record<string, any>[]).filter((f) => String(f.provider_attachment_id ?? '').includes('#'));
+      assert.equal(kept.length, 2, 'two invoices from two forwarded mails');
+      aiSays({ supplierName: 'חברת החשמל דמו', docDate: `${PREV}-05`, total: 400, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
+      await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000, limit: 1 });
+      aiSays({ supplierName: 'תאגיד המים דמו', docDate: `${MONTH}-01`, total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
+      await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000, limit: 1 });
+      assert.deepEqual(kept.map((f) => [f.category, f.month]).sort(), [['utilities', MONTH], ['utilities', PREV]].sort());
+      for (const [vp, name] of [[PHONE, 'phone'], [DESK, 'desktop']] as const) {
+        const p = await open('owner', vp);
+        await screen(p);
+        // the help for old invoices (the owner's card): Gmail's steps
+        await p.getByText('איך מכניסים חשבוניות ישנות').click();
+        assert.match(await p.getByTestId('mail-old-help').innerText(), /העבר כקובץ מצורף[\s\S]*הכתובת של העסק/);
+        // month vs month: "חשבונות שוטפים" — this month against the one before, ▲ (more spent)
+        const cmp = p.getByTestId('mail-compare');
+        await cmp.waitFor();
+        await cmp.scrollIntoViewIfNeeded();
+        const row = cmp.getByRole('row', { name: /חשבונות שוטפים/ });
+        assert.match(await row.innerText(), /₪523[\s\S]*₪400[\s\S]*▲ ₪123/);
+        await cmp.getByText('4 חודשים').click();
+        const four = await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).innerText();
+        assert.match(four, /חשבונות שוטפים/);
+        // the months before the archive: "—" (said "אין נתונים" to a screen reader) in the total, never ₪0 — and the total marked
+        assert.match(four, /סה״כ\*\s+—\s*אין נתונים/);
+        assert.ok(await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).locator('[aria-hidden="true"]', { hasText: '—' }).first().isVisible());
+        assert.match(await cmp.getByTestId('mail-compare-total').innerText(), /סה״כ\*/);
+        assert.match(await cmp.innerText(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/);
+        await fits(p, `month vs month (${name})`);
+        await axe(p, `month vs month (${name})`);
+        await cmp.screenshot({ path: path.join(SHOTS, `mail-compare-${name}.png`) });
+        await shot(p, `owner-help-compare-${name}`);
+      }
+      // the month of the forward: "הועברו 2 חשבוניות מ-2 מיילים"
+      const p = await open('owner', PHONE);
+      await screen(p, `/invoices?month=${MONTH}`);
+      await p.getByTestId('mail-bulk').first().waitFor();
+      assert.equal((await p.getByTestId('mail-bulk').first().innerText()).trim(), 'הועברו 2 חשבוניות מ-2 מיילים');
+      await p.getByText('📁 חשבונות שוטפים').first().waitFor();
+      await fits(p, 'the month of a bulk forward');
+      await shot(p, 'owner-bulk-month-phone');
     });
 
     await step('axe: no serious or critical violation', async () => { assert.deepEqual(axeFound, []); });

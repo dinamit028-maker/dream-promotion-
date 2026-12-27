@@ -13,7 +13,9 @@ type Row = Record<string, any>;
 export type MailTables = Record<string, Row[]>;
 export type Answer = { data: any; error: { code: string; message: string } | null };
 
-const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'private', 'other'];
+const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
+/** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
+export const mailModel = { v9700: true };
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic'];
 const ok = (data: any): Answer => ({ data, error: null });
 const no = (code: string, message: string): Answer => ({ data: null, error: { code, message } });
@@ -25,7 +27,7 @@ const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u00
 let seq = 0;
 const code10 = () => { let c = ''; while (c.length < 10) c += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]; return c; };
 
-export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as)$/;
+export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress)$/;
 
 export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now()): Answer {
   const iso = () => new Date(now()).toISOString();
@@ -49,7 +51,8 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
     return c;
   };
   const msgJson = (m: Row, created: boolean) => ({ id: m.id, business_id: m.business_id, status: m.status, reason: m.reason, files_count: m.files_count,
-    processing_until: m.processing_until ?? null, created, stored: true });
+    processing_until: m.processing_until ?? null, created, stored: true, skipped_files: m.skipped_files ?? 0,
+    ...(mailModel.v9700 ? { bulk_done: m.bulk_done ?? 0, bulk_files: m.bulk_files ?? 0, bulk_duplicates: m.bulk_duplicates ?? 0 } : {}) });
   const lease = () => new Date(now() + 90_000).toISOString();
   const count = (m: Row) => { m.files_count = Math.min(1000, files().filter((f) => f.message_id === m.id).length + m.duplicate_file_ids.length); };
   const dayStart = () => `${ilDay(now())}`, monthStart = () => ilMonth(now());
@@ -107,9 +110,23 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const limited = mails >= 300 || fcount >= 3000;
       const m = { id: randomUUID(), business_id: ib.business_id, inbox_id: ib.id, provider_email_id: pid, from_addr: clean(a.p_from, 320), subject: clean(a.p_subject, 300),
         received_at: a.p_received_at ?? iso(), files_count: 0, status: limited ? 'failed' : 'processing', reason: limited ? 'limit' : null, duplicate_file_ids: [] as string[],
-        processing_until: limited ? null : lease(), retry_attempts: 0, skipped_files: 0, created_at: iso(), updated_at: iso() };
+        processing_until: limited ? null : lease(), retry_attempts: 0, skipped_files: 0, bulk_done: 0, bulk_files: 0, bulk_duplicates: 0, created_at: iso(), updated_at: iso() };
       msgs().push(m);
       return ok(msgJson(m, true));
+    }
+    case 'mail_invoice_bulk_progress': {
+      // 9700 (2c): the cursor of a bulk forward — forward only; the step's counts only when it moves; a move resets the tries
+      if (!mailModel.v9700) return no('PGRST202', 'Could not find the function public.mail_invoice_bulk_progress');
+      const d = a.p_done, fa = a.p_files_added, da = a.p_dups_added, sa = a.p_skips_added;
+      if (!(Number.isInteger(d) && d >= 0 && d <= 1000)) return no('22023', 'mail_bulk: done is 0 to 1000');
+      if (![fa, da, sa].every((x) => Number.isInteger(x) && x >= 0 && x <= 1000)) return no('22023', 'mail_bulk: files, duplicates and skips added are 0 to 1000');
+      const m = msgs().find((x) => x.id === a.p_message);
+      if (!m || !a.p_business || m.business_id !== a.p_business) return no('42501', 'not allowed');
+      const moved = d > (m.bulk_done ?? 0);
+      if (moved) Object.assign(m, { bulk_done: d, bulk_files: Math.min(100000, (m.bulk_files ?? 0) + fa), bulk_duplicates: Math.min(100000, (m.bulk_duplicates ?? 0) + da), retry_attempts: 0,
+        skipped_files: Math.min(1000, (m.skipped_files ?? 0) + sa) });
+      return ok({ id: m.id, bulk_done: m.bulk_done ?? 0, bulk_files: m.bulk_files ?? 0, bulk_duplicates: m.bulk_duplicates ?? 0, retry_attempts: m.retry_attempts ?? 0, advanced: moved,
+        skipped_files: m.skipped_files ?? 0 });
     }
     case 'mail_invoice_message_finish': {
       const r = String(a.p_reason ?? '').trim() || null;
@@ -148,21 +165,24 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const fk = new Map<string, Row>();
       for (const f of mine.filter((x) => !x.hidden)) {
         const k = `${f.month}|${f.category ?? ''}`;
-        const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 };
+        const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) };
         r.files++; if (f.currency === 'ILS') r.total_agorot += f.total_agorot ?? 0; else r.foreign_files++;
-        if (!f.edited_fields.length) r.estimates++;
+        if (mailModel.v9700) {
+          if (f.ai_status === 'done' && !['category', 'supplier', 'doc_date', 'total_agorot', 'currency'].every((x) => f.edited_fields.includes(x))) r.estimates++;
+          if (f.ai_status === 'pending') r.pending_files++;
+        } else if (!f.edited_fields.length) r.estimates++;
         fk.set(k, r);
       }
       const per = new Map<string, { h: number; n: number; fl: number }>();
       const at = (mo: string) => { const x = per.get(mo) ?? { h: 0, n: 0, fl: 0 }; per.set(mo, x); return x; };
       for (const f of mine.filter((x) => x.hidden)) at(f.month).h++;
-      for (const m of msgs().filter((x) => x.business_id === a.p_business)) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
+      for (const m of msgs().filter((x) => x.business_id === a.p_business && !(mailModel.v9700 && x.reason === 'gmail'))) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
       const months = [...new Set([...[...fk.values()].map((r) => r.month), ...per.keys()])].sort().reverse();
       const out: Row[] = [];
       for (const mo of months) {
         const p = per.get(mo) ?? { h: 0, n: 0, fl: 0 };
         const rows = [...fk.values()].filter((r) => r.month === mo);
-        for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 }]) {
+        for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) }]) {
           out.push({ ...r, hidden_files: p.h, no_file_messages: p.n, failed_messages: p.fl });
         }
       }
@@ -194,6 +214,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         ai_at: null, ai_lease_until: null, ai_attempts: 0, ai_error: null, edited_by: null, edited_at: null, edited_fields: [] as string[], hidden: false,
         created_at: new Date(now() + ++seq).toISOString() };
       files().push(f); count(m);
+      if (mailModel.v9700) m.retry_attempts = 0;                       // 9700: a new file is progress — the timer's tries start again
       return ok({ id: f.id, status: 'stored', created: true });
     }
     case 'mail_invoice_files_claim': {

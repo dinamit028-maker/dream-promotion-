@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   try { event = JSON.parse(raw); } catch { return Response.json({ code: 'bad_request' }, { status: 400 }); }
   const started = Date.now();
   try {
-    const r = await receive(event, { db: adminDb(), env, get: resendGet(env.apiKey), download: (u) => downloadPublic(u, 15_000), until: started + BUDGET_MS });
+    const r = await receive(event, { db: adminDb(), env, get: resendGet(env.apiKey), download: (u, max) => downloadPublic(u, 15_000, max), until: started + BUDGET_MS });
     return Response.json(r.body, { status: r.status, headers: { 'Cache-Control': 'no-store' } });
   } catch (e) {
     console.log(`[mail-invoices] webhook stopped ${String((e as any)?.code ?? (e as Error)?.name ?? 'error').slice(0, 40)}`);
