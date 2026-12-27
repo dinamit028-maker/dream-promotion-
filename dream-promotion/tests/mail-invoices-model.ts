@@ -144,17 +144,17 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (/^[0-9.]+$/.test(h) || !h.includes('.')) return no('22023', 'mail_link: host by name');
       const v = String(a.p_vendor ?? '').trim().toLowerCase() || 'generic';
       if (!/^[a-z0-9_]{1,30}$/.test(v)) return no('22023', 'mail_link: vendor');
-      if ('p_reason' in a) return no('PGRST202', 'Could not find the function public.mail_invoice_link_register');   // 9800: no reason here
+      const why = clean(a.p_reason, 200) || null;                          // 9800 (review round): why — kept on the row
       const m = msgs().find((x) => x.id === a.p_message);
       if (!m) return no('P0002', 'mail_message: no such mail');
       const links = t(tb, 'mail_invoice_links');
       const l0 = links.find((x) => x.message_id === m.id && x.url === u);
-      if (l0) return ok({ id: l0.id, status: l0.status, vendor: l0.vendor, host: l0.host, attempts: l0.attempts, created: false });
+      if (l0) return ok({ id: l0.id, status: l0.status, reason: l0.reason, vendor: l0.vendor, host: l0.host, attempts: l0.attempts, created: false });
       if ((m.status === 'failed' && m.reason === 'limit') || links.filter((x) => x.message_id === m.id).length >= 50) return ok({ id: null, status: 'limit', created: false });
-      const l = { id: randomUUID(), business_id: m.business_id, message_id: m.id, url: u, host: h, vendor: v, status: st, reason: null, attempts: 0, file_id: null,
+      const l = { id: randomUUID(), business_id: m.business_id, message_id: m.id, url: u, host: h, vendor: v, status: st, reason: why, attempts: 0, not_ready_count: 0, next_try_at: null, file_id: null,
         processing_until: null, created_at: new Date(now() + ++seq).toISOString(), updated_at: iso() };
       links.push(l);
-      return ok({ id: l.id, status: l.status, vendor: l.vendor, host: l.host, attempts: 0, created: true });
+      return ok({ id: l.id, status: l.status, reason: l.reason, vendor: l.vendor, host: l.host, attempts: 0, created: true });
     }
     case 'mail_invoice_links_claim': {
       if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_links_claim');
@@ -162,9 +162,10 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!(lim >= 1 && lim <= 20)) return no('22023', 'mail_link: limit');
       const links = t(tb, 'mail_invoice_links');
       for (const l of links) if (l.status === 'downloading' && l.processing_until <= iso() && l.attempts >= 3) Object.assign(l, { status: 'failed', reason: 'attempts', processing_until: null });
-      const picked = links.filter((l) => l.attempts < 3 && active(l.business_id) && (l.status === 'pending' || (l.status === 'downloading' && l.processing_until <= iso())))
+      const picked = links.filter((l) => l.attempts < 3 && active(l.business_id)
+        && ((l.status === 'pending' && (!l.next_try_at || l.next_try_at <= iso())) || (l.status === 'downloading' && l.processing_until <= iso())))
         .sort((x, y) => x.created_at.localeCompare(y.created_at)).slice(0, lim);
-      for (const l of picked) Object.assign(l, { status: 'downloading', reason: null, processing_until: new Date(now() + 120_000).toISOString(), attempts: l.attempts + 1 });
+      for (const l of picked) Object.assign(l, { status: 'downloading', reason: null, processing_until: new Date(now() + 120_000).toISOString(), attempts: l.attempts + 1, next_try_at: null });
       return ok(picked.map((l) => ({ id: l.id, business_id: l.business_id, message_id: l.message_id, url: l.url, host: l.host, vendor: l.vendor, attempt: l.attempts })));
     }
     case 'mail_invoice_link_finish': {
@@ -176,9 +177,24 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const l = t(tb, 'mail_invoice_links').find((x) => x.id === a.p_link);
       if (!l) return no('P0002', 'mail_link: no such link');
       if (a.p_file && !files().some((f) => f.id === a.p_file && f.business_id === l.business_id)) return refuse;
-      if (!['pending', 'downloading'].includes(l.status)) return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, changed: false });
-      Object.assign(l, { status: st, reason: r, processing_until: null, file_id: ['downloaded', 'duplicate'].includes(st) ? a.p_file : l.file_id, updated_at: iso() });
-      return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, changed: true });
+      if (a.p_retry_at != null && st !== 'pending') return no('22023', 'mail_link: a retry time is for pending only');
+      if (!['pending', 'downloading'].includes(l.status)) return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, next_try_at: l.next_try_at, not_ready: false, changed: false });
+      // pending + p_retry_at: "not ready yet" — back at that time, the attempt NOT counted (12 times, within 24 hours of the row);
+      // a pending counted (or past those) with 3 attempts spent — failed / 'attempts' (never stuck)
+      let status = st, reason = r, att = l.attempts, nt: string | null = null, nr = false;
+      if (st === 'pending') {
+        if (a.p_retry_at != null) {
+          const created = Date.parse(l.created_at);
+          nr = (l.not_ready_count ?? 0) < 12 && now() < created + 24 * 3_600_000;
+          let t = Math.min(Math.max(Date.parse(a.p_retry_at), now()), now() + 6 * 3_600_000);
+          if (nr) { t = Math.min(t, created + 24 * 3_600_000); if (l.status === 'downloading') att = Math.max(att - 1, 0); }
+          nt = new Date(t).toISOString();
+        }
+        if (!nr && att >= 3) { status = 'failed'; reason = reason ?? 'attempts'; nt = null; }
+      }
+      Object.assign(l, { status, reason, attempts: att, processing_until: null, next_try_at: status === 'pending' ? nt : null,
+        not_ready_count: (l.not_ready_count ?? 0) + (nr ? 1 : 0), file_id: ['downloaded', 'duplicate'].includes(status) ? a.p_file : l.file_id, updated_at: iso() });
+      return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, next_try_at: l.next_try_at, not_ready: nr, changed: true });
     }
     case 'mail_invoice_links_as': {
       if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_links_as');
@@ -196,7 +212,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const l = t(tb, 'mail_invoice_links').find((x) => x.id === a.p_link && x.business_id === a.p_business);
       if (!l) return refuse;
       const ch = ['failed', 'expired', 'needs_review'].includes(l.status);
-      if (ch) Object.assign(l, { status: 'pending', reason: null, attempts: 0, processing_until: null });
+      if (ch) Object.assign(l, { status: 'pending', reason: null, attempts: 0, processing_until: null, next_try_at: null, not_ready_count: 0 });
       return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, changed: ch });
     }
     case 'mail_invoice_message_finish': {

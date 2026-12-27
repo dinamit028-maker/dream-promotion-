@@ -268,7 +268,10 @@ export async function safeFetchPublic(raw: string, opts: { maxBytes: number; tim
     for (let hop = 0; hop < 4; hop++) {
       if (opts.hostAllowed) {
         let host = '';
-        try { host = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, ''); } catch { throw new BlockedUrlError('invalid url'); }
+        let proto = '';
+        try { const x = new URL(url); proto = x.protocol; host = x.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, ''); } catch { throw new BlockedUrlError('invalid url'); }
+        // a hop to http is "not https" before it is "off the list" (the caller tells them apart)
+        if (proto !== 'https:') throw new BlockedUrlError('only https is allowed');
         if (!opts.hostAllowed(host)) throw new HostNotAllowedError(host);
       }
       const { u, pinned } = await assertPublic(url, lookupAll);

@@ -521,6 +521,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
             <section data-testid="mail-own" aria-label="מסמכים שהעסק הוציא"><Card className="stack-y-2 p-4">
               <h3 className="font-bold">מסמכים שהעסק הוציא — לבדיקה ({own.length})</h3>
               <p className="text-xs text-muted">מספר העוסק במסמך הוא של העסק עצמו — כנראה עותק של חשבונית שהעסק הוציא ללקוח, ולא הוצאה. הם לא נספרים בסכומים ולא בהורדה. אם זו כן הוצאה — "נבדק — זו הוצאה".</p>
+              <p className="text-xs text-muted" data-testid="mail-own-misread">ייתכן שזו טעות בקריאה: ה-AI אולי קרא את מספר העוסק של הלקוח (העסק) במקום של הספק. כדאי לפתוח את המסמך ולבדוק.</p>
               <ul className="grid gap-2 text-sm">{own.map((f) => (
                 <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-2 p-2" data-testid="mail-own-file">
                   <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi>{f.invoiceNumber ? <> · <bdi>{f.invoiceNumber}</bdi></> : null}</span>

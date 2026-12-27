@@ -44,8 +44,10 @@ const UNCONFIRMED = 'not confirmed — the research of 27.12.2026 could not reac
 export const ADAPTERS: LinkAdapter[] = [
   { id: 'ezcount', label: 'EZcount (Hyp)', senders: ['ezcount.co.il'], hosts: ['files.ezcount.co.il'], lateMs: 30 * 60_000,
     source: 'a real tax invoice-receipt to a pilot business, 25.12.2026: From noreply@ezcount.co.il, the button "להורדת המסמך" → https://files.ezcount.co.il/… (Aviv, 27.12.2026); the PDF may be made ~5 minutes after the mail' },
-  { id: 'stripe', label: 'Stripe', senders: ['stripe.com'], hosts: ['invoice.stripe.com', 'pay.stripe.com'], expired: [400],
-    source: 'Stripe\'s hosted invoice / receipt pages (a viewer page with a "Download invoice" / "Download receipt" PDF link); an expired link answers 400 (coordinator\'s research, 27.12.2026)' },
+  // Stripe: researched, not confirmed from a real sample (review, 27.12.2026) — its links go to a person until one is seen; then
+  // its two hosts move to `hosts` (a viewer page with a "Download invoice" / "Download receipt" PDF link; an expired link: 400)
+  { id: 'stripe', label: 'Stripe', senders: ['stripe.com'], hosts: [], unverified: ['invoice.stripe.com', 'pay.stripe.com'], expired: [400],
+    source: 'not confirmed — Stripe\'s hosted invoice / receipt pages, from the coordinator\'s research (27.12.2026), no real sample yet' },
   // the Israeli vendors — senders known, download hosts not confirmed yet: their links go to a person (Morning sends link-only by
   // default — the next to confirm)
   { id: 'morning', label: 'Morning (חשבונית ירוקה)', senders: ['greeninvoice.co.il'], hosts: [], unverified: ['*.greeninvoice.co.il'], source: UNCONFIRMED },
@@ -106,6 +108,8 @@ export const isLoginSite = (host: string) => LOGIN_SITES.includes(siteOf(host));
 export interface LinkCandidate { url: string; host: string; text: string; via: 'anchor' | 'text' }
 /** at most this many links of one mail are looked at (a newsletter of 300 links is not walked) */
 export const MAX_LINKS = 40;
+/** at most this many anchors of one mail are read (a hostile body of tens of thousands of "<a"s stops here) */
+export const MAX_ANCHORS = 5000;
 /** the visible words of a download / view button (Hebrew and English) */
 export const DOWNLOAD_WORDS = /להורדת|להורדה|הורדת\s*(ה)?(מסמך|חשבונית|קבלה|קובץ)|לצפייה\s*ב|צפייה\s*ב(מסמך|חשבונית|קבלה)|הצג(ת)?\s*(את\s*)?(ה)?(מסמך|חשבונית|קבלה)|download|view\s*(the\s*|your\s*)?(invoice|receipt|document|bill)|(invoice|receipt)\s*pdf|\bpdf\b/i;
 const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
@@ -128,32 +132,48 @@ const hostOf = (url: string) => { try { return cleanHost(new URL(url).hostname);
  * same address once, MAX_LINKS at most. Linear: each anchor's tag and inside are found with a bounded indexOf, never a regex over
  * the whole body.
  */
-export function findLinks(html: string, text: string): LinkCandidate[] {
+export function findLinks(html: string, text: string, keep?: (c: LinkCandidate) => boolean): LinkCandidate[] {
   const out: LinkCandidate[] = [];
   const seen = new Set<string>();
   const add = (raw: string, t: string, via: LinkCandidate['via']) => {
-    const url = decodeEntities(raw.trim());
-    if (out.length >= MAX_LINKS || !/^https?:\/\//i.test(url) || url.length > 2000 || seen.has(url)) return;
+    const given = decodeEntities(raw.trim());
+    if (out.length >= MAX_LINKS || !/^https?:\/\//i.test(given) || given.length > 2000) return;
+    // normalized as the database keeps it (lower-case scheme and host, punycode) — the same link written twice is one
+    let url: string;
+    try { url = new URL(given).href; } catch { return; }
+    if (url.length > 2000 || seen.has(url)) return;
     const host = hostOf(url);
     if (!host) return;
     seen.add(url);
-    out.push({ url, host, text: t, via });
+    const c: LinkCandidate = { url, host, text: t, via };
+    // `keep` (linksOfMail: a link worth judging) — 50 menu / tracking links before the button do not use up MAX_LINKS
+    if (keep && !keep(c)) return;
+    out.push(c);
   };
   const h = html.slice(0, 400_000), low = h.toLowerCase();
-  for (let i = low.indexOf('<a'); i >= 0 && out.length < MAX_LINKS; i = low.indexOf('<a', i + 2)) {
+  // the next '>' and the next '</a' are cached (the positions only move forward): every search is amortized linear — a body of
+  // 40,000 "<a href=x>" never makes each anchor scan to the end of the body
+  let gt = -2, endA = -2;
+  const nextGt = (from: number) => { if (gt !== -1 && gt < from) gt = low.indexOf('>', from); return gt; };
+  const nextEnd = (from: number) => { if (endA !== -1 && endA < from) endA = low.indexOf('</a', from); return endA; };
+  let anchors = 0;
+  for (let i = low.indexOf('<a'); i >= 0 && out.length < MAX_LINKS && anchors < MAX_ANCHORS; i = low.indexOf('<a', i + 2)) {
     const next = low.charCodeAt(i + 2);
     if (!(next === 32 || next === 9 || next === 10 || next === 13)) continue;           // "<a " — not "<abbr"
-    const close = low.indexOf('>', i);
-    if (close < 0 || close - i > 4000) continue;
+    anchors++;
+    const close = nextGt(i);
+    if (close < 0) break;
+    if (close - i > 4000) continue;
     const tag = h.slice(i, close);
     const m = /\bhref\s*=\s*(?:"([^"]{0,2000})"|'([^']{0,2000})'|([^\s>]{1,2000}))/i.exec(tag);
     if (!m) continue;
-    const end = low.indexOf('</a', close);
+    const end = nextEnd(close);
     const inner = end > 0 && end - close < 4000 ? h.slice(close + 1, end) : '';
     add(m[1] ?? m[2] ?? m[3] ?? '', visible(inner), 'anchor');
   }
   const t = text.slice(0, 200_000);
-  for (const m of t.matchAll(/https:\/\/[^\s<>"'()[\]{}]{1,2000}/g)) { if (out.length >= MAX_LINKS) break; add(m[0].replace(/[.,;:!?]+$/, ''), '', 'text'); }
+  let bare = 0;
+  for (const m of t.matchAll(/https:\/\/[^\s<>"'()[\]{}]{1,2000}/g)) { if (out.length >= MAX_LINKS || ++bare > MAX_ANCHORS) break; add(m[0].replace(/[.,;:!?]+$/, ''), '', 'text'); }
   return out;
 }
 
@@ -167,7 +187,17 @@ export type LinkVerdict =
   | { status: 'review'; url: string; host: string; reason: ReviewReason; adapter: LinkAdapter | null }
   /** never fetched, never offered: the visible text names another site than the href (phishing), or an address with a password */
   | { status: 'blocked'; url: string; host: string; reason: 'text_mismatch' | 'credentials' };
-const DOMAIN_IN_TEXT = /(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?=[\s/:?#)\]]|$)/i;
+const DOMAIN_IN_TEXT = /(?:https?:\/\/)?((?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,24})(?=[\s/:?#)\]]|$)/gi;
+/** a file name is not a site: "Invoice-1518979.pdf" ends like a domain, but its "TLD" is a file's extension */
+const FILE_EXTENSIONS = new Set(['pdf', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'html', 'htm', 'doc', 'docx', 'xls', 'xlsx', 'zip', 'csv', 'txt', 'xml', 'json', 'eml']);
+/** the first site the visible text names (a file name — not one) */
+function shownSite(text: string): string | undefined {
+  for (const m of text.slice(0, 300).matchAll(DOMAIN_IN_TEXT)) {
+    const tld = m[1].slice(m[1].lastIndexOf('.') + 1).toLowerCase();
+    if (!FILE_EXTENSIONS.has(tld)) return m[1];
+  }
+  return undefined;
+}
 /**
  * What is done with one link of a mail from `from`. A link is looked at only when it is a vendor's host, or its words are a download
  * button's (DOWNLOAD_WORDS) / it ends ".pdf" — a newsletter's other links are not (null); a login site's — never (null).
@@ -176,7 +206,7 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
   if (isLoginSite(c.host)) return null;
   const vendor = adapterOfHost(c.host, list);
   // the visible text shows a site: it must be the href's — always for a vendor's site in the text (phishing in a vendor's name)
-  const shown = DOMAIN_IN_TEXT.exec(c.text)?.[1];
+  const shown = shownSite(c.text);
   const mismatch = Boolean(shown && siteOf(shown) !== siteOf(c.host));
   const shownVendor = Boolean(shown && (adapterOfHost(shown, list) || list.some((x) => x.senders.some((d) => siteOf(shown) === siteOf(d)))));
   const looks = vendor || shownVendor || DOWNLOAD_WORDS.test(c.text) || /\.pdf(?:[?#]|$)/i.test(c.url);
@@ -194,7 +224,8 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
 }
 /** the links of one mail worth anything (fetch / review / blocked), the fetchable first */
 export function linksOfMail(html: string, text: string, from: unknown, list: LinkAdapter[] = ADAPTERS): LinkVerdict[] {
-  const v = findLinks(html, text).map((c) => judgeLink(c, from, list)).filter((x): x is LinkVerdict => x !== null);
+  const v: LinkVerdict[] = [];
+  findLinks(html, text, (c) => { const j = judgeLink(c, from, list); if (j) v.push(j); return j !== null; });
   const rank = (x: LinkVerdict) => (x.status === 'fetch' ? 0 : x.status === 'review' ? 1 : 2);
   return v.sort((a, b) => rank(a) - rank(b));
 }
@@ -208,7 +239,8 @@ export function linksOfMail(html: string, text: string, from: unknown, list: Lin
 export function looksLikeBodyInvoice(text: string): boolean {
   const t = text.slice(0, 200_000);
   if (!/חשבונית|קבלה|invoice|receipt/i.test(t)) return false;
-  return /₪\s?\d|\d[\d,]*(?:\.\d{1,2})?\s?(?:₪|ש["״']?ח|nis\b|ils\b)|(?:סה["״]?כ|סך הכל|total)[^\d\n]{0,20}\d/i.test(t);
+  // linear: an amount is a digit right before the currency (never "[\d,]*" — a run of 60,000 digits made that quadratic)
+  return /₪\s?\d|\d,?\s?(?:₪|ש["״']?ח|nis\b|ils\b)|(?:סה["״]?כ|סך הכל|total)[^\d\n]{0,20}\d/i.test(t);
 }
 
 // ---- fetching ------------------------------------------------------------------------------------------------------------------
@@ -220,7 +252,7 @@ export type LinkResult =
   | { kind: 'expired' }
   /** a person checks it: a login / password / consent page, a page with no document link, not a document, too big, a redirect off
    *  the vendor's hosts (`host` — that hop's) */
-  | { kind: 'review'; reason: 'login' | 'consent' | 'no_document' | 'not_document' | 'too_large' | 'redirect' | 'forbidden'; host?: string }
+  | { kind: 'review'; reason: 'login' | 'consent' | 'no_document' | 'not_document' | 'too_large' | 'redirect' | 'forbidden' | 'not_https'; host?: string }
   /** a hop to a private / internal address — never fetched */
   | { kind: 'blocked'; reason: 'private' };
 const DOC_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png']);
@@ -237,7 +269,8 @@ const classify = (e: unknown): LinkResult | null => {
   if (e instanceof HostNotAllowedError) return { kind: 'review', reason: 'redirect', host: e.host };
   if (e instanceof BlockedUrlError) {
     const m = String(e.message);
-    if (/private address|ip addresses|internal host|credentials|non-standard port|only https/.test(m)) return { kind: 'blocked', reason: 'private' };
+    if (/only https/.test(m)) return { kind: 'review', reason: 'not_https' };
+    if (/private address|ip addresses|internal host|credentials|non-standard port/.test(m)) return { kind: 'blocked', reason: 'private' };
     if (/too large/.test(m)) return { kind: 'review', reason: 'too_large' };
     if (/too many redirects|redirect without/.test(m)) return { kind: 'review', reason: 'redirect' };
   }
@@ -249,12 +282,20 @@ const classify = (e: unknown): LinkResult | null => {
  * person (pageNeedsPerson) or says the link expired — not followed. A passing failure (the time, the network, 5xx; a 404 / 429 of a
  * vendor that makes the document late, soon after the mail — `receivedAt`) throws DownloadError (passing) — the timer tries again.
  */
+/** the vendor's 404 / 429 soon after the mail (its `lateMs`): the document is not made yet — a passing failure, NOT a try */
+export class NotReadyError extends DownloadError {
+  constructor(status: number) { super(`link ${status} (not made yet)`, true); this.name = 'NotReadyError'; }
+}
 export async function resolveLink(v: { url: string; adapter: LinkAdapter }, o: { timeoutMs?: number; deps?: PublicFetchDeps; receivedAt?: string; now?: () => number } = {}): Promise<LinkResult> {
   const allowed = (h: string) => confirmed(v.adapter, h);
   const young = v.adapter.lateMs !== undefined && o.receivedAt !== undefined && (o.now ?? Date.now)() - Date.parse(o.receivedAt) < v.adapter.lateMs;
+  // ONE deadline for the whole link (the viewer page and the file share it) — the webhook / the timer never pass their budget
+  const deadline = Date.now() + (o.timeoutMs ?? LINK_TIMEOUT_MS);
   const get = async (url: string) => {
+    const left = deadline - Date.now();
+    if (left < 500) throw new DownloadError('link timeout', true);
     try {
-      return await safeFetchPublic(url, { maxBytes: LINK_MAX_BYTES, timeoutMs: o.timeoutMs ?? LINK_TIMEOUT_MS, hostAllowed: allowed,
+      return await safeFetchPublic(url, { maxBytes: LINK_MAX_BYTES, timeoutMs: left, hostAllowed: allowed,
         accept: 'application/pdf,image/jpeg,image/png,text/html;q=0.5' }, o.deps);
     } catch (e) {
       const c = classify(e);
@@ -265,7 +306,7 @@ export async function resolveLink(v: { url: string; adapter: LinkAdapter }, o: {
   const answer = async (url: string, depth: number): Promise<LinkResult> => {
     const r = await get(url);
     if ('kind' in r) return r;
-    if ((r.status === 404 || r.status === 429) && young) throw new DownloadError(`link ${r.status} (not made yet)`, true);
+    if ((r.status === 404 || r.status === 429) && young) throw new NotReadyError(r.status);
     if (r.status === 404 || r.status === 410 || (v.adapter.expired ?? []).includes(r.status)) return { kind: 'expired' };
     if (r.status === 401 || r.status === 403) return { kind: 'review', reason: 'forbidden' };
     if (r.status >= 500 || r.status === 408 || r.status === 429) throw new DownloadError(`link ${r.status}`, true);

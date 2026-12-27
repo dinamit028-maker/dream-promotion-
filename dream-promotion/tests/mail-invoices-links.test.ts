@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
 import { PDF, message } from './mail-eml-fixture';
-import { receive, retryLinks, runAi } from '../src/lib/server/mail-invoices';
+import { receive, retryLinks, NOT_READY_MS, LINK_START_MS, runAi } from '../src/lib/server/mail-invoices';
+import { ADAPTERS } from '../src/lib/server/mail-links';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
 const OWNER = 'a0000000-0000-4000-8000-000000000001', OWNER2 = 'a0000000-0000-4000-8000-000000000009', VIEWER = 'a0000000-0000-4000-8000-000000000003';
@@ -114,16 +115,22 @@ test('EZcount, not made yet (404 in the first 30 minutes): the webhook leaves it
   const code = await open();
   const received = Date.parse('2026-12-01T08:00:00.000Z');
   let clock = received + 60_000, ready = false;
+  (fake as any).opts.clock = () => clock;                                  // the database's now() — the test's clock
   const n = net({ [EZ_URL]: () => (ready ? { status: 200, body: INVOICE } : { status: 404, body: 'not found' }) });
   await receive(event('em_1', `${code}@${DOMAIN}`), deps(resend({ em_1: { html: ezHtml() } }), n, () => clock));
   const m = msgOf('em_1');
   assert.deepEqual([m.status, m.reason], ['received', 'link'], 'a mail with a link is not "no file"');
   assert.equal(linksOf(m)[0].status, 'pending');
+  assert.equal(linksOf(m)[0].next_try_at, new Date(clock + NOT_READY_MS).toISOString(), 'the webhook: back in 5 minutes');
   assert.equal((tables.mail_invoice_files ?? []).length, 0);
-  // the timer, still young: given back (its try counted)
+  // the timer before that time: not handed out
   clock += 2 * 60_000;
+  assert.deepEqual(await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n.deps }), { done: 0, waiting: 0 });
+  assert.equal(n.asked.length, 1, 'not asked again before its time');
+  // after it, still young: given back "not ready yet" — its try NOT counted
+  clock += 4 * 60_000;
   assert.deepEqual(await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n.deps }), { done: 0, waiting: 1 });
-  assert.deepEqual([linksOf(m)[0].status, linksOf(m)[0].attempts], ['pending', 1]);
+  assert.deepEqual([linksOf(m)[0].status, linksOf(m)[0].attempts, linksOf(m)[0].not_ready_count], ['pending', 0, 2]);
   // later, ready: downloaded, kept with the mail
   clock += 40 * 60_000; ready = true;
   await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n.deps });
@@ -138,12 +145,13 @@ test('a link that never comes (3 tries while the vendor still makes it): "failed
   const code = await open();
   const received = Date.parse('2026-12-01T08:00:00.000Z');
   let clock = received + 60_000;
-  const n = net({ [EZ_URL]: { status: 404 } });
+  (fake as any).opts.clock = () => clock;
+  const n = net({ [EZ_URL]: { status: 503 } });                            // the vendor's server down: each try counted
   await receive(event('em_1', `${code}@${DOMAIN}`), deps(resend({ em_1: { html: ezHtml() } }), n, () => clock));
   const m = msgOf('em_1');
   for (let k = 0; k < 3; k++) { clock += 2 * 60_000; await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n.deps }); }
   const [l] = linksOf(m);
-  assert.deepEqual([l.status, l.reason, l.attempts], ['failed', 'not_ready', 3]);
+  assert.deepEqual([l.status, l.reason, l.attempts], ['failed', 'not_ready', 3], 'three counted tries while young: failed');
   assert.equal((await db.rpc('mail_invoice_link_retry_as', { p_user: VIEWER, p_business: BIZ, p_link: l.id })).error?.code, '42501', 'a viewer reads only');
   assert.equal((await db.rpc('mail_invoice_link_retry_as', { p_user: OWNER2, p_business: OTHER, p_link: l.id })).error?.code, '42501', 'another business — never');
   const back = (await db.rpc('mail_invoice_link_retry_as', { p_user: OWNER, p_business: BIZ, p_link: l.id })).data;
@@ -219,14 +227,15 @@ test('links not trusted: another host, another sender, a phishing text, a redire
   noPrivateInLogs();
 });
 
-test('an expired link (410, Stripe\'s 400, a page that says so): "קישור פג תוקף"', async () => {
+test('an expired link (410): "קישור פג תוקף"; a Stripe link (not confirmed yet) — a person, never fetched', async () => {
   const code = await open();
   const STRIPE_URL = 'https://invoice.stripe.com/i/acct_demo/test_demo';
   const n = net({ [EZ_URL]: { status: 410 }, [STRIPE_URL]: { status: 400 } });
   await receive(event('em_1', `${code}@${DOMAIN}`), deps(resend({ em_1: { html: ezHtml() } }), n));
   await receive(event('em_2', `${code}@${DOMAIN}`, 'Demo <invoice+statements@stripe.com>'), deps(resend({ em_2: { html: `<a href="${STRIPE_URL}">View invoice</a>` } }), n));
   assert.deepEqual(linksOf(msgOf('em_1')).map((l) => l.status), ['expired']);
-  assert.deepEqual(linksOf(msgOf('em_2')).map((l) => l.status), ['expired']);
+  assert.deepEqual(linksOf(msgOf('em_2')).map((l) => [l.status, l.reason, l.vendor]), [['needs_review', 'unverified', 'stripe']]);
+  assert.ok(!n.asked.includes(STRIPE_URL), 'Stripe is never fetched');
 });
 
 test('a bulk of forwarded mails (.eml): a link-only EZcount invoice and an attached PDF — both kept, each by its own way', async () => {
@@ -355,4 +364,68 @@ test('the business\'s own document (its own tax id read): out of the sums and th
   assert.equal(f.review_reason, null);
   nov = (await db.rpc('mail_invoice_summary_as', { p_user: OWNER, p_business: BIZ })).data.filter((x: any) => x.month === '2026-11');
   assert.equal(nov.reduce((s: number, x: any) => s + x.files, 0), 1, 'checked — in the sums');
+});
+
+test('a pending link never stays stuck: "not ready" returns are not counted for 24 hours (12 at most), then counted — failed; a link handed back for lack of time keeps its attempt', async () => {
+  const code = await open();
+  const received = Date.parse('2026-12-01T08:00:00.000Z');
+  let clock = received + 60_000;
+  (fake as any).opts.clock = () => clock;
+  const n = net({ [EZ_URL]: { status: 404 } });
+  // lateMs made long for this test only: EZcount "not ready" all day
+  const ez = ADAPTERS.find((a) => a.id === 'ezcount')!, late = ez.lateMs;
+  ez.lateMs = 48 * 3_600_000;
+  try {
+    await receive(event('em_1', `${code}@${DOMAIN}`), deps(resend({ em_1: { html: ezHtml() } }), n, () => clock));
+    const m = msgOf('em_1');
+    let runs = 0;
+    while (linksOf(m)[0].status === 'pending' && runs < 200) {
+      const l = linksOf(m)[0];
+      clock = Math.max(clock + 2 * 60_000, l.next_try_at ? Date.parse(l.next_try_at) : 0);
+      await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n.deps });
+      runs++;
+    }
+    const [l] = linksOf(m);
+    assert.deepEqual([l.status, l.reason, l.attempts], ['failed', 'attempts', 3], 'it ends — failed, "נסה שוב" on the screen');
+    assert.equal(l.not_ready_count, 12, 'at most 12 uncounted returns');
+    assert.ok(runs < 30, `a bounded number of runs (${runs})`);
+  } finally { ez.lateMs = late; }
+  // no time to start a claimed link: given back with p_retry_at — its attempt not counted, the next run takes it
+  const code2 = await open(OTHER, OWNER2);
+  const n2 = net({ [EZ_URL]: { status: 200, body: INVOICE } });
+  clock += 3_600_000;
+  await receive(event('em_9', `${code2}@${DOMAIN}`), deps(resend({ em_9: { html: ezHtml() } }), net({ [EZ_URL]: { status: 503 } }), () => clock));
+  const m2 = msgOf('em_9');
+  assert.equal(linksOf(m2)[0].status, 'pending');
+  let t = clock;
+  const tick = () => { t += LINK_START_MS; return t; };                     // each look at the clock: time goes by
+  await retryLinks(db, { until: clock + 18_000, now: tick, linkDeps: n2.deps });
+  assert.deepEqual([linksOf(m2)[0].status, linksOf(m2)[0].attempts], ['pending', 0], 'handed back — not a try');
+  await retryLinks(db, { until: clock + 40_000, now: () => clock, linkDeps: n2.deps });
+  assert.equal(linksOf(m2)[0].status, 'downloaded');
+});
+
+test('the timer claims only as many links as its time can start', async () => {
+  const calls: any[] = [];
+  const spy = { rpc: async (fn: string, a: any) => { calls.push([fn, a]); return { data: [], error: null }; }, from: () => { throw new Error('no'); } } as any;
+  const t0 = Date.parse('2026-12-01T08:00:00.000Z');
+  await retryLinks(spy, { until: t0 + 20_000, now: () => t0, limit: 20 });
+  assert.deepEqual(calls, [['mail_invoice_links_claim', { p_limit: Math.floor(20_000 / LINK_START_MS) }]]);
+  calls.length = 0;
+  await retryLinks(spy, { until: t0 + 10_000, now: () => t0, limit: 20 });
+  assert.deepEqual(calls, [], 'too little time — nothing claimed');
+});
+
+test('a link the database refuses is never silently gone: the mail goes to a person ("דרושה בדיקה ידנית"), the log has a code only', async () => {
+  const code = await open();
+  const n = net({ [EZ_URL]: { status: 200, body: INVOICE } });
+  const rpc = db.rpc.bind(db);
+  (db as any).rpc = (fn: string, a: any) => (fn === 'mail_invoice_link_register' ? Promise.resolve({ data: null, error: { code: '22023', message: 'mail_link: url' } }) : rpc(fn, a));
+  try {
+    await receive(event('em_1', `${code}@${DOMAIN}`), deps(resend({ em_1: { html: ezHtml() } }), n));
+  } finally { (db as any).rpc = rpc; }
+  const m = msgOf('em_1');
+  assert.deepEqual([m.status, m.reason], ['no_file', 'body_invoice']);
+  assert.ok(logs.some((l) => /link register failed 22023/.test(l)) && logs.some((l) => /1 refused/.test(l)));
+  noPrivateInLogs();
 });

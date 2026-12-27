@@ -9,8 +9,13 @@ import { ADAPTERS, adapterOfHost, adapterOfSender, findLinks, judgeLink, linksOf
 import { DownloadError } from '../src/lib/server/mail-invoices';
 import { mimeFiles } from '../src/lib/server/mail-mime';
 import { PDF, message } from './mail-eml-fixture';
+import { LINK_REASON_HE } from '../src/features/mail-invoices/mail-invoices';
 
-const EZ = ADAPTERS.find((a) => a.id === 'ezcount')!, STRIPE = ADAPTERS.find((a) => a.id === 'stripe')!;
+const EZ = ADAPTERS.find((a) => a.id === 'ezcount')!;
+// Stripe is NOT confirmed (no real sample yet — it goes to a person, never fetched); the viewer-page logic is tested with a
+// made-up vendor of the same shape, its hosts confirmed only in this test
+const STRIPE_REAL = ADAPTERS.find((a) => a.id === 'stripe')!;
+const STRIPE = { ...STRIPE_REAL, id: 'viewer_demo', hosts: [...(STRIPE_REAL.unverified ?? [])], unverified: [] };
 const EZ_FROM = 'קבוצת דמו בע"מ <noreply@ezcount.co.il>';
 /** like the real EZcount mail (the structure; every value invented) — the button "להורדת המסמך" */
 const EZ_HTML = `<html dir="rtl"><body><table><tr><td><img src="https://www.ezcount.co.il/logo.png" alt="EZcount"></td></tr>
@@ -56,7 +61,10 @@ test('the registry: confirmed hosts are fetched, a known vendor\'s unconfirmed h
   assert.equal(adapterOfHost('greeninvoice.co.il'), null, '"*." is a host under it, not the domain itself');
   assert.equal(adapterOfSender('Billing <noreply@mail.ezcount.co.il>')?.id, 'ezcount');
   assert.equal(adapterOfSender('x@ezcount.co.il.evil.example'), null);
-  assert.deepEqual(ADAPTERS.filter((a) => a.hosts.length).map((a) => a.id), ['ezcount', 'stripe'], 'only confirmed vendors fetch');
+  assert.deepEqual(ADAPTERS.filter((a) => a.hosts.length).map((a) => a.id), ['ezcount'], 'only EZcount (a real sample) fetches');
+  assert.equal(adapterOfHost('invoice.stripe.com')?.verified, false, 'Stripe: unverified until a real sample');
+  const stripe = linksOfMail('<a href="https://invoice.stripe.com/i/acct_demo/x">View invoice</a>', '', 'Demo <invoice+statements@stripe.com>');
+  assert.deepEqual(stripe.map((l) => [l.status, l.status === 'review' && l.reason]), [['review', 'unverified']], 'a Stripe link goes to a person');
   for (const a of ADAPTERS) assert.ok(a.source.length > 20, `${a.id}: the source of its rule`);
   const morning = linksOfMail('<a href="https://app.greeninvoice.co.il/d/x1">לצפייה במסמך</a>', '', 'Morning <noreply@greeninvoice.co.il>');
   assert.deepEqual(morning.map((l) => [l.status, l.status === 'review' && l.reason]), [['review', 'unverified']]);
@@ -141,6 +149,11 @@ test('finding links: entities, single quotes and bare links; "<abbr>" is not an 
   const t0 = performance.now();
   findLinks(`${'<a '.repeat(100_000)}${'<a href="'.repeat(20_000)}`, 'https://'.repeat(50_000));
   assert.ok(performance.now() - t0 < 1500, 'linear');
+  // 40,000 anchors with no "</a" — each one used to look for "</a" to the end of the body (quadratic)
+  const t1 = performance.now();
+  findLinks('<a href=x>'.repeat(40_000), '');
+  linksOfMail('<a href=x>'.repeat(40_000), '', EZ_FROM);
+  assert.ok(performance.now() - t1 < 1500, `"<a href=x>" × 40,000 — linear (${Math.round(performance.now() - t1)} ms)`);
   const v = judgeLink({ url: 'https://files.ezcount.co.il/x', host: 'files.ezcount.co.il', text: '', via: 'text' }, EZ_FROM);
   assert.equal(v?.status, 'fetch', 'a bare link of the vendor in its own mail');
 });
@@ -159,4 +172,45 @@ test('a vendor added later: one entry — its links fetched only from its mails,
   const list = [...ADAPTERS, demo];
   assert.equal(linksOfMail('<a href="https://docs.vendor.example/a">להורדת המסמך</a>', '', 'x@vendor.example', list)[0].status, 'fetch');
   assert.equal(linksOfMail('<a href="https://docs.vendor.example/a">להורדת המסמך</a>', '', 'x@vendor.example')[0].status, 'review');
+});
+
+test('a file name is not a site: "Invoice-1518979.pdf" as the button\'s text is fetched, not blocked as phishing; a real other site still is', () => {
+  const j = (text: string) => linksOfMail(`<a href="${EZ_URL.replace(/&/g, '&amp;')}">${text}</a>`, '', EZ_FROM).map((l) => [l.status, (l as any).reason ?? null]);
+  for (const name of ['Invoice-1518979.pdf', 'חשבונית 1518979.PDF', 'scan.jpeg', 'doc.docx', 'report.xlsx', 'a.htm', 'b.zip', 'c.csv', 'd.txt', 'e.png'])
+    assert.deepEqual(j(`להורדת המסמך ${name}`), [['fetch', null]], name);
+  assert.deepEqual(j('Invoice-1518979.pdf on evil.example'), [['blocked', 'text_mismatch']], 'a site after the file name — still the shown site');
+  assert.deepEqual(j('files.ezcount.co.il/Invoice-1518979.pdf'), [['fetch', null]], 'the vendor\'s own site in the text');
+});
+
+test('the address as the database keeps it: lower-case scheme and host, punycode — the same link written twice is one', () => {
+  const l = findLinks('<a href="HTTPS://Files.EZcount.co.il/demo/doc?k=AbC123">x</a><a href="https://files.ezcount.co.il/demo/doc?k=AbC123">y</a><a href="https://bücher.example/x.pdf">z</a>', '');
+  assert.deepEqual(l.map((x) => [x.url, x.host]), [['https://files.ezcount.co.il/demo/doc?k=AbC123', 'files.ezcount.co.il'], ['https://xn--bcher-kva.example/x.pdf', 'xn--bcher-kva.example']]);
+});
+
+test('http: a link and a redirect to http — "not https" (its own words), never fetched over http', async () => {
+  const v = { url: EZ_URL, adapter: EZ };
+  const n = net({ [EZ_URL]: { status: 302, headers: { location: 'http://files.ezcount.co.il/demo/doc' } } });
+  assert.deepEqual(await resolveLink(v, { deps: n.deps }), { kind: 'review', reason: 'not_https' });
+  assert.deepEqual(n.asked, [EZ_URL]);
+  assert.equal(LINK_REASON_HE.not_https, 'קישור לא מאובטח (לא https)');
+  assert.notEqual(LINK_REASON_HE.not_https, LINK_REASON_HE.redirect);
+});
+
+test('one deadline for the whole link: the viewer page and the file share it (never a full timeout each)', async () => {
+  const s = 'https://invoice.stripe.com/i/acct_demo/slow', pdf = 'https://pay.stripe.com/invoice/acct_demo/slow/pdf';
+  const asked: string[] = [];
+  const deps = {
+    lookup: async () => [{ address: '203.0.113.10', family: 4 }],
+    request: async (u: URL) => {
+      asked.push(u.toString());
+      await new Promise((r) => setTimeout(r, 300));
+      return u.toString() === s ? new Response(`<a href="${pdf}">Download invoice</a>`, { status: 200, headers: { 'content-type': 'text/html' } }) : new Response(PDF('slow') as any, { status: 200 });
+    },
+  };
+  const t0 = Date.now();
+  await assert.rejects(resolveLink({ url: s, adapter: STRIPE }, { deps, timeoutMs: 700 }), (e: unknown) => e instanceof DownloadError && e.passing);
+  assert.deepEqual(asked, [s], 'the file is not started with the little time left');
+  assert.ok(Date.now() - t0 < 1000);
+  asked.length = 0;
+  assert.equal((await resolveLink({ url: s, adapter: STRIPE }, { deps, timeoutMs: 3_000 })).kind, 'file', 'with the time — both');
 });

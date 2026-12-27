@@ -8,7 +8,7 @@ import {
   toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, toMailLink, isOwnDocument, type MailFile, type MailLink,
 } from '@/features/mail-invoices/mail-invoices';
 import { safeFetchPublic, type PublicFetchDeps } from './safe-fetch';
-import { ADAPTERS, adapterOfHost, adapterOfSender, linksOfMail, looksLikeBodyInvoice, resolveLink, type LinkAdapter, type LinkVerdict } from './mail-links';
+import { ADAPTERS, adapterOfHost, adapterOfSender, linksOfMail, looksLikeBodyInvoice, resolveLink, LINK_TIMEOUT_MS, NotReadyError, type LinkAdapter, type LinkVerdict } from './mail-links';
 import { DownloadError, downloadPassing } from './mail-download';
 import { SCAN_MAX_BYTES, SCAN_TYPES, readSupplierDocument, supplierDocPrompt, type ExtraKey } from './supplier-doc-reader';
 import { estimateUsd, releaseHold, spendGate } from './ai/spend';
@@ -407,24 +407,35 @@ const textOfBodies = (bodies: { html: boolean; text: string }[]) => bodies.map((
  * it 'pending' (the timer's); the timer gives it back — after its last try 'failed' ('not_ready' while the vendor still makes the
  * document, else 'download') — "נסה שוב" on the screen. Never logs the url or the host.
  */
+/** a link not ready yet (EZcount makes the PDF ~5 minutes after the mail) is tried again this much later */
+export const NOT_READY_MS = 5 * 60_000;
+/** mail_invoice_link_finish — with p_retry_at only when given (a database before it: the same call without it) */
+async function linkEnd(db: SupabaseClient, id: string, status: string, reason: string | null, file: string | null = null, retryAt?: string): Promise<boolean> {
+  const args: Record<string, unknown> = { p_link: id, p_status: status, p_reason: reason, p_file: file };
+  if (retryAt) args.p_retry_at = retryAt;
+  let { error } = await db.rpc(FN.linkFinish, args);
+  if (error && retryAt && notReady(error)) ({ error } = await db.rpc(FN.linkFinish, { p_link: id, p_status: status, p_reason: reason, p_file: file }));
+  if (error) log(`link finish failed ${String(error.code ?? '')}`);
+  return !error;
+}
 async function linkDownload(db: SupabaseClient, keeper: ReturnType<typeof makeKeep>, l: { id: string; url: string; adapter: LinkAdapter; attempt: number },
-  o: { receivedAt: string; now: () => number; linkDeps?: PublicFetchDeps; timer: boolean }): Promise<'stored' | 'dup' | 'waiting' | 'review' | 'limit'> {
-  const end = async (status: string, reason: string | null, file: string | null = null) => {
-    const { error } = await db.rpc(FN.linkFinish, { p_link: l.id, p_status: status, p_reason: reason, p_file: file });
-    if (error) log(`link finish failed ${String(error.code ?? '')}`);
-  };
+  o: { receivedAt: string; now: () => number; linkDeps?: PublicFetchDeps; timer: boolean; timeoutMs: number }): Promise<'stored' | 'dup' | 'waiting' | 'review' | 'limit'> {
+  const end = (status: string, reason: string | null, file: string | null = null) => linkEnd(db, l.id, status, reason, file);
   const young = l.adapter.lateMs !== undefined && o.now() - Date.parse(o.receivedAt) < l.adapter.lateMs;
-  const later = async (why: string): Promise<'waiting' | 'review'> => {
+  const later = async (why: string, notYet = false): Promise<'waiting' | 'review'> => {
+    // "not ready yet" (the vendor still makes the document): back in NOT_READY_MS, the attempt not counted (9800's p_retry_at —
+    // 12 times within the link's first 24 hours; after that the database counts it, and the third: failed / 'attempts')
+    if (notYet) { await linkEnd(db, l.id, 'pending', null, null, new Date(o.now() + NOT_READY_MS).toISOString()); return 'waiting'; }
     if (!o.timer) return 'waiting';
     if (l.attempt >= 3) { await end('failed', why); return 'review'; }
     await end('pending', null);
     return 'waiting';
   };
   let res: Awaited<ReturnType<typeof resolveLink>>;
-  try { res = await resolveLink({ url: l.url, adapter: l.adapter }, { deps: o.linkDeps, receivedAt: o.receivedAt, now: o.now }); }
+  try { res = await resolveLink({ url: l.url, adapter: l.adapter }, { deps: o.linkDeps, receivedAt: o.receivedAt, now: o.now, timeoutMs: o.timeoutMs }); }
   catch (e) {
     if (!downloadPassing(e)) { await end('failed', 'download'); return 'review'; }
-    return later(young ? 'not_ready' : 'download');
+    return later(young ? 'not_ready' : 'download', e instanceof NotReadyError);
   }
   if (res.kind === 'expired') { await end('expired', 'expired'); return 'review'; }
   if (res.kind === 'review') { await end('needs_review', res.reason); return 'review'; }
@@ -545,7 +556,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       }
       return bodyGot;
     };
-    let linksOff = false, linkWaiting = 0, linkReview = 0, linkFiles = 0, bodyInvoices = 0;
+    let linksOff = false, linkWaiting = 0, linkReview = 0, linkFiles = 0, bodyInvoices = 0, linkRejected = 0;
     /**
      * The links of one source (the mail, or one forwarded mail): each one to fetch registered (mail_invoice_link_register —
      * the same url of the same mail again is its row: never two) and downloaded now while there is time, else left 'pending' for
@@ -556,9 +567,24 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       const res = { files: 0, dups: 0, links: 0 };
       if (linksOff || !verdicts.length) return res;
       const register = async (v: LinkVerdict, status: 'pending' | 'needs_review' | 'blocked'): Promise<any> => {
-        const vendor = v.status === 'blocked' ? 'generic' : v.adapter?.id ?? 'generic';
-        const r = await db.rpc(FN.linkRegister, { p_message: msg.id, p_url: v.url, p_host: v.host, p_vendor: vendor, p_status: status });
-        if (r.error) { if (notReady(r.error)) linksOff = true; else log(`link register failed ${String(r.error.code ?? '')}`); return null; }
+        // the vendor is written only for a link whose SENDER was that vendor's (a link to fetch, or one a person checks for its host
+        // only) — a link from another sender is 'generic', so "נסה שוב" on it never makes it the vendor's (retryLinks)
+        const vendor = v.status === 'blocked' || (v.status === 'review' && v.reason === 'sender') ? 'generic' : v.adapter?.id ?? 'generic';
+        // the url as the database keeps it (lower-case scheme and host, punycode) — findLinks gives it so; once more here
+        let url = v.url, host = v.host;
+        try { const u = new URL(v.url); url = u.href; host = u.hostname.toLowerCase().replace(/\.$/, ''); } catch { /* the database refuses it below */ }
+        const reason = status === 'pending' ? null : (v as any).reason ?? null;
+        let r = await db.rpc(FN.linkRegister, { p_message: msg.id, p_url: url, p_host: host, p_vendor: vendor, p_status: status, p_reason: reason });
+        if (r.error && notReady(r.error)) r = await db.rpc(FN.linkRegister, { p_message: msg.id, p_url: url, p_host: host, p_vendor: vendor, p_status: status });
+        if (r.error) {
+          if (notReady(r.error)) linksOff = true;
+          else {
+            // refused (a url the database does not take): never silently gone — the mail says "a link to check by hand"
+            linkRejected++;
+            log(`link register failed ${String(r.error.code ?? '')}`);
+          }
+          return null;
+        }
         const row = firstRow(r.data);
         return row?.id ? row : row?.status === 'limit' ? 'limit' : null;
       };
@@ -573,7 +599,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (row.status === 'duplicate') { res.dups++; continue; }
         if (row.status !== 'pending' || timeUp()) { if (row.status === 'pending' || row.status === 'downloading') linkWaiting++; else linkReview++; continue; }
         const r = await linkDownload(db, keeper, { id: String(row.id), url: v.url, adapter: v.adapter, attempt: 0 },
-          { receivedAt: msg.receivedAt, now, linkDeps: deps.linkDeps, timer: false });
+          { receivedAt: msg.receivedAt, now, linkDeps: deps.linkDeps, timer: false, timeoutMs: Math.max(1_000, Math.min(LINK_TIMEOUT_MS, deps.until - now() - 5_000)) });
         if (r === 'limit') return 'limit';
         if (r === 'stored') { res.files++; linkFiles++; } else if (r === 'dup') res.dups++; else if (r === 'waiting') linkWaiting++; else linkReview++;
       }
@@ -689,7 +715,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     }
     if (directPassing) failedReason ??= 'download';
     log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${bulkMails ? `, ${bulkMails} forwarded mail(s) with ${bulkFiles} file(s)` : ''}`
-      + `${linkFiles || linkWaiting || linkReview ? `, links: ${linkFiles} downloaded, ${linkWaiting} waiting, ${linkReview} to check` : ''}`
+      + `${linkFiles || linkWaiting || linkReview || linkRejected ? `, links: ${linkFiles} downloaded, ${linkWaiting} waiting, ${linkReview} to check, ${linkRejected} refused` : ''}`
       + `${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
     if (limited) return 'done';                                   // the database marked the mail failed / 'limit'
     if (failedReason) return stop(failedReason);
@@ -697,7 +723,8 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     // 2.163.0: a mail whose invoice is a link (waiting, or for a person) is not "no file" — 'received' / 'link'; no file and no
     // link but an invoice in its words — "no file" / 'body_invoice' (the screen: "חשבונית בגוף המייל — דרושה בדיקה ידנית")
     const linked = linkWaiting + linkReview > 0;
-    const bodyInvoice = !stored && !dup && !linked && (bodyInvoices > 0 || looksLikeBodyInvoice(mainText));
+    // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
+    const bodyInvoice = !stored && !dup && !linked && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
     if (await finish(stored || dup || linked ? 'received' : 'no_file', stored ? null : dup ? 'duplicate' : linked ? 'link' : bodyInvoice ? 'body_invoice' : null)) return 'done';
     return !stored && !dup && (await finish('received', null)) ? 'done' : 'busy';   // its files were kept on an earlier try
   } catch (e: any) {
@@ -737,6 +764,8 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
 
 /** a link is started by the timer only with this much time left (its fetch — LINK_TIMEOUT_MS a hop — and the upload) */
 export const LINK_BUDGET_MS = 18_000;
+/** one more link is started only with this much time before `until` (its fetch gets the time left less 3 seconds) */
+export const LINK_START_MS = 6_000;
 /**
  * 2.163.0 — the timer's links (mail_invoice_links_claim — a 2-minute lease, 3 tries, fair between businesses): each judged again
  * before any fetch — its host still a confirmed one of its vendor, and its mail's sender that vendor's (a link a person sent back
@@ -747,25 +776,29 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
   const now = o.now ?? Date.now;
   let done = 0, waiting = 0;
   if (o.until - now() < LINK_BUDGET_MS) return { skipped: 'time', done, waiting };
-  // ONE claim (a link given back is 'pending' again — a second claim in the same run would hand it out again)
-  const { data, error } = await db.rpc(FN.linksClaim, { p_limit: Math.max(1, Math.min(20, o.limit ?? 5)) });
+  // ONE claim (a link given back is 'pending' again — a second claim in the same run would hand it out again), of only as many
+  // links as the time can start (each needs LINK_START_MS)
+  const fits = Math.max(1, Math.floor((o.until - now()) / LINK_START_MS));
+  const { data, error } = await db.rpc(FN.linksClaim, { p_limit: Math.max(1, Math.min(20, o.limit ?? 5, fits)) });
   if (error) return notReady(error) ? { skipped: 'migration', done, waiting } : (log(`link claim failed ${String(error.code ?? '')}`), { skipped: 'error', done, waiting });
   for (const c of (Array.isArray(data) ? data : []) as any[]) {
-    const end = async (status: string, reason: string | null) => {
-      const { error: e } = await db.rpc(FN.linkFinish, { p_link: c.id, p_status: status, p_reason: reason, p_file: null });
-      if (e) log(`link finish failed ${String(e.code ?? '')}`);
-    };
-    // no time left to start it: given back (rare — the links are claimed only as many as a run does)
-    if (o.until - now() < LINK_BUDGET_MS) { await end('pending', null); waiting++; continue; }
+    const end = (status: string, reason: string | null) => linkEnd(db, String(c.id), status, reason);
+    // no time left to start it: given back NOW with p_retry_at — the claim's attempt not counted (the next run takes it)
+    if (o.until - now() < LINK_START_MS) { await linkEnd(db, String(c.id), 'pending', null, null, new Date(now()).toISOString()); waiting++; continue; }
     const { data: m } = await db.from('mail_invoice_messages').select('*').eq('business_id', c.business_id).eq('id', c.message_id).maybeSingle();
     if (!m) { await end('failed', 'no_mail'); continue; }
     const host = adapterOfHost(String(c.host ?? ''), ADAPTERS);
-    if (!host || !host.verified || host.adapter.id !== c.vendor) { await end('needs_review', host ? 'unverified' : 'host'); continue; }
-    if (adapterOfSender((m as any).from_addr)?.id !== host.adapter.id) { await end('needs_review', 'sender'); continue; }
+    if (!host || !host.verified) { await end('needs_review', host ? 'unverified' : 'host'); continue; }
+    // a confirmed host written as another vendor's / 'generic' — its sender was not that vendor's when it was written
+    if (host.adapter.id !== c.vendor) { await end('needs_review', 'sender'); continue; }
+    // the sender: the mail's own — or, in a forward of mails (.eml, bulk_done), the forwarded mail's, checked when the link was
+    // written (its vendor is written only then); the forwarded mail itself is not read again here
+    const outerOk = adapterOfSender((m as any).from_addr)?.id === host.adapter.id;
+    if (!outerOk && !(Number((m as any).bulk_done) > 0)) { await end('needs_review', 'sender'); continue; }
     const receivedAt = String((m as any).received_at ?? new Date(now()).toISOString());
     const keeper = makeKeep(db, String(c.business_id), String(c.message_id), monthOf(null, receivedAt));
     const r = await linkDownload(db, keeper, { id: String(c.id), url: String(c.url), adapter: host.adapter, attempt: Number(c.attempt) || 1 },
-      { receivedAt, now, linkDeps: o.linkDeps, timer: true });
+      { receivedAt, now, linkDeps: o.linkDeps, timer: true, timeoutMs: Math.max(1_000, Math.min(LINK_TIMEOUT_MS, o.until - now() - 3_000)) });
     if (r === 'waiting') waiting++; else done++;
   }
   if (done || waiting) log(`links: ${done} finished, ${waiting} waiting`);
