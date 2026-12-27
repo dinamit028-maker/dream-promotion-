@@ -20,6 +20,8 @@ export const MAIL_CATEGORIES = [
   { id: 'cleaning', label: 'ניקיון' },
   { id: 'equipment', label: 'ציוד' },
   { id: 'renovation', label: 'שיפוץ' },
+  // 2.162.0 (Aviv): electricity, water, gas, phone, internet, arnona — no longer "other"
+  { id: 'utilities', label: 'חשבונות שוטפים' },
   { id: 'private', label: 'קניות פרטיות' },
   { id: 'other', label: 'אחר' },
 ] as const;
@@ -282,7 +284,16 @@ export interface MailMessage { id: string; from: string; subject: string; receiv
   /** attachments not kept (not a PDF / picture by their bytes, over 15 MB, past 20) — the database's skipped_files */
   skipped: number;
   /** files of this mail the business already had from an earlier mail ("כפילות") */
-  duplicates: number }
+  duplicates: number;
+  /**
+   * 2.162.0 — a bulk forward (Gmail's "העבר כקובץ מצורף"): the invoices it kept, from how many forwarded mails, and how many the
+   * archive already had (not kept again)
+   */
+  bulk?: { mails: number; files: number; duplicates: number } }
+/** "הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר היו שמורות" */
+export const bulkNote = (b: { mails: number; files: number; duplicates?: number }) =>
+  `הועברו ${b.files === 1 ? 'חשבונית אחת' : `${b.files} חשבוניות`} ${b.mails === 1 ? 'ממייל אחד' : `מ-${b.mails} מיילים`}`
+  + (b.duplicates ? ` · עוד ${b.duplicates === 1 ? 'אחת כבר הייתה שמורה' : `${b.duplicates} כבר היו שמורות`}` : '');
 export const toMailMessage = (r: any): MailMessage => ({
   id: String(r.id), from: String(r.from_addr ?? ''), subject: String(r.subject ?? ''), receivedAt: String(r.received_at ?? r.created_at ?? ''),
   filesCount: Number(r.files_count ?? 0), status: (['processing', 'received', 'no_file', 'failed'].includes(r.status) ? r.status : 'received') as MailMessage['status'],
@@ -395,7 +406,7 @@ export function aiValues(fields: { supplierName?: string; docDate?: string; tota
     doc_date: fields.docDate ?? null,
     total_agorot: t === null ? null : credit ? -t : t,
     currency: CURRENCY_RE.test(cur) ? cur : 'ILS',
-    // always one of ours (an estimate until a person checks): "other" when the model chose none (a utility bill — the pilot's gas bill)
+    // always one of ours (an estimate until a person checks): "other" when the model chose none (a utility bill is "utilities" from 2.162.0)
     category: suggestedCategory(fields.category, extra.mailCategory) ?? 'other',
   };
 }
@@ -415,7 +426,9 @@ export function foldersOf(files: MailFile[]): Folder[] {
   }).filter((f) => f.count > 0);
 }
 export interface SummaryRow { month: string; category: string | null; total_agorot: number | string | null; currency: string | null; hidden: boolean | null }
-export interface MonthSummary { month: string; count: number; totalAgorot: number; byCategory: Record<string, { count: number; totalAgorot: number }>;
+export interface MonthSummary { month: string; count: number; totalAgorot: number;
+  /** per category: files, the ILS total, and (from the database's summary) the files whose values are still the AI's ("הערכה") */
+  byCategory: Record<string, { count: number; totalAgorot: number; estimates?: number }>;
   /** files no person checked yet ("הערכה"), files in another currency (not in the total), mails of the month with no usable file */
   estimates?: number; foreign?: number; noFile?: number;
   /** files marked "לא חשבונית" (not in the totals), mails of the month that did not finish */
@@ -442,7 +455,9 @@ export function summariesFromDb(rows: unknown): MonthSummary[] {
       m.count += files; m.totalAgorot += total;
       m.estimates = (m.estimates ?? 0) + (Number(r.estimates) || 0); m.foreign = (m.foreign ?? 0) + (Number(r.foreign_files) || 0);
       const c = (m.byCategory[k] ??= { count: 0, totalAgorot: 0 });
-      c.count += files; c.totalAgorot += total;
+      c.count += files; c.totalAgorot += total; c.estimates = (c.estimates ?? 0) + (Number(r.estimates) || 0);
+      // 9700: the files not read yet, from the database (before it — counted by the server)
+      if (r.pending_files !== undefined) m.pending = (m.pending ?? 0) + (Number(r.pending_files) || 0);
     }
     by.set(r.month, m);
   }
@@ -484,6 +499,44 @@ export function yearBars(summaries: MonthSummary[], last: string, category: stri
   const max = Math.max(0, ...list.map((c) => Math.abs(c.totalAgorot)));
   return list.map((c) => ({ ...c, pct: max ? Math.round((Math.abs(c.totalAgorot) / max) * 100) : 0 }));
 }
+
+// ---- month vs month (2.162.0) -------------------------------------------------------------------------------------------------
+/** the month before "YYYY-MM" */
+export const prevMonth = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, '0')}`; };
+const CATEGORY_KEYS = () => [...MAIL_CATEGORIES.map((c) => ({ key: c.id as string, label: c.label as string })), { key: 'none', label: NO_CATEGORY_LABEL }];
+export interface CompareRow { key: string; label: string; cur: number; prev: number; diff: number; estimate: boolean }
+/**
+ * A month against the one before, per category — only what was read with an amount (the database's ILS totals; a file not read
+ * yet has none), a row only for a category with an amount in either; `estimate` — a file of it is still the AI's ("הערכה").
+ */
+export function compareMonths(summaries: MonthSummary[], month: string): { month: string; prev: string; rows: CompareRow[]; total: Omit<CompareRow, 'key' | 'label'> } {
+  const by = new Map(summaries.map((m) => [m.month, m])), p = prevMonth(month);
+  const a = by.get(month), b = by.get(p);
+  const rows = CATEGORY_KEYS().map(({ key, label }) => {
+    const cur = a?.byCategory[key]?.totalAgorot ?? 0, prev = b?.byCategory[key]?.totalAgorot ?? 0;
+    const estimate = Boolean((a?.byCategory[key]?.estimates ?? 0) || (b?.byCategory[key]?.estimates ?? 0));
+    return { key, label, cur, prev, diff: cur - prev, estimate };
+  }).filter((r) => r.cur !== 0 || r.prev !== 0);
+  const cur = a?.totalAgorot ?? 0, prev = b?.totalAgorot ?? 0;
+  return { month, prev: p, rows, total: { cur, prev, diff: cur - prev, estimate: rows.some((r) => r.estimate) } };
+}
+/** the last `n` months up to `last` (oldest first), per category — a row only for a category with an amount in one of them */
+export function lastMonths(summaries: MonthSummary[], last: string, n = 4): { months: string[]; rows: { key: string; label: string; values: number[]; estimate: boolean }[]; totals: number[] } {
+  const months: string[] = [last];
+  while (months.length < n) months.unshift(prevMonth(months[0]));
+  const by = new Map(summaries.map((m) => [m.month, m]));
+  const rows = CATEGORY_KEYS().map(({ key, label }) => ({ key, label,
+    values: months.map((m) => by.get(m)?.byCategory[key]?.totalAgorot ?? 0),
+    estimate: months.some((m) => (by.get(m)?.byCategory[key]?.estimates ?? 0) > 0) })).filter((r) => r.values.some((v) => v !== 0));
+  return { months, rows, totals: months.map((m) => by.get(m)?.totalAgorot ?? 0) };
+}
+/** agorot → whole shekels for a narrow table ("₪1,235"; a credit below 0 — "‎-₪80") — display only, the sums stay in agorot */
+export function shekelsShort(agorot: number): string {
+  const n = Math.round(Math.abs(agorot) / 100);
+  return `${agorot < 0 && n ? '\u200e-' : ''}₪${n.toLocaleString('en-US')}`;
+}
+/** the change: "▲ ₪120" / "▼ ₪80" / "ללא שינוי" (more spent — up) */
+export const changeText = (diff: number) => (Math.round(diff / 100) === 0 ? 'ללא שינוי' : `${diff > 0 ? '▲' : '▼'} ${shekelsShort(Math.abs(diff))}`);
 
 // ---- the ZIP of a month ------------------------------------------------------------------------------------------------------
 /** a name a file system accepts (Windows, macOS, a phone): no path signs, control characters or trailing dots; at most 80 characters */

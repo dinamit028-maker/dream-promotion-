@@ -13,7 +13,9 @@ type Row = Record<string, any>;
 export type MailTables = Record<string, Row[]>;
 export type Answer = { data: any; error: { code: string; message: string } | null };
 
-const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'private', 'other'];
+const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
+/** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
+export const mailModel = { v9700: true };
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic'];
 const ok = (data: any): Answer => ({ data, error: null });
 const no = (code: string, message: string): Answer => ({ data: null, error: { code, message } });
@@ -148,21 +150,24 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const fk = new Map<string, Row>();
       for (const f of mine.filter((x) => !x.hidden)) {
         const k = `${f.month}|${f.category ?? ''}`;
-        const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 };
+        const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) };
         r.files++; if (f.currency === 'ILS') r.total_agorot += f.total_agorot ?? 0; else r.foreign_files++;
-        if (!f.edited_fields.length) r.estimates++;
+        if (mailModel.v9700) {
+          if (f.ai_status === 'done' && !['category', 'supplier', 'doc_date', 'total_agorot', 'currency'].every((x) => f.edited_fields.includes(x))) r.estimates++;
+          if (f.ai_status === 'pending') r.pending_files++;
+        } else if (!f.edited_fields.length) r.estimates++;
         fk.set(k, r);
       }
       const per = new Map<string, { h: number; n: number; fl: number }>();
       const at = (mo: string) => { const x = per.get(mo) ?? { h: 0, n: 0, fl: 0 }; per.set(mo, x); return x; };
       for (const f of mine.filter((x) => x.hidden)) at(f.month).h++;
-      for (const m of msgs().filter((x) => x.business_id === a.p_business)) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
+      for (const m of msgs().filter((x) => x.business_id === a.p_business && !(mailModel.v9700 && x.reason === 'gmail'))) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
       const months = [...new Set([...[...fk.values()].map((r) => r.month), ...per.keys()])].sort().reverse();
       const out: Row[] = [];
       for (const mo of months) {
         const p = per.get(mo) ?? { h: 0, n: 0, fl: 0 };
         const rows = [...fk.values()].filter((r) => r.month === mo);
-        for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0 }]) {
+        for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) }]) {
           out.push({ ...r, hidden_files: p.h, no_file_messages: p.n, failed_messages: p.fl });
         }
       }

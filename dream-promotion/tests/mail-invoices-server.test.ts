@@ -12,8 +12,9 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { FakeSupabase } from './e2e/fake-supabase';
-import { mailServerDb, type Bucket } from './mail-invoices-model';
-import { MAIL_TEXT_MAX, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
+import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
+import { PDF, message } from './mail-eml-fixture';
+import { EML_MAX_BYTES, MAIL_TEXT_MAX, RAW_MAX_BYTES, bulkResume, decodeMime, innerId, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
 const OWNER = 'a0000000-0000-4000-8000-000000000001', EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
@@ -599,9 +600,9 @@ test('files not read yet: counted per month ("בקריאה…"), with no amount;
   const files = await twoFiles();
   let j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending, s.totalAgorot]), [['2026-12', 2, 2, 0]]);
-  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'גז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS' });
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'גז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
-  assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'other', 52318], ['2026-06', 'other', 52318]], 'a gas bill — "other", its month');
+  assert.deepEqual(files.map((f) => [f.month, f.category, f.total_agorot]), [['2026-06', 'utilities', 52318], ['2026-06', 'utilities', 52318]], 'a gas bill — "חשבונות שוטפים" (2.162.0), its month');
   j = await (await GET(asUser(OWNER))).json() as any;
   assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.pending ?? 0]), [['2026-06', 2, 0]]);
 });
@@ -664,9 +665,9 @@ test('editing a file "בקריאה…" (final review): only what the person fill
   assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month, a.ai_status], ['גז דמו', null, null, null, '2026-12', 'pending'], 'stays in the month received, unread');
   assert.deepEqual(a.edited_fields, ['supplier'], 'only the supplier is locked');
   // (2) the form opened on the other file while it was pending; the AI reads both before the person saves
-  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'other' });
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'utilities' });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
-  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'other', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'utilities', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
   const { isEstimate, toMailFile } = await import('../src/features/mail-invoices/mail-invoices');
   assert.equal(isEstimate(toMailFile(a)), true, 'the AI\'s values — still "הערכה"');
   // the form of b still shows blanks (opened before the reading); the person changes only the category
@@ -681,4 +682,109 @@ test('editing a file "בקריאה…" (final review): only what the person fill
   assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, category: 'business', supplier: 'אמישראגז דמו', docDate: '2026-06-15', total: '523.18', currency: 'ILS' }))).status, 200);
   assert.deepEqual(b.edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
   assert.equal(isEstimate(toMailFile(b)), false);
+});
+
+
+// ---- 2.162.0: old invoices — Gmail's "העבר כקובץ מצורף" (one mail, the selected mails attached as .eml) --------------------------
+const emlBytes = (s: string) => new Uint8Array(Buffer.from(s, 'utf8'));
+const JPG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
+
+test('a bulk forward: each forwarded mail opened, its invoices kept one by one (Hebrew names); one the archive had — not kept or read again', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const code = await open();
+  const r0 = resend({ em_0: { atts: [{ filename: 'b.pdf', content_type: 'application/pdf', bytes: PDF_B }] } });
+  await receive(event('em_0', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r0, until: Date.now() + 30_000 });
+  const fileB = tables.mail_invoice_files[0];
+  const he = encodeURIComponent('חשבונית חשמל.pdf');
+  const r = resend({ em_b: { atts: [
+    { filename: 'חשבונית חשמל.eml', content_type: 'message/rfc822', bytes: emlBytes(message('חשבונית חשמל', [{ type: 'text/plain', text: 'מצורפת' },
+      { type: 'application/pdf', disposition: `attachment; filename*=UTF-8''${he}`, bytes: PDF('electric') }, { type: 'image/png', disposition: 'inline', cid: 'logo', bytes: PNG }])) },
+    { filename: 'again.eml', content_type: 'message/rfc822', bytes: emlBytes(message('again', [{ type: 'application/pdf', disposition: 'attachment; filename="b.pdf"', bytes: PDF_B }])) },
+    { filename: 'text.eml', content_type: 'message/rfc822', bytes: emlBytes(message('text only', [{ type: 'text/plain', text: 'no invoice' }])) },
+    { filename: 'water.eml', content_type: 'application/octet-stream', bytes: emlBytes(message('water', [{ type: 'application/pdf', disposition: 'attachment; filename="w1.pdf"', bytes: PDF('water 1') },
+      { type: 'image/jpeg', disposition: 'attachment; filename="w2.jpg"', bytes: JPG }])) },
+  ] } });
+  const maxes: (number | undefined)[] = [];
+  const download = async (u: string, max?: number) => { maxes.push(max); return r.download(u); };
+  logs.length = 0;
+  const res = await receive(event('em_b', [`${code}@${DOMAIN}`], { subject: 'Fwd: 4 חשבוניות' }), { db, env: ENV, get: r.get, download, until: Date.now() + 30_000 });
+  assert.equal(res.status, 200);
+  const m = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_b');
+  const mine = tables.mail_invoice_files.filter((f) => f.message_id === m.id);
+  assert.deepEqual(mine.map((f) => [f.provider_attachment_id, f.filename, f.content_type]),
+    [['att_0#0', 'חשבונית חשמל.pdf', 'application/pdf'], ['att_3#0', 'w1.pdf', 'application/pdf'], ['att_3#1', 'w2.jpg', 'image/jpeg']]);
+  assert.deepEqual([m.status, m.skipped_files, m.duplicate_file_ids], ['received', 0, [fileB.id]], 'a small inline logo of a forwarded mail is not "not kept"');
+  assert.equal(tables.mail_invoice_files.length, 4, 'b.pdf once'); assert.equal(bucket.size, 4, 'never uploaded twice');
+  assert.ok(mine.every((f) => f.ai_status === 'pending' && f.month === '2026-12'), 'the month received until read');
+  assert.deepEqual(maxes, [EML_MAX_BYTES, EML_MAX_BYTES, EML_MAX_BYTES, EML_MAX_BYTES], 'each .eml downloaded with its own size cap');
+  assert.ok(logs.some((l) => /3 stored, 1 duplicate\(s\), 0 skipped, 3 forwarded mail\(s\) with 4 file\(s\)/.test(l)), logs.join(' | '));
+  assert.ok(!logs.join('\n').match(/חשמל|w1\.pdf|water|Fwd/), 'no name or subject in the log');
+  // the month: "הועברו 3 חשבוניות מ-2 מיילים · עוד אחת כבר הייתה שמורה"
+  const j = await (await GET(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices?month=2026-12'))).json() as any;
+  const row = j.messages.find((x: any) => x.id === m.id);
+  assert.deepEqual(row.bulk, { mails: 2, files: 3, duplicates: 1 });
+  const { bulkNote } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(bulkNote(row.bulk), 'הועברו 3 חשבוניות מ-2 מיילים · עוד אחת כבר הייתה שמורה');
+  // Resend tries the same event again: nothing new
+  await receive(event('em_b', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_files.length, 4);
+});
+
+test('a bulk forward that runs out of time: the timer goes on from the last forwarded mail — none downloaded or kept twice', async () => {
+  const code = await open();
+  const atts = ['X', 'Y', 'Z', 'W'].map((n) => ({ filename: `${n}.eml`, content_type: 'message/rfc822',
+    bytes: emlBytes(message(n, [{ type: 'application/pdf', disposition: `attachment; filename="${n}.pdf"`, bytes: PDF(`invoice ${n}`) }])) }));
+  const r = resend({ em_t: { atts } });
+  let t = 1_000_000;
+  const got: string[] = [];
+  const download = async (u: string) => { got.push(u.split('/').pop()!); t += 15_000; return r.download(u); };
+  await receive(event('em_t', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, now: () => t, until: t + 50_000 });
+  const m = tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_t');
+  assert.deepEqual([m.status, m.reason], ['failed', 'timeout']);
+  assert.deepEqual(tables.mail_invoice_files.map((f) => f.provider_attachment_id), ['att_0#0', 'att_1#0']);
+  assert.deepEqual(got, ['0', '1', '2']);
+  got.length = 0;
+  const done = await retryMessages(db, { env: ENV, get: r.get, download, now: () => t, until: t + 200_000 });
+  assert.deepEqual(done, { done: 1, stopped: 0 });
+  assert.deepEqual(got, ['1', '2', '3'], 'X is done — not downloaded again; Y (the last with a kept file) is looked at again');
+  assert.deepEqual(tables.mail_invoice_files.map((f) => f.provider_attachment_id), ['att_0#0', 'att_1#0', 'att_2#0', 'att_3#0']);
+  assert.equal(m.status, 'received');
+  // the rule alone
+  assert.equal(bulkResume(['a', 'b', 'c'], new Set()), 0);
+  assert.equal(bulkResume(['a', 'b', 'c'], new Set([innerId('a', 0), innerId('b', 2), 'plain-attachment'])), 1);
+});
+
+test('nothing in the list: forwarded mails only in the raw message — only the files INSIDE them are taken', async () => {
+  const code = await open();
+  const raw = message('Fwd', [{ type: 'application/pdf', disposition: 'attachment; filename="top.pdf"', bytes: PDF('top level — not forwarded') },
+    { type: 'message/rfc822', raw: `Content-Type: message/rfc822\r\n\r\n${message('one', [{ type: 'application/pdf', disposition: 'attachment; filename="one.pdf"', bytes: PDF('one') }], 'b-1')}` },
+    { type: 'message/rfc822', raw: `Content-Type: message/rfc822\r\n\r\n${message('two', [{ type: 'application/pdf', disposition: 'attachment; filename="two.pdf"', bytes: PDF('two') }], 'b-2')}` }]);
+  const maxes: (number | undefined)[] = [];
+  const get = async (p: string) => p.endsWith('/attachments?limit=100') ? { status: 200, json: { data: [] } }
+    : { status: 200, json: { object: 'email', raw: { download_url: 'https://files.resend.example/raw/em_r', expires_at: '2099-01-01T00:00:00Z' } } };
+  const download = async (u: string, max?: number) => { maxes.push(max); if (!u.endsWith('/raw/em_r')) throw new Error('download'); return emlBytes(raw); };
+  await receive(event('em_r', [`${code}@${DOMAIN}`]), { db, env: ENV, get, download, until: Date.now() + 30_000 });
+  assert.deepEqual(tables.mail_invoice_files.map((f) => [f.provider_attachment_id, f.filename]), [['raw1#0', 'one.pdf'], ['raw2#0', 'two.pdf']]);
+  assert.deepEqual(maxes, [RAW_MAX_BYTES]);
+  assert.equal(tables.mail_invoice_messages[0].status, 'received');
+  // a plain mail with no file and no forwarded mail: still "no file"
+  const plain = async (p: string) => p.endsWith('/attachments?limit=100') ? { status: 200, json: { data: [] } } : { status: 200, json: { object: 'email', raw: null } };
+  await receive(event('em_p', [`${code}@${DOMAIN}`]), { db, env: ENV, get: plain, download, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_messages.find((x) => x.provider_email_id === 'em_p').status, 'no_file');
+});
+
+test('before migration 9700 (a summary of nine columns): the server leaves Gmail\'s confirmations out and counts the unread itself', async () => {
+  const { GET } = await import('../src/app/api/mail-invoices/route');
+  mailModel.v9700 = false;
+  try {
+    await asIn(OWNER);
+    const code = await open();
+    const get = async () => ({ status: 200, json: { text: 'Confirmation code: 111222333', headers: {} } });
+    await receive(event('em_g', [`${code}@${DOMAIN}`], { from: 'Gmail Team <forwarding-noreply@google.com>', subject: 'Gmail Forwarding Confirmation' }),
+      { db, env: ENV, get, download: async () => enc(''), until: Date.now() + 30_000 });
+    await twoFiles();
+    const j = await (await GET(asUser(OWNER))).json() as any;
+    assert.deepEqual(j.summaries.map((s: any) => [s.month, s.count, s.noFile, s.pending]), [['2026-12', 2, 0, 2]]);
+  } finally { mailModel.v9700 = true; }
 });

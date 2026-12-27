@@ -7,7 +7,7 @@ import { Copy, DownloadSimple, EnvelopeSimple } from '@/components/ui/Icon';
 import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
-  mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
+  bulkNote, changeText, compareMonths, lastMonths, shekelsShort, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary,
 } from './mail-invoices';
 import {
@@ -44,6 +44,8 @@ const FlashCtx = createContext<Flash>({ fail: () => {}, say: () => {} });
 const useFlash = () => useContext(FlashCtx);
 
 export const GMAIL_FILTER = 'has:attachment (חשבונית OR קבלה OR invoice OR receipt)';
+/** 2.162.0 — old invoices: Gmail's search for the last 4 months (the filter forwards only new mail) */
+export const GMAIL_OLD_SEARCH = `${GMAIL_FILTER} newer_than:4m`;
 const CURRENCIES = ['ILS', 'USD', 'EUR', 'GBP'];
 
 export function MailInvoices() {
@@ -158,6 +160,19 @@ function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (
           <li>"יצירת מסנן" ← מסמנים "העברה אל" ← בוחרים את הכתובת ← "יצירת מסנן". מעכשיו כל חשבונית שמגיעה נשמרת כאן.</li>
         </ol>
       </details>
+      <details className="rounded-2xl bg-surface-2 p-3 text-sm" data-testid="mail-old-help">
+        <summary className="min-h-11 cursor-pointer content-center font-semibold">איך מכניסים חשבוניות ישנות</summary>
+        <p className="mt-2 text-muted">המסנן ב-Gmail מעביר רק מיילים חדשים. את החשבוניות של החודשים האחרונים מעבירים פעם אחת, כולן יחד:</p>
+        <ol className="mt-2 list-decimal stack-y-2 ps-5">
+          <li>פותחים את Gmail במחשב, ומדביקים בשורת החיפוש:
+            <span className="mt-1 flex flex-wrap items-center gap-2"><bdi dir="ltr" className="break-all rounded-lg bg-surface px-2 py-1 font-mono text-xs">{GMAIL_OLD_SEARCH}</bdi><CopyButton value={GMAIL_OLD_SEARCH} label="העתקת החיפוש" /></span>
+          </li>
+          <li>מסמנים את כל המיילים (תיבת הסימון שמעל הרשימה).</li>
+          <li>לוחצים על ⋮ (עוד) ← "העבר כקובץ מצורף".</li>
+          <li>בשדה "אל" מדביקים את הכתובת של העסק (למעלה) ← "שליחה".</li>
+        </ol>
+        <p className="mt-2 text-xs text-muted">כל חשבונית נשמרת בנפרד, ואחרי הקריאה האוטומטית עוברת לחודש שלה. אם Gmail אומר שהקבצים גדולים מדי — מעבירים בכמה פעמים (למשל חודש בכל פעם). עד 200 מיילים בכל העברה. חשבונית שכבר נשמרה לא נשמרת שוב.</p>
+      </details>
       <div><Button size="sm" variant="ghost" onClick={() => setAsking(true)}>כתובת חדשה</Button></div>
       <Modal open={asking} onClose={() => setAsking(false)} labelledBy={titleId}>
         <h2 id={titleId} className="text-lg font-bold">כתובת חדשה?</h2>
@@ -219,6 +234,7 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
         <Bars bars={year} label="סכום לפי חודש" />
         <p className="text-xs text-muted">הסכומים בשקלים, לפי מה שנקרא מהחשבוניות (הערכה עד שנבדק). חשבונית זיכוי — במינוס. חשבוניות במטבע אחר — לא בסכום.</p>
       </Card>
+      <Compare summaries={summaries} />
       <ul className="grid gap-2 sm:grid-cols-2" aria-label="חודשים">
         {summaries.map((s) => (
           <li key={s.month}>
@@ -231,6 +247,79 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
         ))}
       </ul>
     </>
+  );
+}
+
+// ---- month vs month (2.162.0) -------------------------------------------------------------------------------------------------
+/** "12/26" */
+const shortMonth = (m: string) => `${m.slice(5)}/${m.slice(2, 4)}`;
+function Compare({ summaries }: { summaries: MonthSummary[] }) {
+  const today = todayIL().slice(0, 7);
+  const choices = useMemo(() => [...new Set([today, ...summaries.map((s) => s.month)])].filter((m) => m <= today).sort().reverse().slice(0, 24), [summaries, today]);
+  const [month, setMonth] = useState(today);
+  const c = useMemo(() => compareMonths(summaries, month), [summaries, month]);
+  const four = useMemo(() => lastMonths(summaries, month, 4), [summaries, month]);
+  const tone = (d: number) => (Math.round(d / 100) === 0 ? 'text-muted' : d > 0 ? 'text-warn' : 'text-ok');
+  const star = (e: boolean) => (e ? <span aria-label="כולל הערכה" title="כולל הערכה">*</span> : null);
+  return (
+    <section data-testid="mail-compare" aria-label="חודש מול חודש"><Card className="stack-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold">חודש מול חודש</h2>
+        <Select aria-label="החודש להשוואה" value={month} onChange={(e) => setMonth(e.target.value)} className="w-auto py-2 text-sm">
+          {choices.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+        </Select>
+      </div>
+      {!c.rows.length ? <p className="text-sm text-muted">אין עדיין סכומים ב{monthLabel(month)} או ב{monthLabel(c.prev)}.</p> : (
+        <table className="w-full text-sm" aria-label={`${monthLabel(month)} מול ${monthLabel(c.prev)}`}>
+          <thead><tr className="text-xs text-muted">
+            <th scope="col" className="py-1 text-start font-normal">קטגוריה</th>
+            <th scope="col" className="py-1 text-end font-normal">{shortMonth(month)}</th>
+            <th scope="col" className="py-1 text-end font-normal">{shortMonth(c.prev)}</th>
+            <th scope="col" className="py-1 text-end font-normal">שינוי</th>
+          </tr></thead>
+          <tbody>
+            {c.rows.map((r) => (
+              <tr key={r.key} className="border-t border-line">
+                <th scope="row" className="max-w-[7rem] truncate py-1.5 text-start font-normal">{r.label}{star(r.estimate)}</th>
+                <td className="py-1.5 text-end tabular-nums">{shekelsShort(r.cur)}</td>
+                <td className="py-1.5 text-end tabular-nums text-muted">{shekelsShort(r.prev)}</td>
+                <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', tone(r.diff))}>{changeText(r.diff)}</td>
+              </tr>
+            ))}
+            <tr className="border-t-2 border-line font-bold">
+              <th scope="row" className="py-1.5 text-start">סה״כ{star(c.total.estimate)}</th>
+              <td className="py-1.5 text-end tabular-nums">{shekelsShort(c.total.cur)}</td>
+              <td className="py-1.5 text-end tabular-nums text-muted">{shekelsShort(c.total.prev)}</td>
+              <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', tone(c.total.diff))}>{changeText(c.total.diff)}</td>
+            </tr>
+          </tbody>
+        </table>
+      )}
+      {four.rows.length > 0 && (
+        <details className="rounded-2xl bg-surface-2 p-3 text-sm">
+          <summary className="min-h-11 cursor-pointer content-center font-semibold">4 חודשים</summary>
+          <table className="mt-2 w-full text-xs" aria-label="4 חודשים לפי קטגוריה">
+            <thead><tr className="text-muted">
+              <th scope="col" className="py-1 text-start font-normal">קטגוריה</th>
+              {four.months.map((m) => <th key={m} scope="col" className="py-1 text-end font-normal">{shortMonth(m)}</th>)}
+            </tr></thead>
+            <tbody>
+              {four.rows.map((r) => (
+                <tr key={r.key} className="border-t border-line">
+                  <th scope="row" className="max-w-[5.5rem] truncate py-1 text-start font-normal">{r.label}{star(r.estimate)}</th>
+                  {r.values.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{shekelsShort(v)}</td>)}
+                </tr>
+              ))}
+              <tr className="border-t-2 border-line font-bold">
+                <th scope="row" className="py-1 text-start">סה״כ</th>
+                {four.totals.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{shekelsShort(v)}</td>)}
+              </tr>
+            </tbody>
+          </table>
+        </details>
+      )}
+      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום, בשקלים שלמים. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+    </Card></section>
   );
 }
 
@@ -347,7 +436,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
           )}
           {data.messages.length > 0 && (
             <Card className="stack-y-2 p-4">
-              <h3 className="font-bold">מיילים בלי קובץ חדש, ומיילים שחלק מהקבצים שלהם לא נשמרו</h3>
+              <h3 className="font-bold">{data.messages.every((m) => m.bulk) ? 'העברות מרוכזות של חשבוניות' : 'מיילים בלי קובץ חדש, העברות מרוכזות, ומיילים שחלק מהקבצים שלהם לא נשמרו'}</h3>
               <ul className="grid grid-cols-1 gap-2 text-sm">{data.messages.map((m) => (
                 <li key={m.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2">
                   <span className="block truncate font-semibold"><bdi>{m.subject || '(בלי נושא)'}</bdi></span>
@@ -357,6 +446,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
                     <span aria-hidden>·</span>
                     <bdi dir="ltr" className="min-w-0 truncate">{m.from}</bdi>
                   </span>
+                  {m.bulk && <span className="block text-xs font-semibold" data-testid="mail-bulk">{bulkNote(m.bulk)}</span>}
                   {(m.status !== 'received' || m.reason === 'duplicate') && <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>}
                   {m.skipped > 0 && <span className="block text-xs text-warn" data-testid="mail-skipped">{skippedNote(m.skipped)}</span>}
                 </li>
