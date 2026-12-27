@@ -34,8 +34,11 @@
 --          total_agorot (all set) — the newer of the two gets duplicate_of = the older. The file stays stored (and listed);
 --          the summary leaves it out; the server leaves it out of the ZIP. A person decides otherwise with edit_as
 --          (duplicate_of) — then it is never marked again. (The same bytes are already one file — sha256, 9600.)
---   5. mail_invoice_summary_as — dropped and made again (the return type): duplicates out of files / total / estimates /
---      pending; two more columns at the end — review_files (per month: visible files with a review_reason, by the file's
+--      - the business's own document (a copy of an invoice the business issued, mailed by its invoicing software): the tax id
+--        read = the business's own (register_settings.dealer_number / company_number — what its documents use) →
+--        review_reason 'own_document': out of the sums and never a duplicate's original, until a person marks it reviewed.
+--   5. mail_invoice_summary_as — dropped and made again (the return type): duplicates and own documents out of files / total /
+--      estimates / pending; two more columns at the end — review_files (per month: visible files with a review_reason, by the file's
 --      month, and links needs_review / expired / failed / blocked, by the mail's received month) and duplicate_files (per
 --      month). The ten columns of 9700 keep their names and order.
 --   6. mail_invoice_file_edit_as — REPLACED (the same signature): also supplier_tax_id, invoice_number, doc_type,
@@ -379,7 +382,7 @@ create or replace function public.mail_invoice_same_document(f public.mail_invoi
 language sql stable set search_path = public as $$
   select o.id from public.mail_invoice_files o
    where o.business_id = f.business_id and o.id <> f.id and not o.hidden and o.duplicate_of is null
-     and not ('duplicate_of' = any (o.edited_fields))
+     and not ('duplicate_of' = any (o.edited_fields)) and o.review_reason is distinct from 'own_document'
      and f.invoice_number is not null and o.invoice_number is not null
      and public.expense_norm_number(o.invoice_number) = public.expense_norm_number(f.invoice_number)
      and public.expense_norm_number(f.invoice_number) <> ''
@@ -453,8 +456,16 @@ begin
          ai_status = 'done', ai_at = now(), ai_lease_until = null, ai_error = null
    where id = f.id
   returning * into f;
-  -- one invoice counted once (not when a person decided — duplicate_of in edited_fields; not a hidden file)
-  if not f.hidden and f.duplicate_of is null and not ('duplicate_of' = any (f.edited_fields)) then
+  -- the business's own document (the invoicing software mails it a copy of an invoice IT issued): the supplier's tax id read is
+  -- the business's own — register_settings' dealer_number / company_number (what its documents carry). To review, out of
+  -- the sums; a person's "נבדק" (reviewed) counts it again. Not when a person set the tax id.
+  if f.supplier_tax_id is not null and not ('supplier_tax_id' = any (f.edited_fields))
+     and exists (select 1 from public.register_settings rs where rs.business_id = f.business_id
+                  and f.supplier_tax_id in (nullif(rs.dealer_number, ''), nullif(rs.company_number, ''))) then
+    update public.mail_invoice_files set review_reason = 'own_document' where id = f.id returning * into f;
+  end if;
+  -- one invoice counted once (not when a person decided — duplicate_of in edited_fields; not a hidden file; not an own document)
+  if not f.hidden and f.duplicate_of is null and not ('duplicate_of' = any (f.edited_fields)) and f.review_reason is distinct from 'own_document' then
     o := public.mail_invoice_same_document(f);
     if o is not null then
       if (select (x.created_at, x.id) < (f.created_at, f.id) from public.mail_invoice_files x where x.id = o) then
@@ -598,6 +609,7 @@ begin
            (count(*) filter (where x.currency <> 'ILS'))::int as foreign_files,
            (count(*) filter (where x.ai_status = 'pending'))::int as pending_files
       from public.mail_invoice_files x where x.business_id = p_business and not x.hidden and x.duplicate_of is null
+       and x.review_reason is distinct from 'own_document'
      group by x.month, x.category),
   h as (
     select x.month, count(*)::int as n from public.mail_invoice_files x where x.business_id = p_business and x.hidden group by x.month),

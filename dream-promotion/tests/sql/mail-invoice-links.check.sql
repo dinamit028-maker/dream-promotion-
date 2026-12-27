@@ -356,6 +356,50 @@ select pg_temp.check((select files from l_sum where month = '2026-11' and catego
   'November, other: FE, FX, FY — FF (its duplicate) left out');
 
 -- ======================================================================================================================
+-- 5b. the business's own document (its invoicing software mails it a copy of an invoice it issued to a customer)
+-- ======================================================================================================================
+select pg_temp.su();
+insert into public.register_settings (user_id, business_id, dealer_number, company_number) values (:'OL1', :'L1', '000000034', '');
+insert into public.mail_invoice_files (id, business_id, message_id, storage_path, content_type, size, sha256, month, created_at) values
+  ('00000000-0000-0000-0000-00009800f030', :'L1', :'M3', pg_temp.p(:'L1', 60), 'application/pdf', 10, pg_temp.h('own-1'), '2026-11', now() - interval '30 seconds'),
+  ('00000000-0000-0000-0000-00009800f031', :'L1', :'M4', pg_temp.p(:'L1', 61), 'application/pdf', 10, pg_temp.h('own-2'), '2026-11', now() - interval '20 seconds'),
+  ('00000000-0000-0000-0000-00009800f032', :'L2', :'M7', pg_temp.p(:'L2', 62), 'application/pdf', 10, pg_temp.h('own-3'), '2026-11', now() - interval '10 seconds');
+create temp table l_sum0 as select * from public.mail_invoice_summary_as(:'OL1', :'L1');
+create temp table l_sum0b as select * from public.mail_invoice_summary_as(:'OL2', :'L2');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f030', 'done', 'Mail L1', '2026-11-20', 4000, 'ILS', 'business', null,
+                                                         '000-000-034', 'C-500', 'tax_invoice') ->> 'review_reason') = 'own_document',
+  'L1''s own tax id as the "supplier": own_document');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f031', 'done', 'Mail L1', '2026-11-20', 4000, 'ILS', 'business', null,
+                                                         '000000034', 'C-500', 'tax_invoice') ->> 'duplicate_of') is null,
+  'a second copy of it: not a duplicate of an own document (own_document too)');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f032', 'done', 'Mail L1', '2026-11-20', 4000, 'ILS', 'business', null,
+                                                         '000000034', 'C-500', 'tax_invoice') ->> 'review_reason') is null,
+  'L2 with L1 as its supplier (the same tax id): a normal invoice of L2');
+select pg_temp.su();
+select pg_temp.check((select bool_and(review_reason = 'own_document') and count(*) = 2 from public.mail_invoice_files
+   where id in ('00000000-0000-0000-0000-00009800f030', '00000000-0000-0000-0000-00009800f031')), 'both copies: own_document');
+select pg_temp.check((select files from public.mail_invoice_summary_as(:'OL1', :'L1') where month = '2026-11' and category = 'business')
+    = (select files from l_sum0 where month = '2026-11' and category = 'business')
+  and (select total_agorot from public.mail_invoice_summary_as(:'OL1', :'L1') where month = '2026-11' and category = 'business')
+    = (select total_agorot from l_sum0 where month = '2026-11' and category = 'business')
+  and (select max(review_files) from public.mail_invoice_summary_as(:'OL1', :'L1') where month = '2026-11')
+    = (select max(review_files) from l_sum0 where month = '2026-11') + 2,
+  'L1''s summary: own documents out of files and the total, in review_files');
+select pg_temp.check((select files = 1 and total_agorot = 4000 from public.mail_invoice_summary_as(:'OL2', :'L2') where month = '2026-11' and category = 'business')
+  and not exists (select 1 from l_sum0b where month = '2026-11' and category = 'business'),
+  'L2''s summary: counted as an expense');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((public.mail_invoice_file_edit_as(:'OL1', :'L1', '00000000-0000-0000-0000-00009800f030', '{"reviewed": true}') ->> 'review_reason') is null,
+  'a person: "נבדק"');
+select pg_temp.su();
+select pg_temp.check((select files from public.mail_invoice_summary_as(:'OL1', :'L1') where month = '2026-11' and category = 'business')
+    = (select files from l_sum0 where month = '2026-11' and category = 'business') + 1
+  and (select total_agorot from public.mail_invoice_summary_as(:'OL1', :'L1') where month = '2026-11' and category = 'business')
+    = (select total_agorot from l_sum0 where month = '2026-11' and category = 'business') + 4000,
+  'reviewed: counted (the other copy still to review)');
+
+-- ======================================================================================================================
 -- 6. a person: the new values, "not a duplicate", reviewed
 -- ======================================================================================================================
 select pg_temp.as_(null, 'service_role');
