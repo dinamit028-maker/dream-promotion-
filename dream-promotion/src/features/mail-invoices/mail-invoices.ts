@@ -255,7 +255,13 @@ export const toMailFile = (r: any): MailFile => ({
 /** the five values a person checks (the database's edited_fields list) */
 export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'] as const;
 /** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */
-export const isEstimate = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' && f.editedFields.length === 0;
+const CHECKED_ALL = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'];
+/**
+ * "הערכה": the AI read the file and a person did not set / confirm all of its values. A saved form (confirm) sets all five; a file
+ * filled in part while "בקריאה…" (2.161.1 — only the fields typed) keeps the AI's other values as an estimate. (The database's
+ * summary counts `estimates` by edited_fields empty — not shown on any screen.)
+ */
+export const isEstimate = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' && !CHECKED_ALL.every((k) => f.editedFields.includes(k));
 export const AI_STATUS_LABEL: Record<AiStatus, string> = {
   pending: 'בקריאה…', done: 'נקרא', failed: 'לא נקרא — אפשר למלא ביד', skipped_quota: 'לא נקרא — נגמרה מכסת ה-AI החודש',
 };
@@ -347,12 +353,29 @@ export function readEdit(f: EditForm, today: string): { edit: MailEdit } | { pro
   const p = editProblem(edit, today);
   return p ? { problem: p } : { edit };
 }
+export const EDIT_FIELDS = ['category', 'supplier', 'docDate', 'total', 'currency'] as const;
+export type EditField = (typeof EDIT_FIELDS)[number];
+const PATCH_KEY: Record<EditField, string> = { category: 'category', supplier: 'supplier', docDate: 'doc_date', total: 'total_agorot', currency: 'currency' };
+/** the fields a person changed in the form, against what the form showed when it opened (the same text, trimmed, is no change) */
+export function changedFields(shown: EditForm, now: EditForm): EditField[] {
+  return EDIT_FIELDS.filter((k) => String(now[k] ?? '').trim() !== String(shown[k] ?? '').trim());
+}
+/** a request's `fields`: only names of the five, each once; anything else — null (not a list of ours) */
+export function readFields(v: unknown): EditField[] | null {
+  if (!Array.isArray(v) || v.length > EDIT_FIELDS.length) return null;
+  const out = EDIT_FIELDS.filter((k) => v.includes(k));
+  return out.length === v.length ? out : null;
+}
 /**
- * The patch of mail_invoice_file_edit_as: the five values as the form shows them, and `confirm` — saving the form means the person
- * checked every value (no longer "הערכה"; the AI never writes over them). Hiding / bringing back ("לא חשבונית") is { hidden } alone.
+ * The patch of mail_invoice_file_edit_as. Without `fields` (a file already read): the five values as the form shows them, and
+ * `confirm` — saving means the person checked every value (no longer "הערכה"; the AI never writes over them). With `fields` (a file
+ * still "בקריאה…" when the form opened): only what the person filled or changed, and no confirm — the rest the AI fills later (and it
+ * is "הערכה"); a value the AI wrote meanwhile is never blanked by a field the person did not touch. Hiding is { hidden } alone.
  */
-export function editPatch(e: MailEdit): Record<string, unknown> {
-  return { category: e.category, supplier: e.supplier, doc_date: e.docDate, total_agorot: e.totalAgorot, currency: e.currency, confirm: true };
+export function editPatch(e: MailEdit, fields?: readonly EditField[]): Record<string, unknown> {
+  const all: Record<string, unknown> = { category: e.category, supplier: e.supplier, doc_date: e.docDate, total_agorot: e.totalAgorot, currency: e.currency };
+  if (!fields) return { ...all, confirm: true };
+  return Object.fromEntries(fields.map((k) => [PATCH_KEY[k], all[PATCH_KEY[k]]]));
 }
 
 // ---- what the AI read → the file's values ------------------------------------------------------------------------------------

@@ -4,7 +4,7 @@ import { failed } from '@/lib/server/fail';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
 import { BUCKET, FN, aiCanRead, inboxJson, mailCaller, mailEnv, notReady, readInbox, readMonth, readSummaries } from '@/lib/server/mail-invoices';
 import { isUuid } from '@/features/client-file/photos';
-import { MAIL_MIGRATION, editPatch, isMonth, readEdit, toMailFile } from '@/features/mail-invoices/mail-invoices';
+import { MAIL_MIGRATION, editPatch, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
 import { israelParts } from '@/lib/il-time';
 
 export const runtime = 'nodejs';
@@ -19,7 +19,7 @@ export const dynamic = 'force-dynamic';
  *   GET                 → { ready, configured, inbox, canSetup, canEdit, summaries }
  *   GET ?month=YYYY-MM  → { files, messages }
  *   POST { action }: inbox.open · inbox.replace (the owner — role owner, access full; the database decides again in the _as
- *        function) · file.edit { id, category, supplier, docDate, total, currency } (owner / write — all five + confirm) · file.hide { id, hidden } ·
+ *        function) · file.edit { id, category, supplier, docDate, total, currency[, fields] } (owner / write — all five + confirm; with fields — only those) · file.hide { id, hidden } ·
  *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file)
  */
 const W = 'mail-invoices';
@@ -105,8 +105,15 @@ export async function POST(req: Request) {
       const r = readEdit({ category: String(b.category ?? ''), supplier: String(b.supplier ?? ''), docDate: String(b.docDate ?? ''), total: String(b.total ?? ''),
         currency: String(b.currency ?? 'ILS') }, israelParts(Date.now()).date);
       if ('problem' in r) return json(400, { code: 'bad_request', message: r.problem });
-      // the five values as the form shows them, and confirm (checked — the AI never writes over them)
-      patch = editPatch(r.edit);
+      // a file read: the five values as the form shows them, and confirm (checked — the AI never writes over them). A file the form
+      // opened "בקריאה…": `fields` — only what the person changed, no confirm (the AI fills the rest, and never blanks over it)
+      let fields: ReturnType<typeof readFields> | undefined;
+      if (b.fields !== undefined) {
+        fields = readFields(b.fields);
+        if (!fields) return json(400, { code: 'bad_request', message: 'השדות לא תקינים.' });
+        if (!fields.length) return json(400, { code: 'bad_request', message: 'לא שונה דבר.' });
+      }
+      patch = editPatch(r.edit, fields ?? undefined);
     }
     const { data, error } = await db.rpc(FN.fileEdit, { ...base, p_file: file, p_patch: patch });
     if (error) return dbRefusal(error);

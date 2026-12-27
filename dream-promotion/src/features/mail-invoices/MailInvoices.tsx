@@ -6,7 +6,7 @@ import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
 import { Copy, DownloadSimple, EnvelopeSimple } from '@/components/ui/Icon';
 import { formatIL, israelParts } from '@/lib/il-time';
 import {
-  MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
+  MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary,
 } from './mail-invoices';
@@ -432,6 +432,10 @@ const formOf = (f: MailFile): EditForm => ({ category: f.category ?? '', supplie
   currency: f.currency || 'ILS' });
 
 function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () => void; onSaved: (f: MailFile | null) => void }) {
+  // a file "בקריאה…" when the form opened: only what the person changes is saved (no confirm) — the rest the AI fills, as "הערכה",
+  // and a value it wrote while the form was open is never blanked by a field the person did not touch
+  const [shown] = useState(() => formOf(file));
+  const reading = file.aiStatus === 'pending';
   const [f, setF] = useState(() => formOf(file));
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -439,8 +443,10 @@ function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () =>
   const save = async () => {
     const r = readEdit(f, todayIL());
     if ('problem' in r) { setProblem(r.problem); return; }
+    const fields = reading ? changedFields(shown, f) : undefined;
+    if (fields && !fields.length) { onClose(); return; }
     setBusy(true);
-    const s = await editFile(file.id, f);
+    const s = await editFile(file.id, f, fields);
     setBusy(false);
     if (!s.ok) { setProblem(s.error); return; }
     onSaved(s.data);
@@ -448,6 +454,7 @@ function EditDialog({ file, onClose, onSaved }: { file: MailFile; onClose: () =>
   return (
     <Modal open onClose={onClose} labelledBy={titleId}>
       <h2 id={titleId} className="text-lg font-bold">עריכת חשבונית</h2>
+      {reading && <p className="mt-1 text-sm text-muted">הקובץ עוד בקריאה — נשמר רק מה שתמלאו או תשנו. את השאר הקריאה האוטומטית תמלא (כ"הערכה"), ולא תשנה את מה שמילאתם.</p>}
       {isEstimate(file) && <p className="mt-1 text-sm text-muted">הערכים נקראו אוטומטית — בודקים ומתקנים. אחרי שמירה הם כבר לא "הערכה", והקריאה האוטומטית לא תשנה אותם.</p>}
       <div className="mt-3 grid gap-3">
         <Field label="קטגוריה"><Select value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })}>

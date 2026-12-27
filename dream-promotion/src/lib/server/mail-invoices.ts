@@ -224,7 +224,10 @@ export function qpDecode(q: string): string {
   chunks.push(te.encode(t.slice(from)));
   return new TextDecoder().decode(Buffer.concat(chunks));
 }
-/** "=?UTF-8?Q?…?=" / "=?UTF-8?B?…?=" in a header (the subject) */
+/**
+ * "=?UTF-8?Q?…?=" / "=?UTF-8?B?…?=" in a header (the subject). The charset named in the word is not read — the bytes are taken as
+ * UTF-8 (Gmail's confirmations are UTF-8; another charset gives replacement characters around the digits, never other digits).
+ */
 const decodeWords = (v: string) => v.replace(/=\?[^?\s]{1,40}\?([QqBb])\?([^?\s]{0,1000})\?=/g, (_, e: string, t: string) =>
   (e.toUpperCase() === 'B' ? Buffer.from(t, 'base64').toString('utf8') : qpDecode(t.replace(/_/g, ' '))));
 const B64_LINE = /^[A-Za-z0-9+/=]+$/;

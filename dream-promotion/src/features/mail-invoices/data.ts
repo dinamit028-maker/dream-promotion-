@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { authHeaders } from '@/lib/services/http';
-import type { EditForm, MailFile, MailMessage, MonthSummary } from './mail-invoices';
+import type { EditField, EditForm, MailFile, MailMessage, MonthSummary } from './mail-invoices';
 /** the server sends files and mails already in the screen's shape (toMailFile / toMailMessage on the server — never the storage path) */
 const asFile = (x: unknown) => x as MailFile;
 const asMessage = (x: unknown) => x as MailMessage;
@@ -58,8 +58,9 @@ export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
 export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
   (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage) }));
 export const setupInbox = (replace: boolean) => call<InboxView | null>({ method: 'POST', body: { action: replace ? 'inbox.replace' : 'inbox.open' } }, (j) => j.inbox ?? null);
-export const editFile = (id: string, f: EditForm) =>
-  call<MailFile | null>({ method: 'POST', body: { action: 'file.edit', id, ...f } }, (j) => (j.file ? asFile(j.file) : null));
+/** `fields` — a file that was "בקריאה…" when the form opened: only the fields the person changed (no confirm) */
+export const editFile = (id: string, f: EditForm, fields?: readonly EditField[]) =>
+  call<MailFile | null>({ method: 'POST', body: { action: 'file.edit', id, ...f, ...(fields ? { fields } : {}) } }, (j) => (j.file ? asFile(j.file) : null));
 export const hideFile = (id: string, hidden: boolean) =>
   call<MailFile | null>({ method: 'POST', body: { action: 'file.hide', id, hidden } }, (j) => (j.file ? asFile(j.file) : null));
 export const rereadFile = (id: string) => call<MailFile | null>({ method: 'POST', body: { action: 'file.reread', id } }, (j) => (j.file ? asFile(j.file) : null));

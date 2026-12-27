@@ -629,6 +629,12 @@ test('decodeMime (review of 2.161.1): base64 parts line by line, quoted-printabl
     decodeMime(body);
     assert.ok(performance.now() - t < 400, `${JSON.stringify(unit.slice(0, 12))}: ${Math.round(performance.now() - t)} ms for two reads`);
   }
+  // the combined one of the first review: 20,000 base64 headers, then unclosed tags (cut at the cap — still under 400ms)
+  const combined = 'Content-Transfer-Encoding: base64\n\n'.repeat(20_000) + '<a href="x'.repeat(20_000) + '<style'.repeat(20_000);
+  t = performance.now();
+  decodeMime(combined);
+  decodeMime(combined.slice(combined.length - MAIL_TEXT_MAX)); // and its tail alone — only tags, all read
+  assert.ok(performance.now() - t < 400, `combined: ${Math.round(performance.now() - t)} ms`);
   // the text around tags is kept, a link's href too; <style> left out
   assert.equal(decodeMime('Content-Type: text/html\n\n<style>p{}</style><p>קוד אישור: <b>123456789</b></p><a class="x" href="https://mail-settings.google.com/mail/vf-1">x</a> a < b').replace(/\s+/g, ' ').trim(),
     'קוד אישור: 123456789 https://mail-settings.google.com/mail/vf-1 x a < b');
@@ -644,4 +650,35 @@ test('decodeMime (review of 2.161.1): base64 parts line by line, quoted-printabl
   assert.match(decodeMime(`Subject: =?UTF-8?Q?${qpHe.replace(/ /g, '_')}?=\r\n\r\n`), /קוד אישור: 123456789/);
   // only the first MAIL_TEXT_MAX characters are read
   assert.equal(decodeMime('x'.repeat(MAIL_TEXT_MAX) + ' Confirmation code: 111222333').includes('111222333'), false);
+});
+
+test('editing a file "בקריאה…" (final review): only what the person filled, no confirm — the AI fills the rest as "הערכה"; nothing blanked', async () => {
+  const { POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const files = await twoFiles();
+  const [a, b] = files;
+  const blank = { category: '', supplier: '', docDate: '', total: '', currency: 'ILS' };
+  // (1) the form opened on a pending file; the person typed only the supplier
+  let res = await POST(asUser(OWNER, { action: 'file.edit', id: a.id, ...blank, supplier: 'גז דמו', fields: ['supplier'] }));
+  assert.equal(res.status, 200);
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month, a.ai_status], ['גז דמו', null, null, null, '2026-12', 'pending'], 'stays in the month received, unread');
+  assert.deepEqual(a.edited_fields, ['supplier'], 'only the supplier is locked');
+  // (2) the form opened on the other file while it was pending; the AI reads both before the person saves
+  (globalThis as any).__DP_TEST_AI_FETCH__ = aiAnswer({ supplierName: 'אמישראגז דמו', docDate: '2026-06-15', total: 523.18, category: 'other', currency: 'ILS', mailCategory: 'other' });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
+  assert.deepEqual([a.supplier, a.category, a.doc_date, a.total_agorot, a.month], ['גז דמו', 'other', '2026-06-15', 52318, '2026-06'], 'the AI filled the rest, never the supplier');
+  const { isEstimate, toMailFile } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(isEstimate(toMailFile(a)), true, 'the AI\'s values — still "הערכה"');
+  // the form of b still shows blanks (opened before the reading); the person changes only the category
+  res = await POST(asUser(OWNER, { action: 'file.edit', id: b.id, ...blank, category: 'business', fields: ['category'] }));
+  assert.equal(res.status, 200);
+  assert.deepEqual([b.category, b.supplier, b.doc_date, b.total_agorot, b.month], ['business', 'אמישראגז דמו', '2026-06-15', 52318, '2026-06'], 'the AI\'s values are not blanked');
+  assert.deepEqual(b.edited_fields, ['category']);
+  // a list that is not ours, or empty — refused; a file read and saved from its form — all five + confirm, as before
+  for (const fields of [['hidden'], ['supplier', 'supplier'], [], 'supplier']) {
+    assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, ...blank, fields }))).status, 400, JSON.stringify(fields));
+  }
+  assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, category: 'business', supplier: 'אמישראגז דמו', docDate: '2026-06-15', total: '523.18', currency: 'ILS' }))).status, 200);
+  assert.deepEqual(b.edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
+  assert.equal(isEstimate(toMailFile(b)), false);
 });

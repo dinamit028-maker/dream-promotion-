@@ -12,7 +12,7 @@ import path from 'node:path';
 import JSZip from 'jszip';
 import {
   AI_READ_MAX_BYTES, AI_READ_TYPES, GMAIL_LINK_RE, GMAIL_LINK_SQL, MAIL_CATEGORIES, agorotText, aiStatusNote, aiValues, bareAddress, canReread, categoryBars,
-  cleanDomain, codesFor, editPatch, editProblem, foldersOf, gmailVerified, googleLink, isEstimate, isGmailConfirmation, keptAttachments, last12, messageNote,
+  changedFields, cleanDomain, codesFor, editPatch, readFields, editProblem, foldersOf, gmailVerified, googleLink, isEstimate, isGmailConfirmation, keptAttachments, last12, messageNote,
   monthOf, monthRange, monthSummaries, parseAmount, parseGmailConfirmation, planAttachments, readEdit, safeName, skippedNote, sniffType, suggestedCategory,
   summariesFromDb, summaryCsv, toMailFile, toMailMessage, yearBars, zipPlan, type MailFile,
 } from '../src/features/mail-invoices/mail-invoices';
@@ -232,6 +232,16 @@ test('the edit: checked, and the patch is only what changed + confirm (the AI ne
   assert.deepEqual(editPatch(r.edit), { category: 'cleaning', supplier: 'ניקיון בדיקה', doc_date: '2026-12-01', total_agorot: 11800, currency: 'ILS', confirm: true });
   assert.deepEqual(editPatch({ category: null, supplier: null, docDate: null, totalAgorot: null, currency: 'ILS' }),
     { category: null, supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', confirm: true }, 'cleared values are sent as cleared');
+  // a file "בקריאה…" when the form opened: only what the person changed, no confirm
+  const shownForm = { category: '', supplier: '', docDate: '', total: '', currency: 'ILS' };
+  assert.deepEqual(changedFields(shownForm, { ...shownForm, supplier: ' גז דמו ' }), ['supplier']);
+  assert.deepEqual(changedFields(shownForm, { ...shownForm, supplier: '  ' }), [], 'spaces — no change');
+  assert.deepEqual(changedFields(shownForm, { ...shownForm, docDate: '2026-06-15', total: '523.18' }), ['docDate', 'total']);
+  assert.deepEqual(editPatch(r.edit, ['supplier', 'total']), { supplier: 'ניקיון בדיקה', total_agorot: 11800 });
+  assert.equal('confirm' in editPatch(r.edit, ['category']), false);
+  assert.deepEqual(readFields(['total', 'supplier']), ['supplier', 'total']);
+  for (const bad of [['supplier', 'supplier'], ['hidden'], ['confirm'], 'supplier', [1], ['a', 'b', 'c', 'd', 'e', 'f']]) assert.equal(readFields(bad), null, JSON.stringify(bad));
+  assert.deepEqual(readFields([]), []);
   const credit = readEdit({ category: 'other', supplier: 'ספק בדיקה', docDate: '2026-12-01', total: '-120.50', currency: 'ILS' }, today);
   assert.ok('edit' in credit && credit.edit.totalAgorot === -12050, 'a credit note typed by a person');
 });
@@ -271,7 +281,10 @@ test('folders: by our order, no-category last, hidden left out, ILS totals only'
   assert.deepEqual(y.slice(-2).map((b) => [b.key, b.totalAgorot, b.pct]), [['2026-11', 0, 0], ['2026-12', 17345, 100]]);
   assert.deepEqual(yearBars(s, '2026-12', 'cleaning').slice(-1).map((b) => b.totalAgorot), [5000]);
   // round 2: a save sends all five + confirm, so any edit = checked (as the database's summary: estimates = edited_fields empty)
-  assert.ok(!isEstimate(file({ id: 'e', editedFields: ['category'] })), 'a person saved — not an estimate');
+  // 2.161.1 (final review): a file filled in part while "בקריאה…" — the AI's other values are still an estimate; a saved form
+  // (confirm — all five, the assertion below) is not
+  assert.ok(isEstimate(file({ id: 'e', editedFields: ['category'] })), 'one field set by a person — the rest still the AI\'s');
+  assert.ok(isEstimate(file({ id: 'e', editedFields: ['category', 'doc_date', 'supplier', 'total_agorot'] })), 'four of five');
   assert.ok(isEstimate(file({ id: 'e', editedFields: [] })), 'read and not checked — an estimate');
   assert.ok(!isEstimate(file({ id: 'e', editedFields: ['category', 'currency', 'doc_date', 'supplier', 'total_agorot'] })), 'all checked');
   assert.ok(!isEstimate(file({ id: 'e', aiStatus: 'failed' })), 'not read — not an estimate');
