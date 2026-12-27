@@ -261,6 +261,22 @@ async function main() {
     await step('three invoices arrive and the AI reads them: months, the graph, "הערכה"', async () => {
       const pdf = (s: string) => enc(`%PDF-1.4 ${s}`);
       await arrive('em_1', address, [{ filename: 'invoice-1.pdf', content_type: 'application/pdf', bytes: pdf('clean') }]);
+      {
+        // the pilot: not read yet — "בקריאה…", never ₪0, no folder and no "הערכה"
+        const p = await open('owner', PHONE);
+        await screen(p);
+        const months = p.getByRole('list', { name: 'חודשים' });
+        await months.getByRole('button').first().waitFor();
+        assert.match(await months.innerText(), /1 בקריאה…/);
+        assert.doesNotMatch(await months.innerText(), /₪\s?0(\.00)?\b|0\.00\s?₪/, 'a month of unread files shows no ₪0');
+        await months.getByRole('button').first().click();
+        await p.getByTestId('mail-reading').waitFor();
+        assert.match(await p.getByTestId('mail-reading').innerText(), /בקריאה… \(1\)[\s\S]*עובר לחודש של החשבונית/);
+        assert.equal(await p.getByTestId('mail-file').count(), 0, 'not in a folder before it is read');
+        assert.equal(await p.getByText('הערכה', { exact: true }).count(), 0);
+        await fits(p, 'reading (phone)');
+        await shot(p, 'owner-reading-phone');
+      }
       aiSays({ supplierName: 'ניקיון הבית דמו', docDate: `${MONTH}-02`, total: 354, category: 'other', currency: 'ILS', mailCategory: 'cleaning' });
       await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 30_000 });
       await arrive('em_2', address, [{ filename: 'ציוד.pdf', content_type: 'application/pdf', bytes: pdf('equip') }, { filename: 'logo.gif', content_type: 'image/gif', bytes: enc('GIF89a') }]);

@@ -160,6 +160,31 @@ export async function receive(event: any, deps: ReceiveDeps): Promise<ReceiveRes
 }
 
 type Outcome = 'done' | 'busy' | 'stopped';
+/** the texts of Gmail's confirmation that may carry the code (each place Resend may give it), the event's subject last */
+function gmailSources(j: any, eventSubject: unknown): string[] {
+  const out: string[] = [];
+  const add = (v: unknown, max = 20000) => { if (typeof v === 'string' && v) out.push(v.slice(0, max)); };
+  add(j.subject, 500);
+  const h = j.headers;
+  if (h && typeof h === 'object') {
+    if (Array.isArray(h)) { for (const x of h) if (x && typeof x === 'object' && /^subject$/i.test(String(x.name ?? ''))) add(String(x.value ?? ''), 500); }
+    else for (const [k, v] of Object.entries(h)) if (/^subject$/i.test(k)) add(Array.isArray(v) ? v.join(' ') : String(v ?? ''), 500);
+  }
+  add(j.text);
+  if (typeof j.html === 'string') add(stripHtml(j.html));
+  add(text(eventSubject, 500));
+  return out;
+}
+const mergeGot = (a: { code: string | null; url: string | null }, b: { code: string | null; url: string | null }) => ({ code: a.code ?? b.code, url: a.url ?? b.url });
+/** a raw message (RFC 5322 / MIME) → text enough to find a code: quoted-printable soft breaks and =XX undone, base64 parts decoded */
+export function decodeMime(raw: string): string {
+  const s = raw.slice(0, 1_000_000);
+  const parts: string[] = [s.replace(/=\r?\n/g, '').replace(/=([0-9A-F]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)))];
+  for (const m of s.matchAll(/content-transfer-encoding:\s*base64[^\n]*\r?\n(?:[^\n]*\S[^\n]*\r?\n)*?\r?\n([A-Za-z0-9+/=\r\n]{8,})/gi)) {
+    try { parts.push(Buffer.from(m[1].replace(/\s+/g, ''), 'base64').toString('utf8')); } catch { /* not base64 */ }
+  }
+  return parts.map((p) => (/<[a-z][\s\S]*>/i.test(p) ? stripHtml(p) : p)).join('\n');
+}
 /**
  * The attachments a mail already kept: by Resend's attachment id (provider_attachment_id); a row without one (the database before
  * that column) by its name and size — then two different attachments of the same name and size in one mail are one (rare).
@@ -222,9 +247,21 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     if (isGmailConfirmation(msg.from)) {
       const r = await deps.get(`/emails/receiving/${encodeURIComponent(msg.emailId)}`);
       if (r.status < 200 || r.status >= 300) return stop('provider');
-      const body = `${text(r.json?.subject ?? msg.subject, 300)}\n${typeof r.json?.text === 'string' && r.json.text ? r.json.text : stripHtml(String(r.json?.html ?? ''))}`;
-      const got = parseGmailConfirmation(body);
-      const verified = gmailVerified(r.json?.headers, deps.env.authservId);
+      // the mail may come wrapped ({ data: {...} }); every place a code can be: the subject (Resend's, the headers', the event's),
+      // the text, the HTML (stripped) — and when none has one, the raw message (MIME, decoded)
+      const j: any = r.json && typeof r.json === 'object' && r.json.data && typeof r.json.data === 'object' && !Array.isArray(r.json.data) ? { ...r.json.data, ...r.json } : (r.json ?? {});
+      const sources = gmailSources(j, msg.subject);
+      let got = parseGmailConfirmation(sources.join('\n'));
+      let rawUsed = false;
+      if (!got.code && typeof j.raw?.download_url === 'string') {
+        try { got = mergeGot(got, parseGmailConfirmation(decodeMime(new TextDecoder().decode(await deps.download(j.raw.download_url))))); rawUsed = true; } catch { /* the raw message is a fallback */ }
+      }
+      // a privacy-safe picture of what Resend gave (keys, types and lengths — no value, no content): the pilot's code never arrived
+      log(`gmail payload keys=${Object.keys(j).slice(0, 30).sort().join(',')} text=${typeof j.text}:${typeof j.text === 'string' ? j.text.length : 0}`
+        + ` html=${typeof j.html}:${typeof j.html === 'string' ? j.html.length : 0} headers=${j.headers === null ? 'null' : Array.isArray(j.headers) ? 'array' : typeof j.headers}`
+        + `:${j.headers && typeof j.headers === 'object' ? Object.keys(j.headers).length : 0} raw=${typeof j.raw?.download_url === 'string' ? 'link' : typeof j.raw}`
+        + ` digits=${/\d{6,12}/.test(sources.join(' ')) ? 'yes' : 'no'} code=${got.code ? 'found' : 'none'}${rawUsed ? ' (raw)' : ''}`);
+      const verified = gmailVerified(j.headers, deps.env.authservId);
       if (got.code || (verified && got.url)) {
         const { error } = await db.rpc(FN.gmailSave, { p_inbox: msg.inbox, p_code: got.code, p_url: verified ? got.url : null, p_verified: verified });
         if (error) { log(`gmail save failed ${String(error.code ?? '')}`); return stop('storage'); }
@@ -320,8 +357,8 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
 /** the two keys the mail asks besides the expense's — in the SAME call, the same prompt (supplier-doc-reader.ts) */
 export const MAIL_EXTRA_KEYS: ExtraKey[] = [
   { key: 'currency', shape: 'string | null', note: 'the ISO 4217 code of the total\'s currency (₪ / ש"ח / NIS = "ILS")' },
-  { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')} | null`,
-    note: `one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; null when not clear` },
+  { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')}`,
+    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; "other" when none fits (a utility bill — gas, electricity, water, phone, internet — is "other")` },
 ];
 export const AI_PER_RUN = 4;
 /** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */
@@ -480,7 +517,22 @@ export const inboxJson = (r: any, env: MailEnv | null) => {
 /** every month's summary (the list and the 12-month graph) — the database's (mail_invoice_summary_as), never all the rows */
 export async function readSummaries(db: SupabaseClient, user: string, business: string) {
   const { data, error } = await db.rpc(FN.summary, { p_user: user, p_business: business });
-  return { summaries: error ? [] : summariesFromDb(data), error };
+  if (error) return { summaries: [], error };
+  const summaries = summariesFromDb(data);
+  // until the database's summary does it (a follow-up migration — asked): Gmail's confirmations are not "mails without a file",
+  // and the files not read yet are counted apart ("בקריאה…" — their month may still change)
+  const [gm, pend] = await Promise.all([
+    db.from('mail_invoice_messages').select('received_at').eq('business_id', business).eq('status', 'no_file').eq('reason', 'gmail').limit(1000),
+    db.from('mail_invoice_files').select('month').eq('business_id', business).eq('ai_status', 'pending').eq('hidden', false).limit(5000),
+  ]);
+  const by = new Map(summaries.map((m) => [m.month, m]));
+  for (const r of (gm.error ? [] : gm.data ?? []) as any[]) {
+    const m = by.get(monthOf(null, String(r.received_at)));
+    if (m && m.noFile) m.noFile -= 1;
+  }
+  for (const r of (pend.error ? [] : pend.data ?? []) as any[]) { const m = by.get(String(r.month)); if (m) m.pending = (m.pending ?? 0) + 1; }
+  // a month that had nothing but Gmail's confirmations — not a month of the archive
+  return { summaries: summaries.filter((m) => m.count || m.hidden || m.noFile || m.failed || m.pending), error: null };
 }
 /** a month: its files (hidden ones too — the screen lists them apart) and the mails of that month with no file / that failed */
 export async function readMonth(db: SupabaseClient, business: string, month: string) {
@@ -489,7 +541,7 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
   if (files.error) return { error: files.error };
   const { from, to } = monthRange(month);
   const msgs = await db.from('mail_invoice_messages').select('*')
-    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
+    .eq('business_id', business).or('status.in.(no_file,failed,processing),reason.eq.duplicate,skipped_files.gt.0').or('reason.is.null,reason.neq.gmail').gte('received_at', from).lt('received_at', to).order('received_at', { ascending: false }).limit(500);
   if (msgs.error) return { error: msgs.error };
   return { files: files.rows.map(toMailFile), messages: (msgs.data ?? []).map(toMailMessage), error: null };
 }

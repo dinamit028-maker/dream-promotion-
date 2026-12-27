@@ -189,6 +189,7 @@ export function monthLine(s: MonthSummary): string {
   const n = (s.noFile ?? 0) + (s.failed ?? 0);
   if (n) parts.push(`${n} ${n === 1 ? 'מייל' : 'מיילים'} בלי קובץ`);
   if (s.hidden) parts.push(`${s.hidden} ${s.hidden === 1 ? 'סומן' : 'סומנו'} "לא חשבונית"`);
+  if (s.pending) parts.push(`${s.pending} בקריאה…`);
   return parts.join(' · ');
 }
 
@@ -219,7 +220,8 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
           <li key={s.month}>
             <button type="button" onClick={() => onOpen(s.month)} className="flex min-h-14 w-full items-center justify-between gap-2 rounded-2xl border border-line bg-surface p-3 text-start hover:border-primary">
               <span className="min-w-0"><strong className="block">{monthLabel(s.month)}</strong><span className="block text-xs text-muted">{monthLine(s)}</span></span>
-              <strong className="tabular-nums">{ilsAgorot(s.totalAgorot)}</strong>
+              {/* every file of the month not read yet: no amount (its total is not known — never ₪0) */}
+              <strong className="tabular-nums">{s.pending && s.pending >= s.count ? <span className="text-sm font-semibold text-muted">בקריאה…</span> : ilsAgorot(s.totalAgorot)}</strong>
             </button>
           </li>
         ))}
@@ -241,7 +243,15 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
     if (r.ok) setData(r.data); else setError(r.error);
   }, [month]);
   useEffect(() => { void load(); }, [load]);
-  const folders = useMemo(() => (data ? foldersOf(data.files) : []), [data]);
+  // not read yet: apart ("בקריאה…" — no amount, no folder), in the month received until the AI reads the document's date
+  const reading = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.aiStatus === 'pending') : []), [data]);
+  const folders = useMemo(() => (data ? foldersOf(data.files.filter((f) => f.aiStatus !== 'pending')) : []), [data]);
+  // while files are being read: asked again every 20 seconds (a file whose date is another month leaves this one)
+  useEffect(() => {
+    if (!reading.length) return;
+    const t = setTimeout(() => { void loadMonth(month).then((r) => { if (r.ok) { setData(r.data); onChanged(); } }); }, 20_000);
+    return () => clearTimeout(t);
+  }, [reading, month, onChanged]);
   const hidden = useMemo(() => (data ? data.files.filter((f) => f.hidden) : []), [data]);
   const zip = async (category: string | null) => {
     setZipping(category ?? 'all');
@@ -284,7 +294,19 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               <Bars bars={categoryBars(summary)} label="סכום לפי קטגוריה" />
             </Card>
           )}
-          {!folders.length && !data.messages.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
+          {reading.length > 0 && (
+            <section data-testid="mail-reading" aria-label="בקריאה"><Card className="stack-y-2 p-4">
+              <h3 className="font-bold">בקריאה… ({reading.length})</h3>
+              <p className="text-xs text-muted">הקריאה האוטומטית לוקחת כמה דקות. אחרי שהתאריך שבחשבונית נקרא, הקובץ עובר לחודש של החשבונית ולתיקייה שלו.</p>
+              <ul className="grid grid-cols-1 gap-2">{reading.map((f) => (
+                <li key={f.id} className="flex min-w-0 items-center justify-between gap-2 rounded-xl bg-surface-2 p-2 text-sm">
+                  <span className="min-w-0 truncate"><bdi>{f.filename || 'קובץ'}</bdi></span>
+                  <span className="flex shrink-0 items-center gap-2"><span className="text-xs text-muted">{aiStatusNote(f)}</span><OpenButton id={f.id} /></span>
+                </li>
+              ))}</ul>
+            </Card></section>
+          )}
+          {!folders.length && !reading.length && !data.messages.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
           {folders.map((g) => <FolderBox key={g.category ?? 'none'} folder={g} canEdit={canEdit} zipping={zipping === (g.category ?? 'none')}
             onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} />)}
           {hidden.length > 0 && (

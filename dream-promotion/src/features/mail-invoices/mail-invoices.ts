@@ -257,7 +257,7 @@ export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot
 /** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */
 export const isEstimate = (f: Pick<MailFile, 'editedFields' | 'aiStatus'>) => f.aiStatus === 'done' && f.editedFields.length === 0;
 export const AI_STATUS_LABEL: Record<AiStatus, string> = {
-  pending: 'ממתין לקריאה', done: 'נקרא', failed: 'לא נקרא — אפשר למלא ביד', skipped_quota: 'לא נקרא — נגמרה מכסת ה-AI החודש',
+  pending: 'בקריאה…', done: 'נקרא', failed: 'לא נקרא — אפשר למלא ביד', skipped_quota: 'לא נקרא — נגמרה מכסת ה-AI החודש',
 };
 /** "קריאה מחדש": a file the AI did not read (the database's mail_invoice_file_reread_as) */
 /** what the automatic reading takes (the scan's SCAN_TYPES / SCAN_MAX_BYTES — lib/server/supplier-doc-reader.ts; a test compares) */
@@ -372,7 +372,8 @@ export function aiValues(fields: { supplierName?: string; docDate?: string; tota
     doc_date: fields.docDate ?? null,
     total_agorot: t === null ? null : credit ? -t : t,
     currency: CURRENCY_RE.test(cur) ? cur : 'ILS',
-    category: suggestedCategory(fields.category, extra.mailCategory),
+    // always one of ours (an estimate until a person checks): "other" when the model chose none (a utility bill — the pilot's gas bill)
+    category: suggestedCategory(fields.category, extra.mailCategory) ?? 'other',
   };
 }
 
@@ -395,7 +396,9 @@ export interface MonthSummary { month: string; count: number; totalAgorot: numbe
   /** files no person checked yet ("הערכה"), files in another currency (not in the total), mails of the month with no usable file */
   estimates?: number; foreign?: number; noFile?: number;
   /** files marked "לא חשבונית" (not in the totals), mails of the month that did not finish */
-  hidden?: number; failed?: number }
+  hidden?: number; failed?: number;
+  /** files not read yet ("בקריאה…" — their month may still change when the AI reads the document's date) */
+  pending?: number }
 /**
  * The database's summary (mail_invoice_summary_as — a row per month × category: files, total_agorot of ILS files, estimates,
  * foreign_files, no_file_messages — the same on every row of the month; a month of no-file mails only: category null, files 0)

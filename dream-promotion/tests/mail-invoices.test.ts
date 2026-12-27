@@ -243,7 +243,10 @@ test('the AI\'s values: from sanitizeExtraction\'s fields; our category obvious 
   assert.equal(suggestedCategory('rent', 'nonsense'), null);
   assert.deepEqual(aiValues({ supplierName: 'ספק בדיקה', docDate: '2026-12-01', total: 19.99, category: 'office' }, { currency: 'usd', mailCategory: 'business' }),
     { supplier: 'ספק בדיקה', doc_date: '2026-12-01', total_agorot: 1999, currency: 'USD', category: 'business' });
-  assert.deepEqual(aiValues({}, { currency: 'shekel', mailCategory: null }), { supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', category: null });
+  // pilot (27.12.2026 — a gas bill read with no category): a reading always gives one of ours — "other" when the model chose none
+  assert.deepEqual(aiValues({}, { currency: 'shekel', mailCategory: null }), { supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', category: 'other' });
+  assert.equal(aiValues({ category: 'rent' }, { mailCategory: 'nonsense' }).category, 'other');
+  assert.equal(aiValues({ category: 'rent' }, { mailCategory: 'cleaning' }).category, 'cleaning');
 });
 
 // ---- folders, totals, graphs -----------------------------------------------------------------------------------------------
@@ -337,7 +340,9 @@ test('the shared reader: the expense scan\'s prompt is the same text; the mail a
   assert.ok(p.startsWith(scanPromptBefore('2026-12-26').split('  "description"')[0]), 'the same beginning');
   assert.match(p, /"description": string \| null,\s+\/\/ a few Hebrew words/);
   assert.match(p, /"currency": string \| null, {3}\/\/ the ISO 4217 code/);
-  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "private" \| "other" \| null {3}\/\/ one of: business = קניות לעסק/);
+  // always one of ours (no null) — "other" for what fits none, a utility bill named
+  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "private" \| "other" {3}\/\/ always one of: business = קניות לעסק/);
+  assert.match(p, /"other" when none fits \(a utility bill — gas, electricity, water, phone, internet — is "other"\)/);
   // valid JSON shape once the comments are removed
   const shape = p.slice(p.indexOf('{'), p.lastIndexOf('}') + 1).replace(/\/\/[^\n]*/g, '').replace(/: [^,\n]+/g, ': null');
   assert.deepEqual(Object.keys(JSON.parse(shape)).slice(-3), ['description', 'currency', 'mailCategory']);
@@ -382,7 +387,7 @@ test('"קריאה מחדש" only for a file the AI can read; the same types and 
   assert.equal(canReread(f('application/pdf', 9 * 1024 * 1024)), false, 'over 8 MB');
   assert.equal(aiStatusNote(f('image/heic', 1000)), 'לא נקרא — אפשר למלא ביד');
   assert.equal(aiStatusNote(f('image/heic', 1000, 'pending')), 'לא נקרא — אפשר למלא ביד', 'never "waiting" for a file that will not be read');
-  assert.equal(aiStatusNote(f('application/pdf', 1000, 'pending')), 'ממתין לקריאה');
+  assert.equal(aiStatusNote(f('application/pdf', 1000, 'pending')), 'בקריאה…', 'pilot: the same word as the "בקריאה…" box');
 });
 
 test('a mail\'s line: "בטיפול", a passing failure the timer tries again (3 times), then what to do', () => {
