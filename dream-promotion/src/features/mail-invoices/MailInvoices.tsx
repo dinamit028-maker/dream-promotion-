@@ -8,7 +8,7 @@ import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
-  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, linkCanRetry, linkNote, linkStatus,
+  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkNote, linkStatus,
   linksToShow, isOwnDocument, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
@@ -426,6 +426,8 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
     changed(r.data); say('סומן "נבדק" — הקובץ נכנס לתיקייה שלו ולסכומים');
   };
   const links = useMemo(() => (data ? linksToShow(data.links) : []), [data]);
+  // a link-only mail is in "חשבוניות בקישור" — not again in "מיילים בלי קובץ חדש" (messageToList)
+  const listed = useMemo(() => (data ? data.messages.filter(messageToList) : []), [data]);
   const retry = async (l: MailLink) => {
     const r = await retryLink(l.id);
     if (!r.ok) { fail(r.error); return; }
@@ -503,7 +505,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
                 return (
                   <li key={l.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2" data-testid="mail-link">
                     <div className="flex min-w-0 items-center justify-between gap-2">
-                      <bdi dir="ltr" className="min-w-0 truncate font-mono text-xs font-semibold" data-testid="mail-link-host">{l.host}</bdi>
+                      <bdi dir="ltr" className="min-w-0 break-all font-mono text-xs font-semibold" data-testid="mail-link-host" title={l.host}>{shortHost(l.host)}</bdi>
                       <StatusPill s={linkStatus(l)} />
                     </div>
                     {m && <span className="block truncate text-xs text-muted"><bdi>{m.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
@@ -514,7 +516,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               })}</ul>
             </Card></section>
           )}
-          {!folders.length && !reading.length && !data.messages.length && !links.length && !own.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
+          {!folders.length && !reading.length && !listed.length && !links.length && !own.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
           {folders.map((g) => <FolderBox key={g.category ?? 'none'} folder={g} canEdit={canEdit} zipping={zipping === (g.category ?? 'none')}
             onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} onReviewed={(f) => void reviewed(f)} />)}
           {own.length > 0 && (
@@ -556,10 +558,10 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               ))}</ul>
             </details>
           )}
-          {data.messages.length > 0 && (
+          {listed.length > 0 && (
             <Card className="stack-y-2 p-4">
-              <h3 className="font-bold">{data.messages.every((m) => m.bulk) ? 'העברות מרוכזות של חשבוניות' : 'מיילים בלי קובץ חדש, העברות מרוכזות, ומיילים שחלק מהקבצים שלהם לא נשמרו'}</h3>
-              <ul className="grid grid-cols-1 gap-2 text-sm">{data.messages.map((m) => (
+              <h3 className="font-bold">{listed.every((m) => m.bulk) ? 'העברות מרוכזות של חשבוניות' : 'מיילים בלי קובץ חדש, העברות מרוכזות, ומיילים שחלק מהקבצים שלהם לא נשמרו'}</h3>
+              <ul className="grid grid-cols-1 gap-2 text-sm">{listed.map((m) => (
                 <li key={m.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2">
                   <span className="block truncate font-semibold"><bdi>{m.subject || '(בלי נושא)'}</bdi></span>
                   {/* the date first and never cut; the sender takes what is left */}
@@ -636,7 +638,8 @@ function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onRevie
               {f.source === 'link' && <span className="text-xs text-muted">הורד מקישור במייל</span>}
             </div>
             {f.reviewReason && <p className="mt-1 text-xs text-warn" data-testid="mail-file-review">{fileReviewNote(f.reviewReason)}</p>}
-            {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
+            {/* "בקריאה" once: the pill says it — the note only for what the pill does not (failed, over the cap, a link's file reading) */}
+            {f.aiStatus !== 'done' && fileStatus(f) !== 'reading' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
               <OpenButton id={f.id} />
               {canEdit && <Button size="sm" variant="ghost" onClick={() => onEdit(f)}>עריכה</Button>}

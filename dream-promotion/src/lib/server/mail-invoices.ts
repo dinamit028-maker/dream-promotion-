@@ -6,6 +6,7 @@ import {
   AI_STATUS_LABEL, CODE_RE, KEEP_TYPES, MAIL_CATEGORIES, MAX_FILE_BYTES, ZIP_MAX_BYTES, ZIP_MAX_FILES, aiValues, cleanDomain, codesFor, extOf, inboxAddress,
   gmailVerified, isGmailConfirmation, isMonth, monthOf, monthRange, parseGmailConfirmation, planAttachments, isInlineLogo, sniffType, summariesFromDb, summaryCsv, toMailFile,
   toMailMessage, zipPlan, SUMMARY_NAME, MAIL_MIGRATION, toMailLink, isOwnDocument, type MailFile, type MailLink,
+  MAIL_RETRIES,
 } from '@/features/mail-invoices/mail-invoices';
 import { safeFetchPublic, type PublicFetchDeps } from './safe-fetch';
 import { ADAPTERS, adapterOfHost, adapterOfSender, linksOfMail, looksLikeBodyInvoice, resolveLink, LINK_TIMEOUT_MS, NotReadyError, type LinkAdapter, type LinkVerdict } from './mail-links';
@@ -451,7 +452,7 @@ async function linkDownload(db: SupabaseClient, keeper: ReturnType<typeof makeKe
 /** 9700: the cursor of a bulk forward — forwarded mails finished, files kept over all runs — and the mail's skipped files so far */
 interface BulkState { done: number; files: number; skipped: number }
 const bulkOf = (r: any): BulkState => ({ done: Math.max(0, Number(r?.bulk_done) || 0), files: Math.max(0, Number(r?.bulk_files) || 0), skipped: Math.max(0, Number(r?.skipped_files) || 0) });
-async function processMessage(msg: { id: string; business: string; inbox: string; emailId: string; from: unknown; subject: unknown; receivedAt: string; bulk?: BulkState },
+async function processMessage(msg: { id: string; business: string; inbox: string; emailId: string; from: unknown; subject: unknown; receivedAt: string; bulk?: BulkState; attempt?: number },
   deps: ReceiveDeps): Promise<Outcome> {
   const { db } = deps;
   const now = deps.now ?? Date.now;
@@ -519,7 +520,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     else skipped = plan.skipped.tooLarge + plan.skipped.tooMany + plan.skipped.inline + (emlAll.length - emls.length);
     const month = monthOf(null, msg.receivedAt);
     let stored = 0, dup = 0, limited = 0, bulkFiles = 0, bulkMails = 0;
-    let failedReason: string | null = null;
+    let failedReason: string | null = null, bodyUnread = false;
     const timeUp = () => deps.until - now() < FILE_BUDGET_MS;
     // a retry (Resend's, after a lease, or the timer's): the attachments this mail already kept are not downloaded again — else
     // a mail of many slow files never gets past its first ones
@@ -621,7 +622,12 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         mainText = `${plain}\n${html ? stripHtml(html) : ''}`;
         const lr = await linkStep(linksOfMail(html, plain, msg.from), stored + dup > 0);
         if (lr === 'limit') limited++; else { stored += lr.files; dup += lr.dups; }
-      } else if (all.length) log(`mail body ${b.status} — its links not read`);
+      } else {
+        // the body did not load: its links (maybe the invoice) are unknown — never "received" with none. A passing failure: the
+        // timer tries the mail again; after its last try — failed / 'body_unread' ("לא הצלחנו לקרוא את גוף המייל"), for a person
+        log(`mail body ${b.status} — its links not read`);
+        if ((msg.attempt ?? 0) >= MAIL_RETRIES) bodyUnread = true; else failedReason = 'provider';
+      }
     }
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
@@ -689,7 +695,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     }
     // nothing listed at all: the forwarded mails may be only in the raw message (Resend's list of message/rfc822 parts is not known
     // — STATUS lists it to check). Only files INSIDE a forwarded mail are taken, each forwarded mail read on its own (its limits).
-    if (!all.length && !failedReason && !limited && !stored && !dup) {
+    if (!all.length && !failedReason && !bodyUnread && !limited && !stored && !dup) {
       const r = await mailBody();
       if (r.status < 200 || r.status >= 300) return stop('provider');
       const j: any = r.j;
@@ -719,6 +725,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       + `${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
     if (limited) return 'done';                                   // the database marked the mail failed / 'limit'
     if (failedReason) return stop(failedReason);
+    if (bodyUnread) return (await finish('failed', 'body_unread')) ? 'done' : 'busy';
     // stored, a duplicate, or this mail's own files of an earlier try: received; nothing usable — no_file
     // 2.163.0: a mail whose invoice is a link (waiting, or for a person) is not "no file" — 'received' / 'link'; no file and no
     // link but an invoice in its words — "no file" / 'body_invoice' (the screen: "חשבונית בגוף המייל — דרושה בדיקה ידנית")
@@ -738,11 +745,11 @@ async function processMessage(msg: { id: string; business: string; inbox: string
  * mail_invoice_messages_claim leases them (3 tries at most), and each is handled again with a fresh list of its attachments.
  */
 export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null; get?: ResendGet; download?: (url: string, maxBytes?: number) => Promise<Uint8Array>;
-  until: number; now?: () => number; limit?: number }): Promise<{ skipped?: string; done: number; stopped: number }> {
+  until: number; now?: () => number; limit?: number; linkDeps?: PublicFetchDeps }): Promise<{ skipped?: string; done: number; stopped: number }> {
   const now = o.now ?? Date.now;
   if (!o.env) return { skipped: 'not_configured', done: 0, stopped: 0 };
   if (o.until - now() < FILE_BUDGET_MS) return { skipped: 'time', done: 0, stopped: 0 };
-  const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u, max) => downloadPublic(u, 15_000, max)), until: o.until, now };
+  const deps: ReceiveDeps = { db, env: o.env, get: o.get ?? resendGet(o.env.apiKey), download: o.download ?? ((u, max) => downloadPublic(u, 15_000, max)), until: o.until, now, linkDeps: o.linkDeps };
   let done = 0, stopped = 0;
   // one mail at a time, and only while there is time to work on it — a claim is a try (3 at most): never spent on no download
   for (let k = 0; k < (o.limit ?? 3) && o.until - now() >= FILE_BUDGET_MS; k++) {
@@ -755,7 +762,7 @@ export async function retryMessages(db: SupabaseClient, o: { env: MailEnv | null
     if (!c) break;
     const { data: row } = await db.from('mail_invoice_messages').select('*').eq('business_id', c.business_id).eq('id', c.id).maybeSingle();
     const r = await processMessage({ id: String(c.id), business: String(c.business_id), inbox: String(c.inbox_id), emailId: String(c.provider_email_id),
-      from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()), bulk: bulkOf(row) }, deps);
+      from: (row as any)?.from_addr, subject: (row as any)?.subject, receivedAt: String((row as any)?.received_at ?? new Date(now()).toISOString()), bulk: bulkOf(row), attempt: Number(c.attempt) || 1 }, deps);
     if (r === 'done') done++; else stopped++;
   }
   if (done || stopped) log(`retried ${done + stopped} mail(s): ${done} done`);
@@ -787,6 +794,12 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
     if (o.until - now() < LINK_START_MS) { await linkEnd(db, String(c.id), 'pending', null, null, new Date(now()).toISOString()); waiting++; continue; }
     const { data: m } = await db.from('mail_invoice_messages').select('*').eq('business_id', c.business_id).eq('id', c.message_id).maybeSingle();
     if (!m) { await end('failed', 'no_mail'); continue; }
+    // its mail is still being handled (the webhook / another run holds it — a forwarded mail's step not saved yet): not now —
+    // given back to the end of that lease, the attempt not counted (that run downloads it, or the next one here)
+    const lease = Date.parse(String((m as any).processing_until ?? ''));
+    if ((m as any).status === 'processing' && lease > now()) {
+      await linkEnd(db, String(c.id), 'pending', null, null, new Date(lease).toISOString()); waiting++; continue;
+    }
     const host = adapterOfHost(String(c.host ?? ''), ADAPTERS);
     if (!host || !host.verified) { await end('needs_review', host ? 'unverified' : 'host'); continue; }
     // a confirmed host written as another vendor's / 'generic' — its sender was not that vendor's when it was written

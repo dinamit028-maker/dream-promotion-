@@ -77,3 +77,32 @@ test('an own document (review_reason own_document) is not in a folder, and says 
   assert.equal(fileStatus(f), 'review');
   assert.match(fileReviewNote('own_document'), /^מסמך שהעסק הוציא — לבדיקה/);
 });
+
+test('each of the 8 statuses can appear: a file from a link is "הורד בהצלחה" until read, then "נקלט"', async () => {
+  const { fileStatus: fs, linkStatus } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(fs({ aiStatus: 'pending', source: 'link' }), 'downloaded');
+  assert.equal(fs({ aiStatus: 'failed', source: 'link' }), 'downloaded');
+  assert.equal(fs({ aiStatus: 'done', source: 'link' }), 'kept');
+  assert.equal(fs({ aiStatus: 'pending', source: 'attachment' }), 'reading');
+  const seen = new Set([
+    fs({ aiStatus: 'failed' }), fs({ aiStatus: 'pending' }), fs({ aiStatus: 'pending', source: 'link' }), fs({ aiStatus: 'done' }),
+    fs({ aiStatus: 'done', duplicateOf: 'x' }), fs({ aiStatus: 'done', reviewReason: 'own_document' }),
+    linkStatus({ status: 'pending' }), linkStatus({ status: 'expired' }), linkStatus({ status: 'needs_review' }),
+  ]);
+  assert.deepEqual([...seen].sort(), Object.keys(DOC_STATUS_LABEL).sort(), 'all 8');
+});
+
+test('a long host on a phone shows its END (the real site); a link-only mail is listed once', async () => {
+  const { shortHost, messageToList } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(shortHost('files.ezcount.co.il'), 'files.ezcount.co.il');
+  const long = 'files.ezcount.co.il.secure-login-check-account.attacker.example';
+  const s = shortHost(long);
+  assert.ok(s.startsWith('…') && long.endsWith(s.slice(1)) && s.length <= 30, s);
+  assert.ok(s.endsWith('attacker.example'), 'the real domain is what shows');
+  assert.equal(shortHost(`${'a'.repeat(60)}.example`).length <= 30, true, 'one huge label: its end');
+  assert.equal(messageToList({ reason: 'link' }), false);
+  assert.equal(messageToList({ reason: 'link', skipped: 1 }), true);
+  assert.equal(messageToList({ reason: 'body_invoice' }), true);
+  assert.equal(messageToList({ reason: null }), true);
+  assert.equal(MESSAGE_REASON.body_unread, 'לא הצלחנו לקרוא את גוף המייל — דרושה בדיקה ידנית');
+});

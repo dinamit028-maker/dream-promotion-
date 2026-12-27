@@ -282,11 +282,33 @@ export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
   received: 'התקבל', waiting: 'ממתין להורדה', downloaded: 'הורד בהצלחה', reading: 'בקריאה', kept: 'נקלט', duplicate: 'כפילות', expired: 'קישור פג תוקף', review: 'דרושה בדיקה ידנית',
 };
 /** a file: a duplicate → "כפילות"; a reason to check → "דרושה בדיקה ידנית"; read → "נקלט"; reading → "בקריאה"; not read → "התקבל" */
-export function fileStatus(f: Pick<MailFile, 'aiStatus'> & { duplicateOf?: string | null; reviewReason?: string | null }): DocStatus {
+/**
+ * The 8 statuses, each where it can be seen:
+ *  - a link (linkStatus): "ממתין להורדה" (pending), "קישור פג תוקף", "דרושה בדיקה ידנית" (needs_review / blocked / failed);
+ *  - a file: "כפילות" (duplicate_of), "דרושה בדיקה ידנית" (a reason to check), "נקלט" (read), and before it is read — one that
+ *    came from a link "הורד בהצלחה", any other "בקריאה" (waiting for the AI) or "התקבל" (not read — failed / over the cap).
+ */
+export function fileStatus(f: Pick<MailFile, 'aiStatus'> & { duplicateOf?: string | null; reviewReason?: string | null; source?: string | null }): DocStatus {
   if (f.duplicateOf) return 'duplicate';
   if (f.reviewReason) return 'review';
-  return f.aiStatus === 'done' ? 'kept' : f.aiStatus === 'pending' ? 'reading' : 'received';
+  if (f.aiStatus === 'done') return 'kept';
+  if (f.source === 'link') return 'downloaded';
+  return f.aiStatus === 'pending' ? 'reading' : 'received';
 }
+/** a host on a phone: its END is the real site ("…docs.files.ezcount.co.il") — never cut at the end, where the domain is */
+export function shortHost(host: string, max = 30): string {
+  if (host.length <= max) return host;
+  const labels = host.split('.');
+  let out = '';
+  for (let i = labels.length - 1; i >= 0; i--) {
+    const next = out ? `${labels[i]}.${out}` : labels[i];
+    if (next.length + 1 > max) break;
+    out = next;
+  }
+  return `…${out || host.slice(-(max - 1))}`;
+}
+/** a mail a person needs in "מיילים בלי קובץ חדש" — not one whose invoice is a link (it is in "חשבוניות בקישור"), unless it says more */
+export const messageToList = (m: Pick<MailMessage, 'reason'> & { bulk?: unknown; skipped?: number }) => m.reason !== 'link' || Boolean(m.bulk) || (m.skipped ?? 0) > 0;
 /** a link of a mail, as the server shows it — the host only, NEVER the address (it may carry a token) */
 export interface MailLink { id: string; messageId: string; host: string; vendor: string; status: string; reason: string | null; attempts: number; fileId: string | null; createdAt: string }
 export const toMailLink = (r: any): MailLink => ({ id: String(r.id), messageId: String(r.message_id ?? ''), host: String(r.host ?? ''), vendor: String(r.vendor ?? 'generic'),
@@ -380,6 +402,7 @@ export const MESSAGE_REASON: Record<string, string> = {
   timeout: 'לא הסתיים בזמן', download: 'הקובץ לא ירד', provider: 'שירות המיילים לא ענה', storage: 'השמירה נכשלה',
   // 2.163.0
   link: 'החשבונית בקישור במייל', body_invoice: 'חשבונית בגוף המייל — דרושה בדיקה ידנית',
+  body_unread: 'לא הצלחנו לקרוא את גוף המייל — דרושה בדיקה ידנית',
 };
 /** the reasons the timer tries again (mail_invoice_messages_claim — up to 3 times) */
 export const PASSING_REASONS = ['timeout', 'download', 'provider', 'storage'];

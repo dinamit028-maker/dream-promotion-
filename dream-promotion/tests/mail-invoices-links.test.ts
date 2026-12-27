@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
 import { PDF, message } from './mail-eml-fixture';
-import { receive, retryLinks, NOT_READY_MS, LINK_START_MS, runAi } from '../src/lib/server/mail-invoices';
+import { receive, retryLinks, retryMessages, NOT_READY_MS, LINK_START_MS, runAi } from '../src/lib/server/mail-invoices';
 import { ADAPTERS } from '../src/lib/server/mail-links';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
@@ -427,5 +427,25 @@ test('a link the database refuses is never silently gone: the mail goes to a per
   const m = msgOf('em_1');
   assert.deepEqual([m.status, m.reason], ['no_file', 'body_invoice']);
   assert.ok(logs.some((l) => /link register failed 22023/.test(l)) && logs.some((l) => /1 refused/.test(l)));
+  noPrivateInLogs();
+});
+
+test('the body does not load: never "received" with no links — the timer tries the mail again; after its last try "לא הצלחנו לקרוא את גוף המייל"; when it loads — the link is read', async () => {
+  const code = await open();
+  let down = true;
+  const r = resend({ em_1: { html: ezHtml() }, em_2: { html: ezHtml() } });
+  const get = async (p: string) => (down && !p.includes('/attachments') ? { status: 500, json: null } : r.get(p));
+  const n = net({ [EZ_URL]: { status: 200, body: INVOICE } });
+  await receive(event('em_1', `${code}@${DOMAIN}`), deps({ ...r, get }, n));
+  assert.deepEqual([msgOf('em_1').status, msgOf('em_1').reason], ['failed', 'provider'], 'a passing failure');
+  // the timer, still down: after its 3 tries — for a person, not tried again
+  for (let k = 0; k < 4; k++) await retryMessages(db, { env: ENV, get, download: r.download, until: Date.now() + 32_000 });
+  assert.deepEqual([msgOf('em_1').status, msgOf('em_1').reason], ['failed', 'body_unread']);
+  assert.equal(linksOf(msgOf('em_1')).length, 0);
+  // another mail: the body comes back on the timer's try — its link read and downloaded
+  await receive(event('em_2', `${code}@${DOMAIN}`), deps({ ...r, get }, n));
+  down = false;
+  await retryMessages(db, { env: ENV, get, download: r.download, until: Date.now() + 32_000, linkDeps: n.deps });
+  assert.deepEqual([msgOf('em_2').status, linksOf(msgOf('em_2'))[0]?.status], ['received', 'downloaded']);
   noPrivateInLogs();
 });
