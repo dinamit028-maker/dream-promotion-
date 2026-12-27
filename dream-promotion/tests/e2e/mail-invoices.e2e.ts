@@ -407,7 +407,12 @@ async function main() {
         const row = cmp.getByRole('row', { name: /חשבונות שוטפים/ });
         assert.match(await row.innerText(), /₪523[\s\S]*₪400[\s\S]*▲ ₪123/);
         await cmp.getByText('4 חודשים').click();
-        assert.match(await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).innerText(), /חשבונות שוטפים/);
+        const four = await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).innerText();
+        assert.match(four, /חשבונות שוטפים/);
+        // the months before the archive: "אין נתונים" in the total, never ₪0 — and the total marked (an estimate in it)
+        assert.match(four, /סה״כ\*[\s\S]*אין נתונים/);
+        assert.match(await cmp.getByTestId('mail-compare-total').innerText(), /סה״כ\*/);
+        assert.match(await cmp.innerText(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/);
         await fits(p, `month vs month (${name})`);
         await axe(p, `month vs month (${name})`);
         await cmp.screenshot({ path: path.join(SHOTS, `mail-compare-${name}.png`) });

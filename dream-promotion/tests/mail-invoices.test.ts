@@ -470,3 +470,31 @@ test('month vs month (2.162.0): per category, ₪ and the change; 4 months; only
   assert.equal(bulkNote({ mails: 1, files: 1 }), 'הועברו חשבונית אחת ממייל אחד');
   assert.equal(bulkNote({ mails: 10, files: 12, duplicates: 2 }), 'הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר היו שמורות');
 });
+
+test('month vs month: private purchases are their own line, never in the total; another currency and the unread — counted, not summed', async () => {
+  const { compareMonths, lastMonths, leftOutText } = await import('../src/features/mail-invoices/mail-invoices');
+  const row = (month: string, category: string | null, files: number, total: number, o: Record<string, number> = {}) => ({ month, category, files, total_agorot: total,
+    estimates: 0, foreign_files: 0, hidden_files: 0, no_file_messages: 0, failed_messages: 0, pending_files: 0, ...o });
+  const s = summariesFromDb([row('2027-01', 'utilities', 1, 10000), row('2027-01', 'private', 2, 25000, { estimates: 1 }),
+    row('2027-01', 'other', 3, 0, { foreign_files: 2, pending_files: 1 }), row('2026-12', 'utilities', 1, 8000), row('2026-12', 'private', 1, 5000)]);
+  const c = compareMonths(s, '2027-01');
+  assert.deepEqual(c.rows.map((r) => r.key), ['utilities'], 'private is not a row of the business');
+  assert.deepEqual(c.total, { cur: 10000, prev: 8000, diff: 2000, estimate: false }, 'the total without the private purchases');
+  assert.deepEqual(c.private, { cur: 25000, prev: 5000, diff: 20000, estimate: true });
+  assert.deepEqual(c.leftOut, { cur: { foreign: 2, pending: 1 }, prev: { foreign: 0, pending: 0 } });
+  assert.equal(leftOutText(c.leftOut.cur), '2 במטבע אחר — לא בסכום · 1 עוד בקריאה');
+  assert.equal(leftOutText(c.leftOut.prev), '');
+  assert.equal(compareMonths(summariesFromDb([row('2027-01', 'utilities', 1, 100)]), '2027-01').private, null);
+  const f = lastMonths(s, '2027-01', 2);
+  assert.deepEqual([f.totals, f.privateValues, f.leftOut], [[8000, 10000], [5000, 25000], [{ foreign: 0, pending: 0 }, { foreign: 2, pending: 1 }]]);
+  // a month with no file: "אין נתונים" (has false), not ₪0; the 4 months' total marked when a row of it is an estimate
+  assert.deepEqual(c.has, { cur: true, prev: true });
+  assert.deepEqual(compareMonths(s, '2027-02').has, { cur: false, prev: true });
+  const four = lastMonths(s, '2027-01', 4);
+  assert.deepEqual(four.has, [false, false, true, true]);
+  assert.equal(four.totalEstimate, false, 'only private has an estimate — not in the total');
+  assert.equal(lastMonths(summariesFromDb([row('2027-01', 'utilities', 1, 100, { estimates: 1 })]), '2027-01').totalEstimate, true);
+  const { fileDateText } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(fileDateText('2026-06-15', (d) => d.split('-').reverse().join('/')), '15/06/2026');
+  assert.equal(fileDateText(null, (d) => d), 'תאריך לא נקרא — בחודש הקבלה');
+});

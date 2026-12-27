@@ -41,7 +41,8 @@ const latin1 = (s: string) => Uint8Array.from(s, (ch) => ch.charCodeAt(0) & 0xff
  * RFC 2047 words in a header ("=?UTF-8?B?…?=" / "=?windows-1255?Q?…?="): decoded in the word's charset when the runtime knows it,
  * else as UTF-8. Bounded: a word is at most 1,000 characters.
  */
-export const decodeWords = (v: string) => v.replace(/=\?([^?\s]{1,40})\?([QqBb])\?([^?\s]{0,1000})\?=/g, (_, cs: string, e: string, t: string) =>
+export const decodeWords = (v: string) => v.replace(/(\?=)[ \t\r\n]+(?==\?)/g, '$1')    // RFC 2047 §6.2: words side by side — no space between
+  .replace(/=\?([^?\s]{1,40})\?([QqBb])\?([^?\s]{0,1000})\?=/g, (_, cs: string, e: string, t: string) =>
   decodeCharset(e.toUpperCase() === 'B' ? new Uint8Array(Buffer.from(t, 'base64')) : qpBytes(t.replace(/_/g, ' ')), cs.split('*')[0]));
 
 /** a header value with parameters ("attachment; filename=\"a.pdf\"; size=12") → { value, p } — one pass, quotes understood */
@@ -116,7 +117,11 @@ export interface MimeFile {
   /** which message/rfc822 part of the top it was in (1, 2, …), 0 — not inside one */
   message: number;
 }
-interface State { parts: number; files: MimeFile[]; messages: number; truncated: boolean }
+interface State { parts: number; files: MimeFile[]; messages: number; truncated: boolean;
+  /** forwardedParts: the top's message/rfc822 parts are collected (their bytes), nothing else */
+  collect?: Uint8Array[] }
+/** at most this many forwarded mails are taken from one raw message (as MAX_EML_PER_MAIL of the attachments) */
+export const MIME_MAX_FORWARDED = 200;
 const strip = (l: string) => (l.endsWith('\r') ? l.slice(0, -1) : l);
 
 function readHeaders(lines: string[], start: number, end: number): { h: Map<string, string>; body: number } {
@@ -147,7 +152,7 @@ function leafBytes(lines: string[], s: number, e: number, cte: string): Uint8Arr
   if (cte === 'quoted-printable') return qpBytes(body.join('\n'));
   return latin1(body.join('\r\n'));
 }
-function entity(lines: string[], start: number, end: number, nest: number, rfcLeft: number, msg: number, st: State) {
+function entity(lines: string[], start: number, end: number, nest: number, rfcLeft: number, msg: number, st: State, related = false) {
   if (st.truncated) return;
   if (++st.parts > MIME_MAX_PARTS) { st.truncated = true; return; }
   const { h, body } = readHeaders(lines, start, end);
@@ -157,20 +162,27 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     const b = ct.p.boundary;
     if (!b || b.length > 200 || nest >= MIME_MAX_NEST) return;
     const open = `--${b}`, close = `--${b}--`;
+    // the parts of multipart/related are the pictures of the HTML body — inline
+    const inRelated = related || ct.value === 'multipart/related';
     let partStart = -1;
     for (let j = body; j < end; j++) {
       const l = lines[j];
       if (l.length > b.length + 8 || l.charCodeAt(0) !== 45 || l.charCodeAt(1) !== 45) continue;
       const t = strip(l).trimEnd();
       if (t !== open && t !== close) continue;
-      if (partStart >= 0) entity(lines, partStart, j, nest + 1, rfcLeft, msg, st);
+      if (partStart >= 0) entity(lines, partStart, j, nest + 1, rfcLeft, msg, st, inRelated);
       if (st.truncated || t === close) return;
       partStart = j + 1;
     }
-    if (partStart >= 0) entity(lines, partStart, end, nest + 1, rfcLeft, msg, st);   // no closing boundary
+    if (partStart >= 0) entity(lines, partStart, end, nest + 1, rfcLeft, msg, st, inRelated);   // no closing boundary
     return;
   }
   if (ct.value === 'message/rfc822' || ct.value === 'message/global') {
+    if (st.collect && msg === 0) {
+      if (st.collect.length >= MIME_MAX_FORWARDED) { st.truncated = true; return; }
+      st.collect.push(cte === 'base64' || cte === 'quoted-printable' ? leafBytes(lines, body, end, cte) : latin1(lines.slice(body, end).join('\n')));
+      return;
+    }
     if (rfcLeft <= 0) return;
     const k = msg || ++st.messages;
     if (cte === 'base64' || cte === 'quoted-printable') {
@@ -179,6 +191,7 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     } else entity(lines, body, end, nest + 1, rfcLeft - 1, k, st);
     return;
   }
+  if (st.collect) return;                                    // forwardedParts: a file of the top itself is not taken
   const disp = headerParams(h.get('content-disposition') ?? '');
   const name = paramName(disp.p, 'filename') || paramName(ct.p, 'name');
   const docType = ct.value === 'application/pdf' || ct.value.startsWith('image/');
@@ -186,10 +199,12 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
   if (!name && !docType) return;
   if (st.files.length >= MIME_MAX_FILES) { st.truncated = true; return; }
   const bytes = leafBytes(lines, body, end, cte);
+  const cid = (h.get('content-id') ?? '').trim().slice(0, 200);
+  // no Content-Disposition: inline when it has a Content-ID or sits in multipart/related (a picture of the HTML body — a logo)
   st.files.push({
     filename: name, content_type: ct.value || 'application/octet-stream',
-    content_disposition: disp.value === 'inline' ? 'inline' : disp.value === 'attachment' ? 'attachment' : null,
-    content_id: (h.get('content-id') ?? '').trim().slice(0, 200) || null, size: bytes.length, bytes, message: msg,
+    content_disposition: disp.value === 'inline' ? 'inline' : disp.value === 'attachment' ? 'attachment' : cid || related ? 'inline' : null,
+    content_id: cid || (related ? '<related>' : null), size: bytes.length, bytes, message: msg,
   });
 }
 /**
@@ -201,6 +216,16 @@ export function mimeFiles(bytes: Uint8Array, o: { rfc822Depth?: number } = {}): 
   const st: State = { parts: 0, files: [], messages: 0, truncated: false };
   entity(lines, 0, lines.length, 0, o.rfc822Depth ?? 1, 0, st);
   return { files: st.files, messages: st.messages, truncated: st.truncated };
+}
+/**
+ * The forwarded mails of a raw message (Gmail's "העבר כקובץ מצורף" when the provider lists no attachment): the bytes of each
+ * message/rfc822 part of the top — each then read on its own (mimeFiles, its own limits). At most MIME_MAX_FORWARDED (`truncated`).
+ */
+export function forwardedParts(bytes: Uint8Array): { parts: Uint8Array[]; truncated: boolean } {
+  const lines = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').split('\n');
+  const st: State = { parts: 0, files: [], messages: 0, truncated: false, collect: [] };
+  entity(lines, 0, lines.length, 0, 1, 0, st);
+  return { parts: st.collect!, truncated: st.truncated };
 }
 /** an attachment that is itself a mail: message/rfc822 (or message/global), or a name ending ".eml" */
 export const isEmlAttachment = (a: { content_type?: unknown; filename?: unknown }) =>

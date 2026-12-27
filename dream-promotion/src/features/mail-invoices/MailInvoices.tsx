@@ -7,7 +7,7 @@ import { Copy, DownloadSimple, EnvelopeSimple } from '@/components/ui/Icon';
 import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
-  bulkNote, changeText, compareMonths, lastMonths, shekelsShort, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
+  bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary,
 } from './mail-invoices';
 import {
@@ -253,6 +253,7 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
 // ---- month vs month (2.162.0) -------------------------------------------------------------------------------------------------
 /** "12/26" */
 const shortMonth = (m: string) => `${m.slice(5)}/${m.slice(2, 4)}`;
+const PRIVATE_LABEL = mailCategoryLabel(PRIVATE_CATEGORY);
 function Compare({ summaries }: { summaries: MonthSummary[] }) {
   const today = todayIL().slice(0, 7);
   const choices = useMemo(() => [...new Set([today, ...summaries.map((s) => s.month)])].filter((m) => m <= today).sort().reverse().slice(0, 24), [summaries, today]);
@@ -261,6 +262,11 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
   const four = useMemo(() => lastMonths(summaries, month, 4), [summaries, month]);
   const tone = (d: number) => (Math.round(d / 100) === 0 ? 'text-muted' : d > 0 ? 'text-warn' : 'text-ok');
   const star = (e: boolean) => (e ? <span aria-label="כולל הערכה" title="כולל הערכה">*</span> : null);
+  const NONE = 'אין נתונים';
+  /** a month with no file: "אין נתונים", never ₪0; a change only between two months of data */
+  const money = (has: boolean, v: number) => (has ? shekelsShort(v) : NONE);
+  const change = (d: number) => (c.has.cur && c.has.prev ? changeText(d) : '—');
+  const toneOf = (d: number) => (c.has.cur && c.has.prev ? tone(d) : 'text-muted');
   return (
     <section data-testid="mail-compare" aria-label="חודש מול חודש"><Card className="stack-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -281,20 +287,32 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
             {c.rows.map((r) => (
               <tr key={r.key} className="border-t border-line">
                 <th scope="row" className="max-w-[7rem] truncate py-1.5 text-start font-normal">{r.label}{star(r.estimate)}</th>
-                <td className="py-1.5 text-end tabular-nums">{shekelsShort(r.cur)}</td>
-                <td className="py-1.5 text-end tabular-nums text-muted">{shekelsShort(r.prev)}</td>
-                <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', tone(r.diff))}>{changeText(r.diff)}</td>
+                <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, r.cur)}</td>
+                <td className="py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, r.prev)}</td>
+                <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(r.diff))}>{change(r.diff)}</td>
               </tr>
             ))}
-            <tr className="border-t-2 border-line font-bold">
+            <tr className="border-t-2 border-line font-bold" data-testid="mail-compare-total">
               <th scope="row" className="py-1.5 text-start">סה״כ{star(c.total.estimate)}</th>
-              <td className="py-1.5 text-end tabular-nums">{shekelsShort(c.total.cur)}</td>
-              <td className="py-1.5 text-end tabular-nums text-muted">{shekelsShort(c.total.prev)}</td>
-              <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', tone(c.total.diff))}>{changeText(c.total.diff)}</td>
+              <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, c.total.cur)}</td>
+              <td className="py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, c.total.prev)}</td>
+              <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(c.total.diff))}>{change(c.total.diff)}</td>
             </tr>
+            {c.private && (
+              <tr className="text-muted" data-testid="mail-compare-private">
+                <th scope="row" className="py-1.5 text-start font-normal">{PRIVATE_LABEL} — לא בסה״כ{star(c.private.estimate)}</th>
+                <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, c.private.cur)}</td>
+                <td className="py-1.5 text-end tabular-nums">{money(c.has.prev, c.private.prev)}</td>
+                <td className="py-1.5 text-end tabular-nums whitespace-nowrap">{change(c.private.diff)}</td>
+              </tr>
+            )}
           </tbody>
         </table>
       )}
+      {[[month, c.leftOut.cur], [c.prev, c.leftOut.prev]].map(([m, l]) => {
+        const t = leftOutText(l as MonthLeftOut);
+        return t ? <p key={m as string} className="text-xs text-muted" data-testid="mail-compare-left-out">{monthLabel(m as string)}: {t}</p> : null;
+      })}
       {four.rows.length > 0 && (
         <details className="rounded-2xl bg-surface-2 p-3 text-sm">
           <summary className="min-h-11 cursor-pointer content-center font-semibold">4 חודשים</summary>
@@ -307,18 +325,30 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
               {four.rows.map((r) => (
                 <tr key={r.key} className="border-t border-line">
                   <th scope="row" className="max-w-[5.5rem] truncate py-1 text-start font-normal">{r.label}{star(r.estimate)}</th>
-                  {r.values.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{shekelsShort(v)}</td>)}
+                  {r.values.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : '—'}</td>)}
                 </tr>
               ))}
               <tr className="border-t-2 border-line font-bold">
-                <th scope="row" className="py-1 text-start">סה״כ</th>
-                {four.totals.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{shekelsShort(v)}</td>)}
+                <th scope="row" className="py-1 text-start">סה״כ{star(four.totalEstimate)}</th>
+                {four.totals.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{money(four.has[i], v)}</td>)}
               </tr>
+              {four.privateValues && (
+                <tr className="text-muted">
+                  <th scope="row" className="py-1 text-start font-normal">{PRIVATE_LABEL} — לא בסה״כ</th>
+                  {four.privateValues.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : '—'}</td>)}
+                </tr>
+              )}
+              {four.leftOut.some((l) => l.foreign || l.pending) && (
+                <tr className="text-muted">
+                  <th scope="row" className="py-1 text-start font-normal">לא בסכום</th>
+                  {four.leftOut.map((l, i) => <td key={four.months[i]} className="py-1 text-end">{[l.foreign ? `${l.foreign} מט״ח` : '', l.pending ? `${l.pending} בקריאה` : ''].filter(Boolean).join(' ') || '—'}</td>)}
+                </tr>
+              )}
             </tbody>
           </table>
         </details>
       )}
-      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום, בשקלים שלמים. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום בשקלים, מעוגל לשקל — חשבוניות במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ; "אין נתונים" — חודש בלי חשבוניות. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
     </Card></section>
   );
 }
@@ -498,7 +528,7 @@ function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread }: {
             <div className="flex min-w-0 items-center justify-between gap-2">
               <span className="min-w-0 flex-1">
                 <strong className="block truncate"><bdi>{f.supplier ?? (f.filename || 'ספק לא ידוע')}</bdi></strong>
-                <span className="text-xs text-muted">{f.docDate ? ddmmyyyy(f.docDate) : 'בלי תאריך'}</span>
+                <span className="text-xs text-muted">{fileDateText(f.docDate, ddmmyyyy)}</span>
               </span>
               {!reading && (
                 <span className="flex shrink-0 items-center gap-2">

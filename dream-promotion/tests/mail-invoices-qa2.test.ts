@@ -101,7 +101,9 @@ test('time budget: three mails wait for the timer and the first is slow — the 
   const c = clocked(r, 4_000);
   c.clock.t += 60_000;
   await retryMessages(db, { env: ENV, get: r.get, download: c.download, now: c.now, until: c.now() + 32_000 });
-  assert.deepEqual(msgs().map((m) => m.retry_attempts), [1, 0, 0], `after one run: ${JSON.stringify(msgs().map((m) => [m.status, m.reason, m.retry_attempts, m.files_count]))}`);
+  // 9700: a run that stores a new file resets the counter, so a (which stored its files) is back at 0 too
+  assert.deepEqual(msgs().map((m) => m.retry_attempts), [0, 0, 0], `after one run: ${JSON.stringify(msgs().map((m) => [m.status, m.reason, m.retry_attempts, m.files_count]))}`);
+  assert.ok((msgs()[0].files_count ?? 0) > 0, 'a made progress (that is why its counter is 0, not because it was never tried)');
 });
 
 // ---- pictures sent inline ----------------------------------------------------------------------------------------------------

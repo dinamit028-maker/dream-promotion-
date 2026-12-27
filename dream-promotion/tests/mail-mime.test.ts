@@ -89,3 +89,20 @@ test('an attachment that is a mail: message/rfc822 / message/global, or a name e
   assert.ok(!isEmlAttachment({ content_type: 'application/pdf', filename: 'a.pdf' }));
   assert.ok(!isEmlAttachment({}));
 });
+
+test('a picture of the HTML body is inline: a Content-ID without Content-Disposition, or any part of multipart/related', async () => {
+  const { forwardedParts } = await import('../src/lib/server/mail-mime');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+  const related = 'Content-Type: multipart/related; boundary="b-rel"\r\n\r\n--b-rel\r\nContent-Type: text/html\r\n\r\n<img src="cid:x">\r\n'
+    + `--b-rel\r\nContent-Type: image/png; name="logo2.png"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(png)}\r\n--b-rel--`;
+  const r = mimeFiles(bytesOf(message('m', [{ type: 'image/png; name="logo1.png"', cid: 'x1', bytes: png }, { type: 'x', raw: related },
+    { type: 'image/png; name="photo.png"', bytes: png }, { type: 'application/pdf', disposition: 'attachment; filename="a.pdf"', bytes: PDF('a') }])));
+  assert.deepEqual(r.files.map((f) => [f.filename, f.content_disposition, Boolean(f.content_id)]),
+    [['logo1.png', 'inline', true], ['logo2.png', 'inline', true], ['photo.png', null, false], ['a.pdf', 'attachment', false]]);
+  // the forwarded mails of a raw message, each its own bytes (read on its own); a file of the top itself — not taken
+  const fw = forwardedParts(bytesOf(message('Fwd', [{ type: 'application/pdf', disposition: 'attachment; filename="top.pdf"', bytes: PDF('top') },
+    { type: 'x', raw: `Content-Type: message/rfc822\r\n\r\n${message('one', [{ type: 'application/pdf', disposition: 'attachment; filename="one.pdf"', bytes: PDF('1') }], 'b-1')}` },
+    { type: 'x', raw: `Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64lines(Buffer.from(message('two', [{ type: 'application/pdf', disposition: 'attachment; filename="two.pdf"', bytes: PDF('2') }], 'b-2')))}` }])));
+  assert.equal(fw.truncated, false);
+  assert.deepEqual(fw.parts.map((p) => mimeFiles(p).files.map((f) => f.filename)), [['one.pdf'], ['two.pdf']]);
+});
