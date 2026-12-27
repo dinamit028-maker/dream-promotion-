@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { failed } from '@/lib/server/fail';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
-import { BUCKET, FN, aiCanRead, inboxJson, mailCaller, mailEnv, notReady, readInbox, readMonth, readSummaries } from '@/lib/server/mail-invoices';
+import { BUCKET, FN, aiCanRead, inboxJson, mailCaller, mailEnv, notReady, readInbox, readLinks, readMonth, readSummaries } from '@/lib/server/mail-invoices';
 import { isUuid } from '@/features/client-file/photos';
 import { MAIL_MIGRATION, editPatch, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
 import { israelParts } from '@/lib/il-time';
@@ -17,10 +17,13 @@ export const dynamic = 'force-dynamic';
  * module. ARCHIVE ONLY — nothing here touches an expense, a document, a payment or the books.
  *   GET ?who=1          → { ready, role } (the menu)
  *   GET                 → { ready, configured, inbox, canSetup, canEdit, summaries }
- *   GET ?month=YYYY-MM  → { files, messages }
+ *   GET ?month=YYYY-MM  → { files, messages, links } (links — 2.163.0: the host and the status, never the address)
  *   POST { action }: inbox.open · inbox.replace (the owner — role owner, access full; the database decides again in the _as
  *        function) · file.edit { id, category, supplier, docDate, total, currency[, fields] } (owner / write — all five + confirm; with fields — only those) · file.hide { id, hidden } ·
- *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file)
+ *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file) ·
+ *        link.retry { id } (2.163.0 — owner / write; a link failed / expired back to the queue, the same row) ·
+ *        file.notDuplicate { id } (owner / write — "לא כפילות": duplicate_of null, never marked again) ·
+ *        file.reviewed { id } (owner / write — "נבדק": review_reason cleared; an own document then counts in the sums)
  */
 const W = 'mail-invoices';
 const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -48,7 +51,9 @@ export async function GET(req: Request) {
     if (!isMonth(month)) return json(400, { code: 'bad_request', message: 'החודש לא תקין.' });
     const r = await readMonth(db, c.businessId, month);
     if (r.error) return dbRefusal(r.error);
-    return json(200, { files: r.files, messages: r.messages });
+    const l = await readLinks(db, c.userId, c.businessId, month);
+    if (l.error) return dbRefusal(l.error);
+    return json(200, { files: r.files, messages: r.messages, links: l.links });
   }
   const env = mailEnv();
   const inbox = role === 'owner' ? await readInbox(db, c.userId, c.businessId) : { data: null, error: null };
@@ -115,6 +120,22 @@ export async function POST(req: Request) {
       }
       patch = editPatch(r.edit, fields ?? undefined);
     }
+    const { data, error } = await db.rpc(FN.fileEdit, { ...base, p_file: file, p_patch: patch });
+    if (error) return dbRefusal(error);
+    const row = Array.isArray(data) ? data[0] : data;
+    return json(200, { file: row ? toMailFile(row) : null });
+  }
+
+  if (action === 'link.retry') {
+    const { data, error } = await db.rpc(FN.linkRetry, { ...base, p_link: file });
+    if (error) return dbRefusal(error);
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row?.changed !== true) return json(409, { code: 'not_now', message: 'את הקישור הזה אי אפשר לנסות שוב עכשיו.' });
+    return json(200, { link: { id: row.id, status: row.status, reason: row.reason ?? null, attempts: Number(row.attempts ?? 0) } });
+  }
+
+  if (action === 'file.notDuplicate' || action === 'file.reviewed') {
+    const patch = action === 'file.notDuplicate' ? { duplicate_of: null } : { reviewed: true };
     const { data, error } = await db.rpc(FN.fileEdit, { ...base, p_file: file, p_patch: patch });
     if (error) return dbRefusal(error);
     const row = Array.isArray(data) ? data[0] : data;

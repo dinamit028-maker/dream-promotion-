@@ -15,7 +15,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import JSZip from 'jszip';
 import { FakeSupabase, session, type Tables } from './fake-supabase';
-import { mailServerDb, type Bucket } from '../mail-invoices-model';
+import { mailModel, mailServerDb, type Bucket } from '../mail-invoices-model';
 import { PDF, message } from '../mail-eml-fixture';
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -336,7 +336,8 @@ async function main() {
       await d.getByRole('button', { name: 'שמירה' }).click();
       await d.waitFor({ state: 'detached' });
       const eq = (tables.mail_invoice_files as Record<string, any>[]).find((x) => x.supplier === 'ציוד מקצועי דמו')!;
-      assert.deepEqual([eq.category, eq.total_agorot, eq.edited_fields.length], ['equipment', 125000, 5]);
+      // confirm locks the five (9600) — and from 9800 also the document's identity: ten
+      assert.deepEqual([eq.category, eq.total_agorot, eq.edited_fields.length], ['equipment', 125000, mailModel.v9800 ? 10 : 5]);
       await p.getByText('📁 ציוד').waitFor();
       assert.equal(await p.getByText('הערכה', { exact: true }).count(), 2, 'checked — no longer an estimate');
       await items.filter({ hasText: 'שיפוצים דמו' }).getByRole('button', { name: 'לא חשבונית' }).click();

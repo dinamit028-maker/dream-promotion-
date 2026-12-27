@@ -8,10 +8,11 @@ import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
-  type MonthSummary,
+  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, linkCanRetry, linkNote, linkStatus,
+  linksToShow, isOwnDocument, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
-  downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, rereadFile, setupInbox, type InboxView, type Overview,
+  downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadFile, retryLink, setupInbox, type InboxView, type Overview,
 } from './data';
 
 /**
@@ -43,9 +44,16 @@ type Flash = { fail: (m: string) => void; say: (m: string) => void };
 const FlashCtx = createContext<Flash>({ fail: () => {}, say: () => {} });
 const useFlash = () => useContext(FlashCtx);
 
-export const GMAIL_FILTER = 'has:attachment (חשבונית OR קבלה OR invoice OR receipt)';
-/** 2.162.0 — old invoices: Gmail's search for the last 4 months (the filter forwards only new mail) */
-export const GMAIL_OLD_SEARCH = `${GMAIL_FILTER} newer_than:4m`;
+export { GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH };
+/** a status of a document (Aviv's list) — "דרושה בדיקה ידנית" / "קישור פג תוקף" stand out */
+function StatusPill({ s }: { s: DocStatus }) {
+  const warn = s === 'review' || s === 'expired';
+  return <span data-testid="mail-status" className={cx('inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-bold', warn ? 'bg-warn/10 text-warn' : s === 'kept' || s === 'downloaded' ? 'bg-ok/10 text-ok' : 'bg-surface-2 text-muted')}>{DOC_STATUS_LABEL[s]}</span>;
+}
+/** a Gmail search to copy */
+function Search({ value, label }: { value: string; label: string }) {
+  return <span className="mt-1 flex flex-wrap items-center gap-2"><bdi dir="ltr" className="break-all rounded-lg bg-surface px-2 py-1 font-mono text-xs">{value}</bdi><CopyButton value={value} label={label} /></span>;
+}
 const CURRENCIES = ['ILS', 'USD', 'EUR', 'GBP'];
 
 export function MailInvoices() {
@@ -154,22 +162,30 @@ function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (
           <li>פותחים את Gmail במחשב ← גלגל השיניים ⚙ ← "הצגת כל ההגדרות" ← הלשונית "העברה ו-POP/IMAP".</li>
           <li>"הוספת כתובת להעברה" ← מדביקים את הכתובת שלמעלה ← "הבא" ← "המשך" ← "אישור".</li>
           <li>Gmail שולח קוד אישור לכתובת. תוך דקה או שתיים הוא מופיע כאן, בכרטיס הזה. מקלידים אותו ב-Gmail ← "אימות".</li>
-          <li>לא מעבירים את כל המייל — רק חשבוניות: בשורת החיפוש של Gmail לוחצים על סמל האפשרויות ← בשדה "מכיל את המילים" מדביקים:
-            <span className="mt-1 flex flex-wrap items-center gap-2"><bdi dir="ltr" className="break-all rounded-lg bg-surface px-2 py-1 font-mono text-xs">{GMAIL_FILTER}</bdi><CopyButton value={GMAIL_FILTER} label="העתקת המסנן" /></span>
+          <li>לא מעבירים את כל המייל — רק חשבוניות, בשני מסננים. הראשון — חשבוניות שמגיעות בקישור ("להורדת המסמך"), מתוכנות החשבוניות. מדביקים אותו קודם בשורת החיפוש של Gmail ← Enter, ובודקים שמופיעות רק חשבוניות וקבלות:
+            <Search value={GMAIL_LINK_FILTER} label="העתקת המסנן הראשון" />
           </li>
-          <li>"יצירת מסנן" ← מסמנים "העברה אל" ← בוחרים את הכתובת ← "יצירת מסנן". מעכשיו כל חשבונית שמגיעה נשמרת כאן.</li>
+          <li>אם מופיע משהו שהוא לא חשבונית (פרסומת, מסמך אישי) — לא ממשיכים, וכותבים לנו. אם הכול חשבוניות: לוחצים על סמל האפשרויות בשורת החיפוש ← "יצירת מסנן" ← מסמנים "העברה אל" ← בוחרים את הכתובת ← "יצירת מסנן".</li>
+          <li>המסנן השני — חשבוניות שמגיעות כקובץ מצורף. אותו דבר: מדביקים בחיפוש, בודקים מה מופיע, ורק אז "יצירת מסנן" ← "העברה אל":
+            <Search value={GMAIL_FILTER} label="העתקת המסנן השני" />
+          </li>
+          <li>מי שכבר יצר מסנן לפני כן: ב"הגדרות" ← "מסננים וכתובות חסומות" מוחקים את המסנן הישן, ויוצרים את שני אלה במקומו.</li>
         </ol>
+        <p className="mt-2 text-xs text-muted">חשבונית בקישור נשמרת רק מהאתר של תוכנת החשבוניות עצמה, ורק אם היא ברשימה שבדקנו. כל קישור אחר — מופיע כאן "דרושה בדיקה ידנית", ולא נפתח.</p>
       </details>
       <details className="rounded-2xl bg-surface-2 p-3 text-sm" data-testid="mail-old-help">
         <summary className="min-h-11 cursor-pointer content-center font-semibold">איך מכניסים חשבוניות ישנות</summary>
-        <p className="mt-2 text-muted">המסנן ב-Gmail מעביר רק מיילים חדשים. את החשבוניות של החודשים האחרונים מעבירים פעם אחת, כולן יחד:</p>
+        <p className="mt-2 text-muted">המסננים ב-Gmail מעבירים רק מיילים חדשים. את החשבוניות של 4 החודשים האחרונים מעבירים פעם אחת — כל חיפוש בנפרד:</p>
         <ol className="mt-2 list-decimal stack-y-2 ps-5">
-          <li>פותחים את Gmail במחשב, ומדביקים בשורת החיפוש:
-            <span className="mt-1 flex flex-wrap items-center gap-2"><bdi dir="ltr" className="break-all rounded-lg bg-surface px-2 py-1 font-mono text-xs">{GMAIL_OLD_SEARCH}</bdi><CopyButton value={GMAIL_OLD_SEARCH} label="העתקת החיפוש" /></span>
+          <li>פותחים את Gmail במחשב, ומדביקים בשורת החיפוש את החיפוש הראשון (חשבוניות בקישור):
+            <Search value={GMAIL_OLD_LINK_SEARCH} label="העתקת החיפוש הראשון" />
           </li>
-          <li>מסמנים את כל המיילים (תיבת הסימון שמעל הרשימה).</li>
+          <li>בודקים שברשימה רק חשבוניות. מסמנים את כל המיילים (תיבת הסימון שמעל הרשימה).</li>
           <li>לוחצים על ⋮ (עוד) ← "העבר כקובץ מצורף".</li>
           <li>בשדה "אל" מדביקים את הכתובת של העסק (למעלה) ← "שליחה".</li>
+          <li>חוזרים על אותו דבר עם החיפוש השני (חשבוניות בקובץ מצורף):
+            <Search value={GMAIL_OLD_SEARCH} label="העתקת החיפוש השני" />
+          </li>
         </ol>
         <p className="mt-2 text-xs text-muted">כל חשבונית נשמרת בנפרד, ואחרי הקריאה האוטומטית עוברת לחודש שלה. אם Gmail אומר שהקבצים גדולים מדי — מעבירים בכמה פעמים (למשל חודש בכל פעם). עד 200 מיילים בכל העברה. חשבונית שכבר נשמרה לא נשמרת שוב.</p>
       </details>
@@ -209,6 +225,8 @@ export function monthLine(s: MonthSummary): string {
   if (n) parts.push(`${n} ${n === 1 ? 'מייל' : 'מיילים'} בלי קובץ`);
   if (s.hidden) parts.push(`${s.hidden} ${s.hidden === 1 ? 'סומן' : 'סומנו'} "לא חשבונית"`);
   if (s.pending) parts.push(`${s.pending} בקריאה…`);
+  if (s.review) parts.push(`${s.review} לבדיקה ידנית`);
+  if (s.duplicates) parts.push(`${s.duplicates} ${s.duplicates === 1 ? 'כפילות' : 'כפילויות'}`);
   return parts.join(' · ');
 }
 
@@ -363,7 +381,7 @@ const READING_POLLS = 15;
 
 function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; onBack: () => void; onChanged: () => void }) {
   const { fail, say } = useFlash();
-  const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[] } | null>(null);
+  const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[]; links: MailLink[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<MailFile | null>(null);
   const [zipping, setZipping] = useState<string | null>(null);
@@ -374,7 +392,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
   }, [month]);
   useEffect(() => { void load(); }, [load]);
   // not read yet: apart ("בקריאה…" — no amount, no folder), in the month received until the AI reads the document's date
-  const reading = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.aiStatus === 'pending') : []), [data]);
+  const reading = useMemo(() => (data ? data.files.filter((f) => !f.hidden && !f.duplicateOf && f.aiStatus === 'pending') : []), [data]);
   const folders = useMemo(() => (data ? foldersOf(data.files.filter((f) => f.aiStatus !== 'pending')) : []), [data]);
   // while files are being read: asked again every 20 seconds (a file whose date is another month leaves this one) — not while the
   // tab is hidden, and at most READING_POLLS times (≈5 minutes); then "רענון" asks again by hand and starts the count over
@@ -392,11 +410,33 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
     if (r.ok) { setData(r.data); onChanged(); }
   }, [month, onChanged]);
   useEffect(() => {
-    if (!reading.length || !visible || polls >= READING_POLLS) return;
+    // links waiting for the timer too ("ממתין להורדה")
+    const waiting = reading.length > 0 || (data?.links ?? []).some((l) => l.status === 'pending' || l.status === 'downloading');
+    if (!waiting || !visible || polls >= READING_POLLS) return;
     const t = setTimeout(() => { setPolls((n) => n + 1); void refresh(); }, READING_POLL_MS);
     return () => clearTimeout(t);
-  }, [reading, visible, polls, refresh]);
+  }, [reading, data, visible, polls, refresh]);
   const hidden = useMemo(() => (data ? data.files.filter((f) => f.hidden) : []), [data]);
+  // 2.163.0: the same document as an older file — apart, out of the sums and the ZIP; the links not downloaded (host only)
+  const dups = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.duplicateOf) : []), [data]);
+  const own = useMemo(() => (data ? data.files.filter((f) => !f.hidden && !f.duplicateOf && isOwnDocument(f)) : []), [data]);
+  const reviewed = async (f: MailFile) => {
+    const r = await markReviewed(f.id);
+    if (!r.ok) { fail(r.error); return; }
+    changed(r.data); say('סומן "נבדק" — הקובץ נכנס לתיקייה שלו ולסכומים');
+  };
+  const links = useMemo(() => (data ? linksToShow(data.links) : []), [data]);
+  const retry = async (l: MailLink) => {
+    const r = await retryLink(l.id);
+    if (!r.ok) { fail(r.error); return; }
+    say('נשלח להורדה שוב — זה לוקח כמה דקות');
+    void refresh();
+  };
+  const keepApart = async (f: MailFile) => {
+    const r = await notDuplicate(f.id);
+    if (!r.ok) { fail(r.error); return; }
+    changed(r.data); say('סומן "לא כפילות" — הקובץ חזר לתיקייה שלו');
+  };
   const zip = async (category: string | null) => {
     setZipping(category ?? 'all');
     const m = await downloadZip(month, category, zipFileName(month, category));
@@ -454,9 +494,56 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               ))}</ul>
             </Card></section>
           )}
-          {!folders.length && !reading.length && !data.messages.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
+          {links.length > 0 && (
+            <section data-testid="mail-links" aria-label="חשבוניות בקישור"><Card className="stack-y-2 p-4">
+              <h3 className="font-bold">חשבוניות בקישור ({links.length})</h3>
+              <p className="text-xs text-muted">מיילים שהחשבונית בהם היא קישור ולא קובץ. מוצג רק שם האתר — לא הקישור עצמו. מה שלא ירד אוטומטית — פותחים את המייל המקורי ב-Gmail.</p>
+              <ul className="grid grid-cols-1 gap-2 text-sm">{links.map((l) => {
+                const m = data.messages.find((x) => x.id === l.messageId);
+                return (
+                  <li key={l.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2" data-testid="mail-link">
+                    <div className="flex min-w-0 items-center justify-between gap-2">
+                      <bdi dir="ltr" className="min-w-0 truncate font-mono text-xs font-semibold" data-testid="mail-link-host">{l.host}</bdi>
+                      <StatusPill s={linkStatus(l)} />
+                    </div>
+                    {m && <span className="block truncate text-xs text-muted"><bdi>{m.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
+                    {linkNote(l) && <span className="block text-xs">{linkNote(l)}</span>}
+                    {canEdit && linkCanRetry(l) && <div className="mt-1"><Button size="sm" variant="ghost" onClick={() => void retry(l)}>נסה שוב</Button></div>}
+                  </li>
+                );
+              })}</ul>
+            </Card></section>
+          )}
+          {!folders.length && !reading.length && !data.messages.length && !links.length && !own.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
           {folders.map((g) => <FolderBox key={g.category ?? 'none'} folder={g} canEdit={canEdit} zipping={zipping === (g.category ?? 'none')}
-            onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} />)}
+            onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} onReviewed={(f) => void reviewed(f)} />)}
+          {own.length > 0 && (
+            <section data-testid="mail-own" aria-label="מסמכים שהעסק הוציא"><Card className="stack-y-2 p-4">
+              <h3 className="font-bold">מסמכים שהעסק הוציא — לבדיקה ({own.length})</h3>
+              <p className="text-xs text-muted">מספר העוסק במסמך הוא של העסק עצמו — כנראה עותק של חשבונית שהעסק הוציא ללקוח, ולא הוצאה. הם לא נספרים בסכומים ולא בהורדה. אם זו כן הוצאה — "נבדק — זו הוצאה".</p>
+              <ul className="grid gap-2 text-sm">{own.map((f) => (
+                <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-2 p-2" data-testid="mail-own-file">
+                  <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi>{f.invoiceNumber ? <> · <bdi>{f.invoiceNumber}</bdi></> : null}</span>
+                  <span className="flex flex-wrap gap-2"><StatusPill s="review" /><OpenButton id={f.id} />
+                    {canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, true)}>לא הוצאה — הסתרה</Button>}
+                    {canEdit && <Button size="sm" variant="ghost" onClick={() => void reviewed(f)}>נבדק — זו הוצאה</Button>}
+                  </span>
+                </li>
+              ))}</ul>
+            </Card></section>
+          )}
+          {dups.length > 0 && (
+            <details className="rounded-2xl border border-line p-3 text-sm" data-testid="mail-duplicates">
+              <summary className="min-h-11 cursor-pointer content-center font-semibold">כפילויות ({dups.length}) — לא בסכומים ולא בהורדה</summary>
+              <p className="mt-1 text-xs text-muted">אותה חשבונית (אותו ספק ומספר) כבר שמורה מקובץ אחר. אם זה בכל זאת מסמך אחר — "לא כפילות".</p>
+              <ul className="mt-2 grid gap-2">{dups.map((f) => (
+                <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-testid="mail-duplicate-file">
+                  <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi>{f.invoiceNumber ? <> · <bdi>{f.invoiceNumber}</bdi></> : null}</span>
+                  <span className="flex gap-2"><StatusPill s="duplicate" /><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void keepApart(f)}>לא כפילות</Button>}</span>
+                </li>
+              ))}</ul>
+            </details>
+          )}
           {hidden.length > 0 && (
             <details className="rounded-2xl border border-line p-3 text-sm">
               <summary className="min-h-11 cursor-pointer content-center font-semibold">הצגת מה שסומן "לא חשבונית" ({hidden.length})</summary>
@@ -481,7 +568,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
                     <bdi dir="ltr" className="min-w-0 truncate">{m.from}</bdi>
                   </span>
                   {m.bulk && <span className="block text-xs font-semibold" data-testid="mail-bulk">{bulkNote(m.bulk)}</span>}
-                  {(m.status !== 'received' || m.reason === 'duplicate') && <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>}
+                  {(m.status !== 'received' || m.reason === 'duplicate' || m.reason === 'link') && <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>}
                   {m.skipped > 0 && <span className="block text-xs text-warn" data-testid="mail-skipped">{skippedNote(m.skipped)}</span>}
                 </li>
               ))}</ul>
@@ -506,8 +593,9 @@ function OpenButton({ id }: { id: string }) {
   );
 }
 
-function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }: {
+function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread, onReviewed }: {
   folder: Folder; canEdit: boolean; zipping: boolean; onZip: () => void; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
+  onReviewed: (f: MailFile) => void;
 }) {
   return (
     <details className="rounded-2xl border border-line bg-surface p-3" open>
@@ -516,7 +604,7 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
         <strong className="tabular-nums">{ilsAgorot(folder.totalAgorot)}{folder.otherCurrency ? <span className="text-xs font-normal text-muted"> + {folder.otherCurrency} במטבע אחר</span> : null}</strong>
       </summary>
       <ul className="mt-2 grid grid-cols-1 gap-2">
-        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} />)}
+        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} onReviewed={onReviewed} />)}
       </ul>
       <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
     </details>
@@ -524,8 +612,9 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread }
 }
 
 /** one file — in a folder, or in "בקריאה…" (`reading`: no amount and no "הערכה" — nothing is read yet; what a person typed is shown) */
-function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread }: {
+function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onReviewed }: {
   file: MailFile; reading?: boolean; canEdit: boolean; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
+  onReviewed?: (f: MailFile) => void;
 }) {
   return (
           <li className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
@@ -541,11 +630,17 @@ function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread }: {
                 </span>
               )}
             </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <StatusPill s={fileStatus(f)} />
+              {f.source === 'link' && <span className="text-xs text-muted">הורד מקישור במייל</span>}
+            </div>
+            {f.reviewReason && <p className="mt-1 text-xs text-warn" data-testid="mail-file-review">{fileReviewNote(f.reviewReason)}</p>}
             {f.aiStatus !== 'done' && <p className="mt-1 text-xs text-muted">{aiStatusNote(f)}</p>}
             <div className="mt-1 flex flex-wrap gap-2">
               <OpenButton id={f.id} />
               {canEdit && <Button size="sm" variant="ghost" onClick={() => onEdit(f)}>עריכה</Button>}
               {canEdit && canReread(f) && <Button size="sm" variant="ghost" onClick={() => onReread(f)}>קריאה מחדש</Button>}
+              {canEdit && f.reviewReason && onReviewed && <Button size="sm" variant="ghost" onClick={() => onReviewed(f)}>נבדק</Button>}
               {canEdit && <Button size="sm" variant="ghost" onClick={() => { if (confirm('לסמן שזו לא חשבונית? הקובץ יוסתר מהתיקיות, מההורדה ומהגרף (אפשר להחזיר).')) onHide(f); }}>לא חשבונית</Button>}
             </div>
           </li>

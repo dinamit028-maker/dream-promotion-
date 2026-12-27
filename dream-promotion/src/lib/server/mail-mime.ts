@@ -117,7 +117,13 @@ export interface MimeFile {
   /** which message/rfc822 part of the top it was in (1, 2, …), 0 — not inside one */
   message: number;
 }
+/** 2.163.0 — a text / HTML body of a message (its links are read — mail-links.ts); `message` as MimeFile's */
+export interface MimeBody { message: number; html: boolean; text: string }
+/** at most this many bodies are kept of one input, each cut at MIME_BODY_MAX characters */
+export const MIME_MAX_BODIES = 8;
+export const MIME_BODY_MAX = 200_000;
 interface State { parts: number; files: MimeFile[]; messages: number; truncated: boolean;
+  bodies?: MimeBody[]; froms?: Record<number, string>;
   /** forwardedParts: the top's message/rfc822 parts are collected (their bytes), nothing else */
   collect?: Uint8Array[] }
 /** at most this many forwarded mails are taken from one raw message (as MAX_EML_PER_MAIL of the attachments) */
@@ -156,6 +162,7 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
   if (st.truncated) return;
   if (++st.parts > MIME_MAX_PARTS) { st.truncated = true; return; }
   const { h, body } = readHeaders(lines, start, end);
+  if (nest === 0 && st.froms && !(0 in st.froms)) st.froms[0] = decodeWords(h.get('from') ?? '').slice(0, 400);
   const ct = headerParams(h.get('content-type') ?? 'text/plain');
   const cte = (h.get('content-transfer-encoding') ?? '').trim().toLowerCase();
   if (ct.value.startsWith('multipart/')) {
@@ -185,18 +192,27 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     }
     if (rfcLeft <= 0) return;
     const k = msg || ++st.messages;
+    // the forwarded mail's own sender (its links are matched against it — mail-links.ts)
+    const from = (inner: string[], s0: number, e0: number) => { if (st.froms && !(k in st.froms)) st.froms[k] = decodeWords(readHeaders(inner, s0, e0).h.get('from') ?? '').slice(0, 400); };
     if (cte === 'base64' || cte === 'quoted-printable') {
       const inner = Buffer.from(leafBytes(lines, body, end, cte)).toString('latin1').split('\n');
+      from(inner, 0, inner.length);
       entity(inner, 0, inner.length, nest + 1, rfcLeft - 1, k, st);
-    } else entity(lines, body, end, nest + 1, rfcLeft - 1, k, st);
+    } else { from(lines, body, end); entity(lines, body, end, nest + 1, rfcLeft - 1, k, st); }
     return;
   }
   if (st.collect) return;                                    // forwardedParts: a file of the top itself is not taken
   const disp = headerParams(h.get('content-disposition') ?? '');
   const name = paramName(disp.p, 'filename') || paramName(ct.p, 'name');
   const docType = ct.value === 'application/pdf' || ct.value.startsWith('image/');
-  // a text / HTML body is not a file; a named part, or a PDF / picture, is (the server decides by the bytes)
-  if (!name && !docType) return;
+  // a text / HTML body is not a file (2.163.0: kept as a body — its links); a named part, or a PDF / picture, is
+  if (!name && !docType) {
+    if (st.bodies && disp.value !== 'attachment' && (ct.value === 'text/html' || ct.value === 'text/plain') && st.bodies.length < MIME_MAX_BODIES) {
+      const raw = leafBytes(lines, body, Math.min(end, body + 20_000), cte);
+      st.bodies.push({ message: msg, html: ct.value === 'text/html', text: decodeCharset(raw, ct.p.charset).slice(0, MIME_BODY_MAX) });
+    }
+    return;
+  }
   if (st.files.length >= MIME_MAX_FILES) { st.truncated = true; return; }
   const bytes = leafBytes(lines, body, end, cte);
   const cid = (h.get('content-id') ?? '').trim().slice(0, 200);
@@ -211,11 +227,13 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
  * The files of a message (an ".eml" attachment, or the whole raw mail): `rfc822Depth` — how many levels of message/rfc822 inside are
  * opened (1 by default). `messages` — how many message/rfc822 parts were opened at the top; `truncated` — a limit was reached.
  */
-export function mimeFiles(bytes: Uint8Array, o: { rfc822Depth?: number } = {}): { files: MimeFile[]; messages: number; truncated: boolean } {
+export function mimeFiles(bytes: Uint8Array, o: { rfc822Depth?: number } = {}): { files: MimeFile[]; messages: number; truncated: boolean;
+  /** 2.163.0 — the text / HTML bodies (their links) and each message's sender (0 — the input's own) */
+  bodies: MimeBody[]; froms: Record<number, string> } {
   const lines = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').split('\n');
-  const st: State = { parts: 0, files: [], messages: 0, truncated: false };
+  const st: State = { parts: 0, files: [], messages: 0, truncated: false, bodies: [], froms: {} };
   entity(lines, 0, lines.length, 0, o.rfc822Depth ?? 1, 0, st);
-  return { files: st.files, messages: st.messages, truncated: st.truncated };
+  return { files: st.files, messages: st.messages, truncated: st.truncated, bodies: st.bodies!, froms: st.froms! };
 }
 /**
  * The forwarded mails of a raw message (Gmail's "העבר כקובץ מצורף" when the provider lists no attachment): the bytes of each

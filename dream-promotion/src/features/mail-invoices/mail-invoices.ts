@@ -244,6 +244,10 @@ export interface MailFile {
   editedAt: string | null; hidden: boolean; createdAt: string;
   /** what a person set (or confirmed) — the AI never writes over these (the database's edited_fields) */
   editedFields: string[];
+  /** 2.163.0 (migration 9800): how it came ('attachment' / 'eml' / 'link' / 'raw'); the older file it is the same document as
+   *  ("כפילות" — out of the sums and the ZIP); why a person should check it (review_reason) */
+  source?: string; duplicateOf?: string | null; reviewReason?: string | null;
+  invoiceNumber?: string | null; docType?: string | null;
 }
 const intOrNull = (v: unknown) => (v == null || v === '' || !Number.isFinite(Number(v)) ? null : Math.trunc(Number(v)));
 export const toMailFile = (r: any): MailFile => ({
@@ -253,7 +257,76 @@ export const toMailFile = (r: any): MailFile => ({
   aiStatus: (['pending', 'done', 'failed', 'skipped_quota'].includes(r.ai_status) ? r.ai_status : 'pending') as AiStatus,
   aiAt: r.ai_at ?? null, editedAt: r.edited_at ?? null, hidden: r.hidden === true, createdAt: String(r.created_at ?? ''),
   editedFields: Array.isArray(r.edited_fields) ? r.edited_fields.map(String) : [],
+  ...(r.source !== undefined ? { source: String(r.source ?? 'attachment'), duplicateOf: r.duplicate_of ?? null, reviewReason: r.review_reason ?? null,
+    invoiceNumber: r.invoice_number ?? null, docType: r.doc_type ?? null } : {}),
 });
+
+// ---- 2.163.0: Gmail's two filters (the help on /invoices) ---------------------------------------------------------------------
+/**
+ * 1. the vendors that send an invoice as a LINK (no attachment — "להורדת המסמך"), by their sending domain, with invoice words and
+ *    without their newsletters / webinars / surveys / quotes / payment requests. Login portals (Google, Meta, Apple, Amazon, …) are
+ *    not here — never fetched anyway (mail-links.ts LOGIN_SITES); they may be added later.
+ * 2. any mail with an attachment and invoice words (as before 2.163.0).
+ * Never "all the mail". The help asks to paste each into Gmail's search first and look at what it finds.
+ */
+export const GMAIL_LINK_FILTER = 'from:(ezcount.co.il OR greeninvoice.co.il OR icount.co.il OR invoice4u.co.il OR rivhit.co.il OR cardcom.co.il OR cardcom.solutions OR payplus.co.il OR meshulam.co.il OR grow.business OR tranzila.com OR sumit.co.il OR officeguy.co.il OR stripe.com) (חשבונית OR קבלה OR invoice OR receipt) -(ניוזלטר OR newsletter OR וובינר OR webinar OR סקר OR survey OR "הצעת מחיר" OR quote OR "דרישת תשלום" OR "payment request")';
+export const GMAIL_FILTER = 'has:attachment (חשבונית OR קבלה OR invoice OR receipt)';
+/** the old invoices (the filters forward only new mail): each filter's search, the last 4 months */
+export const GMAIL_OLD_LINK_SEARCH = `${GMAIL_LINK_FILTER} newer_than:4m`;
+export const GMAIL_OLD_SEARCH = `${GMAIL_FILTER} newer_than:4m`;
+
+// ---- 2.163.0: the status of each document, and the links (migration 9800) --------------------------------------------------
+/** the one status a document shows (Aviv's list) */
+export type DocStatus = 'received' | 'waiting' | 'downloaded' | 'reading' | 'kept' | 'duplicate' | 'expired' | 'review';
+export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
+  received: 'התקבל', waiting: 'ממתין להורדה', downloaded: 'הורד בהצלחה', reading: 'בקריאה', kept: 'נקלט', duplicate: 'כפילות', expired: 'קישור פג תוקף', review: 'דרושה בדיקה ידנית',
+};
+/** a file: a duplicate → "כפילות"; a reason to check → "דרושה בדיקה ידנית"; read → "נקלט"; reading → "בקריאה"; not read → "התקבל" */
+export function fileStatus(f: Pick<MailFile, 'aiStatus'> & { duplicateOf?: string | null; reviewReason?: string | null }): DocStatus {
+  if (f.duplicateOf) return 'duplicate';
+  if (f.reviewReason) return 'review';
+  return f.aiStatus === 'done' ? 'kept' : f.aiStatus === 'pending' ? 'reading' : 'received';
+}
+/** a link of a mail, as the server shows it — the host only, NEVER the address (it may carry a token) */
+export interface MailLink { id: string; messageId: string; host: string; vendor: string; status: string; reason: string | null; attempts: number; fileId: string | null; createdAt: string }
+export const toMailLink = (r: any): MailLink => ({ id: String(r.id), messageId: String(r.message_id ?? ''), host: String(r.host ?? ''), vendor: String(r.vendor ?? 'generic'),
+  status: String(r.status ?? 'pending'), reason: r.reason ?? null, attempts: Number(r.attempts ?? 0) || 0, fileId: r.file_id ?? null, createdAt: String(r.created_at ?? '') });
+export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
+  switch (l.status) {
+    case 'pending': case 'downloading': return 'waiting';
+    case 'downloaded': return 'downloaded';
+    case 'duplicate': return 'duplicate';
+    case 'expired': return 'expired';
+    default: return 'review';
+  }
+}
+/** the links a person sees in the list (a link with its file is the file — shown once) */
+export const linksToShow = (links: MailLink[]) => links.filter((l) => l.status !== 'downloaded' && l.status !== 'duplicate');
+/** "נסה שוב" (owner / write): a link that failed or expired — the same row again (mail_invoice_link_retry_as), never a new one */
+export const linkCanRetry = (l: Pick<MailLink, 'status' | 'reason'>) => l.status === 'failed' || l.status === 'expired';
+/** why — in words (with the host beside it; never the address) */
+export const LINK_REASON_HE: Record<string, string> = {
+  host: 'קישור לאתר שלא ברשימת הספקים המאומתים', unverified: 'קישור של ספק שעוד לא אומת — לא הורד', sender: 'הקישור של ספק אחר מזה ששלח את המייל',
+  not_https: 'קישור לא מאובטח (לא https)', text_mismatch: 'הטקסט של הקישור מראה אתר אחר מהיעד שלו — נחסם', credentials: 'קישור עם סיסמה — נחסם',
+  private: 'הקישור מוביל לכתובת פנימית — נחסם', login: 'העמוד מבקש התחברות או סיסמה', consent: 'העמוד מבקש הסכמה לתנאים',
+  no_document: 'בעמוד לא נמצא קישור למסמך', not_document: 'הקישור לא מוביל למסמך', too_large: 'הקובץ גדול מ-15MB', redirect: 'הקישור מפנה לאתר אחר',
+  forbidden: 'האתר לא מאפשר להוריד בלי התחברות', expired: 'הקישור פג תוקף — אפשר לבקש מהספק לשלוח שוב', not_ready: 'הספק עוד לא הכין את המסמך — נסו שוב מאוחר יותר',
+  download: 'ההורדה נכשלה', attempts: 'ההורדה נכשלה אחרי 3 ניסיונות', storage: 'השמירה נכשלה', limit: 'מעל המגבלה של החודש', no_mail: 'המייל לא נמצא',
+};
+export function linkNote(l: Pick<MailLink, 'status' | 'reason'>): string {
+  if (l.reason && LINK_REASON_HE[l.reason]) return LINK_REASON_HE[l.reason];
+  if (l.status === 'blocked') return 'קישור חשוד — נחסם, לא הורד';
+  if (l.status === 'needs_review') return 'קישור שלא הורד אוטומטית — בדקו אותו במייל המקורי';
+  if (l.status === 'pending' || l.status === 'downloading') return 'ננסה להוריד אוטומטית בדקות הקרובות';
+  return '';
+}
+/** why a FILE should be checked (review_reason) */
+export const FILE_REVIEW_HE: Record<string, string> = {
+  doc_date_out_of_range: 'התאריך שנקרא לא סביר — בדקו את תאריך המסמך', own_document: 'מסמך שהעסק הוציא — לבדיקה (לא נספר בסכומים)',
+};
+/** a copy of a document the business itself issued (the database: the tax id read = the business's own) */
+export const isOwnDocument = (f: { reviewReason?: string | null }) => f.reviewReason === 'own_document';
+export const fileReviewNote = (r: string | null | undefined) => (r ? FILE_REVIEW_HE[r] ?? 'דרושה בדיקה ידנית' : '');
 /** the five values a person checks (the database's edited_fields list) */
 export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'] as const;
 /** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */
@@ -305,6 +378,8 @@ export const MESSAGE_REASON: Record<string, string> = {
   attempts: 'לא נקרא אחרי 3 ניסיונות',
   limit: 'מעל המגבלה (300 מיילים ביום / 3,000 קבצים בחודש) — לא נשמר', duplicate: 'הקובץ כבר נשמר ממייל קודם (כפילות)', gmail: 'אישור העברה מ-Gmail',
   timeout: 'לא הסתיים בזמן', download: 'הקובץ לא ירד', provider: 'שירות המיילים לא ענה', storage: 'השמירה נכשלה',
+  // 2.163.0
+  link: 'החשבונית בקישור במייל', body_invoice: 'חשבונית בגוף המייל — דרושה בדיקה ידנית',
 };
 /** the reasons the timer tries again (mail_invoice_messages_claim — up to 3 times) */
 export const PASSING_REASONS = ['timeout', 'download', 'provider', 'storage'];
@@ -397,19 +472,34 @@ export function editPatch(e: MailEdit, fields?: readonly EditField[]): Record<st
  * → the file's columns. Nothing the model did not read is filled; the total to whole agorot through vat.ts's ag (the value is
  * already rounded to the agora by sanitizeExtraction).
  */
-export function aiValues(fields: { supplierName?: string; docDate?: string; total?: number; category?: string; supplierDocType?: string },
+/** the scan's document types (SUPPLIER_DOC_TYPES) → migration 9800's doc_type ("credit" is "credit_note" there) */
+export const MAIL_DOC_TYPE: Record<string, string> = {
+  tax_invoice: 'tax_invoice', tax_invoice_receipt: 'tax_invoice_receipt', receipt: 'receipt', invoice: 'invoice', credit: 'credit_note', other: 'other',
+};
+export function aiValues(fields: { supplierName?: string; docDate?: string; total?: number; category?: string; supplierDocType?: string;
+  supplierDealer?: string; supplierDocNumber?: string; amountBeforeVat?: number; vatAmount?: number },
   extra: { currency?: unknown; mailCategory?: unknown }) {
   const cur = typeof extra.currency === 'string' ? extra.currency.trim().toUpperCase() : '';
   // a credit note (supplierDocType "credit" — the scan's own key) is money back: a negative total
   const credit = fields.supplierDocType === 'credit';
-  const t = typeof fields.total === 'number' && Number.isFinite(fields.total) && fields.total !== 0 ? ag(Math.abs(fields.total)) : null;
+  const money = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) && n !== 0 ? ag(Math.abs(n)) : null);
+  const signed = (n: unknown) => { const v = money(n); return v === null ? null : credit ? -v : v; };
+  // before VAT and VAT: only as sanitizeExtraction kept them — both, and only when they add up to the total (its rule)
+  const split = typeof fields.amountBeforeVat === 'number' && typeof fields.vatAmount === 'number';
   return {
     supplier: fields.supplierName ?? null,
     doc_date: fields.docDate ?? null,
-    total_agorot: t === null ? null : credit ? -t : t,
+    total_agorot: signed(fields.total),
     currency: CURRENCY_RE.test(cur) ? cur : 'ILS',
     // always one of ours (an estimate until a person checks): "other" when the model chose none (a utility bill is "utilities" from 2.162.0)
     category: suggestedCategory(fields.category, extra.mailCategory) ?? 'other',
+    // 2.163.0 (migration 9800) — the document's identity: the supplier's tax id only as the scan kept it (9 digits, a valid check
+    // digit), the number as read, the type in the migration's words; never guessed
+    supplier_tax_id: typeof fields.supplierDealer === 'string' && /^\d{9}$/.test(fields.supplierDealer) ? fields.supplierDealer : null,
+    invoice_number: fields.supplierDocNumber ? fields.supplierDocNumber : null,
+    doc_type: fields.supplierDocType ? MAIL_DOC_TYPE[fields.supplierDocType] ?? null : null,
+    before_vat_agorot: split ? (fields.amountBeforeVat === 0 ? 0 : signed(fields.amountBeforeVat)) : null,
+    vat_agorot: split ? (fields.vatAmount === 0 ? 0 : signed(fields.vatAmount)) : null,
   };
 }
 
@@ -419,7 +509,9 @@ export interface Folder { category: MailCategory | null; label: string; count: n
 export function foldersOf(files: MailFile[]): Folder[] {
   const keys: (MailCategory | null)[] = [...MAIL_CATEGORIES.map((c) => c.id), null];
   return keys.map((k) => {
-    const in_ = files.filter((f) => !f.hidden && f.category === k);
+    // 2.163.0: a duplicate (the same document as an older file) is not in a folder — the screen lists it under "כפילויות"
+    // and the business's own document (9800 — its own tax id) is not in the sums until a person checked it
+    const in_ = files.filter((f) => !f.hidden && !f.duplicateOf && !isOwnDocument(f) && f.category === k);
     return {
       category: k, label: mailCategoryLabel(k), count: in_.length, files: in_,
       totalAgorot: in_.reduce((s, f) => s + (f.currency === 'ILS' && f.totalAgorot ? f.totalAgorot : 0), 0),
@@ -436,7 +528,9 @@ export interface MonthSummary { month: string; count: number; totalAgorot: numbe
   /** files marked "לא חשבונית" (not in the totals), mails of the month that did not finish */
   hidden?: number; failed?: number;
   /** files not read yet ("בקריאה…" — their month may still change when the AI reads the document's date) */
-  pending?: number }
+  pending?: number;
+  /** 2.163.0 (9800): documents a person should check (files with a reason, links not downloaded), and duplicates (out of the sums) */
+  review?: number; duplicates?: number }
 /**
  * The database's summary (mail_invoice_summary_as — a row per month × category: files, total_agorot of ILS files, estimates,
  * foreign_files, no_file_messages — the same on every row of the month; a month of no-file mails only: category null, files 0)
@@ -452,6 +546,8 @@ export function summariesFromDb(rows: unknown): MonthSummary[] {
     m.noFile = Math.max(m.noFile ?? 0, Number(r.no_file_messages) || 0);
     m.failed = Math.max(m.failed ?? 0, Number(r.failed_messages) || 0);
     m.hidden = Math.max(m.hidden ?? 0, Number(r.hidden_files) || 0);
+    if (r.review_files !== undefined) m.review = Math.max(m.review ?? 0, Number(r.review_files) || 0);
+    if (r.duplicate_files !== undefined) m.duplicates = Math.max(m.duplicates ?? 0, Number(r.duplicate_files) || 0);
     if (files > 0) {
       const k: string = isMailCategory(r.category) ? r.category : 'none';
       m.count += files; m.totalAgorot += total;

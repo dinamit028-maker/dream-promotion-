@@ -14,6 +14,10 @@ import JSZip from 'jszip';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
 import { PDF, message } from './mail-eml-fixture';
+/** what "confirm" locks: 9600 — the five values; 9800 — also the document's identity (the migration's list, exactly) */
+const CONFIRMED = () => (mailModel.v9800
+  ? ['amount_before_vat_agorot', 'category', 'currency', 'doc_date', 'doc_type', 'invoice_number', 'supplier', 'supplier_tax_id', 'total_agorot', 'vat_agorot']
+  : ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
 import { EML_MAX_BYTES, MAIL_TEXT_MAX, RAW_MAX_BYTES, decodeMime, receive, retryMessages, runAi } from '../src/lib/server/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
@@ -392,7 +396,7 @@ test('the screen\'s route: the owner opens the address; an editor edits but neve
   const e = await POST(asUser(EDITOR, { action: 'file.edit', id: files[0].id, category: 'equipment', supplier: 'ציוד דמו', docDate: '2026-11-20', total: '1,234.50', currency: 'ils' }));
   assert.equal(e.status, 200);
   assert.deepEqual([files[0].category, files[0].supplier, files[0].doc_date, files[0].total_agorot, files[0].currency, files[0].month], ['equipment', 'ציוד דמו', '2026-11-20', 123450, 'ILS', '2026-11']);
-  assert.deepEqual(files[0].edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot'], 'saved = checked');
+  assert.deepEqual(files[0].edited_fields, CONFIRMED(), 'saved = checked');
   assert.equal((await POST(asUser(EDITOR, { action: 'file.edit', id: files[0].id, category: '', supplier: '', docDate: '', total: '12.345', currency: 'ILS' }))).status, 400);
   assert.equal((await POST(asUser(EDITOR, { action: 'file.hide', id: files[0].id, hidden: true }))).status, 200);
   assert.equal(files[0].hidden, true);
@@ -682,7 +686,7 @@ test('editing a file "בקריאה…" (final review): only what the person fill
     assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, ...blank, fields }))).status, 400, JSON.stringify(fields));
   }
   assert.equal((await POST(asUser(OWNER, { action: 'file.edit', id: b.id, category: 'business', supplier: 'אמישראגז דמו', docDate: '2026-06-15', total: '523.18', currency: 'ILS' }))).status, 200);
-  assert.deepEqual(b.edited_fields, ['category', 'currency', 'doc_date', 'supplier', 'total_agorot']);
+  assert.deepEqual(b.edited_fields, CONFIRMED());
   assert.equal(isEstimate(toMailFile(b)), false);
 });
 
