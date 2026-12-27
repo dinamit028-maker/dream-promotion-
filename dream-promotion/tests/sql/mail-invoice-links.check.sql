@@ -75,8 +75,8 @@ grant execute on function pg_temp.check(boolean, text), pg_temp.refused_with(tex
 -- ======================================================================================================================
 select pg_temp.check((select md5(replace(prosrc, E'\r', '')) from pg_proc where proname = 'mail_invoice_file_edit_as') is not null, 'edit_as there');
 drop table public.mail_invoice_links;
-drop function public.mail_invoice_link_register(uuid, text, text, text, text), public.mail_invoice_links_claim(int),
-  public.mail_invoice_link_finish(uuid, text, text, uuid), public.mail_invoice_links_as(uuid, uuid, text),
+drop function public.mail_invoice_link_register(uuid, text, text, text, text, text), public.mail_invoice_links_claim(int),
+  public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz), public.mail_invoice_links_as(uuid, uuid, text),
   public.mail_invoice_link_retry_as(uuid, uuid, uuid), public.mail_invoice_links_guard(),
   public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
@@ -149,8 +149,8 @@ select pg_temp.check((select count(*) from pg_proc where proname = 'mail_invoice
   'register / ai_finish / summary: one signature each (no overload)');
 select pg_temp.check((select bool_and(has_function_privilege('service_role', f, 'execute') and not has_function_privilege('authenticated', f, 'execute')
                                       and not has_function_privilege('anon', f, 'execute'))
-  from unnest(array['public.mail_invoice_link_register(uuid, text, text, text, text)', 'public.mail_invoice_links_claim(int)',
-                    'public.mail_invoice_link_finish(uuid, text, text, uuid)', 'public.mail_invoice_links_as(uuid, uuid, text)',
+  from unnest(array['public.mail_invoice_link_register(uuid, text, text, text, text, text)', 'public.mail_invoice_links_claim(int)',
+                    'public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz)', 'public.mail_invoice_links_as(uuid, uuid, text)',
                     'public.mail_invoice_link_retry_as(uuid, uuid, uuid)',
                     'public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)',
                     'public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint)',
@@ -161,14 +161,24 @@ select pg_temp.check((select bool_and(has_function_privilege('service_role', f, 
                                          'mail_invoice_link_retry_as', 'mail_invoice_same_document')),
   'the server only (service role); the helper — nobody directly');
 select pg_temp.check((select c.relrowsecurity from pg_class c where c.oid = 'public.mail_invoice_links'::regclass)
-  and not exists (select 1 from pg_policies where tablename = 'mail_invoice_links' and policyname not like '%calendar_only')
+  and (select array_agg(policyname::text order by policyname) from pg_policies where schemaname = 'public' and tablename = 'mail_invoice_links')
+      = array['mail_invoice_links_business_gate', 'mail_invoice_links_calendar_only', 'mail_invoice_links_cashier_none',
+              'mail_invoice_links_finance_privacy', 'mail_invoice_links_viewer_delete', 'mail_invoice_links_viewer_insert',
+              'mail_invoice_links_viewer_update', 'mail_invoice_links_whole_business']
+  and not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'mail_invoice_links' and permissive <> 'RESTRICTIVE')
   and not has_table_privilege('authenticated', 'public.mail_invoice_links', 'select')
   and not has_table_privilege('anon', 'public.mail_invoice_links', 'select')
   and not has_column_privilege('authenticated', 'public.mail_invoice_links', 'url', 'select')
   and has_table_privilege('service_role', 'public.mail_invoice_links', 'select'),
-  'the links: RLS on, no policy, nothing for the browser');
+  'the links: RLS on, 8 restrictive policies (a second layer) and no permissive one, nothing for the browser');
 select pg_temp.check(not exists (select 1 from pg_proc p, unnest(p.proargnames) a where p.proname = 'mail_invoice_links_as' and a = 'url'),
   'mail_invoice_links_as has no url column');
+select pg_temp.check((select count(*) from pg_proc where proname = 'mail_invoice_link_register' and pronamespace = 'public'::regnamespace) = 1
+  and (select count(*) from pg_proc where proname = 'mail_invoice_link_finish' and pronamespace = 'public'::regnamespace) = 1
+  and to_regprocedure('public.mail_invoice_link_register(uuid, text, text, text, text)') is null
+  and to_regprocedure('public.mail_invoice_link_finish(uuid, text, text, uuid)') is null
+  and pg_get_function_result('public.mail_invoice_links_as(uuid, uuid, text)'::regprocedure) like '%next_try_at timestamp with time zone%',
+  'link_register (+ reason) / link_finish (+ retry_at): one signature each; links_as with next_try_at');
 
 -- ======================================================================================================================
 -- 2. links: register (the server)
@@ -443,6 +453,153 @@ select pg_temp.check((select invoice_number = 'PERSON-1' and doc_type = 'receipt
   from public.mail_invoice_files where id = '00000000-0000-0000-0000-00009800f020'), 'the AI never over the person''s number or type');
 
 -- ======================================================================================================================
+-- 6b. "not ready yet" (EZcount's PDF may answer 404 at first): back to the queue, the attempt not counted — 12 times, 24 hours;
+--     the reason the server gives at register
+-- ======================================================================================================================
+select pg_temp.as_(null, 'service_role');
+select set_config('l.r1', public.mail_invoice_link_register(:'M4', 'https://files.ezcount.co.il/doc/000000-made-up-r1', 'files.ezcount.co.il',
+  'ezcount', 'needs_review', E'  not from\tthe sender\n')::text, true);
+select pg_temp.check((select r ->> 'reason' = 'not from the sender' and (r ->> 'created')::boolean from (select current_setting('l.r1')::jsonb r) s)
+  and (select reason = 'not from the sender' and status = 'needs_review' from public.mail_invoice_links where id = (current_setting('l.r1')::jsonb ->> 'id')::uuid),
+  'register: the reason kept (cleaned)');
+select pg_temp.check((select r ->> 'reason' = 'not from the sender' and not (r ->> 'created')::boolean
+  from (select public.mail_invoice_link_register(:'M4', 'https://files.ezcount.co.il/doc/000000-made-up-r1', 'files.ezcount.co.il', 'ezcount',
+        'pending', 'another') r) s), 'register again: its row as it is (the first reason)');
+select pg_temp.check((select length(r ->> 'reason') = 200 from (select public.mail_invoice_link_register(:'M4', 'https://files.example.test/long/1.pdf',
+  'files.example.test', 'generic', 'blocked', repeat('א', 300)) r) s), 'a reason: at most 200 characters');
+select pg_temp.check((select r ->> 'reason' is null from (select public.mail_invoice_link_register(:'M4', 'https://files.example.test/long/2.pdf',
+  'files.example.test', 'generic', 'pending', '   ') r) s), 'an empty reason: none');
+-- the not-ready link
+select set_config('l.nr', public.mail_invoice_link_register(:'M4', 'https://files.ezcount.co.il/doc/000000-made-up-nr', 'files.ezcount.co.il', 'ezcount')::text, true);
+select pg_temp.check((select attempt = 1 from public.mail_invoice_links_claim(20) where id = (current_setting('l.nr')::jsonb ->> 'id')::uuid),
+  'not ready: claimed, attempt 1');
+select pg_temp.refused_with(format('select public.mail_invoice_link_finish(%L, ''failed'', ''x'', null, now())', current_setting('l.nr')::jsonb ->> 'id'),
+  'pending only', 'a retry time with another status: refused');
+select set_config('l.nr1', public.mail_invoice_link_finish((current_setting('l.nr')::jsonb ->> 'id')::uuid, 'pending', 'not_ready', null,
+  now() + interval '5 minutes')::text, true);
+select pg_temp.check((select r ->> 'status' = 'pending' and (r ->> 'attempts')::int = 0 and (r ->> 'not_ready_count')::int = 1
+                         and (r ->> 'not_ready')::boolean and (r ->> 'changed')::boolean and (r ->> 'next_try_at')::timestamptz = now() + interval '5 minutes'
+  from (select current_setting('l.nr1')::jsonb r) s), 'not ready: pending, the attempt given back (0), next try in 5 minutes');
+select pg_temp.check(not exists (select 1 from public.mail_invoice_links_claim(20) where id = (current_setting('l.nr')::jsonb ->> 'id')::uuid),
+  'not handed out before its next try');
+select pg_temp.check((select next_try_at = now() + interval '5 minutes' and status = 'pending' from public.mail_invoice_links_as(:'VL1', :'L1')
+                       where id = (current_setting('l.nr')::jsonb ->> 'id')::uuid), 'the screen: when it is tried again (no url)');
+-- 11 more not-ready returns (12 in all), then the 13th counts
+select pg_temp.su();
+create temp table l_nr (k int, attempt int, j jsonb);
+grant all on l_nr to service_role;
+do $$
+declare k int; c record; me uuid := (current_setting('l.nr')::jsonb ->> 'id')::uuid;
+begin
+  for k in 2 .. 13 loop
+    perform set_config('role', 'none', true);
+    update public.mail_invoice_links set next_try_at = now() - interval '1 second' where id = me;
+    perform set_config('role', 'service_role', true);
+    for c in select x.id, x.attempt from public.mail_invoice_links_claim(20) x where x.id = me loop
+      insert into l_nr values (k, c.attempt, public.mail_invoice_link_finish(me, 'pending', 'not_ready', null, now() + interval '1 day'));
+    end loop;
+  end loop;
+  perform set_config('role', 'none', true);
+end $$;
+select pg_temp.check((select count(*) = 12 and bool_and(attempt = 1) from l_nr)
+  and (select bool_and((j ->> 'not_ready')::boolean and (j ->> 'attempts')::int = 0) from l_nr where k <= 12)
+  and (select (j ->> 'not_ready_count')::int = 12 from l_nr where k = 12),
+  'not ready 12 times: every claim attempt 1, never counted');
+select pg_temp.check((select not (j ->> 'not_ready')::boolean and (j ->> 'attempts')::int = 1 and (j ->> 'not_ready_count')::int = 12
+                         and j ->> 'status' = 'pending' and (j ->> 'next_try_at')::timestamptz = now() + interval '6 hours'
+  from l_nr where k = 13), 'the 13th: counted (attempts 1), still later — at most 6 hours ahead');
+select pg_temp.check((select (j ->> 'next_try_at')::timestamptz = now() + interval '6 hours' from l_nr where k = 2),
+  'a far retry time: at most 6 hours ahead');
+-- a link older than 24 hours: a "not ready" counts
+select pg_temp.as_(null, 'service_role');
+select set_config('l.old', public.mail_invoice_link_register(:'M4', 'https://files.ezcount.co.il/doc/000000-made-up-old', 'files.ezcount.co.il', 'ezcount')::text, true);
+select pg_temp.su();
+set local session_replication_role = replica;
+update public.mail_invoice_links set created_at = now() - interval '25 hours' where id = (current_setting('l.old')::jsonb ->> 'id')::uuid;
+set local session_replication_role = origin;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select attempt = 1 from public.mail_invoice_links_claim(20) where id = (current_setting('l.old')::jsonb ->> 'id')::uuid), 'old: claimed');
+select set_config('l.old1', public.mail_invoice_link_finish((current_setting('l.old')::jsonb ->> 'id')::uuid, 'pending', null, null,
+  now() + interval '3 minutes')::text, true);
+select pg_temp.check((select not (r ->> 'not_ready')::boolean and (r ->> 'attempts')::int = 1 and (r ->> 'not_ready_count')::int = 0
+                         and (r ->> 'next_try_at')::timestamptz = now() + interval '3 minutes'
+  from (select current_setting('l.old1')::jsonb r) s), 'after 24 hours: counted (attempts 1), the time kept');
+-- a pending with its third counted attempt: failed / attempts (never left pending for nobody)
+select pg_temp.su();
+update public.mail_invoice_links set next_try_at = null where id = (current_setting('l.old')::jsonb ->> 'id')::uuid;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select attempt = 2 from public.mail_invoice_links_claim(20) where id = (current_setting('l.old')::jsonb ->> 'id')::uuid), 'old: attempt 2');
+select pg_temp.check((public.mail_invoice_link_finish((current_setting('l.old')::jsonb ->> 'id')::uuid, 'pending') ->> 'status') = 'pending', 'pending (counted)');
+select pg_temp.check((select attempt = 3 from public.mail_invoice_links_claim(20) where id = (current_setting('l.old')::jsonb ->> 'id')::uuid), 'old: attempt 3');
+select set_config('l.old3', public.mail_invoice_link_finish((current_setting('l.old')::jsonb ->> 'id')::uuid, 'pending', null, null, now() + interval '1 minute')::text, true);
+select pg_temp.check((select r ->> 'status' = 'failed' and r ->> 'reason' = 'attempts' and (r ->> 'attempts')::int = 3 and r ->> 'next_try_at' is null
+  from (select current_setting('l.old3')::jsonb r) s), 'the third counted: failed / attempts');
+-- ניסיון חוזר: from 0 again, no time, no count
+select pg_temp.check((select (r ->> 'changed')::boolean from (select public.mail_invoice_link_retry_as(:'OL1', :'L1', (current_setting('l.old')::jsonb ->> 'id')::uuid) r) s),
+  'retry: changed');
+select pg_temp.check((select status = 'pending' and attempts = 0 and next_try_at is null and not_ready_count = 0 and reason is null
+         from public.mail_invoice_links where id = (current_setting('l.old')::jsonb ->> 'id')::uuid),
+  'retry: pending, attempts 0, next_try_at none, not-ready count 0');
+-- the 24-hour limit on a not-ready time: never after the link's first 24 hours
+select pg_temp.su();
+set local session_replication_role = replica;
+update public.mail_invoice_links set created_at = now() - interval '23 hours', attempts = 0, not_ready_count = 0, next_try_at = null
+ where id = (current_setting('l.old')::jsonb ->> 'id')::uuid;
+set local session_replication_role = origin;
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((select attempt = 1 from public.mail_invoice_links_claim(20) where id = (current_setting('l.old')::jsonb ->> 'id')::uuid), 'old (23 hours): claimed');
+select pg_temp.check((select (r ->> 'not_ready')::boolean and (r ->> 'attempts')::int = 0
+                         and (r ->> 'next_try_at')::timestamptz = now() + interval '1 hour'
+  from (select public.mail_invoice_link_finish((current_setting('l.old')::jsonb ->> 'id')::uuid, 'pending', 'not_ready', null, now() + interval '3 hours') r) s),
+  'within 24 hours: not counted, but the next try never after the first 24 hours');
+
+-- ======================================================================================================================
+-- 6c. the same tax id + type + number, but another total AND another date — not the same invoice (a chain's branches, a
+--     new year); hiding an original — its duplicate counts; showing it again — a duplicate again
+-- ======================================================================================================================
+select pg_temp.su();
+insert into public.mail_invoice_files (id, business_id, message_id, storage_path, content_type, size, sha256, month, created_at) values
+  ('00000000-0000-0000-0000-00009800f040', :'L1', :'M3', pg_temp.p(:'L1', 70), 'application/pdf', 10, pg_temp.h('br-1'), '2026-11', now() - interval '28 seconds'),
+  ('00000000-0000-0000-0000-00009800f041', :'L1', :'M3', pg_temp.p(:'L1', 71), 'application/pdf', 10, pg_temp.h('br-2'), '2026-11', now() - interval '27 seconds'),
+  ('00000000-0000-0000-0000-00009800f042', :'L1', :'M4', pg_temp.p(:'L1', 72), 'application/pdf', 10, pg_temp.h('br-3'), '2026-11', now() - interval '26 seconds'),
+  ('00000000-0000-0000-0000-00009800f043', :'L1', :'M4', pg_temp.p(:'L1', 73), 'application/pdf', 10, pg_temp.h('br-4'), '2026-11', now() - interval '25 seconds');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f040', 'done', 'רשת בדויה', '2026-11-03', 5000, 'ILS', 'other', null,
+  '000000018', 'BR-5', 'tax_invoice') ->> 'duplicate_of') is null, 'BR-5 (branch A): an original');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f041', 'done', 'רשת בדויה', '2026-10-03', 7000, 'ILS', 'other', null,
+  '000000018', 'BR-5', 'tax_invoice') ->> 'duplicate_of') is null,
+  'the same tax id + type + number, another total and another date: not a duplicate');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f042', 'done', 'רשת בדויה', '2026-11-04', 5000, 'ILS', 'other', null,
+  '000000018', 'BR-5', 'tax_invoice') ->> 'duplicate_of') = '00000000-0000-0000-0000-00009800f040', '… the same total (another date): a duplicate');
+select pg_temp.check((public.mail_invoice_file_ai_finish('00000000-0000-0000-0000-00009800f043', 'done', 'רשת בדויה', '2026-11-03', 9000, 'ILS', 'other', null,
+  '000000018', 'BR-5', 'tax_invoice') ->> 'duplicate_of') = '00000000-0000-0000-0000-00009800f040', '… the same date (another total): a duplicate');
+select pg_temp.su();
+create temp table l_hide0 as select sum(f)::int f, sum(h)::int h, sum(d)::int d from (  -- hidden / duplicates: per month (on each row of it)
+  select month, sum(files) f, max(hidden_files) h, max(duplicate_files) d from public.mail_invoice_summary_as(:'OL1', :'L1') group by month) x;
+select pg_temp.as_(null, 'service_role');
+select public.mail_invoice_file_edit_as(:'OL1', :'L1', '00000000-0000-0000-0000-00009800f040', '{"hidden": true}');
+select pg_temp.check((select duplicate_of is null from public.mail_invoice_files where id = '00000000-0000-0000-0000-00009800f042')
+  and (select duplicate_of = '00000000-0000-0000-0000-00009800f042' from public.mail_invoice_files where id = '00000000-0000-0000-0000-00009800f043')
+  and not exists (select 1 from public.mail_invoice_files where duplicate_of = '00000000-0000-0000-0000-00009800f040'),
+  'the original hidden: its oldest duplicate the original, the other its duplicate');
+select pg_temp.su();
+create temp table l_hide1 as select sum(f)::int f, sum(h)::int h, sum(d)::int d from (  -- hidden / duplicates: per month (on each row of it)
+  select month, sum(files) f, max(hidden_files) h, max(duplicate_files) d from public.mail_invoice_summary_as(:'OL1', :'L1') group by month) x;
+select pg_temp.check((select l_hide1.f = l_hide0.f and l_hide1.h = l_hide0.h + 1 and l_hide1.d = l_hide0.d - 1 from l_hide0, l_hide1),
+  'the summary: the invoice still counted once (a duplicate counts instead of the hidden one)');
+select pg_temp.as_(null, 'service_role');
+select pg_temp.check((public.mail_invoice_file_edit_as(:'OL1', :'L1', '00000000-0000-0000-0000-00009800f040', '{"hidden": false}') ->> 'duplicate_of')
+  = '00000000-0000-0000-0000-00009800f042', 'shown again: a duplicate of the counted one');
+select pg_temp.su();
+create temp table l_hide2 as select sum(f)::int f, sum(h)::int h, sum(d)::int d from (  -- hidden / duplicates: per month (on each row of it)
+  select month, sum(files) f, max(hidden_files) h, max(duplicate_files) d from public.mail_invoice_summary_as(:'OL1', :'L1') group by month) x;
+select pg_temp.check((select l_hide2.f = l_hide0.f and l_hide2.h = l_hide0.h and l_hide2.d = l_hide0.d from l_hide0, l_hide2),
+  'the summary: as before the hiding');
+select pg_temp.check((select bool_and(business_id = :'L1') from public.mail_invoice_files where invoice_number = 'BR-5')
+  and (select duplicate_of is null from public.mail_invoice_files where id = '00000000-0000-0000-0000-00009800f041'),
+  'the other branch''s BR-5 untouched');
+
+-- ======================================================================================================================
 -- 7. 9800 again: nothing changes
 -- ======================================================================================================================
 select pg_temp.su();
@@ -463,9 +620,13 @@ select pg_temp.check((select count(*) from pg_proc where proname in ('mail_invoi
         'mail_invoice_file_edit_as', 'mail_invoice_link_register', 'mail_invoice_links_claim', 'mail_invoice_link_finish', 'mail_invoice_links_as',
         'mail_invoice_link_retry_as', 'mail_invoice_same_document') and pronamespace = 'public'::regnamespace) = 10
   and (select count(*) from pg_constraint k where k.conrelid = 'public.mail_invoice_files'::regclass and pg_get_constraintdef(k.oid) like '%edited_fields <@%') = 1
-  and not exists (select 1 from pg_policies where tablename = 'mail_invoice_links' and policyname not like '%calendar_only')
+  and (select array_agg(policyname::text order by policyname) from pg_policies where schemaname = 'public' and tablename = 'mail_invoice_links')
+      = array['mail_invoice_links_business_gate', 'mail_invoice_links_calendar_only', 'mail_invoice_links_cashier_none',
+              'mail_invoice_links_finance_privacy', 'mail_invoice_links_viewer_delete', 'mail_invoice_links_viewer_insert',
+              'mail_invoice_links_viewer_update', 'mail_invoice_links_whole_business']
+  and not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'mail_invoice_links' and permissive <> 'RESTRICTIVE')
   and has_function_privilege('service_role', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute')
   and not has_function_privilege('authenticated', 'public.mail_invoice_summary_as(uuid, uuid)', 'execute'),
-  'run again: one of each function, one check, no policy, the same grants');
+  'run again: one of each function, one check, the same 8 restrictive policies, the same grants');
 
 rollback;

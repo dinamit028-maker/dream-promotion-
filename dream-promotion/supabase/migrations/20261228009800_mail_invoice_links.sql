@@ -5,14 +5,20 @@
 --
 -- What:
 --   1. NEW table mail_invoice_links — one link of a mail (the server finds it in the mail's body). The full url may carry a
---      token: the SERVER ONLY — RLS on, no policy, nothing granted to anon / authenticated; never in any answer to the screen.
+--      token: the SERVER ONLY — RLS on, no permissive policy (restrictive ones as a second layer), nothing granted to anon / authenticated; never in any answer to the screen.
 --      One row per mail and url (unique (message_id, url_sha256) — the sha-256 of the url, made here). The host is the url's
 --      (checked here). status: pending → downloading (the timer's lease, 2 minutes, 3 attempts) → downloaded / duplicate /
---      expired / needs_review / blocked / failed. Its business is its mail's (a trigger).
+--      expired / needs_review / blocked / failed. Its business is its mail's (a trigger). "Not ready yet" (next_try_at,
+--      not_ready_count): given back without counting the attempt — 12 times, within the first 24 hours. As a second layer, the
+--      restrictive policies of 9600's tables (_business_gate, _finance_privacy, _cashier_none, _calendar_only,
+--      _whole_business, _viewer_*) — and still nothing granted, no permissive policy.
 --      NEW functions (service role only):
---        mail_invoice_link_register(message, url, host, vendor, status default 'pending')  → jsonb  (the same url again: its row)
+--        mail_invoice_link_register(message, url, host, vendor, status default 'pending', reason default null)
+--                                                                                          → jsonb  (the same url again: its row)
 --        mail_invoice_links_claim(limit default 5)                                         → table  (with the url — the server)
---        mail_invoice_link_finish(link, status, reason default null, file default null)    → jsonb
+--        mail_invoice_link_finish(link, status, reason default null, file default null, retry_at default null)
+--                                                                                          → jsonb  (retry_at: "not ready yet" —
+--                                                                    the attempt not counted; 12 times, within 24 hours)
 --        mail_invoice_links_as(user, business, month default null)                         → table  (NO url — for the screen)
 --        mail_invoice_link_retry_as(user, business, link)                                  → jsonb  (owner / write; no new row)
 --   2. mail_invoice_files + source ('attachment' / 'eml' / 'link' / 'raw', default 'attachment' — every row there: attachment),
@@ -33,7 +39,8 @@
 --          tax id, the same supplier (expense_norm_supplier, 4400) + invoice_number (expense_norm_number) + doc_date +
 --          total_agorot (all set) — the newer of the two gets duplicate_of = the older. The file stays stored (and listed);
 --          the summary leaves it out; the server leaves it out of the ZIP. A person decides otherwise with edit_as
---          (duplicate_of) — then it is never marked again. (The same bytes are already one file — sha256, 9600.)
+--          (duplicate_of) — then it is never marked again. (The same bytes are already one file — sha256, 9600.) The
+--          tax-id path also needs the same total or the same date (a chain's numbers repeat per branch / each year).
 --      - the business's own document (a copy of an invoice the business issued, mailed by its invoicing software): the tax id
 --        read = the business's own (register_settings.dealer_number / company_number — what its documents use) →
 --        review_reason 'own_document': out of the sums and never a duplicate's original, until a person marks it reviewed.
@@ -43,7 +50,9 @@
 --      month). The ten columns of 9700 keep their names and order.
 --   6. mail_invoice_file_edit_as — REPLACED (the same signature): also supplier_tax_id, invoice_number, doc_type,
 --      amount_before_vat_agorot, vat_agorot, duplicate_of (null, or another visible original of the business) and reviewed
---      (true — review_reason cleared); confirm also locks the five new values.
+--      (true — review_reason cleared); confirm also locks the five new values. Hiding an original: its oldest duplicate (a
+--      visible one first) becomes the original and the others point to it (the invoice still counted once); showing a file
+--      again: a duplicate of the visible original of its document, if there is one.
 --
 -- Replaces / drops these (compare md5(replace(prosrc, E'\r', '')) on the live database first — the old, from a local database
 -- with 9600 and 9700):
@@ -128,16 +137,21 @@ create table if not exists public.mail_invoice_links (
   vendor           text not null default 'generic' check (vendor ~ '^[a-z0-9_]{1,30}$'),
   status           text not null default 'pending'
                    check (status in ('pending', 'downloading', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed')),
-  reason           text check (reason is null or reason ~ '^[a-z0-9_]{1,40}$'),
+  reason           text check (reason is null or length(reason) <= 200),
   attempts         int not null default 0 check (attempts between 0 and 100),
   file_id          uuid references public.mail_invoice_files (id),
   processing_until timestamptz,
+  next_try_at      timestamptz,
+  not_ready_count  int not null default 0 check (not_ready_count between 0 and 100),
   created_at       timestamptz not null default now(),
   updated_at       timestamptz not null default now(),
   unique (message_id, url_sha256),
   check ((status = 'downloading') = (processing_until is not null)),
   check (status not in ('downloaded', 'duplicate') or file_id is not null)
 );
+alter table public.mail_invoice_links add column if not exists next_try_at timestamptz;
+alter table public.mail_invoice_links add column if not exists not_ready_count int not null default 0
+  check (not_ready_count between 0 and 100);
 create index if not exists mail_invoice_links_business_idx on public.mail_invoice_links (business_id, created_at);
 create index if not exists mail_invoice_links_todo_idx on public.mail_invoice_links (created_at) where status in ('pending', 'downloading');
 comment on table public.mail_invoice_links is '9800: links to an invoice found in a forwarded mail — the server only (the url may carry a token).';
@@ -169,19 +183,56 @@ create or replace trigger mail_invoice_links_guard before insert or update on pu
 alter table public.mail_invoice_links enable row level security;
 revoke all on public.mail_invoice_links from public, anon, authenticated;
 grant select, insert, update on public.mail_invoice_links to service_role;
+-- a second layer (nothing is granted to the browser, and no permissive policy — so nothing is readable): the restrictive
+-- policies of 9600's tables, so a grant made by mistake one day still shows no other business and no cashier anything
+do $$
+declare
+  t constant text := 'mail_invoice_links';
+  gate        constant text := 'business_id = (select public.current_business_id()) and business_id in (select public.accessible_business_ids())';
+  fin         constant text := 'business_id in (select public.finance_business_ids())';
+  full_access constant text := '(select public.my_access()) <> ''register''';
+begin
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_business_gate') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_business_gate', t, gate, gate);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_finance_privacy') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_finance_privacy', t, fin, fin);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_cashier_none') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_cashier_none', t, full_access, full_access);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_calendar_only') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using (not (select public.calendar_member())) with check (not (select public.calendar_member()))', t || '_calendar_only', t);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_whole_business') then
+    execute format('create policy %I on public.%I as restrictive for all to authenticated using ((select public.my_locations()) is null) with check ((select public.my_locations()) is null)', t || '_whole_business', t);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_viewer_insert') then
+    execute format('create policy %I on public.%I as restrictive for insert to authenticated with check ((select public.can_write()))', t || '_viewer_insert', t);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_viewer_update') then
+    execute format('create policy %I on public.%I as restrictive for update to authenticated using ((select public.can_write())) with check ((select public.can_write()))', t || '_viewer_update', t);
+  end if;
+  if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_viewer_delete') then
+    execute format('create policy %I on public.%I as restrictive for delete to authenticated using ((select public.can_write()))', t || '_viewer_delete', t);
+  end if;
+end $$;
 
 -- ============================================================================================================================
 -- 3. the links (the server — service role)
 -- ============================================================================================================================
 -- one link found in a mail. p_status: 'pending' (to download), or 'blocked' / 'needs_review' (the server did not trust it —
 -- kept to be shown, never downloaded). p_host — the url's (checked). p_vendor — the server's adapter ('ezcount', 'generic' …).
--- {id, status, vendor, host, attempts, created}: the same url of the same mail again — its row as it is (created false);
+-- p_reason — why (the server's words, up to 200 characters, cleaned; e.g. why it is needs_review), kept on the row.
+-- {id, status, reason, vendor, host, attempts, created}: the same url of the same mail again — its row as it is (created false);
 -- {id: null, status: 'limit'} — 50 links of the mail already, or the mail failed for 'limit'.
+drop function if exists public.mail_invoice_link_register(uuid, text, text, text, text);
 create or replace function public.mail_invoice_link_register(p_message uuid, p_url text, p_host text, p_vendor text,
-  p_status text default 'pending') returns jsonb
+  p_status text default 'pending', p_reason text default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare m public.mail_invoice_messages; l public.mail_invoice_links; u text := btrim(coalesce(p_url, ''));
   h text; v text := lower(btrim(coalesce(p_vendor, ''))); st text := coalesce(p_status, 'pending'); sha text;
+  r text := nullif(public.mail_invoice_clean(p_reason, 200), '');
 begin
   if st not in ('pending', 'blocked', 'needs_review') then
     raise exception 'mail_link: a new link is pending / blocked / needs_review' using errcode = '22023'; end if;
@@ -199,21 +250,24 @@ begin
   perform public.mail_invoice_lock(m.business_id);
   select * into l from public.mail_invoice_links x where x.message_id = m.id and x.url_sha256 = sha;
   if found then
-    return jsonb_build_object('id', l.id, 'status', l.status, 'vendor', l.vendor, 'host', l.host, 'attempts', l.attempts, 'created', false);
+    return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'vendor', l.vendor, 'host', l.host,
+                              'attempts', l.attempts, 'created', false);
   end if;
   select * into m from public.mail_invoice_messages x where x.id = p_message;
   if (m.status = 'failed' and m.reason = 'limit') or (select count(*) from public.mail_invoice_links x where x.message_id = m.id) >= 50 then
     return jsonb_build_object('id', null, 'status', 'limit', 'created', false);
   end if;
-  insert into public.mail_invoice_links (business_id, message_id, url, url_sha256, host, vendor, status)
-  values (m.business_id, m.id, u, sha, h, v, st)
+  insert into public.mail_invoice_links (business_id, message_id, url, url_sha256, host, vendor, status, reason)
+  values (m.business_id, m.id, u, sha, h, v, st, r)
   returning * into l;
-  return jsonb_build_object('id', l.id, 'status', l.status, 'vendor', l.vendor, 'host', l.host, 'attempts', l.attempts, 'created', true);
+  return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'vendor', l.vendor, 'host', l.host,
+                            'attempts', l.attempts, 'created', true);
 end $$;
 
 -- up to p_limit links to download, of active businesses, fair between businesses (round-robin), each leased 2 minutes
 -- ('downloading'), attempts + 1; two timers never get the same link (skip locked). A link left 'downloading' after its lease
--- with 3 attempts spent: failed ('attempts'), never handed out again.
+-- with 3 attempts spent: failed ('attempts'), never handed out again. A link given back "not ready yet" (next_try_at) — not
+-- before that time.
 create or replace function public.mail_invoice_links_claim(p_limit int default 5)
 returns table (id uuid, business_id uuid, message_id uuid, url text, host text, vendor text, attempt int)
 language plpgsql security definer set search_path = public as $$
@@ -227,45 +281,71 @@ begin
     select l.id, row_number() over (partition by l.business_id order by l.created_at, l.id) as rn, l.created_at
       from public.mail_invoice_links l
      where l.attempts < 3 and public.business_is_active(l.business_id)
-       and (l.status = 'pending' or (l.status = 'downloading' and l.processing_until <= now()))),
+       and ((l.status = 'pending' and (l.next_try_at is null or l.next_try_at <= now()))
+            or (l.status = 'downloading' and l.processing_until <= now()))),
   picked as (
     select l.id from public.mail_invoice_links l join ranked r on r.id = l.id
      order by r.rn, r.created_at, l.id
      limit p_limit
      for update of l skip locked)
   update public.mail_invoice_links l set status = 'downloading', reason = null, processing_until = now() + interval '2 minutes',
-         attempts = l.attempts + 1
+         attempts = l.attempts + 1, next_try_at = null
     from picked where l.id = picked.id and l.attempts < 3
-     and (l.status = 'pending' or (l.status = 'downloading' and l.processing_until <= now()))
+     and ((l.status = 'pending' and (l.next_try_at is null or l.next_try_at <= now()))
+          or (l.status = 'downloading' and l.processing_until <= now()))
   returning l.id, l.business_id, l.message_id, l.url, l.host, l.vendor, l.attempts;
 end $$;
 
 -- the end of a download. p_status: downloaded (p_file — the file kept, file_register with p_source 'link'), duplicate (p_file
 -- — the business's file it already was), expired / needs_review / blocked / failed (+ p_reason, a short code), or pending
--- (a passing failure — given back for the timer, the attempt counted). Only a link pending or downloading changes; any other
--- — as it is (changed false). → {id, status, reason, attempts, file_id, changed}
+-- (a passing failure — given back for the timer, the attempt counted; the third counted one: failed / 'attempts').
+-- pending + p_retry_at — "not ready yet" (EZcount's file may answer 404 for its first minutes): back to the queue at
+-- p_retry_at (not before now, at most 6 hours ahead, never after the link's first 24 hours) and the attempt NOT counted —
+-- at most 12 such returns per link and only within 24 hours of created_at; after that a pending is counted as any other
+-- (still not before p_retry_at, at most 6 hours ahead). Only a link pending or downloading changes; any other — as it is
+-- (changed false). → {id, status, reason, attempts, file_id, next_try_at, not_ready_count, not_ready, changed}
+drop function if exists public.mail_invoice_link_finish(uuid, text, text, uuid);
 create or replace function public.mail_invoice_link_finish(p_link uuid, p_status text, p_reason text default null,
-  p_file uuid default null) returns jsonb
+  p_file uuid default null, p_retry_at timestamptz default null) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare l public.mail_invoice_links; r text := nullif(btrim(coalesce(p_reason, '')), '');
+declare l public.mail_invoice_links; r text := nullif(btrim(coalesce(p_reason, '')), ''); st text := p_status;
+  nr boolean := false; att int; nt timestamptz;
 begin
   if p_status is null or p_status not in ('pending', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed') then
     raise exception 'mail_link: status pending / downloaded / duplicate / expired / needs_review / blocked / failed' using errcode = '22023'; end if;
   if r is not null and r !~ '^[a-z0-9_]{1,40}$' then raise exception 'mail_link: a reason is a short code' using errcode = '22023'; end if;
   if p_status in ('downloaded', 'duplicate') and p_file is null then
     raise exception 'mail_link: downloaded / duplicate name the file' using errcode = '22023'; end if;
+  if p_retry_at is not null and p_status <> 'pending' then
+    raise exception 'mail_link: a retry time is for pending only' using errcode = '22023'; end if;
   select * into l from public.mail_invoice_links x where x.id = p_link for update;
   if not found then raise exception 'mail_link: no such link' using errcode = 'P0002'; end if;
   if p_file is not null and not exists (select 1 from public.mail_invoice_files f where f.id = p_file and f.business_id = l.business_id) then
     raise exception 'not allowed' using errcode = '42501'; end if;
   if l.status not in ('pending', 'downloading') then
-    return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id, 'changed', false);
+    return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id,
+                              'next_try_at', l.next_try_at, 'not_ready_count', l.not_ready_count, 'not_ready', false, 'changed', false);
   end if;
-  update public.mail_invoice_links set status = p_status, reason = r, processing_until = null,
-         file_id = case when p_status in ('downloaded', 'duplicate') then p_file else file_id end
+  att := l.attempts;
+  if st = 'pending' then
+    if p_retry_at is not null then
+      nr := l.not_ready_count < 12 and now() < l.created_at + interval '24 hours';
+      nt := least(greatest(p_retry_at, now()), now() + interval '6 hours');
+      if nr then
+        nt := least(nt, l.created_at + interval '24 hours');
+        if l.status = 'downloading' then att := greatest(l.attempts - 1, 0); end if;  -- the claim counted it: given back
+      end if;
+    end if;
+    if not nr and att >= 3 then st := 'failed'; r := coalesce(r, 'attempts'); nt := null; end if;
+  end if;
+  update public.mail_invoice_links set status = st, reason = r, processing_until = null, attempts = att,
+         not_ready_count = not_ready_count + case when nr then 1 else 0 end,
+         next_try_at = case when st = 'pending' then nt end,
+         file_id = case when st in ('downloaded', 'duplicate') then p_file else file_id end
    where id = l.id
   returning * into l;
-  return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id, 'changed', true);
+  return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id,
+                            'next_try_at', l.next_try_at, 'not_ready_count', l.not_ready_count, 'not_ready', nr, 'changed', true);
 end $$;
 
 -- ============================================================================================================================
@@ -273,9 +353,17 @@ end $$;
 -- ============================================================================================================================
 -- any money reader of the business (mail_invoice_role). p_month 'YYYY-MM' — the links of the mails received that month (Israel);
 -- null — the newest 500.
+-- (+ next_try_at — a link "not ready yet": when it is tried again; the return type of the first 9800 draft without it — dropped)
+do $$
+begin
+  if coalesce(pg_get_function_result(to_regprocedure('public.mail_invoice_links_as(uuid, uuid, text)')), '%') not like '%next_try_at%'
+     and to_regprocedure('public.mail_invoice_links_as(uuid, uuid, text)') is not null then
+    drop function public.mail_invoice_links_as(uuid, uuid, text);
+  end if;
+end $$;
 create or replace function public.mail_invoice_links_as(p_user uuid, p_business uuid, p_month text default null)
 returns table (id uuid, message_id uuid, host text, vendor text, status text, reason text, attempts int, file_id uuid,
-               created_at timestamptz)
+               created_at timestamptz, next_try_at timestamptz)
 language plpgsql stable security definer set search_path = public as $$
 #variable_conflict use_column
 declare a timestamptz; b timestamptz;
@@ -287,7 +375,7 @@ begin
     b := ((p_month || '-01')::date + interval '1 month')::timestamp at time zone 'Asia/Jerusalem';
   end if;
   return query
-  select l.id, l.message_id, l.host, l.vendor, l.status, l.reason, l.attempts, l.file_id, l.created_at
+  select l.id, l.message_id, l.host, l.vendor, l.status, l.reason, l.attempts, l.file_id, l.created_at, l.next_try_at
     from public.mail_invoice_links l join public.mail_invoice_messages m on m.id = l.message_id and m.business_id = l.business_id
    where l.business_id = p_business and (p_month is null or (m.received_at >= a and m.received_at < b))
    order by l.created_at desc, l.id
@@ -305,7 +393,8 @@ begin
   select * into l from public.mail_invoice_links x where x.id = p_link and x.business_id = p_business for update;
   if not found then raise exception 'not allowed' using errcode = '42501'; end if;
   if l.status in ('failed', 'expired', 'needs_review') then
-    update public.mail_invoice_links set status = 'pending', reason = null, attempts = 0, processing_until = null
+    update public.mail_invoice_links set status = 'pending', reason = null, attempts = 0, processing_until = null,
+           next_try_at = null, not_ready_count = 0
      where id = l.id returning * into l;
     ch := true;
   end if;
@@ -387,7 +476,9 @@ language sql stable set search_path = public as $$
      and public.expense_norm_number(o.invoice_number) = public.expense_norm_number(f.invoice_number)
      and public.expense_norm_number(f.invoice_number) <> ''
      and ((f.supplier_tax_id is not null and o.supplier_tax_id is not null and o.supplier_tax_id = f.supplier_tax_id
-           and f.doc_type is not null and o.doc_type = f.doc_type)
+           and f.doc_type is not null and o.doc_type = f.doc_type
+           -- and the same total or the same date: a chain numbers per branch / from 1 each year — the number alone may repeat
+           and ((f.total_agorot is not null and o.total_agorot = f.total_agorot) or (f.doc_date is not null and o.doc_date = f.doc_date)))
        or ((f.supplier_tax_id is null or o.supplier_tax_id is null)
            and f.supplier is not null and o.supplier is not null and public.expense_norm_supplier(f.supplier) <> ''
            and public.expense_norm_supplier(o.supplier) = public.expense_norm_supplier(f.supplier)
@@ -489,7 +580,7 @@ end $$;
 -- (true — review_reason cleared; a doc_date set clears the date's review too). Each value set goes into edited_fields.
 create or replace function public.mail_invoice_file_edit_as(p_user uuid, p_business uuid, p_file uuid, p_patch jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare f public.mail_invoice_files; k text; v jsonb; e text[]; d date; n numeric; s text; recv text; dup uuid;
+declare f public.mail_invoice_files; k text; v jsonb; e text[]; d date; n numeric; s text; recv text; dup uuid; was_hidden boolean;
 begin
   if public.mail_invoice_role(p_user, p_business) is null or public.mail_invoice_role(p_user, p_business) = 'read' then
     raise exception 'not allowed' using errcode = '42501'; end if;
@@ -498,7 +589,7 @@ begin
   perform public.mail_invoice_lock(p_business);
   select * into f from public.mail_invoice_files x where x.id = p_file and x.business_id = p_business for update;
   if not found then raise exception 'not allowed' using errcode = '42501'; end if;
-  e := f.edited_fields;
+  e := f.edited_fields; was_hidden := f.hidden;
   for k, v in select * from jsonb_each(p_patch) loop
     case k
     when 'category' then
@@ -586,6 +677,21 @@ begin
          edited_by = p_user, edited_at = now()
    where id = f.id
   returning * into f;
+  -- hidden: its duplicates count again — the oldest of them (a visible one first) the original, the others its duplicates
+  if f.hidden and not was_hidden then
+    select o.id into dup from public.mail_invoice_files o where o.duplicate_of = f.id order by o.hidden, o.created_at, o.id limit 1;
+    if dup is not null then
+      update public.mail_invoice_files set duplicate_of = null where id = dup;
+      update public.mail_invoice_files set duplicate_of = dup where duplicate_of = f.id;
+    end if;
+  -- shown again: a duplicate of the visible original of its document (if any) — never counted twice
+  elsif was_hidden and not f.hidden and f.duplicate_of is null and not ('duplicate_of' = any (f.edited_fields))
+        and f.review_reason is distinct from 'own_document' then
+    dup := public.mail_invoice_same_document(f);
+    if dup is not null then
+      update public.mail_invoice_files set duplicate_of = dup where id = f.id returning * into f;
+    end if;
+  end if;
   return to_jsonb(f);
 end $$;
 
@@ -648,16 +754,16 @@ end $$;
 -- ============================================================================================================================
 -- 9. who may call what: the server only (service role); the helper — nobody directly
 -- ============================================================================================================================
-revoke execute on function public.mail_invoice_link_register(uuid, text, text, text, text), public.mail_invoice_links_claim(int),
-  public.mail_invoice_link_finish(uuid, text, text, uuid), public.mail_invoice_links_as(uuid, uuid, text),
+revoke execute on function public.mail_invoice_link_register(uuid, text, text, text, text, text), public.mail_invoice_links_claim(int),
+  public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz), public.mail_invoice_links_as(uuid, uuid, text),
   public.mail_invoice_link_retry_as(uuid, uuid, uuid),
   public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
   public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb), public.mail_invoice_summary_as(uuid, uuid),
   public.mail_invoice_same_document(public.mail_invoice_files)
   from public, anon, authenticated;
-grant execute on function public.mail_invoice_link_register(uuid, text, text, text, text), public.mail_invoice_links_claim(int),
-  public.mail_invoice_link_finish(uuid, text, text, uuid), public.mail_invoice_links_as(uuid, uuid, text),
+grant execute on function public.mail_invoice_link_register(uuid, text, text, text, text, text), public.mail_invoice_links_claim(int),
+  public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz), public.mail_invoice_links_as(uuid, uuid, text),
   public.mail_invoice_link_retry_as(uuid, uuid, uuid),
   public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
