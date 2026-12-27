@@ -263,6 +263,7 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
   const tone = (d: number) => (Math.round(d / 100) === 0 ? 'text-muted' : d > 0 ? 'text-warn' : 'text-ok');
   const star = (e: boolean) => (e ? <span aria-label="כולל הערכה" title="כולל הערכה">*</span> : null);
   const NONE = 'אין נתונים';
+  const five = four.months.length + 1;
   /** a month with no file: "אין נתונים", never ₪0; a change only between two months of data */
   const money = (has: boolean, v: number) => (has ? shekelsShort(v) : NONE);
   const change = (d: number) => (c.has.cur && c.has.prev ? changeText(d) : '—');
@@ -275,35 +276,37 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
           {choices.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
         </Select>
       </div>
-      {!c.rows.length ? <p className="text-sm text-muted">אין עדיין סכומים ב{monthLabel(month)} או ב{monthLabel(c.prev)}.</p> : (
+      {!c.rows.length && !c.private ? <p className="text-sm text-muted">אין עדיין סכומים ב{monthLabel(month)} או ב{monthLabel(c.prev)}.</p> : (
         <table className="w-full text-sm" aria-label={`${monthLabel(month)} מול ${monthLabel(c.prev)}`}>
           <thead><tr className="text-xs text-muted">
             <th scope="col" className="py-1 text-start font-normal">קטגוריה</th>
-            <th scope="col" className="py-1 text-end font-normal">{shortMonth(month)}</th>
-            <th scope="col" className="py-1 text-end font-normal">{shortMonth(c.prev)}</th>
-            <th scope="col" className="py-1 text-end font-normal">שינוי</th>
+            <th scope="col" className="min-w-[4.5rem] whitespace-nowrap ps-2 py-1 text-end font-normal">{shortMonth(month)}</th>
+            <th scope="col" className="min-w-[4.5rem] whitespace-nowrap ps-2 py-1 text-end font-normal">{shortMonth(c.prev)}</th>
+            <th scope="col" className="ps-2 py-1 text-end font-normal">שינוי</th>
           </tr></thead>
           <tbody>
+            {/* a month of private purchases only: the business's total is ₪0 — said, and the private line under it */}
+            {!c.rows.length && <tr className="border-t border-line"><td colSpan={4} className="py-1.5 text-start text-muted">אין הוצאות עסק</td></tr>}
             {c.rows.map((r) => (
               <tr key={r.key} className="border-t border-line">
-                <th scope="row" className="max-w-[7rem] truncate py-1.5 text-start font-normal">{r.label}{star(r.estimate)}</th>
-                <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, r.cur)}</td>
-                <td className="py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, r.prev)}</td>
-                <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(r.diff))}>{change(r.diff)}</td>
+                <th scope="row" className="max-w-[6rem] truncate py-1.5 text-start font-normal">{r.label}{star(r.estimate)}</th>
+                <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums">{money(c.has.cur, r.cur)}</td>
+                <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, r.prev)}</td>
+                <td className={cx('ps-3 py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(r.diff))}>{change(r.diff)}</td>
               </tr>
             ))}
             <tr className="border-t-2 border-line font-bold" data-testid="mail-compare-total">
               <th scope="row" className="py-1.5 text-start">סה״כ{star(c.total.estimate)}</th>
-              <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, c.total.cur)}</td>
-              <td className="py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, c.total.prev)}</td>
-              <td className={cx('py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(c.total.diff))}>{change(c.total.diff)}</td>
+              <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums">{money(c.has.cur, c.total.cur)}</td>
+              <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums text-muted">{money(c.has.prev, c.total.prev)}</td>
+              <td className={cx('ps-3 py-1.5 text-end tabular-nums whitespace-nowrap', toneOf(c.total.diff))}>{change(c.total.diff)}</td>
             </tr>
             {c.private && (
               <tr className="text-muted" data-testid="mail-compare-private">
                 <th scope="row" className="py-1.5 text-start font-normal">{PRIVATE_LABEL} — לא בסה״כ{star(c.private.estimate)}</th>
-                <td className="py-1.5 text-end tabular-nums">{money(c.has.cur, c.private.cur)}</td>
-                <td className="py-1.5 text-end tabular-nums">{money(c.has.prev, c.private.prev)}</td>
-                <td className="py-1.5 text-end tabular-nums whitespace-nowrap">{change(c.private.diff)}</td>
+                <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums">{money(c.has.cur, c.private.cur)}</td>
+                <td className="whitespace-nowrap ps-3 py-1.5 text-end tabular-nums">{money(c.has.prev, c.private.prev)}</td>
+                <td className="ps-3 py-1.5 text-end tabular-nums whitespace-nowrap">{change(c.private.diff)}</td>
               </tr>
             )}
           </tbody>
@@ -313,42 +316,43 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
         const t = leftOutText(l as MonthLeftOut);
         return t ? <p key={m as string} className="text-xs text-muted" data-testid="mail-compare-left-out">{monthLabel(m as string)}: {t}</p> : null;
       })}
-      {four.rows.length > 0 && (
+      {(four.rows.length > 0 || four.privateValues) && (
         <details className="rounded-2xl bg-surface-2 p-3 text-sm">
           <summary className="min-h-11 cursor-pointer content-center font-semibold">4 חודשים</summary>
           <table className="mt-2 w-full text-xs" aria-label="4 חודשים לפי קטגוריה">
             <thead><tr className="text-muted">
               <th scope="col" className="py-1 text-start font-normal">קטגוריה</th>
-              {four.months.map((m) => <th key={m} scope="col" className="py-1 text-end font-normal">{shortMonth(m)}</th>)}
+              {four.months.map((m) => <th key={m} scope="col" className="whitespace-nowrap ps-2 py-1 text-end font-normal">{shortMonth(m)}</th>)}
             </tr></thead>
             <tbody>
+              {!four.rows.length && <tr className="border-t border-line"><td colSpan={five} className="py-1 text-start text-muted">אין הוצאות עסק</td></tr>}
               {four.rows.map((r) => (
                 <tr key={r.key} className="border-t border-line">
                   <th scope="row" className="max-w-[5.5rem] truncate py-1 text-start font-normal">{r.label}{star(r.estimate)}</th>
-                  {r.values.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : '—'}</td>)}
+                  {r.values.map((v, i) => <td key={four.months[i]} className="whitespace-nowrap ps-2 py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : <><span aria-hidden="true">—</span><span className="sr-only">{NONE}</span></>}</td>)}
                 </tr>
               ))}
               <tr className="border-t-2 border-line font-bold">
                 <th scope="row" className="py-1 text-start">סה״כ{star(four.totalEstimate)}</th>
-                {four.totals.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{money(four.has[i], v)}</td>)}
+                {four.totals.map((v, i) => <td key={four.months[i]} className="whitespace-nowrap ps-2 py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : <><span aria-hidden="true">—</span><span className="sr-only">{NONE}</span></>}</td>)}
               </tr>
               {four.privateValues && (
                 <tr className="text-muted">
                   <th scope="row" className="py-1 text-start font-normal">{PRIVATE_LABEL} — לא בסה״כ</th>
-                  {four.privateValues.map((v, i) => <td key={four.months[i]} className="py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : '—'}</td>)}
+                  {four.privateValues.map((v, i) => <td key={four.months[i]} className="whitespace-nowrap ps-2 py-1 text-end tabular-nums">{four.has[i] ? shekelsShort(v) : <><span aria-hidden="true">—</span><span className="sr-only">{NONE}</span></>}</td>)}
                 </tr>
               )}
               {four.leftOut.some((l) => l.foreign || l.pending) && (
                 <tr className="text-muted">
                   <th scope="row" className="py-1 text-start font-normal">לא בסכום</th>
-                  {four.leftOut.map((l, i) => <td key={four.months[i]} className="py-1 text-end">{[l.foreign ? `${l.foreign} מט״ח` : '', l.pending ? `${l.pending} בקריאה` : ''].filter(Boolean).join(' ') || '—'}</td>)}
+                  {four.leftOut.map((l, i) => <td key={four.months[i]} className="ps-2 py-1 text-end">{[l.foreign ? `${l.foreign} מט״ח` : '', l.pending ? `${l.pending} בקריאה` : ''].filter(Boolean).join(' ') || '—'}</td>)}
                 </tr>
               )}
             </tbody>
           </table>
         </details>
       )}
-      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום בשקלים, מעוגל לשקל — חשבוניות במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ; "אין נתונים" — חודש בלי חשבוניות. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום בשקלים, מעוגל לשקל — חשבוניות במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ; "אין נתונים" (בטבלת 4 החודשים: —) — חודש בלי חשבוניות. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
     </Card></section>
   );
 }

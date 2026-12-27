@@ -196,7 +196,7 @@ export const keptAttachments = <T extends AttLike>(list: T[]): T[] => planAttach
 export function skippedNote(n: unknown): string {
   const k = Math.max(0, Math.trunc(Number(n) || 0));
   if (!k) return '';
-  return `${k === 1 ? 'קובץ אחד לא נשמר' : `${k} קבצים לא נשמרו`} — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, או תמונה קטנה בגוף המייל (לוגו)`;
+  return `${k === 1 ? 'קובץ אחד לא נשמר' : `${k} קבצים לא נשמרו`} — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, תמונה קטנה בגוף המייל (לוגו), או שלא הצלחנו להוריד`;
 }
 /** the first bytes say what the file really is (a mail's content type is the sender's word) — null when not one of ours */
 export function sniffType(b: Uint8Array): string | null {

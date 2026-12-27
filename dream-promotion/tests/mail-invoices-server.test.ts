@@ -113,7 +113,8 @@ test('the webhook: a retry is the same mail; the same file in another mail is a 
 test('the webhook: an unfinished mail (download failed) is "failed" for the timer; the timer finishes it with a fresh list (3 tries)', async () => {
   const code = await open();
   const ok = resend({ em_1: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
-  const broken = { ...ok, download: async () => { throw new Error('download'); } };
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const broken = { ...ok, download: async () => { throw new DownloadError('download 503', true); } };   // the file host down for now
   const a = await receive(event('em_1', [`${code}@${DOMAIN}`]), { db, env: ENV, ...broken, until: Date.now() + 30_000 });
   // round 2: the failure is kept — the timer tries again (Resend is not asked to)
   assert.equal(a.status, 200);
@@ -933,4 +934,33 @@ test('which failures are for now: 5xx / 408 / 429, the network, the time — not
   for (const e of [new DownloadError('download 500', true), new BlockedUrlError('timeout'), new BlockedUrlError('cannot resolve x.example'),
     Object.assign(new Error('x'), { code: 'ETIMEDOUT' }), Object.assign(new TypeError('fetch failed'), { cause: { code: 'UND_ERR_SOCKET' } })]) assert.equal(downloadPassing(e), true, e.message);
   for (const e of [new DownloadError('download 404', false), new BlockedUrlError('file too large'), new BlockedUrlError('host not allowed: x'), new Error('download')]) assert.equal(downloadPassing(e), false, e.message);
+});
+
+test('a direct attachment that fails for good (404) beside a forwarded mail: counted, the forwarded mail kept, the mail received', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_d: { atts: [{ filename: 'gone.pdf', content_type: 'application/pdf', bytes: PDF('gone') }, emlOf(7)] } });
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!); if (u.endsWith('/0')) throw new DownloadError('download 404', false); return r.download(u); };
+  await receive(event('em_d', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '1'], 'not tried twice');
+  assert.deepEqual([m.status, m.reason, m.skipped_files, tables.mail_invoice_files.length], ['received', null, 1, 1]);
+});
+
+test('a direct attachment that fails for now: the forwarded mails still kept; the mail waits for the timer, which tries only it again', async () => {
+  const { DownloadError } = await import('../src/lib/server/mail-invoices');
+  const code = await open();
+  const r = resend({ em_dn: { atts: [{ filename: 'later.pdf', content_type: 'application/pdf', bytes: PDF('later') }, emlOf(8), emlOf(9)] } });
+  let down = true;
+  const tries: string[] = [];
+  const download = async (u: string) => { tries.push(u.split('/').pop()!); if (down && u.endsWith('/0')) throw new DownloadError('download 503', true); return r.download(u); };
+  await receive(event('em_dn', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  const m = tables.mail_invoice_messages[0];
+  assert.deepEqual(tries, ['0', '0', '1', '2']);
+  assert.deepEqual([m.status, m.reason, m.bulk_done, tables.mail_invoice_files.length, m.skipped_files], ['failed', 'download', 2, 2, 0]);
+  down = false; tries.length = 0;
+  await retryMessages(db, { env: ENV, get: r.get, download, until: Date.now() + 60_000 });
+  assert.deepEqual(tries, ['0'], 'the forwarded mails are finished (the cursor)');
+  assert.deepEqual([m.status, tables.mail_invoice_files.length, m.skipped_files], ['received', 3, 0]);
 });

@@ -456,16 +456,25 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       if (f.status === 'limit' || f.status === 'refused') return 'limit';
       return 'stored';
     };
-    if (!resuming) {
-      for (const a of plan.keep) {
-        if (done.has(a)) { stored++; continue; }
-        if (timeUp()) { failedReason = 'timeout'; break; }
-        let bytes: Uint8Array;
-        try { bytes = await deps.download(a.download_url); } catch { failedReason ??= 'download'; continue; }
-        const r = await keep(bytes, a.filename, a, typeof a.id === 'string' && a.id ? a.id.slice(0, 200) : null);
-        if (r === 'fail') { failedReason ??= 'storage'; continue; }
-        if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'skip') skipped++; else if (r === 'limit') { limited++; break; }
+    // the direct attachments — on every run (a resumed one too: one that failed for now is tried again; the ones kept are not
+    // downloaded again). One that fails never holds up the forwarded mails: for good (4xx, too big, a blocked link) — not kept,
+    // counted; for now (5xx, the network) — once more if there is time, then the mail ends 'download' after the forwarded mails
+    // (the timer tries again). On a resumed run what was counted before is the database's (skipped_files) — not counted again.
+    let directPassing = false;
+    for (const a of plan.keep) {
+      if (done.has(a)) { stored++; continue; }
+      if (timeUp()) { failedReason = 'timeout'; break; }
+      let bytes: Uint8Array | null = null;
+      for (let t = 0; !bytes; t++) {
+        try { bytes = await deps.download(a.download_url); } catch (e) {
+          if (!downloadPassing(e)) { if (!resuming) skipped++; break; }
+          if (t >= 1 || timeUp()) { directPassing = true; break; }
+        }
       }
+      if (!bytes) continue;
+      const r = await keep(bytes, a.filename, a, typeof a.id === 'string' && a.id ? a.id.slice(0, 200) : null);
+      if (r === 'fail') { failedReason ??= 'storage'; continue; }
+      if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'skip') { if (!resuming) skipped++; } else if (r === 'limit') { limited++; break; }
     }
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
@@ -550,6 +559,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         // otherwise (no sign): a plain mail with no file — "no file", as before
       }
     }
+    if (directPassing) failedReason ??= 'download';
     log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${bulkMails ? `, ${bulkMails} forwarded mail(s) with ${bulkFiles} file(s)` : ''}`
       + `${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
     if (limited) return 'done';                                   // the database marked the mail failed / 'limit'

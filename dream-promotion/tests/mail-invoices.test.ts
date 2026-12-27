@@ -174,7 +174,7 @@ test('attachments: up to 15 MB, at most 20, no inline picture — the TYPE by th
   assert.deepEqual(inline.keep.map((a) => a.content_id ?? 'none'), ['<photo@x>', '<u@x>', '<p@x>', '<a@x>', 'none']);
   assert.deepEqual(inline.skipped, { tooLarge: 0, tooMany: 0, inline: 1 }, 'the logo is counted');
   assert.equal(skippedNote(0), '');
-  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, או תמונה קטנה בגוף המייל (לוגו)');
+  assert.equal(skippedNote(1), 'קובץ אחד לא נשמר — לא PDF / תמונה, גדול מ-15MB, מעבר ל-20 קבצים במייל, תמונה קטנה בגוף המייל (לוגו), או שלא הצלחנו להוריד');
   assert.ok(skippedNote(3).startsWith('3 קבצים לא נשמרו — '));
   assert.equal(toMailMessage({ id: 'm', skipped_files: 2 }).skipped, 2);
   const b = (...x: number[]) => new Uint8Array(x);
@@ -497,4 +497,9 @@ test('month vs month: private purchases are their own line, never in the total; 
   const { fileDateText } = await import('../src/features/mail-invoices/mail-invoices');
   assert.equal(fileDateText('2026-06-15', (d) => d.split('-').reverse().join('/')), '15/06/2026');
   assert.equal(fileDateText(null, (d) => d), 'תאריך לא נקרא — בחודש הקבלה');
+  // a month of private purchases only: no row of the business, its total ₪0 — and the private line (the screen shows the table)
+  const po = compareMonths(summariesFromDb([row('2027-03', 'private', 1, 7700)]), '2027-03');
+  assert.deepEqual([po.rows, po.total.cur, po.private?.cur, po.has.cur], [[], 0, 7700, true]);
+  const pf = lastMonths(summariesFromDb([row('2027-03', 'private', 1, 7700)]), '2027-03', 4);
+  assert.deepEqual([pf.rows, pf.totals, pf.privateValues], [[], [0, 0, 0, 0], [0, 0, 0, 7700]]);
 });

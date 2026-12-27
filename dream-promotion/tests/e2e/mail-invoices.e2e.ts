@@ -409,8 +409,9 @@ async function main() {
         await cmp.getByText('4 חודשים').click();
         const four = await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).innerText();
         assert.match(four, /חשבונות שוטפים/);
-        // the months before the archive: "אין נתונים" in the total, never ₪0 — and the total marked (an estimate in it)
-        assert.match(four, /סה״כ\*[\s\S]*אין נתונים/);
+        // the months before the archive: "—" (said "אין נתונים" to a screen reader) in the total, never ₪0 — and the total marked
+        assert.match(four, /סה״כ\*\s+—\s*אין נתונים/);
+        assert.ok(await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).locator('[aria-hidden="true"]', { hasText: '—' }).first().isVisible());
         assert.match(await cmp.getByTestId('mail-compare-total').innerText(), /סה״כ\*/);
         assert.match(await cmp.innerText(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/);
         await fits(p, `month vs month (${name})`);
