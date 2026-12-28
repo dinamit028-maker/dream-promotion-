@@ -59,6 +59,9 @@ export const FN = {
   linkFinish: 'mail_invoice_link_finish',
   linksRead: 'mail_invoice_links_as',
   linkRetry: 'mail_invoice_link_retry_as',
+  // 9900 (2.164.0) — the owner's full delete (the sha remembered: never kept again), and "קריאה מחדש" of every readable file
+  fileDelete: 'mail_invoice_file_delete_as',
+  filesRereadAll: 'mail_invoice_files_reread_all_as',
 } as const;
 
 export interface MailEnv {
@@ -347,15 +350,17 @@ async function registerAndProcess(inbox: { inbox_id: string; business_id: string
  * only with FILE_BUDGET_MS left; the type by the bytes (sniffType); what is left out counted (skipped_files). Ends with
  * mail_invoice_message_finish. The webhook and the timer's retry both come here.
  */
-type Kept = 'stored' | 'dup' | 'skip' | 'quiet' | 'limit' | 'fail';
+/** 'deleted' (9900) — the business's owner deleted this very file before (its sha remembered): not kept, never an error */
+type Kept = 'stored' | 'dup' | 'skip' | 'quiet' | 'limit' | 'fail' | 'deleted';
 type FileSource = 'attachment' | 'eml' | 'link' | 'raw';
 /**
  * One file's bytes of a mail → kept / a duplicate / left out (`quietInline` — a small inline picture of a forwarded mail is not
  * counted). The one way a file of a mail is kept — an attachment, a file of a forwarded mail, a link's download (2.163.0). After
- * 'stored' / 'dup', `lastId` is the file's (the business's file, for a duplicate).
+ * 'stored' / 'dup', `lastId` is the file's (the business's file, for a duplicate). `deleted` counts the files the owner deleted
+ * before (9900: the database answers status 'deleted' — no row, no id; the upload removed as for any file not created).
  */
 function makeKeep(db: SupabaseClient, business: string, message: string, month: string) {
-  const out = { lastId: null as string | null, keep: async (bytes: Uint8Array, filename: unknown, meta: { content_type?: unknown; content_disposition?: unknown; content_id?: unknown },
+  const out = { lastId: null as string | null, deleted: 0, keep: async (bytes: Uint8Array, filename: unknown, meta: { content_type?: unknown; content_disposition?: unknown; content_id?: unknown },
     attId: string | null, quietInline = false, source: FileSource = 'attachment'): Promise<Kept> => {
     out.lastId = null;
     // the bytes decide (the mail's content type is the sender's word); an inline picture this small — a logo
@@ -382,6 +387,7 @@ function makeKeep(db: SupabaseClient, business: string, message: string, month: 
     if (uploaded && (fr.error || f?.created !== true)) await db.storage.from(BUCKET).remove([path]);
     if (fr.error || !f) return 'fail';
     if (f.status === 'limit' || f.status === 'refused') return 'limit';
+    if (f.status === 'deleted') { out.deleted++; return 'deleted'; }
     out.lastId = typeof f.id === 'string' ? f.id : null;
     return f.status === 'duplicate' ? 'dup' : 'stored';
   } };
@@ -420,7 +426,7 @@ async function linkEnd(db: SupabaseClient, id: string, status: string, reason: s
   return !error;
 }
 async function linkDownload(db: SupabaseClient, keeper: ReturnType<typeof makeKeep>, l: { id: string; url: string; adapter: LinkAdapter; attempt: number },
-  o: { receivedAt: string; now: () => number; linkDeps?: PublicFetchDeps; timer: boolean; timeoutMs: number }): Promise<'stored' | 'dup' | 'waiting' | 'review' | 'limit'> {
+  o: { receivedAt: string; now: () => number; linkDeps?: PublicFetchDeps; timer: boolean; timeoutMs: number }): Promise<'stored' | 'dup' | 'waiting' | 'review' | 'limit' | 'deleted'> {
   const end = (status: string, reason: string | null, file: string | null = null) => linkEnd(db, l.id, status, reason, file);
   const young = l.adapter.lateMs !== undefined && o.now() - Date.parse(o.receivedAt) < l.adapter.lateMs;
   const later = async (why: string, notYet = false): Promise<'waiting' | 'review'> => {
@@ -445,6 +451,10 @@ async function linkDownload(db: SupabaseClient, keeper: ReturnType<typeof makeKe
   if (k === 'stored' && keeper.lastId) { await end('downloaded', null, keeper.lastId); return 'stored'; }
   if (k === 'dup' && keeper.lastId) { await end('duplicate', null, keeper.lastId); return 'dup'; }
   if (k === 'limit') { await end('failed', 'limit'); return 'limit'; }
+  // 9900: the owner deleted this file before — the link ends 'deleted' with no file, reason 'deleted' ("החשבונית נמחקה בעבר —
+  // לא נקלטה": never tried again, nothing kept; 9900's mail_invoice_link_finish). A link whose kept file the owner deletes later
+  // is 'deleted' with no reason (delete_as) — "החשבונית נמחקה".
+  if (k === 'deleted') { await end('deleted', 'deleted'); return 'deleted'; }
   if (k === 'skip' || k === 'quiet') { await end('needs_review', 'not_document'); return 'review'; }
   return later('storage');
 }
@@ -598,17 +608,18 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         res.links++;
         if (row.status === 'downloaded') { res.files++; continue; }
         if (row.status === 'duplicate') { res.dups++; continue; }
+        if (row.status === 'deleted') continue;                         // 9900: its file was deleted by the owner — nothing to do
         if (row.status !== 'pending' || timeUp()) { if (row.status === 'pending' || row.status === 'downloading') linkWaiting++; else linkReview++; continue; }
         const r = await linkDownload(db, keeper, { id: String(row.id), url: v.url, adapter: v.adapter, attempt: 0 },
           { receivedAt: msg.receivedAt, now, linkDeps: deps.linkDeps, timer: false, timeoutMs: Math.max(1_000, Math.min(LINK_TIMEOUT_MS, deps.until - now() - 5_000)) });
         if (r === 'limit') return 'limit';
-        if (r === 'stored') { res.files++; linkFiles++; } else if (r === 'dup') res.dups++; else if (r === 'waiting') linkWaiting++; else linkReview++;
+        if (r === 'stored') { res.files++; linkFiles++; } else if (r === 'dup') res.dups++; else if (r === 'waiting') linkWaiting++; else if (r === 'review') linkReview++;
       }
       if (!keptHere && !res.files && !res.dups) {
         for (const v of verdicts.filter((x) => x.status !== 'fetch').slice(0, MAX_LINKS_REVIEWED)) {
           const row = await register(v, v.status === 'blocked' ? 'blocked' : 'needs_review');
           if (linksOff || row === 'limit') break;
-          if (row) { res.links++; if (row.status === 'downloaded') res.files++; else if (row.status === 'duplicate') res.dups++; else if (row.status === 'pending' || row.status === 'downloading') linkWaiting++; else linkReview++; }
+          if (row) { res.links++; if (row.status === 'downloaded') res.files++; else if (row.status === 'duplicate') res.dups++; else if (row.status === 'pending' || row.status === 'downloading') linkWaiting++; else if (row.status !== 'deleted') linkReview++; }
         }
       }
       return res;
@@ -620,7 +631,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       if (b.status >= 200 && b.status < 300) {
         const html = typeof b.j.html === 'string' ? b.j.html.slice(0, MAIL_TEXT_MAX) : '', plain = typeof b.j.text === 'string' ? b.j.text.slice(0, MAIL_TEXT_MAX) : '';
         mainText = `${plain}\n${html ? stripHtml(html) : ''}`;
-        const lr = await linkStep(linksOfMail(html, plain, msg.from), stored + dup > 0);
+        const lr = await linkStep(linksOfMail(html, plain, msg.from), stored + dup + keeper.deleted > 0);
         if (lr === 'limit') limited++; else { stored += lr.files; dup += lr.dups; }
       } else {
         // the body did not load: its links (maybe the invoice) are unknown — never "received" with none. A passing failure: the
@@ -644,6 +655,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         const got = await open(k);
         if (got === 'timeout' || got === 'download') { failedReason = got; return; }
         let files = 0, dups = 0, skips = 0;
+        const deletedBefore = keeper.deleted;
         if (!got) skips++;
         else {
           if (got.truncated) skips++;                                     // "לא כל הקבצים נשמרו" — never dropped silently
@@ -661,15 +673,17 @@ async function processMessage(msg: { id: string; business: string; inbox: string
           }
           // 2.163.0: its links (the forwarded mail's own sender for each); an invoice only in its body — a person checks
           if (bulk.files + files < MAX_BULK_FILES) {
-            const lr = await linkStep(linksOfBodies(got.bodies, got.froms), files + dups > 0);
+            const lr = await linkStep(linksOfBodies(got.bodies, got.froms), files + dups + keeper.deleted - deletedBefore > 0);
             if (lr === 'limit') { limited++; return; }
             files += lr.files; dups += lr.dups; stored += lr.files; dup += lr.dups;
-            if (!files && !dups && !lr.links && looksLikeBodyInvoice(textOfBodies(got.bodies))) bodyInvoices++;
+            if (!files && !dups && !lr.links && keeper.deleted === deletedBefore && looksLikeBodyInvoice(textOfBodies(got.bodies))) bodyInvoices++;
           }
         }
         // the step's files, duplicates and the files it left out — with the cursor, in one call (counted only when it moves)
         const pr = await db.rpc(FN.bulkProgress, { p_message: msg.id, p_business: business, p_done: k + 1, p_files_added: Math.min(1000, files),
-          p_dups_added: Math.min(1000, dups), p_skips_added: Math.min(1000, skips) });
+          // a file the owner deleted before is counted with the step's duplicates (the archive already had it): a later run of
+          // this mail knows its files were not "no file" (bulk_duplicates beyond the mail's duplicate_file_ids)
+          p_dups_added: Math.min(1000, dups + keeper.deleted - deletedBefore), p_skips_added: Math.min(1000, skips) });
         if (pr.error) { log(`bulk progress failed ${String(pr.error.code ?? '')}`); failedReason ??= 'storage'; return; }
         const row = firstRow(pr.data);
         bulk.done = Math.max(k + 1, Number(row?.bulk_done) || 0); bulk.files = Number(row?.bulk_files ?? bulk.files + files);
@@ -722,7 +736,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     if (directPassing) failedReason ??= 'download';
     log(`mail: ${stored} stored, ${dup} duplicate(s), ${skipped} skipped${bulkMails ? `, ${bulkMails} forwarded mail(s) with ${bulkFiles} file(s)` : ''}`
       + `${linkFiles || linkWaiting || linkReview || linkRejected ? `, links: ${linkFiles} downloaded, ${linkWaiting} waiting, ${linkReview} to check, ${linkRejected} refused` : ''}`
-      + `${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
+      + `${keeper.deleted ? `, ${keeper.deleted} deleted before (not kept)` : ''}${limited ? ', over the limit' : ''}${failedReason ? `, unfinished (${failedReason})` : ''}`);
     if (limited) return 'done';                                   // the database marked the mail failed / 'limit'
     if (failedReason) return stop(failedReason);
     if (bodyUnread) return (await finish('failed', 'body_unread')) ? 'done' : 'busy';
@@ -730,9 +744,21 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     // 2.163.0: a mail whose invoice is a link (waiting, or for a person) is not "no file" — 'received' / 'link'; no file and no
     // link but an invoice in its words — "no file" / 'body_invoice' (the screen: "חשבונית בגוף המייל — דרושה בדיקה ידנית")
     const linked = linkWaiting + linkReview > 0;
+    // 2.164.0 (9900): files the owner deleted before — the mail is not "no file" and never failed: 'received' / 'deleted' (quiet)
+    let gone = keeper.deleted > 0;
+    // a bulk forward over several runs: what an earlier run found already there (a duplicate, or a file the owner deleted —
+    // both counted in bulk_duplicates) is this mail's too — never "no file": 'received' / 'duplicate' (its row has duplicate
+    // ids) or 'deleted' (none — only deleted files)
+    if (!gone && resuming && !stored && !dup && !linked) {
+      const { data: row } = await db.from('mail_invoice_messages').select('bulk_duplicates, duplicate_file_ids').eq('business_id', business).eq('id', msg.id).maybeSingle();
+      if (Number((row as any)?.bulk_duplicates) > 0) {
+        if (Array.isArray((row as any)?.duplicate_file_ids) && (row as any).duplicate_file_ids.length) dup = 1; else gone = true;
+      }
+    }
     // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
-    const bodyInvoice = !stored && !dup && !linked && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
-    if (await finish(stored || dup || linked ? 'received' : 'no_file', stored ? null : dup ? 'duplicate' : linked ? 'link' : bodyInvoice ? 'body_invoice' : null)) return 'done';
+    const bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
+    if (await finish(stored || dup || linked || gone ? 'received' : 'no_file',
+      stored ? null : dup ? 'duplicate' : linked ? 'link' : gone ? 'deleted' : bodyInvoice ? 'body_invoice' : null)) return 'done';
     return !stored && !dup && (await finish('received', null)) ? 'done' : 'busy';   // its files were kept on an earlier try
   } catch (e: any) {
     log(`stopped ${String(e?.code ?? e?.name ?? 'error').slice(0, 40)}`);
@@ -1035,6 +1061,40 @@ export async function readLinks(db: SupabaseClient, user: string, business: stri
   const { data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month });
   if (error) return notReady(error) ? { links: [], error: null } : { links: [], error };
   return { links: (Array.isArray(data) ? data : []).map(toMailLink), error: null };
+}
+
+// ---- 2.164.0: the owner's delete, and "קריאה מחדש" of everything (migration 9900) ---------------------------------------------
+export type DeleteResult = { ok: true; id: string; storageRemoved: boolean } | { ok: false; problem: 'not_found' | 'not_ready' | 'not_allowed' | 'error'; error?: any };
+/**
+ * The owner deletes a file for good: mail_invoice_file_delete_as (the owner only — the database decides again; the file's sha
+ * remembered, so the same file forwarded again is never kept) — then its object in the bucket. The row is already gone when the
+ * storage fails: logged by its code only (never a name), still a success.
+ */
+export async function deleteFile(db: SupabaseClient, user: string, business: string, file: string): Promise<DeleteResult> {
+  const { data, error } = await db.rpc(FN.fileDelete, { p_user: user, p_business: business, p_file: file });
+  if (error) {
+    if (notReady(error)) return { ok: false, problem: 'not_ready' };
+    if (error.code === 'P0002') return { ok: false, problem: 'not_found' };
+    if (error.code === '42501') return { ok: false, problem: 'not_allowed' };
+    return { ok: false, problem: 'error', error };
+  }
+  const row = firstRow(data);
+  if (!row || row.deleted !== true) return { ok: false, problem: 'not_found' };
+  const path = String(row.storage_path ?? '');
+  let storageRemoved = false;
+  if (path && path.startsWith(`${business}/`) && !path.includes('..')) {
+    const rm = await db.storage.from(BUCKET).remove([path]).catch((e: any) => ({ error: e }));
+    if (rm.error) log(`delete: 1 stored file not removed ${String((rm.error as any)?.statusCode ?? (rm.error as any)?.code ?? 'error').slice(0, 20)}`);
+    else storageRemoved = true;
+  } else if (path) log('delete: a storage path not of the business — not removed');
+  return { ok: true, id: String(row.id ?? file), storageRemoved };
+}
+/** "קריאה מחדש של כל החשבוניות" (owner / write): the readable files back to 'pending' — how many (the database's) */
+export async function rereadAll(db: SupabaseClient, user: string, business: string): Promise<{ count: number; error: any }> {
+  const { data, error } = await db.rpc(FN.filesRereadAll, { p_user: user, p_business: business });
+  if (error) return { count: 0, error };
+  const n = Number(firstRow(data));
+  return { count: Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0, error: null };
 }
 
 // ---- the ZIP of a month ------------------------------------------------------------------------------------------------------

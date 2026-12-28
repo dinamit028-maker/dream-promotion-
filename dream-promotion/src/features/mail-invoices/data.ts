@@ -51,9 +51,11 @@ async function call<T>(init: { method: 'GET' | 'POST'; query?: string; body?: un
 }
 /** Gmail's confirmation: `verified` — the mail was signed by google.com (DKIM); only then is there a link */
 export interface InboxView { address: string | null; createdAt: string; gmail: { code: string | null; url: string | null; at: string; verified: boolean } | null }
-export interface Overview { configured: boolean; inbox: InboxView | null; canSetup: boolean; canEdit: boolean; summaries: MonthSummary[] }
+/** `canDelete` (2.164.0) — the owner only: "מחיקה" of a file for good */
+export interface Overview { configured: boolean; inbox: InboxView | null; canSetup: boolean; canEdit: boolean; canDelete: boolean; summaries: MonthSummary[] }
 export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
-  configured: j.configured === true, inbox: j.inbox ?? null, canSetup: j.canSetup === true, canEdit: j.canEdit === true, summaries: Array.isArray(j.summaries) ? j.summaries : [],
+  configured: j.configured === true, inbox: j.inbox ?? null, canSetup: j.canSetup === true, canEdit: j.canEdit === true, canDelete: j.canDelete === true,
+  summaries: Array.isArray(j.summaries) ? j.summaries : [],
 }));
 export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[]; links: MailLink[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
   (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage), links: (Array.isArray(j.links) ? j.links : []) as MailLink[] }));
@@ -70,6 +72,10 @@ export const editFile = (id: string, f: EditForm, fields?: readonly EditField[])
 export const hideFile = (id: string, hidden: boolean) =>
   call<MailFile | null>({ method: 'POST', body: { action: 'file.hide', id, hidden } }, (j) => (j.file ? asFile(j.file) : null));
 export const rereadFile = (id: string) => call<MailFile | null>({ method: 'POST', body: { action: 'file.reread', id } }, (j) => (j.file ? asFile(j.file) : null));
+/** 2.164.0 — the owner deletes a file for good (gone from the lists, the sums, the ZIP and the storage; never kept again) */
+export const deleteFile = (id: string) => call<{ id: string }>({ method: 'POST', body: { action: 'file.delete', id } }, (j) => ({ id: String(j.id ?? id) }));
+/** 2.164.0 — "קריאה מחדש של כל החשבוניות" (owner / write): how many were sent */
+export const rereadAllFiles = () => call<{ count: number }>({ method: 'POST', body: { action: 'files.rereadAll' } }, (j) => ({ count: Number(j.count) || 0 }));
 export const fileLink = (id: string) => call<string>({ method: 'POST', body: { action: 'file.open', id } }, (j) => String(j.url ?? ''));
 /** the ZIP of a month (one folder when asked) — a blob, saved by the browser */
 export async function downloadZip(month: string, category: string | null, name: string): Promise<string | null> {

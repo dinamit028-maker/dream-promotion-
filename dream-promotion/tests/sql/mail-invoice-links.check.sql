@@ -81,7 +81,8 @@ drop function public.mail_invoice_link_register(uuid, text, text, text, text, te
   public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
   public.mail_invoice_summary_as(uuid, uuid), public.mail_invoice_same_document(public.mail_invoice_files);
-alter table public.mail_invoice_files drop constraint mail_invoice_files_edited_fields_9800_check;
+alter table public.mail_invoice_files drop constraint if exists mail_invoice_files_edited_fields_9800_check;
+alter table public.mail_invoice_files drop constraint if exists mail_invoice_files_edited_fields_9900_check;   -- 9900 replaced 9800's
 alter table public.mail_invoice_files add constraint mail_invoice_files_edited_fields_check
   check (edited_fields <@ array['category', 'supplier', 'doc_date', 'total_agorot', 'currency']::text[]);
 alter table public.mail_invoice_files drop column source, drop column supplier_tax_id, drop column invoice_number, drop column doc_type,

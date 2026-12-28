@@ -9,10 +9,10 @@ import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkNote, linkStatus,
-  linksToShow, isOwnDocument, type DocStatus, type MailLink,
+  linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
-  downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadFile, retryLink, setupInbox, type InboxView, type Overview,
+  deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, setupInbox, type InboxView, type Overview,
 } from './data';
 
 /**
@@ -46,6 +46,8 @@ const useFlash = () => useContext(FlashCtx);
 
 export { GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH };
 /** a status of a document (Aviv's list) — "דרושה בדיקה ידנית" / "קישור פג תוקף" stand out */
+/** a file's amount on a row ('' when none read) */
+const amountOf = (f: MailFile) => (f.totalAgorot == null ? '' : f.currency === 'ILS' ? ilsAgorot(f.totalAgorot) : `${agorotText(f.totalAgorot)} ${f.currency}`);
 function StatusPill({ s }: { s: DocStatus }) {
   const warn = s === 'review' || s === 'expired';
   return <span data-testid="mail-status" className={cx('inline-flex shrink-0 items-center rounded-full px-2.5 py-0.5 text-xs font-bold', warn ? 'bg-warn/10 text-warn' : s === 'kept' || s === 'downloaded' ? 'bg-ok/10 text-ok' : 'bg-surface-2 text-muted')}>{DOC_STATUS_LABEL[s]}</span>;
@@ -92,8 +94,10 @@ export function MailInvoices() {
       {!ov.configured && <Note tone="warn">קבלת חשבוניות מהמייל עוד לא מחוברת במערכת. כשהיא תחובר — תופיע כאן כתובת להעברה.</Note>}
       {ov.canSetup && ov.configured && <SetupCard inbox={ov.inbox} onChanged={(inbox) => setOv({ ...ov, inbox })} />}
       {month && isMonth(month)
-        ? <MonthView month={month} summary={ov.summaries.find((s) => s.month === month)} canEdit={ov.canEdit} onBack={() => open(null)} onChanged={() => void load()} />
+        ? <MonthView month={month} summary={ov.summaries.find((s) => s.month === month)} canEdit={ov.canEdit} canDelete={ov.canDelete} onBack={() => open(null)} onChanged={() => void load()} />
         : <Months summaries={ov.summaries} onOpen={open} hasInbox={Boolean(ov.inbox)} />}
+      {/* 2.164.0 — low on the screen, the OWNER only (once in 24 hours): the files read before the update (no number, no type) read again */}
+      {!(month && isMonth(month)) && ov.canDelete && ov.summaries.length > 0 && <RereadAll onDone={() => void load()} />}
     </div>
   );
   return (
@@ -108,6 +112,72 @@ export function MailInvoices() {
     </FlashCtx.Provider>
   );
 }
+// ---- 2.164.0: "קריאה מחדש של חשבוניות ישנות" (the owner) --------------------------------------------------------------------------
+function RereadAll({ onDone }: { onDone: () => void }) {
+  const { fail, say } = useFlash();
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const titleId = useId();
+  const run = async () => {
+    setBusy(true);
+    const r = await rereadAllFiles();
+    setBusy(false); setAsking(false);
+    if (!r.ok) { fail(r.error); return; }
+    say(r.data.count === 1 ? 'נשלחה חשבונית אחת לקריאה מחדש' : `נשלחו ${r.data.count} חשבוניות לקריאה מחדש`);
+    onDone();
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="mail-reread-all">
+      <span>חשבוניות שנקראו לפני העדכון בלי מספר חשבונית? אפשר לשלוח אותן לקריאה אוטומטית שוב (פעם ב-24 שעות).</span>
+      <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>קריאה מחדש של חשבוניות ישנות</Button>
+      <Modal open={asking} onClose={() => setAsking(false)} labelledBy={titleId}>
+        <h2 id={titleId} className="text-lg font-bold">קריאה מחדש של חשבוניות ישנות?</h2>
+        <p className="mt-2 text-sm">הקריאה האוטומטית תקרא שוב חשבוניות שנקראו לפני העדכון, כדי למלא מספר חשבונית וסוג מסמך ולזהות כפילויות. זה לוקח זמן — כ-4 חשבוניות כל 2 דקות. ערכים שמילאת ביד לא ישתנו.</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="primary" disabled={busy} onClick={() => void run()}>קריאה מחדש</Button>
+          <Button variant="ghost" onClick={() => setAsking(false)}>ביטול</Button>
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+// ---- 2.164.0: the owner's "מחיקה" — for good, after a question -------------------------------------------------------------------
+function DeleteButton({ file, onDelete, label = 'מחיקה' }: { file: MailFile; onDelete?: (f: MailFile) => void; label?: string }) {
+  if (!onDelete) return null;
+  return <Button size="sm" variant="ghost" className="text-(--danger)" onClick={() => onDelete(file)}>{label}</Button>;
+}
+function DeleteDialog({ file, onClose, onDeleted }: { file: MailFile; onClose: () => void; onDeleted: (f: MailFile) => void }) {
+  const { fail } = useFlash();
+  const [busy, setBusy] = useState(false);
+  const titleId = useId();
+  const run = async () => {
+    setBusy(true);
+    const r = await deleteFile(file.id);
+    setBusy(false);
+    if (!r.ok) { fail(r.error); onClose(); return; }
+    onDeleted(file);
+  };
+  return (
+    <Modal open onClose={onClose} labelledBy={titleId}>
+      <h2 id={titleId} className="text-lg font-bold">למחוק את החשבונית לצמיתות?</h2>
+      <p className="mt-2 text-sm">הקובץ יימחק מהארכיון ומהסיכומים. אם אותו קובץ יגיע שוב במייל — הוא לא ייקלט.</p>
+      {/* which one — two lookalikes differ by the date, the number or the file's name */}
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="mail-delete-which">
+        <dt className="text-muted">ספק</dt><dd className="min-w-0 truncate"><bdi>{file.supplier ?? '—'}</bdi></dd>
+        {amountOf(file) && <><dt className="text-muted">סכום</dt><dd><bdi dir="ltr">{amountOf(file)}</bdi></dd></>}
+        {file.docDate && <><dt className="text-muted">תאריך</dt><dd>{fileDateText(file.docDate, ddmmyyyy)}</dd></>}
+        {file.invoiceNumber && <><dt className="text-muted">מספר חשבונית</dt><dd className="min-w-0 truncate"><bdi dir="ltr">{file.invoiceNumber}</bdi></dd></>}
+        <dt className="text-muted">קובץ</dt><dd className="min-w-0 truncate"><bdi dir="ltr">{file.filename || '—'}</bdi></dd>
+      </dl>
+      <div className="mt-4 flex flex-wrap gap-2">
+        <Button variant="ghost" className="text-(--danger)" disabled={busy} onClick={() => void run()}>מחיקה</Button>
+        <Button variant="ghost" onClick={onClose}>ביטול</Button>
+      </div>
+    </Modal>
+  );
+}
+
 // ---- the address and Gmail's steps (the owner) --------------------------------------------------------------------------------
 function CopyButton({ value, label }: { value: string; label: string }) {
   const [done, setDone] = useState(false);
@@ -379,12 +449,15 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
 const READING_POLL_MS = 20_000;
 const READING_POLLS = 15;
 
-function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; onBack: () => void; onChanged: () => void }) {
+function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { month: string; summary?: MonthSummary; canEdit: boolean; canDelete: boolean; onBack: () => void; onChanged: () => void }) {
   const { fail, say } = useFlash();
   const [data, setData] = useState<{ files: MailFile[]; messages: MailMessage[]; links: MailLink[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<MailFile | null>(null);
   const [zipping, setZipping] = useState<string | null>(null);
+  // 2.164.0: the file the owner asked to delete (the question open); none for anyone else
+  const [deleting, setDeleting] = useState<MailFile | null>(null);
+  const onDelete = canDelete ? setDeleting : undefined;
   const load = useCallback(async () => {
     setError(null);
     const r = await loadMonth(month);
@@ -420,6 +493,22 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
   // 2.163.0: the same document as an older file — apart, out of the sums and the ZIP; the links not downloaded (host only)
   const dups = useMemo(() => (data ? data.files.filter((f) => !f.hidden && f.duplicateOf) : []), [data]);
   const own = useMemo(() => (data ? data.files.filter((f) => !f.hidden && !f.duplicateOf && isOwnDocument(f)) : []), [data]);
+  // 2.164.0 (9900): "ייתכן שזו כפילות" — each with the other file it may be (found among this month's files; none — not loaded)
+  const possible = useMemo(() => (data ? data.files.filter((f) => !f.hidden && !f.duplicateOf && isPossibleDuplicate(f)).map((f) => ({ f, other: possibleDuplicateOf(f, data.files) })) : []), [data]);
+  const deleted = async (f: MailFile) => {
+    setDeleting(null);
+    setData((d) => (d ? { ...d, files: d.files.filter((x) => x.id !== f.id) } : d));
+    say('נמחק');
+    // the database may have changed others (a duplicate of it, a link) — the month and the sums again
+    const r = await loadMonth(month);
+    if (r.ok) setData(r.data);
+    onChanged();
+  };
+  const different = async (f: MailFile) => {
+    const r = await notDuplicate(f.id);
+    if (!r.ok) { fail(r.error); return; }
+    changed(r.data); say('סומן "חשבונית אחרת" — נשארת בתיקייה ובסכומים');
+  };
   const reviewed = async (f: MailFile) => {
     const r = await markReviewed(f.id);
     if (!r.ok) { fail(r.error); return; }
@@ -484,6 +573,10 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
             <section data-testid="mail-reading" aria-label="בקריאה"><Card className="stack-y-2 p-4">
               <h3 className="font-bold">בקריאה… ({reading.length})</h3>
               <p className="text-xs text-muted">הקריאה האוטומטית לוקחת כמה דקות. אחרי שהתאריך שבחשבונית נקרא, הקובץ עובר לחודש של החשבונית ולתיקייה שלו.</p>
+              {/* 2.164.0: "קריאה מחדש של חשבוניות ישנות" — files read before are here again (out of their folders and sums) until read */}
+              {reading.some((f) => f.aiAt) && (
+                <p className="text-xs text-muted" data-testid="mail-reading-again">חלק מהחשבוניות כאן נקראות שוב (קריאה מחדש). עד שהקריאה תסתיים הן לא בתיקיות ולא בסכומים — ואז יחזרו אליהם.</p>
+              )}
               {polls >= READING_POLLS && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <span>הדף הפסיק להתעדכן לבד.</span>
@@ -492,7 +585,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               )}
               {/* still a file of the archive: opened, filled by hand (a person's value wins over the reading — edited_fields) or hidden */}
               <ul className="grid grid-cols-1 gap-2">{reading.map((f) => (
-                <FileItem key={f.id} file={f} reading canEdit={canEdit} onEdit={setEditing} onHide={(x) => void setHidden(x, true)} onReread={(x) => void reread(x)} />
+                <FileItem key={f.id} file={f} reading canEdit={canEdit} onEdit={setEditing} onHide={(x) => void setHidden(x, true)} onReread={(x) => void reread(x)} onDelete={onDelete} />
               ))}</ul>
             </Card></section>
           )}
@@ -516,9 +609,9 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               })}</ul>
             </Card></section>
           )}
-          {!folders.length && !reading.length && !listed.length && !links.length && !own.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
+          {!folders.length && !reading.length && !listed.length && !links.length && !own.length && !dups.length && !hidden.length && <p className="text-sm text-muted">אין קבצים בחודש הזה.</p>}
           {folders.map((g) => <FolderBox key={g.category ?? 'none'} folder={g} canEdit={canEdit} zipping={zipping === (g.category ?? 'none')}
-            onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} onReviewed={(f) => void reviewed(f)} />)}
+            onZip={() => void zip(g.category ?? 'none')} onEdit={setEditing} onHide={(f) => void setHidden(f, true)} onReread={(f) => void reread(f)} onReviewed={(f) => void reviewed(f)} onDelete={onDelete} />)}
           {own.length > 0 && (
             <section data-testid="mail-own" aria-label="מסמכים שהעסק הוציא"><Card className="stack-y-2 p-4">
               <h3 className="font-bold">מסמכים שהעסק הוציא — לבדיקה ({own.length})</h3>
@@ -530,7 +623,35 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
                   <span className="flex flex-wrap gap-2"><StatusPill s="review" /><OpenButton id={f.id} />
                     {canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, true)}>לא הוצאה — הסתרה</Button>}
                     {canEdit && <Button size="sm" variant="ghost" onClick={() => void reviewed(f)}>נבדק — זו הוצאה</Button>}
+                    <DeleteButton file={f} onDelete={onDelete} />
                   </span>
+                </li>
+              ))}</ul>
+            </Card></section>
+          )}
+          {possible.length > 0 && (
+            <section data-testid="mail-possible" aria-label="ייתכן שזו כפילות"><Card className="stack-y-2 p-4">
+              <h3 className="font-bold">ייתכן שזו כפילות ({possible.length})</h3>
+              <p className="text-xs text-muted">אותו ספק ואותו סכום, בהפרש של יום לכל היותר — למשל חשבונית וקבלה על אותה נסיעה, או אותו קובץ שהועבר פעמיים. עד שתחליטו הם נספרים בסכומים.</p>
+              <ul className="grid gap-2 text-sm">{possible.map(({ f, other }) => (
+                <li key={f.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2" data-testid="mail-possible-file">
+                  <div className="flex min-w-0 items-center justify-between gap-2">
+                    <span className="min-w-0 truncate font-semibold"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi></span>
+                    <strong className="shrink-0 tabular-nums"><bdi dir="ltr">{amountOf(f) || '—'}</bdi></strong>
+                  </div>
+                  <span className="block text-xs text-muted">{fileDateText(f.docDate, ddmmyyyy)}{f.invoiceNumber ? <> · <bdi>{f.invoiceNumber}</bdi></> : null}</span>
+                  {other ? (
+                    <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs" data-testid="mail-possible-other">
+                      <span className="min-w-0 truncate">ואולי אותה חשבונית כמו: <bdi>{other.supplier ?? (other.filename || 'קובץ')}</bdi> · {fileDateText(other.docDate, ddmmyyyy)}{other.invoiceNumber ? <> · <bdi>{other.invoiceNumber}</bdi></> : null}</span>
+                      <OpenButton id={other.id} label="פתיחת השנייה" />
+                    </div>
+                  ) : <span className="mt-1 block text-xs text-muted">החשבונית הדומה בחודש אחר — אפשר לפתוח את החודש שלה ולהשוות.</span>}
+                  <div className="mt-1 flex flex-wrap gap-2">
+                    <OpenButton id={f.id} />
+                    {onDelete ? <DeleteButton file={f} onDelete={onDelete} label="זו כפילות — מחיקה" />
+                      : canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, true)}>זו כפילות — הסתרה</Button>}
+                    {canEdit && <Button size="sm" variant="ghost" onClick={() => void different(f)}>זו חשבונית אחרת</Button>}
+                  </div>
                 </li>
               ))}</ul>
             </Card></section>
@@ -542,7 +663,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               <ul className="mt-2 grid gap-2">{dups.map((f) => (
                 <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-testid="mail-duplicate-file">
                   <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi>{f.invoiceNumber ? <> · <bdi>{f.invoiceNumber}</bdi></> : null}</span>
-                  <span className="flex gap-2"><StatusPill s="duplicate" /><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void keepApart(f)}>לא כפילות</Button>}</span>
+                  <span className="flex flex-wrap gap-2"><StatusPill s="duplicate" /><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void keepApart(f)}>לא כפילות</Button>}<DeleteButton file={f} onDelete={onDelete} /></span>
                 </li>
               ))}</ul>
             </details>
@@ -553,7 +674,7 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
               <ul className="mt-2 grid gap-2">{hidden.map((f) => (
                 <li key={f.id} className="flex min-w-0 flex-wrap items-center justify-between gap-2" data-testid="mail-hidden-file">
                   <span className="min-w-0 max-w-full truncate"><bdi>{f.supplier ?? (f.filename || 'קובץ')}</bdi></span>
-                  <span className="flex gap-2"><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, false)}>החזרה לתיקיות</Button>}</span>
+                  <span className="flex flex-wrap gap-2"><OpenButton id={f.id} />{canEdit && <Button size="sm" variant="ghost" onClick={() => void setHidden(f, false)}>החזרה לתיקיות</Button>}<DeleteButton file={f} onDelete={onDelete} /></span>
                 </li>
               ))}</ul>
             </details>
@@ -579,12 +700,13 @@ function MonthView({ month, summary, canEdit, onBack, onChanged }: { month: stri
           )}
         </>
       )}
+      {deleting && <DeleteDialog file={deleting} onClose={() => setDeleting(null)} onDeleted={(f) => void deleted(f)} />}
       {editing && <EditDialog file={editing} onClose={() => setEditing(null)} onSaved={(f) => { setEditing(null); changed(f); say(f && f.month && f.month !== month ? `נשמר — הקובץ עבר ל${monthLabel(f.month)}` : 'נשמר'); }} />}
     </div>
   );
 }
 
-function OpenButton({ id }: { id: string }) {
+function OpenButton({ id, label = 'פתיחה' }: { id: string; label?: string }) {
   const { fail } = useFlash();
   return (
     <Button size="sm" variant="ghost" onClick={async () => {
@@ -592,13 +714,13 @@ function OpenButton({ id }: { id: string }) {
       const w = window.open('', '_blank');
       const r = await fileLink(id);
       if (w && r.ok && r.data) w.location.href = r.data; else { w?.close(); if (!r.ok) fail(r.error); }
-    }}>פתיחה</Button>
+    }}>{label}</Button>
   );
 }
 
-function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread, onReviewed }: {
+function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread, onReviewed, onDelete }: {
   folder: Folder; canEdit: boolean; zipping: boolean; onZip: () => void; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
-  onReviewed: (f: MailFile) => void;
+  onReviewed: (f: MailFile) => void; onDelete?: (f: MailFile) => void;
 }) {
   return (
     <details className="rounded-2xl border border-line bg-surface p-3" open>
@@ -607,7 +729,7 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread, 
         <strong className="tabular-nums">{ilsAgorot(folder.totalAgorot)}{folder.otherCurrency ? <span className="text-xs font-normal text-muted"> + {folder.otherCurrency} במטבע אחר</span> : null}</strong>
       </summary>
       <ul className="mt-2 grid grid-cols-1 gap-2">
-        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} onReviewed={onReviewed} />)}
+        {folder.files.map((f) => <FileItem key={f.id} file={f} canEdit={canEdit} onEdit={onEdit} onHide={onHide} onReread={onReread} onReviewed={onReviewed} onDelete={onDelete} />)}
       </ul>
       <div className="mt-2"><Button size="sm" variant="ghost" disabled={zipping} onClick={onZip}><DownloadSimple aria-hidden />{zipping ? 'מכין…' : 'הורדת התיקייה'}</Button></div>
     </details>
@@ -615,9 +737,10 @@ function FolderBox({ folder, canEdit, zipping, onZip, onEdit, onHide, onReread, 
 }
 
 /** one file — in a folder, or in "בקריאה…" (`reading`: no amount and no "הערכה" — nothing is read yet; what a person typed is shown) */
-function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onReviewed }: {
+/** `onDelete` — the owner only (2.164.0): "מחיקה" for good, after a question */
+function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onReviewed, onDelete }: {
   file: MailFile; reading?: boolean; canEdit: boolean; onEdit: (f: MailFile) => void; onHide: (f: MailFile) => void; onReread: (f: MailFile) => void;
-  onReviewed?: (f: MailFile) => void;
+  onReviewed?: (f: MailFile) => void; onDelete?: (f: MailFile) => void;
 }) {
   return (
           <li className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2 text-sm" data-testid="mail-file">
@@ -646,6 +769,7 @@ function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onRevie
               {canEdit && canReread(f) && <Button size="sm" variant="ghost" onClick={() => onReread(f)}>קריאה מחדש</Button>}
               {canEdit && f.reviewReason && onReviewed && <Button size="sm" variant="ghost" onClick={() => onReviewed(f)}>נבדק</Button>}
               {canEdit && <Button size="sm" variant="ghost" onClick={() => { if (confirm('לסמן שזו לא חשבונית? הקובץ יוסתר מהתיקיות, מההורדה ומהגרף (אפשר להחזיר).')) onHide(f); }}>לא חשבונית</Button>}
+              <DeleteButton file={f} onDelete={onDelete} />
             </div>
           </li>
   );

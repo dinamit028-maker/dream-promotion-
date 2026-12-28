@@ -618,12 +618,14 @@ create temp table mi_before as
   union all select 'inboxes', to_jsonb(x) from public.mail_invoice_inboxes x
   union all select 'messages', to_jsonb(x) from public.mail_invoice_messages x
   union all select 'files', to_jsonb(x) from public.mail_invoice_files x;
--- the live order: 9600, then 9700, then 9800 (mail_invoice_summary_as's columns changed — 9600 again first needs it removed;
--- 9800 removes the old register / AI answer 9600 makes again: the headers of 9700 and 9800). In this transaction, rolled back.
+-- the live order: 9600, then 9700, then 9800, then 9900 (mail_invoice_summary_as's columns changed — 9600 again first needs it
+-- removed; 9800 removes the old register / AI answer 9600 makes again: the headers of 9700 and 9800; 9900 brings back its
+-- register / ai_finish / edit_as / same_document over 9800's). In this transaction, rolled back.
 drop function public.mail_invoice_summary_as(uuid, uuid);
 \i supabase/migrations/20261228009600_mail_invoices.sql
 \i supabase/migrations/20261228009700_mail_invoices_utilities.sql
 \i supabase/migrations/20261228009800_mail_invoice_links.sql
+\i supabase/migrations/20261228009900_mail_invoice_delete.sql
 select pg_temp.check((select count(*) from mi_before) = (select count(*) from (
     select to_jsonb(x) j from public.backup_files x union all select to_jsonb(x) from public.mail_invoice_inboxes x
     union all select to_jsonb(x) from public.mail_invoice_messages x union all select to_jsonb(x) from public.mail_invoice_files x) s)
@@ -636,11 +638,11 @@ select pg_temp.check(not exists (select 1 from pg_constraint where conrelid = 'p
   '9200''s check of five buckets replaced by the check of six (validated over the rows there)');
 select pg_temp.refused_with(format('insert into public.backup_files (business_id, source_bucket, source_name, source_id, object_path) values (%L, ''store-media'', %L, gen_random_uuid(), ''mi-test/c.enc'')',
   :'A', :'A' || '/x/y.webp'), 'backup_files_source_bucket_9600_check', 'a bucket that is not backed up is still refused');
-select pg_temp.check((select count(*) = 35 from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%' and p.policyname not like '%\_owner\_only')
+select pg_temp.check((select count(*) = 51 from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%' and p.policyname not like '%\_owner\_only')
   and (select count(*) = count(distinct (p.tablename, p.policyname)) from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%')
   and not exists (select 1 from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname like 'mail\_invoice\_%'
                     and (not c.relrowsecurity or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname
                                                                 and p.policyname = c.relname || '_business_gate'))),
-  'no policy twice (every mail_invoice_ table: 9 of 9600 each, 8 restrictive of the links, the owner''s); every one with RLS and a business gate');
+  'no policy twice (every mail_invoice_ table: 9 of 9600 each, 8 restrictive of the links, 8 restrictive each of the deleted and the re-read runs (9900), the owner''s); every one with RLS and a business gate');
 
 rollback;
