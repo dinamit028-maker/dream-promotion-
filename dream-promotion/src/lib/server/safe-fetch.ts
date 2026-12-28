@@ -245,7 +245,16 @@ async function assertPublic(raw: string, lookupAll: LookupAll): Promise<{ u: URL
   return { u, pinned: addrs };
 }
 
-export async function safeFetchPublic(raw: string, opts: { maxBytes: number; timeoutMs: number; headers?: Record<string, string>; accept?: string },
+/** a hop refused by the caller's own list of hosts (safeFetchPublic's `hostAllowed`) — `host` is the hop's */
+export class HostNotAllowedError extends BlockedUrlError {
+  constructor(readonly host: string) { super(`host off the list: ${host}`); this.name = 'HostNotAllowedError'; }
+}
+/**
+ * `hostAllowed` (2.163.0, optional): the caller's own list — every hop (the first and each redirect) must pass it, before it is
+ * looked up or fetched (HostNotAllowedError); without it, as before.
+ */
+export async function safeFetchPublic(raw: string, opts: { maxBytes: number; timeoutMs: number; headers?: Record<string, string>; accept?: string;
+  hostAllowed?: (host: string) => boolean },
   deps: PublicFetchDeps = {}): Promise<PublicResponse> {
   const lookupAll = deps.lookup ?? defaultLookup, request = deps.request ?? defaultRequest;
   const ctrl = new AbortController();
@@ -257,6 +266,14 @@ export async function safeFetchPublic(raw: string, opts: { maxBytes: number; tim
   try {
     let url = raw;
     for (let hop = 0; hop < 4; hop++) {
+      if (opts.hostAllowed) {
+        let host = '';
+        let proto = '';
+        try { const x = new URL(url); proto = x.protocol; host = x.hostname.replace(/^\[|\]$/g, '').toLowerCase().replace(/\.$/, ''); } catch { throw new BlockedUrlError('invalid url'); }
+        // a hop to http is "not https" before it is "off the list" (the caller tells them apart)
+        if (proto !== 'https:') throw new BlockedUrlError('only https is allowed');
+        if (!opts.hostAllowed(host)) throw new HostNotAllowedError(host);
+      }
       const { u, pinned } = await assertPublic(url, lookupAll);
       const res = await request(u, { headers, signal: ctrl.signal, pinned });
       if (res.status >= 300 && res.status < 400 && res.status !== 304) {

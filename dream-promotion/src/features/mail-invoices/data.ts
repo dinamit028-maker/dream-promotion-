@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { authHeaders } from '@/lib/services/http';
-import type { EditField, EditForm, MailFile, MailMessage, MonthSummary } from './mail-invoices';
+import type { EditField, EditForm, MailFile, MailLink, MailMessage, MonthSummary } from './mail-invoices';
 /** the server sends files and mails already in the screen's shape (toMailFile / toMailMessage on the server — never the storage path) */
 const asFile = (x: unknown) => x as MailFile;
 const asMessage = (x: unknown) => x as MailMessage;
@@ -55,8 +55,14 @@ export interface Overview { configured: boolean; inbox: InboxView | null; canSet
 export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
   configured: j.configured === true, inbox: j.inbox ?? null, canSetup: j.canSetup === true, canEdit: j.canEdit === true, summaries: Array.isArray(j.summaries) ? j.summaries : [],
 }));
-export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
-  (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage) }));
+export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[]; links: MailLink[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
+  (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage), links: (Array.isArray(j.links) ? j.links : []) as MailLink[] }));
+/** 2.163.0 — "נסה שוב" of a link (the same row back to the queue — never a new one) */
+export const retryLink = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'link.retry', id } }, (j) => ({ status: String(j.link?.status ?? '') }));
+/** "לא כפילות" — a person decides it is another document (never marked again) */
+/** "נבדק" — the reason to check cleared (an own document: "זו כן הוצאה" — then in the sums) */
+export const markReviewed = (id: string) => call<MailFile | null>({ method: 'POST', body: { action: 'file.reviewed', id } }, (j) => (j.file ? asFile(j.file) : null));
+export const notDuplicate = (id: string) => call<MailFile | null>({ method: 'POST', body: { action: 'file.notDuplicate', id } }, (j) => (j.file ? asFile(j.file) : null));
 export const setupInbox = (replace: boolean) => call<InboxView | null>({ method: 'POST', body: { action: replace ? 'inbox.replace' : 'inbox.open' } }, (j) => j.inbox ?? null);
 /** `fields` — a file that was "בקריאה…" when the form opened: only the fields the person changed (no confirm) */
 export const editFile = (id: string, f: EditForm, fields?: readonly EditField[]) =>

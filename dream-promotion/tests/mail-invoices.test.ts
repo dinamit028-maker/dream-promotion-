@@ -255,9 +255,9 @@ test('the AI\'s values: from sanitizeExtraction\'s fields; our category obvious 
   assert.equal(suggestedCategory('materials', 'renovation'), 'renovation', 'not obvious — the model\'s pick of our list');
   assert.equal(suggestedCategory('rent', 'nonsense'), null);
   assert.deepEqual(aiValues({ supplierName: 'ספק בדיקה', docDate: '2026-12-01', total: 19.99, category: 'office' }, { currency: 'usd', mailCategory: 'business' }),
-    { supplier: 'ספק בדיקה', doc_date: '2026-12-01', total_agorot: 1999, currency: 'USD', category: 'business' });
+    { supplier: 'ספק בדיקה', doc_date: '2026-12-01', total_agorot: 1999, currency: 'USD', category: 'business', supplier_tax_id: null, invoice_number: null, doc_type: null, before_vat_agorot: null, vat_agorot: null });
   // pilot (27.12.2026 — a gas bill read with no category): a reading always gives one of ours — "other" when the model chose none
-  assert.deepEqual(aiValues({}, { currency: 'shekel', mailCategory: null }), { supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', category: 'other' });
+  assert.deepEqual(aiValues({}, { currency: 'shekel', mailCategory: null }), { supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', category: 'other', supplier_tax_id: null, invoice_number: null, doc_type: null, before_vat_agorot: null, vat_agorot: null });
   assert.equal(aiValues({ category: 'rent' }, { mailCategory: 'nonsense' }).category, 'other');
   assert.equal(aiValues({ category: 'rent' }, { mailCategory: 'cleaning' }).category, 'cleaning');
 });

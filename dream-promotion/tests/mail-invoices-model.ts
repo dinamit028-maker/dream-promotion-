@@ -15,7 +15,12 @@ export type Answer = { data: any; error: { code: string; message: string } | nul
 
 const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
 /** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
-export const mailModel = { v9700: true };
+/** v9700 / v9800 — the migrations modelled (9800: links, the document's identity, one invoice once) */
+export const mailModel = { v9700: true, v9800: true };
+const DOC_TYPES = ['tax_invoice', 'tax_invoice_receipt', 'receipt', 'invoice', 'credit_note', 'proforma', 'other'];
+/** expense_norm_supplier / expense_norm_number (4400) */
+const normSup = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, '');
+const normNum = (x: unknown) => { const y = String(x ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, ''); return y ? y.replace(/^0+/, '') || '0' : ''; };
 const TYPES = ['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/heic'];
 const ok = (data: any): Answer => ({ data, error: null });
 const no = (code: string, message: string): Answer => ({ data: null, error: { code, message } });
@@ -27,7 +32,7 @@ const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u00
 let seq = 0;
 const code10 = () => { let c = ''; while (c.length < 10) c += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]; return c; };
 
-export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress)$/;
+export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress|link_register|links_claim|link_finish|links_as|link_retry_as)$/;
 
 export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now()): Answer {
   const iso = () => new Date(now()).toISOString();
@@ -128,6 +133,88 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       return ok({ id: m.id, bulk_done: m.bulk_done ?? 0, bulk_files: m.bulk_files ?? 0, bulk_duplicates: m.bulk_duplicates ?? 0, retry_attempts: m.retry_attempts ?? 0, advanced: moved,
         skipped_files: m.skipped_files ?? 0 });
     }
+    // ---- 9800: the links (the url — the server only) ----------------------------------------------------------------------
+    case 'mail_invoice_link_register': {
+      if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_link_register');
+      const st = a.p_status ?? 'pending', u = String(a.p_url ?? '').trim();
+      if (!['pending', 'blocked', 'needs_review'].includes(st)) return no('22023', 'mail_link: status');
+      if (u.length < 12 || u.length > 2048 || !/^https:\/\//.test(u) || /[\s\u0000-\u001f]/.test(u)) return no('22023', 'mail_link: url');
+      const h = (/^https:\/\/([^/:?#@]+)(?:[:/?#]|$)/.exec(u)?.[1] ?? '').toLowerCase();
+      if (!h || /^https:\/\/[^/?#]*@/.test(u) || h !== String(a.p_host ?? '').trim().toLowerCase()) return no('22023', 'mail_link: host');
+      if (/^[0-9.]+$/.test(h) || !h.includes('.')) return no('22023', 'mail_link: host by name');
+      const v = String(a.p_vendor ?? '').trim().toLowerCase() || 'generic';
+      if (!/^[a-z0-9_]{1,30}$/.test(v)) return no('22023', 'mail_link: vendor');
+      const why = clean(a.p_reason, 200) || null;                          // 9800 (review round): why — kept on the row
+      const m = msgs().find((x) => x.id === a.p_message);
+      if (!m) return no('P0002', 'mail_message: no such mail');
+      const links = t(tb, 'mail_invoice_links');
+      const l0 = links.find((x) => x.message_id === m.id && x.url === u);
+      if (l0) return ok({ id: l0.id, status: l0.status, reason: l0.reason, vendor: l0.vendor, host: l0.host, attempts: l0.attempts, created: false });
+      if ((m.status === 'failed' && m.reason === 'limit') || links.filter((x) => x.message_id === m.id).length >= 50) return ok({ id: null, status: 'limit', created: false });
+      const l = { id: randomUUID(), business_id: m.business_id, message_id: m.id, url: u, host: h, vendor: v, status: st, reason: why, attempts: 0, not_ready_count: 0, next_try_at: null, file_id: null,
+        processing_until: null, created_at: new Date(now() + ++seq).toISOString(), updated_at: iso() };
+      links.push(l);
+      return ok({ id: l.id, status: l.status, reason: l.reason, vendor: l.vendor, host: l.host, attempts: 0, created: true });
+    }
+    case 'mail_invoice_links_claim': {
+      if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_links_claim');
+      const lim = Number(a.p_limit ?? 5);
+      if (!(lim >= 1 && lim <= 20)) return no('22023', 'mail_link: limit');
+      const links = t(tb, 'mail_invoice_links');
+      for (const l of links) if (l.status === 'downloading' && l.processing_until <= iso() && l.attempts >= 3) Object.assign(l, { status: 'failed', reason: 'attempts', processing_until: null });
+      const picked = links.filter((l) => l.attempts < 3 && active(l.business_id)
+        && ((l.status === 'pending' && (!l.next_try_at || l.next_try_at <= iso())) || (l.status === 'downloading' && l.processing_until <= iso())))
+        .sort((x, y) => x.created_at.localeCompare(y.created_at)).slice(0, lim);
+      for (const l of picked) Object.assign(l, { status: 'downloading', reason: null, processing_until: new Date(now() + 120_000).toISOString(), attempts: l.attempts + 1, next_try_at: null });
+      return ok(picked.map((l) => ({ id: l.id, business_id: l.business_id, message_id: l.message_id, url: l.url, host: l.host, vendor: l.vendor, attempt: l.attempts })));
+    }
+    case 'mail_invoice_link_finish': {
+      if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_link_finish');
+      const st = a.p_status, r = String(a.p_reason ?? '').trim() || null;
+      if (!['pending', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed'].includes(st)) return no('22023', 'mail_link: status');
+      if (r && !/^[a-z0-9_]{1,40}$/.test(r)) return no('22023', 'mail_link: reason');
+      if (['downloaded', 'duplicate'].includes(st) && !a.p_file) return no('22023', 'mail_link: file');
+      const l = t(tb, 'mail_invoice_links').find((x) => x.id === a.p_link);
+      if (!l) return no('P0002', 'mail_link: no such link');
+      if (a.p_file && !files().some((f) => f.id === a.p_file && f.business_id === l.business_id)) return refuse;
+      if (a.p_retry_at != null && st !== 'pending') return no('22023', 'mail_link: a retry time is for pending only');
+      if (!['pending', 'downloading'].includes(l.status)) return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, next_try_at: l.next_try_at, not_ready: false, changed: false });
+      // pending + p_retry_at: "not ready yet" — back at that time, the attempt NOT counted (12 times, within 24 hours of the row);
+      // a pending counted (or past those) with 3 attempts spent — failed / 'attempts' (never stuck)
+      let status = st, reason = r, att = l.attempts, nt: string | null = null, nr = false;
+      if (st === 'pending') {
+        if (a.p_retry_at != null) {
+          const created = Date.parse(l.created_at);
+          nr = (l.not_ready_count ?? 0) < 12 && now() < created + 24 * 3_600_000;
+          let t = Math.min(Math.max(Date.parse(a.p_retry_at), now()), now() + 6 * 3_600_000);
+          if (nr) { t = Math.min(t, created + 24 * 3_600_000); if (l.status === 'downloading') att = Math.max(att - 1, 0); }
+          nt = new Date(t).toISOString();
+        }
+        if (!nr && att >= 3) { status = 'failed'; reason = reason ?? 'attempts'; nt = null; }
+      }
+      Object.assign(l, { status, reason, attempts: att, processing_until: null, next_try_at: status === 'pending' ? nt : null,
+        not_ready_count: (l.not_ready_count ?? 0) + (nr ? 1 : 0), file_id: ['downloaded', 'duplicate'].includes(status) ? a.p_file : l.file_id, updated_at: iso() });
+      return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, next_try_at: l.next_try_at, not_ready: nr, changed: true });
+    }
+    case 'mail_invoice_links_as': {
+      if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_links_as');
+      if (!role(a.p_user, a.p_business)) return refuse;
+      if (a.p_month != null && !/^\d{4}-(0[1-9]|1[0-2])$/.test(a.p_month)) return no('22023', 'mail_link: month');
+      return ok(t(tb, 'mail_invoice_links').filter((l) => l.business_id === a.p_business
+        && (a.p_month == null || ilMonth(msgs().find((m) => m.id === l.message_id)?.received_at ?? l.created_at) === a.p_month))
+        .sort((x, y) => y.created_at.localeCompare(x.created_at)).slice(0, 500)
+        .map((l) => ({ id: l.id, message_id: l.message_id, host: l.host, vendor: l.vendor, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, created_at: l.created_at })));
+    }
+    case 'mail_invoice_link_retry_as': {
+      if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_link_retry_as');
+      const r = role(a.p_user, a.p_business);
+      if (!r || r === 'read') return refuse;
+      const l = t(tb, 'mail_invoice_links').find((x) => x.id === a.p_link && x.business_id === a.p_business);
+      if (!l) return refuse;
+      const ch = ['failed', 'expired', 'needs_review'].includes(l.status);
+      if (ch) Object.assign(l, { status: 'pending', reason: null, attempts: 0, processing_until: null, next_try_at: null, not_ready_count: 0 });
+      return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, changed: ch });
+    }
     case 'mail_invoice_message_finish': {
       const r = String(a.p_reason ?? '').trim() || null;
       if (!['received', 'no_file', 'failed'].includes(a.p_status)) return no('22023', 'mail_message: status');
@@ -163,7 +250,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!role(a.p_user, a.p_business)) return refuse;
       const mine = files().filter((f) => f.business_id === a.p_business);
       const fk = new Map<string, Row>();
-      for (const f of mine.filter((x) => !x.hidden)) {
+      for (const f of mine.filter((x) => !x.hidden && !(mailModel.v9800 && (x.duplicate_of || x.review_reason === 'own_document')))) {
         const k = `${f.month}|${f.category ?? ''}`;
         const r = fk.get(k) ?? { month: f.month, category: f.category ?? null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) };
         r.files++; if (f.currency === 'ILS') r.total_agorot += f.total_agorot ?? 0; else r.foreign_files++;
@@ -173,17 +260,25 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         } else if (!f.edited_fields.length) r.estimates++;
         fk.set(k, r);
       }
-      const per = new Map<string, { h: number; n: number; fl: number }>();
-      const at = (mo: string) => { const x = per.get(mo) ?? { h: 0, n: 0, fl: 0 }; per.set(mo, x); return x; };
+      const per = new Map<string, { h: number; n: number; fl: number; rv: number; dd: number }>();
+      const at = (mo: string) => { const x = per.get(mo) ?? { h: 0, n: 0, fl: 0, rv: 0, dd: 0 }; per.set(mo, x); return x; };
       for (const f of mine.filter((x) => x.hidden)) at(f.month).h++;
+      if (mailModel.v9800) {
+        for (const f of mine.filter((x) => !x.hidden && x.duplicate_of)) at(f.month).dd++;
+        for (const f of mine.filter((x) => !x.hidden && !x.duplicate_of && x.review_reason)) at(f.month).rv++;
+        for (const l of t(tb, 'mail_invoice_links').filter((x) => x.business_id === a.p_business && ['needs_review', 'expired', 'failed', 'blocked'].includes(x.status))) {
+          const m = msgs().find((x) => x.id === l.message_id);
+          if (m) at(ilMonth(m.received_at)).rv++;
+        }
+      }
       for (const m of msgs().filter((x) => x.business_id === a.p_business && !(mailModel.v9700 && x.reason === 'gmail'))) { if (m.status === 'no_file') at(ilMonth(m.received_at)).n++; if (m.status === 'failed') at(ilMonth(m.received_at)).fl++; }
       const months = [...new Set([...[...fk.values()].map((r) => r.month), ...per.keys()])].sort().reverse();
       const out: Row[] = [];
       for (const mo of months) {
-        const p = per.get(mo) ?? { h: 0, n: 0, fl: 0 };
+        const p = per.get(mo) ?? { h: 0, n: 0, fl: 0, rv: 0, dd: 0 };
         const rows = [...fk.values()].filter((r) => r.month === mo);
         for (const r of rows.length ? rows : [{ month: mo, category: null, files: 0, total_agorot: 0, estimates: 0, foreign_files: 0, ...(mailModel.v9700 ? { pending_files: 0 } : {}) }]) {
-          out.push({ ...r, hidden_files: p.h, no_file_messages: p.n, failed_messages: p.fl });
+          out.push({ ...r, hidden_files: p.h, no_file_messages: p.n, failed_messages: p.fl, ...(mailModel.v9800 ? { review_files: p.rv, duplicate_files: p.dd } : {}) });
         }
       }
       return ok(out);
@@ -197,8 +292,14 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!/^[0-9a-f]{64}$/.test(sha)) return no('22023', 'mail_file: sha256');
       if (!TYPES.includes(ct)) return no('22023', 'mail_file: type');
       if (!(a.p_size >= 1 && a.p_size <= 15728640)) return no('22023', 'mail_file: size');
+      const src = a.p_source ?? 'attachment';
+      if (mailModel.v9800 && !['attachment', 'eml', 'link', 'raw'].includes(src)) return no('22023', 'mail_file: source');
+      if (!mailModel.v9800 && 'p_source' in a) return no('PGRST202', 'Could not find the function public.mail_invoice_file_register');
       const re = new RegExp(`^${m.business_id}/[0-9]{4}-(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(pdf|jpg|jpeg|png|webp|heic)$`);
       if (!re.test(String(a.p_storage_path ?? ''))) return no('22023', 'mail_file: the path');
+      const att = String(a.p_provider_attachment_id ?? '').trim() || null;
+      const fa = att ? files().find((x) => x.message_id === m.id && x.provider_attachment_id === att) : null;
+      if (fa) return ok({ id: fa.id, status: 'stored', created: false });
       const f0 = files().find((x) => x.business_id === m.business_id && x.sha256 === sha);
       if (f0) {
         if (f0.message_id === m.id) return ok({ id: f0.id, status: 'stored', created: false });
@@ -212,6 +313,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       const f = { id: randomUUID(), business_id: m.business_id, message_id: m.id, storage_path: a.p_storage_path, filename: clean(a.p_filename, 255), content_type: ct,
         size: a.p_size, sha256: sha, provider_attachment_id: a.p_provider_attachment_id ?? null, month: ilMonth(m.received_at), category: null, supplier: null, doc_date: null, total_agorot: null, currency: 'ILS', ai_status: 'pending',
         ai_at: null, ai_lease_until: null, ai_attempts: 0, ai_error: null, edited_by: null, edited_at: null, edited_fields: [] as string[], hidden: false,
+        ...(mailModel.v9800 ? { source: src, supplier_tax_id: null, invoice_number: null, doc_type: null, amount_before_vat_agorot: null, vat_agorot: null, duplicate_of: null, review_reason: null } : {}),
         created_at: new Date(now() + ++seq).toISOString() };
       files().push(f); count(m);
       if (mailModel.v9700) m.retry_attempts = 0;                       // 9700: a new file is progress — the timer's tries start again
@@ -232,12 +334,29 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!['done', 'failed', 'skipped_quota'].includes(a.p_status)) return no('22023', 'mail_ai: status');
       const f = files().find((x) => x.id === a.p_file);
       if (!f) return no('P0002', 'mail_file: no such file');
+      const NEW = ['p_supplier_tax_id', 'p_invoice_number', 'p_doc_type', 'p_before_vat_agorot', 'p_vat_agorot'];
+      if (!mailModel.v9800 && NEW.some((k) => k in a)) return no('PGRST202', 'Could not find the function public.mail_invoice_file_ai_finish');
+      const out = () => ok({ id: f.id, changed: true, ai_status: f.ai_status, ...(mailModel.v9800 ? { duplicate_of: f.duplicate_of, review_reason: f.review_reason } : {}) });
       if (f.ai_status !== 'pending') return ok({ id: f.id, changed: false, ai_status: f.ai_status });
-      if (a.p_status !== 'done') { Object.assign(f, { ai_status: a.p_status, ai_at: iso(), ai_lease_until: null, ai_error: clean(a.p_error, 200) || null }); return ok({ id: f.id, changed: true, ai_status: a.p_status }); }
+      if (a.p_status !== 'done') { Object.assign(f, { ai_status: a.p_status, ai_at: iso(), ai_lease_until: null, ai_error: clean(a.p_error, 200) || null }); return out(); }
       const e: string[] = f.edited_fields;
       const sup = clean(a.p_supplier, 120) || null;
       let d: string | null = a.p_doc_date ?? null;
-      if (d && (d < '2000-01-01' || d > ilDay(now() + 366 * 864e5))) d = null;
+      if (mailModel.v9800) {
+        // 9800: a date before 2015 or more than a year ahead — not kept, review 'doc_date_out_of_range' (a later good date clears it)
+        let rr = f.review_reason;
+        if (d && (d < '2015-01-01' || d > ilDay(now() + 365 * 864e5))) { rr = 'doc_date_out_of_range'; d = null; } else if (d && rr === 'doc_date_out_of_range') rr = null;
+        if (!e.includes('doc_date')) f.review_reason = rr;
+        const tax = String(a.p_supplier_tax_id ?? '').replace(/\D/g, '');
+        const num = clean(a.p_invoice_number, 40) || null;
+        const dt = DOC_TYPES.includes(String(a.p_doc_type ?? '').toLowerCase()) ? String(a.p_doc_type).toLowerCase() : null;
+        if (!e.includes('supplier_tax_id') && /^\d{9}$/.test(tax)) f.supplier_tax_id = tax;
+        if (!e.includes('invoice_number') && num) f.invoice_number = num;
+        if (!e.includes('doc_type') && dt) f.doc_type = dt;
+        for (const [k, col] of [['p_before_vat_agorot', 'amount_before_vat_agorot'], ['p_vat_agorot', 'vat_agorot']] as const) {
+          if (!e.includes(col) && a[k] != null && Math.abs(a[k]) <= 1e10) f[col] = a[k];
+        }
+      } else if (d && (d < '2000-01-01' || d > ilDay(now() + 366 * 864e5))) d = null;
       const cur = /^[A-Z]{3}$/.test(String(a.p_currency ?? '').trim().toUpperCase()) ? String(a.p_currency).trim().toUpperCase() : null;
       if (!e.includes('supplier')) f.supplier = sup ?? f.supplier;
       if (!e.includes('doc_date') && d) { f.doc_date = d; f.month = d.slice(0, 7); }
@@ -245,7 +364,23 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!e.includes('currency')) f.currency = cur ?? f.currency;
       if (!e.includes('category') && CATS.includes(a.p_category)) f.category = a.p_category;
       Object.assign(f, { ai_status: 'done', ai_at: iso(), ai_lease_until: null, ai_error: null });
-      return ok({ id: f.id, changed: true, ai_status: 'done' });
+      // 9800: the business's own document (its tax id — register_settings.dealer_number / company_number)
+      if (mailModel.v9800 && f.supplier_tax_id && !f.edited_fields.includes('supplier_tax_id')
+        && t(tb, 'register_settings').some((r) => r.business_id === f.business_id && [r.dealer_number, r.company_number].filter(Boolean).includes(f.supplier_tax_id))) f.review_reason = 'own_document';
+      if (mailModel.v9800 && !f.hidden && !f.duplicate_of && !f.edited_fields.includes('duplicate_of') && f.review_reason !== 'own_document') {
+        // mail_invoice_same_document: the oldest visible original of the business with the same document
+        const same = (o: Row) => o.business_id === f.business_id && o.id !== f.id && !o.hidden && !o.duplicate_of && !o.edited_fields.includes('duplicate_of') && o.review_reason !== 'own_document'
+          && f.invoice_number && o.invoice_number && normNum(o.invoice_number) === normNum(f.invoice_number) && normNum(f.invoice_number) !== ''
+          && ((f.supplier_tax_id && o.supplier_tax_id && o.supplier_tax_id === f.supplier_tax_id && f.doc_type && o.doc_type === f.doc_type)
+            || ((!f.supplier_tax_id || !o.supplier_tax_id) && f.supplier && o.supplier && normSup(f.supplier) !== '' && normSup(o.supplier) === normSup(f.supplier)
+              && f.doc_date && o.doc_date === f.doc_date && f.total_agorot != null && o.total_agorot === f.total_agorot));
+        const o = files().filter(same).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+        if (o) {
+          if (o.created_at < f.created_at || (o.created_at === f.created_at && o.id < f.id)) f.duplicate_of = o.id;
+          else { o.duplicate_of = f.id; for (const x of files()) if (x.duplicate_of === o.id && x.business_id === f.business_id) x.duplicate_of = f.id; }
+        }
+      }
+      return out();
     }
     case 'mail_invoice_file_edit_as': {
       const r = role(a.p_user, a.p_business);
@@ -265,7 +400,19 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
           if (v !== null && !(typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1e10)) return no('22023', 'mail_edit: total_agorot'); next.total_agorot = v; e.add(k);
         } else if (k === 'currency') { if (typeof v !== 'string' || !/^[A-Z]{3}$/.test(v.toUpperCase())) return no('22023', 'mail_edit: currency'); next.currency = v.toUpperCase(); e.add(k); }
         else if (k === 'hidden') { if (typeof v !== 'boolean') return no('22023', 'mail_edit: hidden'); next.hidden = v; }
-        else if (k === 'confirm') { if (v !== true) return no('22023', 'mail_edit: confirm'); for (const x of ['category', 'supplier', 'doc_date', 'total_agorot', 'currency']) e.add(x); }
+        else if (k === 'confirm') { if (v !== true) return no('22023', 'mail_edit: confirm'); for (const x of ['category', 'supplier', 'doc_date', 'total_agorot', 'currency', ...(mailModel.v9800 ? ['supplier_tax_id', 'invoice_number', 'doc_type', 'amount_before_vat_agorot', 'vat_agorot'] : [])]) e.add(x); }
+        else if (mailModel.v9800 && k === 'supplier_tax_id') { const d = String(v ?? '').replace(/\D/g, ''); if (v !== null && !(typeof v === 'string' && /^[0-9 -]+$/.test(v) && d.length === 9)) return no('22023', 'mail_edit: supplier_tax_id'); next.supplier_tax_id = v === null ? null : d; e.add(k); }
+        else if (mailModel.v9800 && k === 'invoice_number') { if (v !== null && typeof v !== 'string') return no('22023', 'mail_edit: invoice_number'); next.invoice_number = clean(v, 40) || null; e.add(k); }
+        else if (mailModel.v9800 && k === 'doc_type') { if (v !== null && !DOC_TYPES.includes(v as string)) return no('22023', 'mail_edit: doc_type'); next.doc_type = v; e.add(k); }
+        else if (mailModel.v9800 && (k === 'amount_before_vat_agorot' || k === 'vat_agorot')) { if (v !== null && !(typeof v === 'number' && Number.isInteger(v) && Math.abs(v) <= 1e10)) return no('22023', `mail_edit: ${k}`); next[k] = v; e.add(k); }
+        else if (mailModel.v9800 && k === 'duplicate_of') {
+          if (v !== null) {
+            const o = files().find((x) => x.id === v && x.business_id === a.p_business && !x.duplicate_of && !x.hidden);
+            if (!o || v === f.id) return no('22023', 'mail_edit: duplicate_of is a visible original of this business');
+            if (files().some((x) => x.duplicate_of === f.id)) return no('22023', 'mail_edit: other files are duplicates of this one');
+          }
+          next.duplicate_of = v; e.add(k);
+        } else if (mailModel.v9800 && k === 'reviewed') { if (v !== true) return no('22023', 'mail_edit: reviewed'); next.review_reason = null; }
         else return no('22023', `mail_edit: unknown field ${k}`);
       }
       Object.assign(f, next, { edited_fields: [...e].sort(), edited_by: a.p_user, edited_at: iso() });
