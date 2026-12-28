@@ -523,8 +523,12 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
     say('נשלח להורדה שוב — זה לוקח כמה דקות');
     void refresh();
   };
+  const [approving, setApproving] = useState<string | null>(null);
   const approve = async (l: MailLink) => {
+    if (approving) return;
+    setApproving(l.id);
     const r = await approveLink(l.id);
+    setApproving(null);
     if (!r.ok) { fail(r.error); return; }
     say('אושר — החשבונית תורד ותיקרא בדקות הקרובות');
     void refresh();
@@ -613,7 +617,7 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
                     {canDelete && linkCanApprove(l) && l.confirmedHost && (
                       <div className="mt-1 stack-y-1" data-testid="mail-link-approve">
                         <p className="text-xs text-muted">אם בדקתם במייל המקורי שהחשבונית באמת מהספק הזה — אפשר לאשר, והמערכת תוריד אותה מהאתר של הספק ותבדוק אותה כמו כל חשבונית.</p>
-                        <Button size="sm" variant="primary" onClick={() => void approve(l)}>הורדת החשבונית</Button>
+                        <Button size="sm" variant="primary" disabled={approving !== null} onClick={() => void approve(l)}>{approving === l.id ? 'שולח…' : 'הורדת החשבונית'}</Button>
                       </div>
                     )}
                   </li>

@@ -160,14 +160,36 @@ test('a reason other than "sender", or a status other than needs_review — 409'
   assert.equal(m10000.calls.length, 0);
 });
 
-test('approved twice — 409 the second time; also when the link came back to needs_review / sender; the first approval kept', async () => {
+test('approved twice — 409 while pending; held again for "sender" — approved again (200), the first approval kept', async () => {
   await held();
   assert.equal((await approve(OWNER, link().id)).status, 200);
   const at = link().approved_at;
   assert.equal((await approve(OWNER, link().id)).status, 409, 'pending already');
   Object.assign(link(), { status: 'needs_review', reason: 'sender' });
-  assert.equal((await approve(OWNER, link().id)).status, 409, 'approved before — the database answers changed:false');
-  assert.deepEqual([link().approved_by, link().approved_at, link().status], [OWNER, at, 'needs_review']);
+  assert.equal((await approve(OWNER, link().id)).status, 200, 'held again — never stuck');
+  assert.deepEqual([link().approved_by, link().approved_at, link().status], [OWNER, at, 'pending']);
+});
+
+test('the approval can not be read in a run (an error): given back for later, never "sender"; the next run downloads it', async () => {
+  const n = await held();
+  assert.equal((await approve(OWNER, link().id)).status, 200);
+  const from = db.from.bind(db);
+  let failing = true;
+  db.from = (t: string) => {
+    const q = from(t);
+    if (t !== 'mail_invoice_links' || !failing) return q;
+    const sel = q.select.bind(q);
+    q.select = (cols: string) => (cols.includes('approved_at') ? { eq: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { code: '57014', message: 'timeout' } }) }) }) } : sel(cols));
+    return q;
+  };
+  await run(n);
+  assert.deepEqual([link().status, link().reason], ['pending', null], 'given back — not "sender"');
+  assert.ok(link().next_try_at, 'for a later run');
+  assert.deepEqual(n.asked, []);
+  failing = false; db.from = from;
+  link().next_try_at = null;
+  await run(n);
+  assert.equal(link().status, 'downloaded');
 });
 
 test('before migration 20261228010000 — 404 that names the migration; nothing changes', async () => {

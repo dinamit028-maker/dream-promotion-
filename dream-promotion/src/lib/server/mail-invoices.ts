@@ -806,9 +806,10 @@ export const LINK_START_MS = 6_000;
  * with "נסה שוב" never skips the rules) — then linkDownload, one after another while there is time (a claim is a try).
  */
 /** 2.165.0 — the owner approved this link (approved_at, migration 10000); before 10000 / an error — never */
-async function linkApproved(db: SupabaseClient, business: string, link: string): Promise<boolean> {
+async function linkApproved(db: SupabaseClient, business: string, link: string): Promise<'yes' | 'no' | 'error'> {
   const { data, error } = await db.from('mail_invoice_links').select('approved_by, approved_at').eq('business_id', business).eq('id', link).maybeSingle();
-  return !error && Boolean((data as any)?.approved_by) && Boolean((data as any)?.approved_at);
+  if (error) return notReady(error) ? 'no' : 'error';
+  return (data as any)?.approved_by && (data as any)?.approved_at ? 'yes' : 'no';
 }
 export async function retryLinks(db: SupabaseClient, o: { until: number; now?: () => number; limit?: number; linkDeps?: PublicFetchDeps }):
   Promise<{ skipped?: string; done: number; waiting: number }> {
@@ -841,8 +842,12 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
     const outerOk = adapterOfSender((m as any).from_addr)?.id === host.adapter.id;
     // 2.165.0 (migration 10000): or the OWNER approved it ("הורדת החשבונית" — mail_invoice_link_approve_as, which set its vendor
     // to the one of its confirmed host; the host was checked again just above)
-    if (!outerOk && !(Number((m as any).bulk_done) > 0) && !(await linkApproved(db, String(c.business_id), String(c.id)))) {
-      await end('needs_review', 'sender'); continue;
+    if (!outerOk && !(Number((m as any).bulk_done) > 0)) {
+      const ok = await linkApproved(db, String(c.business_id), String(c.id));
+      // the approval could not be read now: given back for a later run (the attempt not counted) — never "sender" for a link
+      // the owner may have approved
+      if (ok === 'error') { await linkEnd(db, String(c.id), 'pending', null, null, new Date(now() + 2 * 60_000).toISOString()); waiting++; continue; }
+      if (ok === 'no') { await end('needs_review', 'sender'); continue; }
     }
     const receivedAt = String((m as any).received_at ?? new Date(now()).toISOString());
     const keeper = makeKeep(db, String(c.business_id), String(c.message_id), monthOf(null, receivedAt));

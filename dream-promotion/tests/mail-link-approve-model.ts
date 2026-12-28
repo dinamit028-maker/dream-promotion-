@@ -23,9 +23,10 @@ export function withLinkApprove(fake: FakeSupabase): { ready: boolean; calls: Re
     if (!/^[a-z0-9_]{1,30}$/.test(v) || v === 'generic') return js(400, { code: '22023', message: 'mail_link: vendor' });
     const l = (tables.mail_invoice_links ?? []).find((x: any) => x.id === a.p_link && x.business_id === a.p_business);
     if (!l) return js(400, { code: '42501', message: 'not allowed' });
-    const changed = l.status === 'needs_review' && l.reason === 'sender' && !l.approved_by;
+    // = the migration: a first approval sets who and when; approved before and held again — back to the queue, the first kept
+    const changed = l.status === 'needs_review' && l.reason === 'sender';
     if (changed) Object.assign(l, { status: 'pending', reason: null, vendor: v, attempts: 0, processing_until: null, next_try_at: null,
-      not_ready_count: 0, approved_by: a.p_user, approved_at: new Date().toISOString() });
+      not_ready_count: 0 }, l.approved_by ? {} : { approved_by: a.p_user, approved_at: new Date().toISOString() });
     return js(200, { id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, changed });
   };
   return state;

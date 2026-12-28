@@ -117,7 +117,11 @@ select pg_temp.refused_with(format('update public.mail_invoice_links set approve
 select pg_temp.refused_with(format('update public.mail_invoice_links set approved_at = now() - interval ''1 day'' where id = %L', :'L1'), 'mail_link_approved', 'another time');
 select pg_temp.refused_with(format('update public.mail_invoice_links set approved_by = %L where id = %L', :'OD1', :'L2'), 'mail_link_approved', 'an approval without its time');
 update public.mail_invoice_links set status = 'needs_review', reason = 'sender', processing_until = null where id = :'L1';
-select pg_temp.check((public.mail_invoice_link_approve_as(:'OD1', :'D1', :'L1', 'ezcount') ->> 'changed') = 'false', 'approved before — not again');
+-- 2.165.0 (review): held again after an approval — approved again, back to the queue, the FIRST approval kept
+select pg_temp.check((public.mail_invoice_link_approve_as(:'OD1', :'D1', :'L1', 'ezcount') ->> 'changed') = 'true', 'approved before and held again — approved again');
+select pg_temp.check((select status = 'pending' and approved_by = :'OD1' and approved_at is not null from public.mail_invoice_links where id = :'L1'),
+  'held again — back to the queue, the first approval kept');
+update public.mail_invoice_links set status = 'needs_review', reason = 'sender', processing_until = null where id = :'L1';
 select pg_temp.check((public.mail_invoice_link_retry_as(:'OD1', :'D1', :'L1') ->> 'status') = 'pending'
   and (select approved_by = :'OD1' from public.mail_invoice_links where id = :'L1'), '"retry" keeps the approval');
 reset role;

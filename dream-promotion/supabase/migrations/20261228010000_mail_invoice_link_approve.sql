@@ -51,6 +51,12 @@ begin
            next_try_at = null, not_ready_count = 0, approved_by = p_user, approved_at = now()
      where id = l.id returning * into l;
     ch := true;
+  elsif l.status = 'needs_review' and l.reason = 'sender' then
+    -- approved before and held again (the timer could not confirm it then): back to the queue, the first approval kept
+    update public.mail_invoice_links set status = 'pending', reason = null, vendor = v, attempts = 0, processing_until = null,
+           next_try_at = null, not_ready_count = 0
+     where id = l.id returning * into l;
+    ch := true;
   end if;
   return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'changed', ch);
 end $$;
