@@ -258,6 +258,7 @@ async function main() {
           await p.getByText('סומן "חשבונית אחרת"').waitFor();
           assert.equal(byName('cafe-2.pdf')!.review_reason, null);
           assert.ok(byName('cafe-2.pdf')!.edited_fields.includes('not_possible_duplicate'), 'the marker — never flagged again');
+          assert.ok(!byName('cafe-2.pdf')!.edited_fields.includes('duplicate_of'), 'not a duplicate — only the marker');
           await p.getByText('ייתכן שזו כפילות (1)').waitFor();
         }
       });

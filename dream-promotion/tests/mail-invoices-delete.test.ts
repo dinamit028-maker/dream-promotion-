@@ -274,9 +274,9 @@ test('files.rereadAll: the owner only, once in 24 hours; only files read before 
   tables.mail_invoice_reread_runs[0].last_at = new Date(Date.now() - 25 * 3_600_000).toISOString();
   const none = await post(OWNER, { action: 'files.rereadAll' });
   assert.deepEqual([none.status, none.body.code], [409, 'nothing']);
-  assert.match(none.body.message, /אין חשבוניות ישנות/);
+  assert.match(none.body.message, /אין כרגע חשבוניות ישנות[\s\S]*אפשר לנסות שוב מאוחר יותר/);
   // a file a person confirmed (all ten values) is never sent
-  tables.mail_invoice_reread_runs[0].last_at = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  assert.equal(tables.mail_invoice_reread_runs[0].last_at < new Date(Date.now() - 24 * 3_600_000).toISOString(), true, 'nothing read — the 24 hours not started again');
   Object.assign(files().find((x) => x.id === a.id)!, { invoice_number: null, doc_type: null, edited_fields: ['amount_before_vat_agorot', 'category', 'currency', 'doc_date', 'doc_type', 'invoice_number', 'supplier', 'supplier_tax_id', 'total_agorot', 'vat_agorot'] });
   assert.equal((await post(OWNER, { action: 'files.rereadAll' })).status, 409);
   noPrivateInLogs();
@@ -321,7 +321,8 @@ test('a possible duplicate (an invoice and a receipt of the same ride): the newe
   assert.equal(files()[1].review_reason, null);
   assert.ok(files()[1].edited_fields.includes('not_possible_duplicate'), 'the marker — never flagged again');
   // a marker, not a value: not in what a person set, never a "נבדק"
-  assert.deepEqual(editedValues(toMailFile(files()[1])), ['duplicate_of']);
+  assert.deepEqual(files()[1].edited_fields, ['not_possible_duplicate'], 'only the marker — still an original for automatic duplicates');
+  assert.deepEqual(editedValues(toMailFile(files()[1])), []);
   assert.equal(isEstimate(toMailFile(files()[1])), true);
   // both read again (as a re-read would): b not flagged again, and a never paired with it
   for (const x of files()) x.ai_status = 'pending';

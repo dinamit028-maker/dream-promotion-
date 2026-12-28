@@ -425,10 +425,10 @@ export interface MailMessage { id: string; from: string; subject: string; receiv
    * archive already had (not kept again) — the mail's columns (9700: bulk_done, bulk_files, bulk_duplicates)
    */
   bulk?: { mails: number; files: number; duplicates: number } }
-/** "הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר היו שמורות" */
+/** "הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר בארכיון או נמחקו בעבר" (bulk_duplicates — 9900: also files the owner deleted before) */
 export const bulkNote = (b: { mails: number; files: number; duplicates?: number }) =>
   `הועברו ${b.files === 1 ? 'חשבונית אחת' : `${b.files} חשבוניות`} ${b.mails === 1 ? 'ממייל אחד' : `מ-${b.mails} מיילים`}`
-  + (b.duplicates ? ` · עוד ${b.duplicates === 1 ? 'אחת כבר הייתה שמורה' : `${b.duplicates} כבר היו שמורות`}` : '');
+  + (b.duplicates ? ` · עוד ${b.duplicates === 1 ? 'אחת כבר בארכיון או נמחקה בעבר' : `${b.duplicates} כבר בארכיון או נמחקו בעבר`}` : '');
 export const toMailMessage = (r: any): MailMessage => ({
   id: String(r.id), from: String(r.from_addr ?? ''), subject: String(r.subject ?? ''), receivedAt: String(r.received_at ?? r.created_at ?? ''),
   filesCount: Number(r.files_count ?? 0), status: (['processing', 'received', 'no_file', 'failed'].includes(r.status) ? r.status : 'received') as MailMessage['status'],

@@ -468,7 +468,7 @@ test('month vs month (2.162.0): per category, ₪ and the change; 4 months; only
   assert.equal(shekelsShort(123456), '₪1,235'); assert.equal(shekelsShort(-12000), '\u200e-₪120'); assert.equal(shekelsShort(0), '₪0'); assert.equal(shekelsShort(-40), '₪0');
   assert.equal(changeText(7732), '▲ ₪77'); assert.equal(changeText(-35400), '▼ ₪354'); assert.equal(changeText(30), 'ללא שינוי');
   assert.equal(bulkNote({ mails: 1, files: 1 }), 'הועברו חשבונית אחת ממייל אחד');
-  assert.equal(bulkNote({ mails: 10, files: 12, duplicates: 2 }), 'הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר היו שמורות');
+  assert.equal(bulkNote({ mails: 10, files: 12, duplicates: 2 }), 'הועברו 12 חשבוניות מ-10 מיילים · עוד 2 כבר בארכיון או נמחקו בעבר');
 });
 
 test('month vs month: private purchases are their own line, never in the total; another currency and the unread — counted, not summed', async () => {

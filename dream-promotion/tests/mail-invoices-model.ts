@@ -446,12 +446,15 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
             if (!o || v === f.id) return no('22023', 'mail_edit: duplicate_of is a visible original of this business');
             if (files().some((x) => x.duplicate_of === f.id)) return no('22023', 'mail_edit: other files are duplicates of this one');
           }
+          const wasDup = next.duplicate_of;
           next.duplicate_of = v;
-          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') {   // 9900: the person decided
-            next.review_reason = null;
-            if (v === null) e.add('not_possible_duplicate');
+          if (mailModel.v9900 && next.review_reason === 'possible_duplicate' && v === null && !wasDup) {
+            // 9900: "not a duplicate" of a possible duplicate — only the marker (still an original for automatic duplicates)
+            next.review_reason = null; e.add('not_possible_duplicate');
+          } else {
+            if (mailModel.v9900 && next.review_reason === 'possible_duplicate') next.review_reason = null;   // 9900: the person decided
+            e.add(k);
           }
-          e.add(k);
         } else if (mailModel.v9800 && k === 'reviewed') {
           if (v !== true) return no('22023', 'mail_edit: reviewed');
           // 9900: "נבדק" remembers — a possible duplicate: not one ('not_possible_duplicate'); an own document: the tax id is the person's
@@ -520,7 +523,8 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(f.content_type) || f.size > 8 * 1024 * 1024) continue;
         Object.assign(f, { ai_status: 'pending', ai_attempts: 0, ai_lease_until: null, ai_error: null }); n++;
       }
-      if (run) Object.assign(run, { last_at: iso(), last_by: a.p_user }); else runs.push({ business_id: a.p_business, last_at: iso(), last_by: a.p_user });
+      // a call that found nothing to read does not hold the next one for 24 hours
+      if (n > 0) { if (run) Object.assign(run, { last_at: iso(), last_by: a.p_user }); else runs.push({ business_id: a.p_business, last_at: iso(), last_by: a.p_user }); }
       return ok(n);
     }
   }

@@ -112,7 +112,7 @@ export async function POST(req: Request) {
       }
       return dbRefusal(r.error);
     }
-    if (!r.count) return json(409, { code: 'nothing', message: 'אין חשבוניות ישנות לקריאה מחדש — כל החשבוניות כבר נקראו אחרי העדכון.' });
+    if (!r.count) return json(409, { code: 'nothing', message: 'אין כרגע חשבוניות ישנות לקריאה מחדש — כל החשבוניות כבר נקראו אחרי העדכון. אפשר לנסות שוב מאוחר יותר.' });
     return json(200, { count: r.count });
   }
 

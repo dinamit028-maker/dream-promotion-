@@ -37,7 +37,7 @@
 --          a possible duplicate: the newer of the two gets review_reason 'possible_duplicate' (only when it has none; never
 --          automatic, both counted). A file that becomes a duplicate takes its own duplicates along (never a chain).
 --        - mail_invoice_file_edit_as — REPLACED (the same signature): duplicate_of set clears 'possible_duplicate' (null →
---          also 'not_possible_duplicate'); reviewed on a 'possible_duplicate' → 'not_possible_duplicate' (still an original
+--          only 'not_possible_duplicate' on a possible duplicate, never 'duplicate_of'); reviewed on a 'possible_duplicate' → 'not_possible_duplicate' (still an original
 --          for automatic duplicates), on an 'own_document' → 'supplier_tax_id' in edited_fields (never compared with the
 --          business's own again); hiding a file → mail_invoice_possible_recheck. confirm — as 9800 (never the marker).
 --   7. NEW mail_invoice_files_reread_all_as(user, business) → int — the OWNER only, once in 24 hours per business (again
@@ -50,10 +50,10 @@
 --   mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)        844baa0b074c3959330b92acdae42098 → d76ef40c58eb4742721e4fc4875911ff
 --   mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint)
 --                                                                                        580b568c7a62c58050c8a2185d043f07 → 931f18ea282bdef5fab55cec85fced3f
---   mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb)                                   dfaa7d165d9fb282c9a28bd3fa8888d8 → 6e13a882308c29d0fc60d3e23af4f2a6
+--   mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb)                                   dfaa7d165d9fb282c9a28bd3fa8888d8 → 78d4bc823259f4c8128b55eea3741222
 --   mail_invoice_same_document(mail_invoice_files)                                       151fe9e0bf9d07c5c850b621d728dfeb → 4dc2935922b35f3d9773442d49c668f6
 --   mail_invoice_link_finish(uuid, text, text, uuid, timestamptz)                        17e4174a98af178e6182f0f47a3f1e7c → f76f5751458e42df54fc20769410cdfb
--- New: delete_as f94cf9026e7248fa3c16c74a0b1e3289, reread_all_as becb109538979381e279028f6fbff7c0, possible_duplicate
+-- New: delete_as f94cf9026e7248fa3c16c74a0b1e3289, reread_all_as a8779c65b6eeb5ae9ac0f4d768653546, possible_duplicate
 -- 98ff47058ee869a0cbe5c6a98dde5370, possible_recheck 1add6ed9fbd5e77c20caa6be1dcc709a.
 -- Not changed (checked): mail_invoice_summary_as 72017cfe…, mail_invoice_links_claim 59a5e730…, mail_invoice_link_retry_as
 -- 37a37e52…, mail_invoice_links_guard 97bcc4f9… (a link's file_id may become null), mail_invoice_file_reread_as 1e6838ae….
@@ -470,6 +470,7 @@ end $$;
 create or replace function public.mail_invoice_file_edit_as(p_user uuid, p_business uuid, p_file uuid, p_patch jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare f public.mail_invoice_files; k text; v jsonb; e text[]; d date; n numeric; s text; recv text; dup uuid; was_hidden boolean;
+  was_dup uuid;
 begin
   if public.mail_invoice_role(p_user, p_business) is null or public.mail_invoice_role(p_user, p_business) = 'read' then
     raise exception 'not allowed' using errcode = '42501'; end if;
@@ -478,7 +479,7 @@ begin
   perform public.mail_invoice_lock(p_business);
   select * into f from public.mail_invoice_files x where x.id = p_file and x.business_id = p_business for update;
   if not found then raise exception 'not allowed' using errcode = '42501'; end if;
-  e := f.edited_fields; was_hidden := f.hidden;
+  e := f.edited_fields; was_hidden := f.hidden; was_dup := f.duplicate_of;
   for k, v in select * from jsonb_each(p_patch) loop
     case k
     when 'category' then
@@ -543,11 +544,13 @@ begin
           raise exception 'mail_edit: other files are duplicates of this one' using errcode = '22023'; end if;
         f.duplicate_of := dup;
       else raise exception 'mail_edit: duplicate_of is a file id or null' using errcode = '22023'; end if;
-      if f.review_reason = 'possible_duplicate' then   -- 9900: the person decided
-        f.review_reason := null;
-        if f.duplicate_of is null then e := e || 'not_possible_duplicate'::text; end if;
+      if f.review_reason = 'possible_duplicate' and f.duplicate_of is null and was_dup is null then
+        -- 9900: "not a duplicate" of a possible duplicate — only the marker: still an original for automatic duplicates
+        f.review_reason := null; e := e || 'not_possible_duplicate'::text;
+      else
+        if f.review_reason = 'possible_duplicate' then f.review_reason := null; end if;   -- 9900: the person decided
+        e := e || 'duplicate_of'::text;
       end if;
-      e := e || 'duplicate_of'::text;
     when 'reviewed' then
       if v <> 'true'::jsonb then raise exception 'mail_edit: reviewed is true' using errcode = '22023'; end if;
       -- 9900: "נבדק" remembers the decision — a re-read never flags it again: on a possible duplicate (not one —
@@ -647,7 +650,7 @@ end $$;
 -- ============================================================================================================================
 -- 7. "קריאה מחדש של הכול" — the files read before 9800, and those the AI did not read, again (NEW)
 -- ============================================================================================================================
--- The OWNER only, once in 24 hours per business (mail_invoice_reread_runs) — again sooner: 'mail_reread_recent: …'
+-- The OWNER only, once in 24 hours per business (mail_invoice_reread_runs — kept only when it found files) — again sooner: 'mail_reread_recent: …'
 -- (errcode P0001; detail = when it may run again, ISO). The files: visible (not hidden), not a duplicate, the AI can read
 -- them, and either read before 9800 (done, no invoice_number and no doc_type) or not read (failed / skipped_quota); never a
 -- file a person confirmed (all ten values in edited_fields). → pending, attempts 0 (the timer reads it:
@@ -675,8 +678,10 @@ begin
                                      'doc_type', 'amount_before_vat_agorot', 'vat_agorot']::text[])
      and content_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif') and size <= 8 * 1024 * 1024;
   get diagnostics n = row_count;
-  insert into public.mail_invoice_reread_runs (business_id, last_at, last_by) values (p_business, now(), p_user)
-  on conflict (business_id) do update set last_at = excluded.last_at, last_by = excluded.last_by;
+  if n > 0 then   -- a call that found nothing to read does not hold the next one for 24 hours
+    insert into public.mail_invoice_reread_runs (business_id, last_at, last_by) values (p_business, now(), p_user)
+    on conflict (business_id) do update set last_at = excluded.last_at, last_by = excluded.last_by;
+  end if;
   return n;
 end $$;
 

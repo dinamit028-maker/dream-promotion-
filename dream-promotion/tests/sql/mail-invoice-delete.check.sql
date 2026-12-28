@@ -486,6 +486,9 @@ select pg_temp.check((select r ->> 'duplicate_of' = '00000000-0000-0000-0000-000
           p_total_agorot => 7700, p_invoice_number => 'Q-1') r) s)
   and (select duplicate_of = '00000000-0000-0000-0000-00009900f500' from pg_temp.f('00000000-0000-0000-0000-00009900f502')),
   'a file with duplicates becomes a duplicate: they point to its original too');
+select pg_temp.check((select r ->> 'duplicate_of' is null and (r -> 'edited_fields') ? 'duplicate_of' and not ((r -> 'edited_fields') ? 'not_possible_duplicate')
+  from (select public.mail_invoice_file_edit_as(:'OD1', :'D1', '00000000-0000-0000-0000-00009900f502', '{"duplicate_of": null}') r) s),
+  'a real duplicate made "not a duplicate": duplicate_of in edited_fields (as 9800), no marker');
 
 -- ---- a partner a person kept apart ('not_possible_duplicate') is never a reason ----------------------------------------------
 select pg_temp.su();
@@ -522,7 +525,7 @@ select pg_temp.check((select r ->> 'review_reason' is null
 -- ======================================================================================================================
 -- 6. a person decides: "not a duplicate" clears it, and a re-read never flags it again
 -- ======================================================================================================================
-select pg_temp.check((select r ->> 'review_reason' is null and r ->> 'duplicate_of' is null and (r -> 'edited_fields') ? 'duplicate_of'
+select pg_temp.check((select r ->> 'review_reason' is null and r ->> 'duplicate_of' is null and not ((r -> 'edited_fields') ? 'duplicate_of')
                          and (r -> 'edited_fields') ? 'not_possible_duplicate'
   from (select public.mail_invoice_file_edit_as(:'OD1', :'D1', '00000000-0000-0000-0000-00009900f202', '{"duplicate_of": null}') r) s),
   '"not a duplicate" (duplicate_of null): the review cleared, the decision kept');
@@ -639,6 +642,9 @@ select pg_temp.check((select r ->> 'changed' = 'true'
          from pg_temp.f('00000000-0000-0000-0000-00009900f305')),
   'a re-read keeps what a person set (supplier, total) and fills the rest');
 select pg_temp.check((select public.mail_invoice_files_reread_all_as(:'OD2', :'D2')) = 0, 'D2: its readable files are pending — 0 (D1''s run is not D2''s)');
+select pg_temp.check((select public.mail_invoice_files_reread_all_as(:'OD2', :'D2')) = 0
+  and not exists (select 1 from public.mail_invoice_reread_runs where business_id = :'D2'),
+  'a run that found nothing is not kept — asking again is allowed');
 select pg_temp.check((select (r ->> 'ai_status') = 'done'
   from (select public.mail_invoice_file_reread_as(:'OD1', :'D1', '00000000-0000-0000-0000-00009900f305') r) s),
   'the single re-read (9600) — as before: a file read is left as it is');

@@ -728,12 +728,12 @@ test('a bulk forward: each forwarded mail opened, its invoices kept one by one (
   assert.ok(logs.some((l) => /3 stored, 1 duplicate\(s\), 0 skipped, 4 forwarded mail\(s\) with 3 file\(s\)/.test(l)), logs.join(' | '));
   assert.deepEqual([m.bulk_done, m.bulk_files, m.bulk_duplicates], [4, 3, 1], 'the cursor and its counts — the mail\'s columns (9700)');
   assert.ok(!logs.join('\n').match(/חשמל|w1\.pdf|water|Fwd/), 'no name or subject in the log');
-  // the month: "הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר הייתה שמורה" — from the columns
+  // the month: "הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר בארכיון או נמחקה בעבר" — from the columns
   const j = await (await GET(asUser(OWNER, undefined, 'http://localhost/api/mail-invoices?month=2026-12'))).json() as any;
   const row = j.messages.find((x: any) => x.id === m.id);
   assert.deepEqual(row.bulk, { mails: 4, files: 3, duplicates: 1 });
   const { bulkNote } = await import('../src/features/mail-invoices/mail-invoices');
-  assert.equal(bulkNote(row.bulk), 'הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר הייתה שמורה');
+  assert.equal(bulkNote(row.bulk), 'הועברו 3 חשבוניות מ-4 מיילים · עוד אחת כבר בארכיון או נמחקה בעבר');
   // Resend tries the same event again: nothing new, nothing counted twice
   await receive(event('em_b', [`${code}@${DOMAIN}`]), { db, env: ENV, get: r.get, download, until: Date.now() + 30_000 });
   assert.equal(tables.mail_invoice_files.length, 4);
