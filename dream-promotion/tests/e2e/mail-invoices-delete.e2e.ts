@@ -4,7 +4,7 @@
  * real routes in-process; the mails through receive() with a fake Resend; the AI faked). Clicked through on a phone and a desktop:
  * an editor sees no "מחיקה" and, on "ייתכן שזו כפילות", "זו כפילות — הסתרה" / "זו חשבונית אחרת"; the owner sees "מחיקה" on every
  * file row, the question ("למחוק את החשבונית לצמיתות?…", "ביטול" changes nothing), deletes from the card ("זו כפילות — מחיקה" →
- * "נמחק": gone from the screen, the sums and the bucket); and "קריאה מחדש של כל החשבוניות" with its question. RTL, nothing off
+ * "נמחק": gone from the screen, the sums and the bucket); and "קריאה מחדש של חשבוניות ישנות" (the owner only, once in 24 hours) with its question. RTL, nothing off
  * the screen, axe. A demo business; every value invented.
  *
  * Run: npx -y tsx tests/e2e/mail-invoices-delete.e2e.ts   (starts `next dev` on port 3277; needs Chromium and axe-core)
@@ -242,6 +242,13 @@ async function main() {
         assert.equal(await taxi.getByRole('button', { name: 'זו חשבונית אחרת' }).count(), 1);
         await p.getByTestId('mail-file').first().waitFor();
         assert.equal(await p.getByRole('button', { name: /מחיקה/ }).count(), 0, 'an editor never sees "מחיקה"');
+        if (name === 'phone') {
+          await screen(p);
+          await p.getByRole('list', { name: 'חודשים' }).waitFor();
+          assert.equal(await p.getByTestId('mail-reread-all').count(), 0, 'the re-read is the owner\'s');
+          await screen(p, `/invoices?month=${PREV}`);
+          await p.getByTestId('mail-possible').waitFor();
+        }
         await fits(p, `the month — an editor (${name})`);
         await axe(p, `the month — an editor (${name})`);
         await shot(p, `editor-${name}`);
@@ -250,7 +257,7 @@ async function main() {
           await card.getByTestId('mail-possible-file').filter({ hasText: 'קפה דמו' }).getByRole('button', { name: 'זו חשבונית אחרת' }).click();
           await p.getByText('סומן "חשבונית אחרת"').waitFor();
           assert.equal(byName('cafe-2.pdf')!.review_reason, null);
-          assert.ok(byName('cafe-2.pdf')!.edited_fields.includes('duplicate_of'));
+          assert.ok(byName('cafe-2.pdf')!.edited_fields.includes('not_possible_duplicate'), 'the marker — never flagged again');
           await p.getByText('ייתכן שזו כפילות (1)').waitFor();
         }
       });
@@ -272,6 +279,12 @@ async function main() {
       await dialog.waitFor();
       assert.match(await dialog.innerText(), /למחוק את החשבונית לצמיתות\?[\s\S]*הקובץ יימחק מהארכיון ומהסיכומים\. אם אותו קובץ יגיע שוב במייל — הוא לא ייקלט\./);
       assert.equal(await dialog.getByRole('button', { name: 'מחיקה' }).count(), 1);
+      // which one: the supplier, the amount, the date, the number and the file's name (two lookalikes told apart)
+      const which = await dialog.getByTestId('mail-delete-which').innerText();
+      const first = tables.mail_invoice_files!.find((f: any) => which.includes(f.filename))!;
+      assert.ok(first, 'the file name is shown');
+      assert.ok(which.includes(first.supplier) && which.includes(first.invoice_number), which);
+      assert.match(which, /תאריך[\s\S]*\d{2}\/\d{2}\/\d{4}/);
       await fits(p, 'the question (phone)');
       await axe(p, 'the question (phone)');
       await shot(p, 'question-phone');
@@ -311,20 +324,34 @@ async function main() {
       assert.notEqual(tables.mail_invoice_messages!.find((m: any) => m.provider_email_id === 'taxi2-again')!.status, 'failed');
     });
 
-    await step('"קריאה מחדש של כל החשבוניות" (owner): its question, then "נשלחו 3 חשבוניות לקריאה מחדש"', async () => {
+    await step('"קריאה מחדש של חשבוניות ישנות" (the owner): its question, "נשלחו 3 חשבוניות לקריאה מחדש", the reading note; again — once in 24 hours', async () => {
+      // the three left were read "before the update" (no number, no type)
+      for (const f of tables.mail_invoice_files!) Object.assign(f, { invoice_number: null, doc_type: null });
       const p = await open('owner', PHONE);
       await screen(p);
       const box = p.getByTestId('mail-reread-all');
       await box.waitFor();
-      await box.getByRole('button', { name: 'קריאה מחדש של כל החשבוניות' }).click();
+      await box.getByRole('button', { name: 'קריאה מחדש של חשבוניות ישנות' }).click();
       const dialog = p.getByRole('dialog');
-      assert.match(await dialog.innerText(), /הקריאה האוטומטית תקרא שוב את כל החשבוניות \(לוקח כמה דקות\)\. ערכים שמילאת ביד לא ישתנו\./);
+      assert.match(await dialog.innerText(), /הקריאה האוטומטית תקרא שוב חשבוניות שנקראו לפני העדכון, כדי למלא מספר חשבונית וסוג מסמך ולזהות כפילויות\. זה לוקח זמן — כ-4 חשבוניות כל 2 דקות\. ערכים שמילאת ביד לא ישתנו\./);
       await axe(p, 'the re-read question (phone)');
       await dialog.getByRole('button', { name: 'קריאה מחדש' }).click();
       await p.getByText('נשלחו 3 חשבוניות לקריאה מחדש').waitFor();
       assert.ok(tables.mail_invoice_files!.every((f: any) => f.ai_status === 'pending'));
       await fits(p, 'the months (phone)');
       await shot(p, 'reread-phone');
+      // again the same day: refused, with when (Israel time)
+      await box.getByRole('button', { name: 'קריאה מחדש של חשבוניות ישנות' }).click();
+      await dialog.getByRole('button', { name: 'קריאה מחדש' }).click();
+      await p.getByText(/אפשר להפעיל קריאה מחדש פעם ב-24 שעות\. אפשר שוב ב-\d{1,2}\.\d{1,2} בשעה \d{2}:\d{2}/).waitFor();
+      // the month: the files read again wait in "בקריאה…", and it says why the folders are empty for now
+      const files0 = tables.mail_invoice_files!.map((f: any) => f.month);
+      await screen(p, `/invoices?month=${files0[0]}`);
+      await p.getByTestId('mail-reading-again').waitFor();
+      assert.match(await p.getByTestId('mail-reading-again').innerText(), /נקראות שוב/);
+      await fits(p, 'the reading note (phone)');
+      await axe(p, 'the reading note (phone)');
+      await shot(p, 'reading-again-phone');
     });
 
     await step('axe: no serious or critical violation', async () => { assert.deepEqual(axeFound, []); });

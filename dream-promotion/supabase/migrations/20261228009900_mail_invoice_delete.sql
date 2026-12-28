@@ -4,56 +4,65 @@
 -- tests/sql/mail-invoice-delete.check.sql. Prepared only: NOT applied to the live database.
 --
 -- What:
---   1. NEW table mail_invoice_deleted — the memory of a deleted file: one row per business and sha256 (+ what the file was:
---      its id — no foreign key, the file is gone —, name, supplier, number, date, total, who and when). The server only: RLS
---      on, nothing granted to anon / authenticated, no permissive policy (the 8 restrictive ones of mail_invoice_links as a
---      second layer); service_role — select / insert.
---   2. mail_invoice_links — a new status 'deleted' (the link's file was deleted by the owner; file_id null). The status
---      check (9800's, the column's own) is replaced by mail_invoice_links_status_9900_check — added first, then the old one
---      dropped (every row passes). Never claimed (mail_invoice_links_claim takes pending / downloading only), never retried
---      (mail_invoice_link_retry_as reopens failed / expired / needs_review only), not in the summary's review_files (rv:
---      needs_review / expired / failed / blocked) — none of the three changed.
---   3. NEW mail_invoice_file_delete_as(user, business, file) → {id, storage_path, deleted} — the OWNER only (mail_invoice_role
---      'owner'): the sha256 remembered (mail_invoice_deleted); its duplicates — the oldest of them (a visible one first) the
---      original, the others point to it (as edit_as on hide); its links → 'deleted' (file_id null); mails that point to it
---      (duplicate_file_ids) — removed from the list, and every touched mail's files_count counted again
---      (mail_invoice_message_count); the row deleted. The server then removes the object (storage_path). A file that is not
---      there (or of another business) — 'not allowed'.
---   4. mail_invoice_file_register — REPLACED (the same 8 arguments): a sha256 the owner deleted → {id: null, status:
---      'deleted', created: false} — nothing kept, nothing counted (the server removes the object it uploaded).
---   5. One invoice counted once — two more rules:
---        - mail_invoice_same_document — REPLACED (the same argument): also the SAME FILE MADE AGAIN (other bytes): the same
---          file name (trimmed, not empty, any case) and size, the same supplier (expense_norm_supplier), doc_date and
---          total_agorot → the newer is a duplicate (automatic, as 9800's rules; the same exclusions).
---        - mail_invoice_file_ai_finish — REPLACED (the same 13 arguments): when no duplicate was found — a POSSIBLE duplicate:
---          another visible original of the business (not an own document) with the same supplier, the same total (not 0) and
---          doc_date a day apart at most → the newer of the two gets review_reason 'possible_duplicate' (only when it has no
---          reason; never over doc_date_out_of_range / own_document). Never automatic — both stay counted. Not when a person
---          decided on either ('duplicate_of' in edited_fields). The answer's shape — as 9800.
---        - mail_invoice_file_edit_as — REPLACED (the same signature): duplicate_of set (null or a file) also clears
---          'possible_duplicate'; reviewed (true) on a 'possible_duplicate' also puts 'duplicate_of' in edited_fields (the person
---          decided it is not one — a re-read never flags it again).
---   6. NEW mail_invoice_files_reread_all_as(user, business) → int — owner / write: every visible file of the business the AI
---      can read (the server's aiCanRead) and that is not pending — back to pending (attempts 0). Values a person set stay
---      (ai_finish never overwrites edited_fields); duplicate_of / review_reason untouched (ai_finish only adds).
+--   1. NEW table mail_invoice_deleted — the memory of a deleted file: one row per business and sha256 (+ the file's id — no
+--      foreign key, the file is gone —, who and when; nothing else of the file). NEW table mail_invoice_reread_runs — the last
+--      "re-read everything" of a business. Both the server only: RLS on, nothing granted to anon / authenticated, no
+--      permissive policy (the 8 restrictive ones of mail_invoice_links as a second layer); service_role — select / insert
+--      (+ update on the runs).
+--   2. mail_invoice_files.edited_fields may also hold 'not_possible_duplicate' (a person's "not a duplicate" of a possible
+--      duplicate — a marker, never a value): 9800's check replaced by mail_invoice_files_edited_fields_9900_check (added
+--      first, then the old one dropped; every row passes).
+--   3. mail_invoice_links — a new status 'deleted' (the link's file was deleted by the owner; file_id null): the status check
+--      replaced by mail_invoice_links_status_9900_check (added first, then the old one dropped). Never claimed
+--      (links_claim: pending / downloading), never retried (link_retry_as: failed / expired / needs_review), not in the
+--      summary's review_files (needs_review / expired / failed / blocked) — none of the three changed.
+--      mail_invoice_link_finish — REPLACED (the same 5 arguments): + 'deleted' (no file) — a link that brought a file the owner
+--      deleted before (register answered 'deleted') ends so.
+--   4. NEW mail_invoice_file_delete_as(user, business, file) → {id, storage_path, deleted} — the OWNER only: the sha256
+--      remembered; a duplicate itself — what points to it points to its original; an original — its oldest duplicate (a
+--      visible one first) the original, the others point to it; its links → 'deleted'; mails that point to it
+--      (duplicate_file_ids) cleaned and counted again; the row deleted; its possible-duplicate partners with no other partner
+--      left — not flagged (mail_invoice_possible_recheck). The server then removes the object. Not there — 'not allowed'.
+--   5. mail_invoice_file_register — REPLACED (the same 8 arguments): a remembered sha256 → {id: null, status: 'deleted',
+--      created: false}: nothing kept, nothing counted.
+--   6. One invoice counted once:
+--        - mail_invoice_same_document — REPLACED: also the same file made again (other bytes): the same file name (trimmed,
+--          not empty, any case) and size, supplier, doc_date and total — and never when both have a number, a type or a tax
+--          id that differs → automatic duplicate (the same exclusions as 9800).
+--        - NEW helper mail_invoice_possible_duplicate(file): another visible original (not an own document, not kept apart —
+--          'duplicate_of' / 'not_possible_duplicate'), the same supplier, the same total (not 0) and currency, doc_date a day
+--          apart at most. NEW helper mail_invoice_possible_recheck(file): after a delete / hide, clears the flag of files
+--          left without a partner. Neither callable by anyone (not service_role).
+--        - mail_invoice_file_ai_finish — REPLACED (the same 13 arguments): no duplicate found and the file not kept apart →
+--          a possible duplicate: the newer of the two gets review_reason 'possible_duplicate' (only when it has none; never
+--          automatic, both counted). A file that becomes a duplicate takes its own duplicates along (never a chain).
+--        - mail_invoice_file_edit_as — REPLACED (the same signature): duplicate_of set clears 'possible_duplicate' (null →
+--          also 'not_possible_duplicate'); reviewed on a 'possible_duplicate' → 'not_possible_duplicate' (still an original
+--          for automatic duplicates), on an 'own_document' → 'supplier_tax_id' in edited_fields (never compared with the
+--          business's own again); hiding a file → mail_invoice_possible_recheck. confirm — as 9800 (never the marker).
+--   7. NEW mail_invoice_files_reread_all_as(user, business) → int — the OWNER only, once in 24 hours per business (again
+--      sooner: 'mail_reread_recent', errcode P0001, detail = when, ISO UTC): visible originals the AI can read (= the
+--      server's aiCanRead), read before 9800 (done, no invoice_number and no doc_type) or not read (failed / skipped_quota),
+--      not confirmed by a person (all ten values) → pending, attempts 0. duplicate_of / review_reason untouched.
 --      mail_invoice_file_reread_as (one file, 9600) — not changed.
 --
 -- Replaces (compare md5(replace(prosrc, E'\r', '')) on the live database first — the old = 9800's, live since 28.12.2026):
---   mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)                           844baa0b074c3959330b92acdae42098
+--   mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)        844baa0b074c3959330b92acdae42098 → d76ef40c58eb4742721e4fc4875911ff
 --   mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint)
---                                                                                                           580b568c7a62c58050c8a2185d043f07
---   mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb)                                                      dfaa7d165d9fb282c9a28bd3fa8888d8
---   mail_invoice_same_document(mail_invoice_files)                                                          151fe9e0bf9d07c5c850b621d728dfeb
--- The new md5 (a local database, 9600 → 9900): register d76ef40c58eb4742721e4fc4875911ff, ai_finish e6b7eaf077613b025c2db7e6c9d53031,
--- edit_as e9e4a48cfb4dc144c6dc5357b3c6b779, same_document 94239c7b215b42de817a95145922f8a2; NEW delete_as
--- 2f84f681fd4bcbf1271839696f6632a7, reread_all_as f7969b21fc5d9e5c766a4976901b676a.
+--                                                                                        580b568c7a62c58050c8a2185d043f07 → 931f18ea282bdef5fab55cec85fced3f
+--   mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb)                                   dfaa7d165d9fb282c9a28bd3fa8888d8 → 6e13a882308c29d0fc60d3e23af4f2a6
+--   mail_invoice_same_document(mail_invoice_files)                                       151fe9e0bf9d07c5c850b621d728dfeb → 4dc2935922b35f3d9773442d49c668f6
+--   mail_invoice_link_finish(uuid, text, text, uuid, timestamptz)                        17e4174a98af178e6182f0f47a3f1e7c → f76f5751458e42df54fc20769410cdfb
+-- New: delete_as f94cf9026e7248fa3c16c74a0b1e3289, reread_all_as becb109538979381e279028f6fbff7c0, possible_duplicate
+-- 98ff47058ee869a0cbe5c6a98dde5370, possible_recheck 1add6ed9fbd5e77c20caa6be1dcc709a.
 -- Not changed (checked): mail_invoice_summary_as 72017cfe…, mail_invoice_links_claim 59a5e730…, mail_invoice_link_retry_as
--- 37a37e52…, mail_invoice_links_guard 97bcc4f9… (a link's file_id may become null), mail_invoice_file_reread_as.
--- Re-run order: running 9800 again after this one brings back its register / ai_finish / edit_as / same_document (no delete
--- memory in the register, no new rules) — then run this one again.
+-- 37a37e52…, mail_invoice_links_guard 97bcc4f9… (a link's file_id may become null), mail_invoice_file_reread_as 1e6838ae….
+-- Re-run order: running 9800 again after this one brings back its five functions (no delete memory in the register, no new
+-- rules, no 'deleted' for a link) and adds back its edited_fields check — which FAILS (the paste rolls back) once any file has
+-- 'not_possible_duplicate'; then run 9800 without it only if really needed, and always run this one again after 9800.
 --
--- Additions, idempotent; no existing row changes. Not additions: one check constraint replaced (a wider one) — the file has
--- "drop" (that constraint) and, in function bodies, "update" and "delete" (mail_invoice_file_delete_as): the SQL Editor, as
+-- Additions, idempotent; no existing row changes. Not additions: two check constraints replaced (wider ones) — the file has
+-- "drop" (those constraints) and, in function bodies, "update" and "delete" (mail_invoice_file_delete_as): the SQL Editor, as
 -- one script, not the MCP. Deploy order: this migration first, then the app (the old app never calls the new functions; the
 -- register's new answer 'deleted' can only come after a delete, which only the new app does).
 -- Runs after 9800 — it stops at the top without it, changing nothing.
@@ -68,6 +77,7 @@ begin
      or to_regprocedure('public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)') is null
      or to_regprocedure('public.mail_invoice_same_document(public.mail_invoice_files)') is null
      or to_regprocedure('public.mail_invoice_message_count(uuid)') is null
+     or to_regprocedure('public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz)') is null
      or not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'mail_invoice_files'
                      and column_name = 'duplicate_of') then
     raise exception 'migration 20261228009900 runs after 20261228009800 (mail invoices: links and the document''s identity) — run it first; nothing was changed';
@@ -75,18 +85,13 @@ begin
 end $$;
 
 -- ============================================================================================================================
--- 1. mail_invoice_deleted — the server only: a deleted file is never stored again
+-- 1. mail_invoice_deleted (a deleted file is never stored again) and mail_invoice_reread_runs — the server only
 -- ============================================================================================================================
 create table if not exists public.mail_invoice_deleted (
   id             uuid primary key default gen_random_uuid(),
   business_id    uuid not null,
   sha256         text not null check (sha256 ~ '^[0-9a-f]{64}$'),
-  file_id        uuid,             -- the file that was deleted: no foreign key (it is gone)
-  filename       text check (filename is null or length(filename) <= 255),
-  supplier       text check (supplier is null or length(supplier) <= 120),
-  invoice_number text check (invoice_number is null or length(invoice_number) <= 40),
-  doc_date       date,
-  total_agorot   bigint,
+  file_id        uuid,             -- the file that was deleted: no foreign key (it is gone); nothing else of it is kept
   deleted_by     uuid,
   deleted_at     timestamptz not null default now(),
   unique (business_id, sha256)
@@ -97,15 +102,28 @@ alter table public.mail_invoice_deleted enable row level security;
 revoke all on public.mail_invoice_deleted from public, anon, authenticated;
 revoke update, delete, truncate, references, trigger on public.mail_invoice_deleted from service_role;   -- Supabase's default privileges
 grant select, insert on public.mail_invoice_deleted to service_role;                                      -- the memory is only added to
--- a second layer (nothing is granted to the browser, and no permissive policy — so nothing is readable): 9800's restrictive
--- policies of mail_invoice_links
+-- when the business last asked "קריאה מחדש של הכול" (mail_invoice_files_reread_all_as: once in 24 hours) — the server only
+create table if not exists public.mail_invoice_reread_runs (
+  business_id uuid primary key,
+  last_at     timestamptz not null default now(),
+  last_by     uuid
+);
+comment on table public.mail_invoice_reread_runs is '9900: the last "re-read everything" of a business (once in 24 hours) — the server only.';
+alter table public.mail_invoice_reread_runs enable row level security;
+revoke all on public.mail_invoice_reread_runs from public, anon, authenticated;
+revoke delete, truncate, references, trigger on public.mail_invoice_reread_runs from service_role;  -- Supabase's default privileges
+grant select, insert, update on public.mail_invoice_reread_runs to service_role;
+
+-- a second layer on both (nothing is granted to the browser, and no permissive policy — so nothing is readable): 9800's
+-- restrictive policies of mail_invoice_links
 do $$
 declare
-  t constant text := 'mail_invoice_deleted';
+  t text;
   gate        constant text := 'business_id = (select public.current_business_id()) and business_id in (select public.accessible_business_ids())';
   fin         constant text := 'business_id in (select public.finance_business_ids())';
   full_access constant text := '(select public.my_access()) <> ''register''';
 begin
+  foreach t in array array['mail_invoice_deleted', 'mail_invoice_reread_runs'] loop
   if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_business_gate') then
     execute format('create policy %I on public.%I as restrictive for all to authenticated using (%s) with check (%s)', t || '_business_gate', t, gate, gate);
   end if;
@@ -130,6 +148,25 @@ begin
   if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = t || '_viewer_delete') then
     execute format('create policy %I on public.%I as restrictive for delete to authenticated using ((select public.can_write()))', t || '_viewer_delete', t);
   end if;
+  end loop;
+end $$;
+
+-- edited_fields: 9800's eleven names and the person's "not a duplicate" of a possible duplicate ('not_possible_duplicate' — a
+-- marker, never a value): 9800's check (mail_invoice_files_edited_fields_9800_check) replaced by the 9900 one — added first,
+-- then the old one dropped (every row passes)
+do $$
+declare c record;
+begin
+  if not exists (select 1 from pg_constraint where conrelid = 'public.mail_invoice_files'::regclass and conname = 'mail_invoice_files_edited_fields_9900_check') then
+    alter table public.mail_invoice_files add constraint mail_invoice_files_edited_fields_9900_check
+      check (edited_fields <@ array['category', 'supplier', 'doc_date', 'total_agorot', 'currency', 'supplier_tax_id', 'invoice_number',
+                                    'doc_type', 'amount_before_vat_agorot', 'vat_agorot', 'duplicate_of', 'not_possible_duplicate']::text[]);
+  end if;
+  for c in select k.conname from pg_constraint k
+            where k.conrelid = 'public.mail_invoice_files'::regclass and k.contype = 'c' and k.conname <> 'mail_invoice_files_edited_fields_9900_check'
+              and pg_get_constraintdef(k.oid) like '%edited_fields <@%' and pg_get_constraintdef(k.oid) not like '%not_possible_duplicate%' loop
+    execute format('alter table public.mail_invoice_files drop constraint %I', c.conname);
+  end loop;
 end $$;
 
 -- ============================================================================================================================
@@ -149,6 +186,53 @@ begin
               and pg_get_constraintdef(k.oid) not like '%deleted%' loop
     execute format('alter table public.mail_invoice_links drop constraint %I', c.conname);
   end loop;
+end $$;
+
+-- the end of a download (REPLACED, the same 5 arguments; otherwise 9800's): + 'deleted' — the link brought a file the owner
+-- deleted before (mail_invoice_file_register answered 'deleted'): no file (p_file null), never downloaded again
+create or replace function public.mail_invoice_link_finish(p_link uuid, p_status text, p_reason text default null,
+  p_file uuid default null, p_retry_at timestamptz default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare l public.mail_invoice_links; r text := nullif(btrim(coalesce(p_reason, '')), ''); st text := p_status;
+  nr boolean := false; att int; nt timestamptz;
+begin
+  if p_status is null or p_status not in ('pending', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed', 'deleted') then
+    raise exception 'mail_link: status pending / downloaded / duplicate / expired / needs_review / blocked / failed / deleted' using errcode = '22023'; end if;
+  if p_status = 'deleted' and p_file is not null then
+    raise exception 'mail_link: deleted names no file (the owner deleted it)' using errcode = '22023'; end if;
+  if r is not null and r !~ '^[a-z0-9_]{1,40}$' then raise exception 'mail_link: a reason is a short code' using errcode = '22023'; end if;
+  if p_status in ('downloaded', 'duplicate') and p_file is null then
+    raise exception 'mail_link: downloaded / duplicate name the file' using errcode = '22023'; end if;
+  if p_retry_at is not null and p_status <> 'pending' then
+    raise exception 'mail_link: a retry time is for pending only' using errcode = '22023'; end if;
+  select * into l from public.mail_invoice_links x where x.id = p_link for update;
+  if not found then raise exception 'mail_link: no such link' using errcode = 'P0002'; end if;
+  if p_file is not null and not exists (select 1 from public.mail_invoice_files f where f.id = p_file and f.business_id = l.business_id) then
+    raise exception 'not allowed' using errcode = '42501'; end if;
+  if l.status not in ('pending', 'downloading') then
+    return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id,
+                              'next_try_at', l.next_try_at, 'not_ready_count', l.not_ready_count, 'not_ready', false, 'changed', false);
+  end if;
+  att := l.attempts;
+  if st = 'pending' then
+    if p_retry_at is not null then
+      nr := l.not_ready_count < 12 and now() < l.created_at + interval '24 hours';
+      nt := least(greatest(p_retry_at, now()), now() + interval '6 hours');
+      if nr then
+        nt := least(nt, l.created_at + interval '24 hours');
+        if l.status = 'downloading' then att := greatest(l.attempts - 1, 0); end if;  -- the claim counted it: given back
+      end if;
+    end if;
+    if not nr and att >= 3 then st := 'failed'; r := coalesce(r, 'attempts'); nt := null; end if;
+  end if;
+  update public.mail_invoice_links set status = st, reason = r, processing_until = null, attempts = att,
+         not_ready_count = not_ready_count + case when nr then 1 else 0 end,
+         next_try_at = case when st = 'pending' then nt end,
+         file_id = case when st in ('downloaded', 'duplicate') then p_file when st = 'deleted' then null else file_id end
+   where id = l.id
+  returning * into l;
+  return jsonb_build_object('id', l.id, 'status', l.status, 'reason', l.reason, 'attempts', l.attempts, 'file_id', l.file_id,
+                            'next_try_at', l.next_try_at, 'not_ready_count', l.not_ready_count, 'not_ready', nr, 'changed', true);
 end $$;
 
 -- ============================================================================================================================
@@ -233,7 +317,12 @@ language sql stable set search_path = public as $$
            and f.total_agorot is not null and o.total_agorot = f.total_agorot)))
        -- 9900: the same file made again (the supplier's system regenerated the PDF — other bytes, another sha256): the same
        -- file name (trimmed, not empty, any case) and size, the same supplier, date and total
+       -- — and never when both have a value that differs: the number, the type, the tax id
        or (btrim(f.filename) <> '' and lower(btrim(o.filename)) = lower(btrim(f.filename)) and o.size = f.size
+           and (f.invoice_number is null or o.invoice_number is null
+                or public.expense_norm_number(o.invoice_number) = public.expense_norm_number(f.invoice_number))
+           and (f.doc_type is null or o.doc_type is null or o.doc_type = f.doc_type)
+           and (f.supplier_tax_id is null or o.supplier_tax_id is null or o.supplier_tax_id = f.supplier_tax_id)
            and f.supplier is not null and o.supplier is not null and public.expense_norm_supplier(f.supplier) <> ''
            and public.expense_norm_supplier(o.supplier) = public.expense_norm_supplier(f.supplier)
            and f.doc_date is not null and o.doc_date = f.doc_date
@@ -242,7 +331,40 @@ language sql stable set search_path = public as $$
    limit 1;
 $$;
 
--- the AI's answer (REPLACED, the same 13 arguments; otherwise 9800's) — + a possible duplicate, to review (never automatic)
+-- a POSSIBLE duplicate of file f (an invoice and a receipt of the same purchase — two documents, one expense): the oldest other
+-- visible original of the business, not an own document, not kept apart by a person ('duplicate_of' / 'not_possible_duplicate'
+-- in its edited_fields), with the same supplier, the same total (not 0) in the same currency and doc_date a day apart at
+-- most; or null.
+create or replace function public.mail_invoice_possible_duplicate(f public.mail_invoice_files) returns uuid
+language sql stable set search_path = public as $$
+  select p.id from public.mail_invoice_files p
+   where p.business_id = f.business_id and p.id <> f.id and not p.hidden and p.duplicate_of is null
+     and not ('duplicate_of' = any (p.edited_fields)) and not ('not_possible_duplicate' = any (p.edited_fields))
+     and p.review_reason is distinct from 'own_document'
+     and f.supplier is not null and p.supplier is not null and public.expense_norm_supplier(f.supplier) <> ''
+     and public.expense_norm_supplier(p.supplier) = public.expense_norm_supplier(f.supplier)
+     and f.total_agorot is not null and f.total_agorot <> 0 and p.total_agorot = f.total_agorot and p.currency = f.currency
+     and f.doc_date is not null and p.doc_date is not null and abs(p.doc_date - f.doc_date) <= 1
+   order by p.created_at, p.id
+   limit 1;
+$$;
+
+-- file f was deleted or hidden: the files flagged 'possible_duplicate' it may have been the partner of (the same supplier,
+-- total, currency, a day apart) — those with no other partner left (mail_invoice_possible_duplicate) are not flagged any more.
+-- Called after f is gone / hidden (f — its values).
+create or replace function public.mail_invoice_possible_recheck(f public.mail_invoice_files) returns void
+language sql volatile set search_path = public as $$
+  update public.mail_invoice_files q set review_reason = null
+   where q.business_id = f.business_id and q.id <> f.id and q.review_reason = 'possible_duplicate'
+     and f.supplier is not null and q.supplier is not null and public.expense_norm_supplier(f.supplier) <> ''
+     and public.expense_norm_supplier(q.supplier) = public.expense_norm_supplier(f.supplier)
+     and f.total_agorot is not null and q.total_agorot = f.total_agorot and q.currency = f.currency
+     and f.doc_date is not null and q.doc_date is not null and abs(q.doc_date - f.doc_date) <= 1
+     and public.mail_invoice_possible_duplicate(q) is null;
+$$;
+
+-- the AI's answer (REPLACED, the same 13 arguments; otherwise 9800's) — + a possible duplicate, to review (never automatic);
+-- a file that becomes a duplicate takes its own duplicates along (never a chain)
 create or replace function public.mail_invoice_file_ai_finish(p_file uuid, p_status text, p_supplier text default null,
   p_doc_date date default null, p_total_agorot bigint default null, p_currency text default null, p_category text default null,
   p_error text default null, p_supplier_tax_id text default null, p_invoice_number text default null, p_doc_type text default null,
@@ -315,24 +437,16 @@ begin
     if o is not null then
       if (select (x.created_at, x.id) < (f.created_at, f.id) from public.mail_invoice_files x where x.id = o) then
         update public.mail_invoice_files set duplicate_of = o where id = f.id returning * into f;
+        update public.mail_invoice_files set duplicate_of = o where duplicate_of = f.id and business_id = f.business_id;   -- 9900: never a chain
       else
         update public.mail_invoice_files set duplicate_of = f.id where id = o;
         update public.mail_invoice_files set duplicate_of = f.id where duplicate_of = o and business_id = f.business_id;   -- never a chain
       end if;
-    else
-      -- 9900: a POSSIBLE duplicate (an invoice and a receipt of the same purchase — two documents, one expense): another visible
-      -- original of the business, not an own document, with the same supplier, the same total (not 0) and a date a day apart
-      -- at most → the newer of the two to review ('possible_duplicate' — only when it has no other reason). Never automatic:
-      -- both stay counted. Not when a person decided on either ('duplicate_of' in its edited_fields).
-      select p.* into pd from public.mail_invoice_files p
-       where p.business_id = f.business_id and p.id <> f.id and not p.hidden and p.duplicate_of is null
-         and not ('duplicate_of' = any (p.edited_fields)) and p.review_reason is distinct from 'own_document'
-         and f.supplier is not null and p.supplier is not null and public.expense_norm_supplier(f.supplier) <> ''
-         and public.expense_norm_supplier(p.supplier) = public.expense_norm_supplier(f.supplier)
-         and f.total_agorot is not null and f.total_agorot <> 0 and p.total_agorot = f.total_agorot
-         and f.doc_date is not null and p.doc_date is not null and abs(p.doc_date - f.doc_date) <= 1
-       order by p.created_at, p.id
-       limit 1;
+    elsif not ('not_possible_duplicate' = any (f.edited_fields)) then
+      -- 9900: a POSSIBLE duplicate (mail_invoice_possible_duplicate) → the newer of the two to review ('possible_duplicate' —
+      -- only when it has no other reason). Never automatic: both stay counted. Not when a person decided on either
+      -- ('duplicate_of' / 'not_possible_duplicate' in its edited_fields).
+      select p.* into pd from public.mail_invoice_files p where p.id = public.mail_invoice_possible_duplicate(f);
       if pd.id is not null then
         if (pd.created_at, pd.id) < (f.created_at, f.id) then
           if f.review_reason is null then
@@ -350,8 +464,9 @@ end $$;
 -- ============================================================================================================================
 -- 5. a person — edit_as (REPLACED, the same signature; otherwise 9800's): deciding on a possible duplicate
 -- ============================================================================================================================
--- as 9800, and: duplicate_of set (null or a file) — 'possible_duplicate' cleared; reviewed (true) on a 'possible_duplicate' —
--- also 'duplicate_of' in edited_fields (not a duplicate — never flagged again).
+-- as 9800, and: duplicate_of set (null or a file) — 'possible_duplicate' cleared (null: + 'not_possible_duplicate'); reviewed
+-- (true) on a 'possible_duplicate' — + 'not_possible_duplicate', on an 'own_document' — + 'supplier_tax_id' (never flagged again
+-- by a re-read); hidden — its possible-duplicate partners re-checked (mail_invoice_possible_recheck).
 create or replace function public.mail_invoice_file_edit_as(p_user uuid, p_business uuid, p_file uuid, p_patch jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare f public.mail_invoice_files; k text; v jsonb; e text[]; d date; n numeric; s text; recv text; dup uuid; was_hidden boolean;
@@ -428,12 +543,18 @@ begin
           raise exception 'mail_edit: other files are duplicates of this one' using errcode = '22023'; end if;
         f.duplicate_of := dup;
       else raise exception 'mail_edit: duplicate_of is a file id or null' using errcode = '22023'; end if;
-      if f.review_reason = 'possible_duplicate' then f.review_reason := null; end if;   -- 9900: the person decided
+      if f.review_reason = 'possible_duplicate' then   -- 9900: the person decided
+        f.review_reason := null;
+        if f.duplicate_of is null then e := e || 'not_possible_duplicate'::text; end if;
+      end if;
       e := e || 'duplicate_of'::text;
     when 'reviewed' then
       if v <> 'true'::jsonb then raise exception 'mail_edit: reviewed is true' using errcode = '22023'; end if;
-      -- 9900: "נבדק" on a possible duplicate — the person decided it is not one: never flagged again by a re-read
-      if f.review_reason = 'possible_duplicate' then e := e || 'duplicate_of'::text; end if;
+      -- 9900: "נבדק" remembers the decision — a re-read never flags it again: on a possible duplicate (not one —
+      -- 'not_possible_duplicate'; still found as a duplicate's original), on an own document (the tax id is the person's —
+      -- 'supplier_tax_id': never compared with the business's own again)
+      if f.review_reason = 'possible_duplicate' then e := e || 'not_possible_duplicate'::text;
+      elsif f.review_reason = 'own_document' then e := e || 'supplier_tax_id'::text; end if;
       f.review_reason := null;
     when 'hidden' then
       if jsonb_typeof(v) <> 'boolean' then raise exception 'mail_edit: hidden is true / false' using errcode = '22023'; end if;
@@ -461,6 +582,7 @@ begin
       update public.mail_invoice_files set duplicate_of = null where id = dup;
       update public.mail_invoice_files set duplicate_of = dup where duplicate_of = f.id;
     end if;
+    perform public.mail_invoice_possible_recheck(f);   -- 9900: a possible duplicate whose only partner it was — not any more
   -- shown again: a duplicate of the visible original of its document (if any) — never counted twice
   elsif was_hidden and not f.hidden and f.duplicate_of is null and not ('duplicate_of' = any (f.edited_fields))
         and f.review_reason is distinct from 'own_document' then
@@ -476,8 +598,9 @@ end $$;
 -- 6. "מחיקה" — the owner deletes a file (NEW)
 -- ============================================================================================================================
 -- The owner only (mail_invoice_role 'owner'; the UI asks first). The file of p_business, locked. Its sha256 remembered
--- (mail_invoice_deleted — the same file is never stored again); its duplicates — the oldest of them (a visible one first) the
--- original, the others point to it (still counted once); its links → 'deleted' (file_id null); the mails that point to it
+-- (mail_invoice_deleted — the same file is never stored again); a duplicate itself — what points to it points to its original;
+-- an original — its oldest duplicate (a visible one first) the original, the others point to it (still counted once); its
+-- possible-duplicate partners with no other partner left — not flagged any more; its links → 'deleted' (file_id null); the mails that point to it
 -- (duplicate_file_ids) — removed; the row deleted; every touched mail's files_count again (mail_invoice_message_count — the
 -- files of the mail + its duplicate_file_ids, counted after the row is gone). The references to mail_invoice_files: the self
 -- reference duplicate_of and mail_invoice_links.file_id (9800) — both cleared first; mail_invoice_messages.duplicate_file_ids
@@ -491,14 +614,19 @@ begin
   perform public.mail_invoice_lock(p_business);
   select * into f from public.mail_invoice_files x where x.id = p_file and x.business_id = p_business for update;
   if not found then raise exception 'not allowed' using errcode = '42501'; end if;
-  insert into public.mail_invoice_deleted (business_id, sha256, file_id, filename, supplier, invoice_number, doc_date, total_agorot, deleted_by)
-  values (f.business_id, f.sha256, f.id, f.filename, f.supplier, f.invoice_number, f.doc_date, f.total_agorot, p_user)
+  insert into public.mail_invoice_deleted (business_id, sha256, file_id, deleted_by)
+  values (f.business_id, f.sha256, f.id, p_user)
   on conflict (business_id, sha256) do nothing;
-  -- its duplicates count again: the oldest of them (a visible one first) the original, the others its duplicates (as edit_as)
-  select o.id into dup from public.mail_invoice_files o where o.duplicate_of = f.id order by o.hidden, o.created_at, o.id limit 1;
-  if dup is not null then
-    update public.mail_invoice_files set duplicate_of = null where id = dup;
-    update public.mail_invoice_files set duplicate_of = dup where duplicate_of = f.id;
+  if f.duplicate_of is not null then
+    -- a duplicate itself: whatever points to it points to its original (never promoted, never a chain)
+    update public.mail_invoice_files set duplicate_of = f.duplicate_of where duplicate_of = f.id and business_id = f.business_id;
+  else
+    -- its duplicates count again: the oldest of them (a visible one first) the original, the others its duplicates (as edit_as)
+    select o.id into dup from public.mail_invoice_files o where o.duplicate_of = f.id order by o.hidden, o.created_at, o.id limit 1;
+    if dup is not null then
+      update public.mail_invoice_files set duplicate_of = null where id = dup;
+      update public.mail_invoice_files set duplicate_of = dup where duplicate_of = f.id;
+    end if;
   end if;
   update public.mail_invoice_links set status = 'deleted', file_id = null, processing_until = null
    where file_id = f.id and business_id = f.business_id;
@@ -511,28 +639,44 @@ begin
    where id = f.message_id and f.id = any (duplicate_file_ids);
   delete from public.mail_invoice_files where id = f.id;
   perform public.mail_invoice_message_count(f.message_id);
+  -- its possible-duplicate partners with no other partner left: not flagged any more
+  perform public.mail_invoice_possible_recheck(f);
   return jsonb_build_object('id', f.id, 'storage_path', f.storage_path, 'deleted', true);
 end $$;
 
 -- ============================================================================================================================
--- 7. "קריאה מחדש של הכול" — every file the AI can read, again (NEW)
+-- 7. "קריאה מחדש של הכול" — the files read before 9800, and those the AI did not read, again (NEW)
 -- ============================================================================================================================
--- Owner / write. Every visible (not hidden) file of the business that is not pending (done / failed / skipped_quota) and that
--- the AI can read → pending, attempts 0 (the timer reads it: mail_invoice_files_claim, then ai_finish — which never overwrites
--- a value a person set, and only adds a duplicate / a review). duplicate_of and review_reason untouched. → how many.
+-- The OWNER only, once in 24 hours per business (mail_invoice_reread_runs) — again sooner: 'mail_reread_recent: …'
+-- (errcode P0001; detail = when it may run again, ISO). The files: visible (not hidden), not a duplicate, the AI can read
+-- them, and either read before 9800 (done, no invoice_number and no doc_type) or not read (failed / skipped_quota); never a
+-- file a person confirmed (all ten values in edited_fields). → pending, attempts 0 (the timer reads it:
+-- mail_invoice_files_claim, then ai_finish — which never overwrites a value a person set, and only adds a duplicate / a
+-- review). duplicate_of and review_reason untouched. → how many.
 -- "The AI can read" = the server's aiCanRead (src/lib/server/mail-invoices.ts: SCAN_TYPES and SCAN_MAX_BYTES of
 -- supplier-doc-reader.ts — PDF / JPEG / PNG / WEBP / GIF, up to 8 MB; GIF never stored here). Change both together.
 create or replace function public.mail_invoice_files_reread_all_as(p_user uuid, p_business uuid) returns int
 language plpgsql security definer set search_path = public as $$
-declare n int;
+declare n int; last timestamptz;
 begin
-  if public.mail_invoice_role(p_user, p_business) is null or public.mail_invoice_role(p_user, p_business) = 'read' then
+  if public.mail_invoice_role(p_user, p_business) is distinct from 'owner' then
     raise exception 'not allowed' using errcode = '42501'; end if;
   perform public.mail_invoice_lock(p_business);
+  select r.last_at into last from public.mail_invoice_reread_runs r where r.business_id = p_business;
+  if last is not null and last > now() - interval '24 hours' then
+    raise exception 'mail_reread_recent: once in 24 hours' using errcode = 'P0001',
+      detail = to_char((last + interval '24 hours') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+  end if;
   update public.mail_invoice_files set ai_status = 'pending', ai_attempts = 0, ai_lease_until = null, ai_error = null
-   where business_id = p_business and not hidden and ai_status in ('done', 'failed', 'skipped_quota')
+   where business_id = p_business and not hidden and duplicate_of is null
+     and ai_status in ('done', 'failed', 'skipped_quota')
+     and ((ai_status = 'done' and invoice_number is null and doc_type is null) or ai_status in ('failed', 'skipped_quota'))
+     and not (edited_fields @> array['category', 'supplier', 'doc_date', 'total_agorot', 'currency', 'supplier_tax_id', 'invoice_number',
+                                     'doc_type', 'amount_before_vat_agorot', 'vat_agorot']::text[])
      and content_type in ('application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif') and size <= 8 * 1024 * 1024;
   get diagnostics n = row_count;
+  insert into public.mail_invoice_reread_runs (business_id, last_at, last_by) values (p_business, now(), p_user)
+  on conflict (business_id) do update set last_at = excluded.last_at, last_by = excluded.last_by;
   return n;
 end $$;
 
@@ -542,22 +686,30 @@ end $$;
 revoke execute on function public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
   public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb), public.mail_invoice_same_document(public.mail_invoice_files),
+  public.mail_invoice_possible_duplicate(public.mail_invoice_files), public.mail_invoice_possible_recheck(public.mail_invoice_files),
+  public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz),
   public.mail_invoice_file_delete_as(uuid, uuid, uuid), public.mail_invoice_files_reread_all_as(uuid, uuid)
   from public, anon, authenticated;
 grant execute on function public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text),
   public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint),
-  public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb),
+  public.mail_invoice_file_edit_as(uuid, uuid, uuid, jsonb), public.mail_invoice_link_finish(uuid, text, text, uuid, timestamptz),
   public.mail_invoice_file_delete_as(uuid, uuid, uuid), public.mail_invoice_files_reread_all_as(uuid, uuid)
   to service_role;
-revoke execute on function public.mail_invoice_same_document(public.mail_invoice_files) from service_role;
+revoke execute on function public.mail_invoice_same_document(public.mail_invoice_files),
+  public.mail_invoice_possible_duplicate(public.mail_invoice_files), public.mail_invoice_possible_recheck(public.mail_invoice_files)
+  from service_role;
 
 -- ---- rollback (by hand, in the SQL Editor — only to undo it) ------------------------------------------------------------------
---   1. The functions: remove mail_invoice_file_delete_as(uuid, uuid, uuid) and mail_invoice_files_reread_all_as(uuid, uuid);
---      then run 9800's mail_invoice_file_register, mail_invoice_same_document, mail_invoice_file_ai_finish and
+--   1. The functions: remove mail_invoice_file_delete_as(uuid, uuid, uuid), mail_invoice_files_reread_all_as(uuid, uuid),
+--      mail_invoice_possible_recheck(mail_invoice_files) and mail_invoice_possible_duplicate(mail_invoice_files); then run
+--      9800's mail_invoice_link_finish, mail_invoice_file_register, mail_invoice_same_document, mail_invoice_file_ai_finish and
 --      mail_invoice_file_edit_as again (copy them, with 9800's grants) — the md5 above.
 --   2. A deleted file is gone (its row and, after the server, its object): a rollback does not bring it back. Its memory
 --      (mail_invoice_deleted) may stay; remove the table only when the same file forwarded again should be stored again.
+--      mail_invoice_reread_runs may be removed at any time (only the 24-hour limit).
 --   3. The status 'deleted': only once no link has it (set those to 'failed' by hand first — they have no file), add back
 --      9800's list without 'deleted' and remove mail_invoice_links_status_9900_check — or let it stay (wider).
---   4. review_reason 'possible_duplicate' on files: a plain value (9800's check allows any short code) — the old functions
+--   4. 'not_possible_duplicate' in edited_fields: only once no row has it (array_remove by hand first), add back 9800's
+--      edited_fields check and remove mail_invoice_files_edited_fields_9900_check — or let it stay (wider).
+--   5. review_reason 'possible_duplicate' on files: a plain value (9800's check allows any short code) — the old functions
 --      leave it; "נבדק" clears it.

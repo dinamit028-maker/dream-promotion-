@@ -25,7 +25,7 @@ export const dynamic = 'force-dynamic';
  *        file.notDuplicate { id } (owner / write — "לא כפילות": duplicate_of null, never marked again) ·
  *        file.reviewed { id } (owner / write — "נבדק": review_reason cleared; an own document then counts in the sums) ·
  *        file.delete { id } (2.164.0, migration 9900 — the OWNER only: the row gone for good, its sha remembered (never kept again),
- *        then its object in the bucket) · files.rereadAll (owner / write — every readable file back to the AI; → { count })
+ *        then its object in the bucket) · files.rereadAll (the OWNER — files read before 9800 or not read, back to the AI; once in 24 hours → 429; → { count })
  */
 const W = 'mail-invoices';
 const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -34,6 +34,15 @@ const NOT_OWNER = { code: 'not_owner', message: 'רק בעלי העסק קובע
 const NOT_WRITER = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות.' };
 const NOT_OWNER_DELETE = { code: 'not_owner', message: 'רק בעלי העסק יכולים למחוק חשבונית.' };
 const NOT_READY_9900 = { code: 'not_ready', message: MAIL_MIGRATION_9900 };
+const NOT_OWNER_REREAD = { code: 'not_owner', message: 'רק בעלי העסק יכולים להפעיל קריאה מחדש של חשבוניות ישנות.' };
+/** "אפשר שוב ב-…" — the time the database gave (ISO, UTC) in Israel time; without a readable time — the rule alone */
+const rereadAgainAt = (at: unknown) => {
+  const rule = 'אפשר להפעיל קריאה מחדש פעם ב-24 שעות.';
+  const t = typeof at === 'string' ? Date.parse(at) : NaN;
+  if (!Number.isFinite(t)) return rule;
+  const p = israelParts(t), [, m, d] = p.date.split('-');
+  return `${rule} אפשר שוב ב-${Number(d)}.${Number(m)} בשעה ${p.time}.`;
+};
 
 const dbRefusal = (e: { code?: string; message?: string } | null | undefined) => {
   if (notReady(e)) return json(404, NOT_READY);
@@ -93,10 +102,17 @@ export async function POST(req: Request) {
   }
 
   if (action === 'files.rereadAll') {
-    if (role !== 'owner' && role !== 'write') return json(403, NOT_WRITER);
+    if (role !== 'owner') return json(403, NOT_OWNER_REREAD);
     const r = await rereadAll(db, c.userId, c.businessId);
-    if (r.error) return notReady(r.error) ? json(404, NOT_READY_9900) : dbRefusal(r.error);
-    if (!r.count) return json(409, { code: 'nothing', message: 'אין כרגע חשבוניות שאפשר לשלוח לקריאה מחדש.' });
+    if (r.error) {
+      if (notReady(r.error)) return json(404, NOT_READY_9900);
+      // once in 24 hours per business (the database decides): detail — when it may run again (ISO, UTC)
+      if (r.error.code === 'P0001' && String(r.error.message ?? '').startsWith('mail_reread_recent')) {
+        return json(429, { code: 'recent', message: rereadAgainAt(r.error.details ?? r.error.detail) });
+      }
+      return dbRefusal(r.error);
+    }
+    if (!r.count) return json(409, { code: 'nothing', message: 'אין חשבוניות ישנות לקריאה מחדש — כל החשבוניות כבר נקראו אחרי העדכון.' });
     return json(200, { count: r.count });
   }
 

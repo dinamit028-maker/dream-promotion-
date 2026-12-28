@@ -341,7 +341,8 @@ export const LINK_REASON_HE: Record<string, string> = {
   deleted: 'החשבונית נמחקה בעבר — לא נקלטה',
 };
 export function linkNote(l: Pick<MailLink, 'status' | 'reason'>): string {
-  if (l.status === 'deleted') return 'החשבונית נמחקה';
+  // 9900: reason 'deleted' — the link brought a file the owner had deleted (not kept again); none — its kept file deleted since
+  if (l.status === 'deleted') return l.reason === 'deleted' ? LINK_REASON_HE.deleted : 'החשבונית נמחקה';
   if (l.reason && LINK_REASON_HE[l.reason]) return LINK_REASON_HE[l.reason];
   if (l.status === 'blocked') return 'קישור חשוד — נחסם, לא הורד';
   if (l.status === 'needs_review') return 'קישור שלא הורד אוטומטית — בדקו אותו במייל המקורי';
@@ -365,20 +366,29 @@ const supKey = (s: string | null | undefined) => String(s ?? '').toLowerCase().r
 const dayNo = (d: string) => Math.round(Date.parse(`${d}T12:00:00Z`) / 864e5);
 /**
  * The other file of a possible duplicate, found among the files loaded (the database — 9900's ai_finish — marks only the newer):
- * another visible original (not hidden, not a duplicate, not an own document) of the same supplier (letters and digits, case
- * ignored), the same total (not 0) and a document date a day apart at most — the nearest date first, then the oldest. null when
- * none is loaded (e.g. it is in the month before).
+ * another visible original (not hidden, not a duplicate, not an own document, not kept apart by a person — 'duplicate_of' /
+ * 'not_possible_duplicate' in its edited_fields) of the same supplier (letters and digits, case ignored), the same total (not 0)
+ * in the same currency and a document date a day apart at most — the nearest date first, then the oldest. null when none is
+ * loaded (e.g. it is in the month before).
  */
-export function possibleDuplicateOf<T extends Pick<MailFile, 'id' | 'supplier' | 'totalAgorot' | 'docDate' | 'hidden' | 'createdAt'> & { duplicateOf?: string | null; reviewReason?: string | null }>(
+export function possibleDuplicateOf<T extends Pick<MailFile, 'id' | 'supplier' | 'totalAgorot' | 'docDate' | 'hidden' | 'createdAt'> & { currency?: string; editedFields?: readonly string[]; duplicateOf?: string | null; reviewReason?: string | null }>(
   f: T, files: readonly T[]): T | null {
   const sup = supKey(f.supplier);
   if (!sup || !f.totalAgorot || !f.docDate) return null;
-  const day = dayNo(f.docDate);
-  const near = files.filter((o) => o.id !== f.id && !o.hidden && !o.duplicateOf && !isOwnDocument(o) && o.totalAgorot === f.totalAgorot && o.docDate
-    && supKey(o.supplier) === sup && Math.abs(dayNo(o.docDate) - day) <= 1);
+  const day = dayNo(f.docDate), cur = (f.currency || 'ILS').toUpperCase();
+  const apart = (o: T) => (o.editedFields ?? []).some((k) => k === 'duplicate_of' || k === NOT_POSSIBLE_DUPLICATE);
+  const near = files.filter((o) => o.id !== f.id && !o.hidden && !o.duplicateOf && !isOwnDocument(o) && !apart(o) && o.totalAgorot === f.totalAgorot
+    && (o.currency || 'ILS').toUpperCase() === cur && o.docDate && supKey(o.supplier) === sup && Math.abs(dayNo(o.docDate) - day) <= 1);
   near.sort((a, b) => Math.abs(dayNo(a.docDate!) - day) - Math.abs(dayNo(b.docDate!) - day) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
   return near[0] ?? null;
 }
+/**
+ * 9900: a person's "זו חשבונית אחרת" on a possible duplicate — a MARKER in edited_fields, not a value: never a field of the form,
+ * of "נבדק" / "הערכה" (those check the five values by name) or of a list of what a person set (editedValues).
+ */
+export const NOT_POSSIBLE_DUPLICATE = 'not_possible_duplicate';
+/** edited_fields without its markers — the values a person set */
+export const editedValues = (f: Pick<MailFile, 'editedFields'>) => f.editedFields.filter((k) => k !== NOT_POSSIBLE_DUPLICATE);
 /** the five values a person checks (the database's edited_fields list) */
 export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'] as const;
 /** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */

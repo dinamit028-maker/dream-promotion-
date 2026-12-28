@@ -638,11 +638,11 @@ select pg_temp.check(not exists (select 1 from pg_constraint where conrelid = 'p
   '9200''s check of five buckets replaced by the check of six (validated over the rows there)');
 select pg_temp.refused_with(format('insert into public.backup_files (business_id, source_bucket, source_name, source_id, object_path) values (%L, ''store-media'', %L, gen_random_uuid(), ''mi-test/c.enc'')',
   :'A', :'A' || '/x/y.webp'), 'backup_files_source_bucket_9600_check', 'a bucket that is not backed up is still refused');
-select pg_temp.check((select count(*) = 43 from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%' and p.policyname not like '%\_owner\_only')
+select pg_temp.check((select count(*) = 51 from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%' and p.policyname not like '%\_owner\_only')
   and (select count(*) = count(distinct (p.tablename, p.policyname)) from pg_policies p where p.schemaname = 'public' and p.tablename like 'mail\_invoice\_%')
   and not exists (select 1 from pg_class c where c.relnamespace = 'public'::regnamespace and c.relkind = 'r' and c.relname like 'mail\_invoice\_%'
                     and (not c.relrowsecurity or not exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = c.relname
                                                                 and p.policyname = c.relname || '_business_gate'))),
-  'no policy twice (every mail_invoice_ table: 9 of 9600 each, 8 restrictive of the links, 8 restrictive of the deleted (9900), the owner''s); every one with RLS and a business gate');
+  'no policy twice (every mail_invoice_ table: 9 of 9600 each, 8 restrictive of the links, 8 restrictive each of the deleted and the re-read runs (9900), the owner''s); every one with RLS and a business gate');
 
 rollback;

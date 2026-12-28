@@ -11,7 +11,7 @@ import { createClient } from '@supabase/supabase-js';
 
 type Row = Record<string, any>;
 export type MailTables = Record<string, Row[]>;
-export type Answer = { data: any; error: { code: string; message: string } | null };
+export type Answer = { data: any; error: { code: string; message: string; details?: string | null; hint?: string | null } | null };
 
 const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
 /** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
@@ -51,6 +51,23 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
     return sa && g ? 'write' : null;
   };
   const inboxes = () => t(tb, 'mail_invoice_inboxes'), msgs = () => t(tb, 'mail_invoice_messages'), files = () => t(tb, 'mail_invoice_files');
+  // 9900: mail_invoice_possible_duplicate's rule — x a possible partner of f (a visible original, not an own document, not kept
+  // apart by a person; the same supplier, total (not 0) and currency; doc_date a day apart at most)
+  const dayOf = (d: string) => Math.round(Date.parse(`${d}T12:00:00Z`) / 864e5);
+  const possibleOf = (f: Row, x: Row) => x.business_id === f.business_id && x.id !== f.id && !x.hidden && !x.duplicate_of
+    && !x.edited_fields.includes('duplicate_of') && !x.edited_fields.includes('not_possible_duplicate') && x.review_reason !== 'own_document'
+    && f.supplier && x.supplier && normSup(f.supplier) !== '' && normSup(x.supplier) === normSup(f.supplier)
+    && f.total_agorot != null && f.total_agorot !== 0 && x.total_agorot === f.total_agorot && x.currency === f.currency
+    && f.doc_date && x.doc_date && Math.abs(dayOf(x.doc_date) - dayOf(f.doc_date)) <= 1;
+  // mail_invoice_possible_recheck: f deleted / hidden — the files flagged with no partner left are not flagged any more
+  const possibleRecheck = (f: Row) => {
+    for (const q of files()) {
+      if (q.business_id !== f.business_id || q.id === f.id || q.review_reason !== 'possible_duplicate') continue;
+      if (!(f.supplier && q.supplier && normSup(f.supplier) !== '' && normSup(q.supplier) === normSup(f.supplier) && f.total_agorot != null
+        && q.total_agorot === f.total_agorot && q.currency === f.currency && f.doc_date && q.doc_date && Math.abs(dayOf(q.doc_date) - dayOf(f.doc_date)) <= 1)) continue;
+      if (!files().some((x) => possibleOf(q, x))) q.review_reason = null;
+    }
+  };
   const newInbox = (b: string, u: string) => {
     let c = code10(); while (inboxes().some((x) => x.code === c)) c = code10();
     inboxes().push({ id: randomUUID(), business_id: b, code: c, active: true, created_by: u, created_at: iso(), replaced_at: null,
@@ -173,7 +190,8 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
     case 'mail_invoice_link_finish': {
       if (!mailModel.v9800) return no('PGRST202', 'Could not find the function public.mail_invoice_link_finish');
       const st = a.p_status, r = String(a.p_reason ?? '').trim() || null;
-      if (!['pending', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed'].includes(st)) return no('22023', 'mail_link: status');
+      if (![...['pending', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed'], ...(mailModel.v9900 ? ['deleted'] : [])].includes(st)) return no('22023', 'mail_link: status');
+      if (st === 'deleted' && a.p_file) return no('22023', 'mail_link: deleted names no file (the owner deleted it)');   // 9900
       if (r && !/^[a-z0-9_]{1,40}$/.test(r)) return no('22023', 'mail_link: reason');
       if (['downloaded', 'duplicate'].includes(st) && !a.p_file) return no('22023', 'mail_link: file');
       const l = t(tb, 'mail_invoice_links').find((x) => x.id === a.p_link);
@@ -195,7 +213,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         if (!nr && att >= 3) { status = 'failed'; reason = reason ?? 'attempts'; nt = null; }
       }
       Object.assign(l, { status, reason, attempts: att, processing_until: null, next_try_at: status === 'pending' ? nt : null,
-        not_ready_count: (l.not_ready_count ?? 0) + (nr ? 1 : 0), file_id: ['downloaded', 'duplicate'].includes(status) ? a.p_file : l.file_id, updated_at: iso() });
+        not_ready_count: (l.not_ready_count ?? 0) + (nr ? 1 : 0), file_id: ['downloaded', 'duplicate'].includes(status) ? a.p_file : status === 'deleted' ? null : l.file_id, updated_at: iso() });
       return ok({ id: l.id, status: l.status, reason: l.reason, attempts: l.attempts, file_id: l.file_id, next_try_at: l.next_try_at, not_ready: nr, changed: true });
     }
     case 'mail_invoice_links_as': {
@@ -386,13 +404,14 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         const o = files().filter(same).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
         const older = (x: Row, y: Row) => x.created_at < y.created_at || (x.created_at === y.created_at && x.id < y.id);
         if (o) {
-          if (older(o, f)) f.duplicate_of = o.id;
-          else { o.duplicate_of = f.id; for (const x of files()) if (x.duplicate_of === o.id && x.business_id === f.business_id) x.duplicate_of = f.id; }
-        } else if (mailModel.v9900) {
-          // 9900: a POSSIBLE duplicate — the same supplier, the same total (not 0), dates a day apart at most: the newer to review
-          const day = (d: string) => Math.round(Date.parse(`${d}T12:00:00Z`) / 864e5);
-          const pd = files().filter((x) => visible(x) && sameSup(x) && f.total_agorot != null && f.total_agorot !== 0 && x.total_agorot === f.total_agorot
-            && f.doc_date && x.doc_date && Math.abs(day(x.doc_date) - day(f.doc_date)) <= 1).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+          if (older(o, f)) {
+            f.duplicate_of = o.id;
+            if (mailModel.v9900) for (const x of files()) if (x.duplicate_of === f.id && x.business_id === f.business_id) x.duplicate_of = o.id;   // never a chain
+          } else { o.duplicate_of = f.id; for (const x of files()) if (x.duplicate_of === o.id && x.business_id === f.business_id) x.duplicate_of = f.id; }
+        } else if (mailModel.v9900 && !f.edited_fields.includes('not_possible_duplicate')) {
+          // 9900: a POSSIBLE duplicate — the same supplier, the same total (not 0) in the same currency, dates a day apart at most,
+          // not kept apart by a person: the newer to review
+          const pd = files().filter((x) => possibleOf(f, x)).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
           if (pd) { if (older(pd, f)) { if (!f.review_reason) f.review_reason = 'possible_duplicate'; } else if (!pd.review_reason) pd.review_reason = 'possible_duplicate'; }
         }
       }
@@ -427,16 +446,24 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
             if (!o || v === f.id) return no('22023', 'mail_edit: duplicate_of is a visible original of this business');
             if (files().some((x) => x.duplicate_of === f.id)) return no('22023', 'mail_edit: other files are duplicates of this one');
           }
-          next.duplicate_of = v; e.add(k);
-          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') next.review_reason = null;   // 9900: the person decided
+          next.duplicate_of = v;
+          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') {   // 9900: the person decided
+            next.review_reason = null;
+            if (v === null) e.add('not_possible_duplicate');
+          }
+          e.add(k);
         } else if (mailModel.v9800 && k === 'reviewed') {
           if (v !== true) return no('22023', 'mail_edit: reviewed');
-          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') e.add('duplicate_of');        // 9900: never flagged again
+          // 9900: "נבדק" remembers — a possible duplicate: not one ('not_possible_duplicate'); an own document: the tax id is the person's
+          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') e.add('not_possible_duplicate');
+          else if (mailModel.v9900 && next.review_reason === 'own_document') e.add('supplier_tax_id');
           next.review_reason = null;
         }
         else return no('22023', `mail_edit: unknown field ${k}`);
       }
+      const wasHidden = f.hidden;
       Object.assign(f, next, { edited_fields: [...e].sort(), edited_by: a.p_user, edited_at: iso() });
+      if (mailModel.v9900 && f.hidden && !wasHidden) possibleRecheck(f);   // 9900: a possible duplicate whose only partner it was — not any more
       return ok({ ...f });
     }
     case 'mail_invoice_file_reread_as': {
@@ -455,29 +482,45 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!f) return refuse;
       const del = t(tb, 'mail_invoice_deleted');
       if (!del.some((x) => x.business_id === f.business_id && x.sha256 === f.sha256)) {
-        del.push({ id: randomUUID(), business_id: f.business_id, sha256: f.sha256, file_id: f.id, filename: f.filename, supplier: f.supplier, invoice_number: f.invoice_number ?? null,
-          doc_date: f.doc_date, total_agorot: f.total_agorot, deleted_by: a.p_user, deleted_at: iso() });
+        // only what keeps the file out — never its name, supplier or amounts
+        del.push({ id: randomUUID(), business_id: f.business_id, sha256: f.sha256, file_id: f.id, deleted_by: a.p_user, deleted_at: iso() });
       }
-      // its duplicates count again: the oldest (a visible one first) the original, the others point to it
-      const d0 = files().filter((x) => x.duplicate_of === f.id).sort((x, y) => Number(x.hidden) - Number(y.hidden) || x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
-      if (d0) { d0.duplicate_of = null; for (const x of files()) if (x.duplicate_of === f.id) x.duplicate_of = d0.id; }
+      if (f.duplicate_of) {
+        // a duplicate itself: what points to it points to its original (never promoted, never a chain)
+        for (const x of files()) if (x.duplicate_of === f.id && x.business_id === f.business_id) x.duplicate_of = f.duplicate_of;
+      } else {
+        // its duplicates count again: the oldest (a visible one first) the original, the others point to it
+        const d0 = files().filter((x) => x.duplicate_of === f.id).sort((x, y) => Number(x.hidden) - Number(y.hidden) || x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+        if (d0) { d0.duplicate_of = null; for (const x of files()) if (x.duplicate_of === f.id) x.duplicate_of = d0.id; }
+      }
       for (const l of t(tb, 'mail_invoice_links')) if (l.file_id === f.id && l.business_id === f.business_id) Object.assign(l, { status: 'deleted', file_id: null, processing_until: null });
       const touched = msgs().filter((m) => m.business_id === f.business_id && (m.id === f.message_id || m.duplicate_file_ids.includes(f.id)));
       for (const m of touched) m.duplicate_file_ids = m.duplicate_file_ids.filter((x: string) => x !== f.id);
       files().splice(files().indexOf(f), 1);
       for (const m of touched) count(m);
+      possibleRecheck(f);   // its possible-duplicate partners with no other partner left — not flagged any more
       return ok({ id: f.id, storage_path: f.storage_path, deleted: true });
     }
     case 'mail_invoice_files_reread_all_as': {
       if (!mailModel.v9900) return no('PGRST202', 'Could not find the function public.mail_invoice_files_reread_all_as');
-      const r = role(a.p_user, a.p_business);
-      if (!r || r === 'read') return refuse;
+      // the OWNER only, once in 24 hours per business (mail_invoice_reread_runs)
+      if (role(a.p_user, a.p_business) !== 'owner') return refuse;
+      const runs = t(tb, 'mail_invoice_reread_runs'), run = runs.find((x) => x.business_id === a.p_business);
+      if (run && Date.parse(run.last_at) > now() - 24 * 3_600_000) {
+        return { data: null, error: { code: 'P0001', message: 'mail_reread_recent: once in 24 hours',
+          details: new Date(Date.parse(run.last_at) + 24 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, 'Z'), hint: null } };
+      }
+      const ALL = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency', 'supplier_tax_id', 'invoice_number', 'doc_type', 'amount_before_vat_agorot', 'vat_agorot'];
       let n = 0;
       for (const f of files()) {
-        if (f.business_id !== a.p_business || f.hidden || !['done', 'failed', 'skipped_quota'].includes(f.ai_status)) continue;
+        if (f.business_id !== a.p_business || f.hidden || f.duplicate_of) continue;
+        // read before 9800 (done, no number and no type) or not read; never a file a person confirmed (all ten)
+        if (!((f.ai_status === 'done' && !f.invoice_number && !f.doc_type) || ['failed', 'skipped_quota'].includes(f.ai_status))) continue;
+        if (ALL.every((k) => f.edited_fields.includes(k))) continue;
         if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(f.content_type) || f.size > 8 * 1024 * 1024) continue;
         Object.assign(f, { ai_status: 'pending', ai_attempts: 0, ai_lease_until: null, ai_error: null }); n++;
       }
+      if (run) Object.assign(run, { last_at: iso(), last_by: a.p_user }); else runs.push({ business_id: a.p_business, last_at: iso(), last_by: a.p_user });
       return ok(n);
     }
   }

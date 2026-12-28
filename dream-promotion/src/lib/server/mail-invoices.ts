@@ -451,9 +451,10 @@ async function linkDownload(db: SupabaseClient, keeper: ReturnType<typeof makeKe
   if (k === 'stored' && keeper.lastId) { await end('downloaded', null, keeper.lastId); return 'stored'; }
   if (k === 'dup' && keeper.lastId) { await end('duplicate', null, keeper.lastId); return 'dup'; }
   if (k === 'limit') { await end('failed', 'limit'); return 'limit'; }
-  // 9900: the owner deleted this file before — mail_invoice_link_finish does not take 'deleted' (only delete_as sets it): the
-  // link is closed 'blocked' / 'deleted' ("החשבונית נמחקה בעבר — לא נקלטה" — never tried again, nothing kept)
-  if (k === 'deleted') { await end('blocked', 'deleted'); return 'deleted'; }
+  // 9900: the owner deleted this file before — the link ends 'deleted' with no file, reason 'deleted' ("החשבונית נמחקה בעבר —
+  // לא נקלטה": never tried again, nothing kept; 9900's mail_invoice_link_finish). A link whose kept file the owner deletes later
+  // is 'deleted' with no reason (delete_as) — "החשבונית נמחקה".
+  if (k === 'deleted') { await end('deleted', 'deleted'); return 'deleted'; }
   if (k === 'skip' || k === 'quiet') { await end('needs_review', 'not_document'); return 'review'; }
   return later('storage');
 }
@@ -680,7 +681,9 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         }
         // the step's files, duplicates and the files it left out — with the cursor, in one call (counted only when it moves)
         const pr = await db.rpc(FN.bulkProgress, { p_message: msg.id, p_business: business, p_done: k + 1, p_files_added: Math.min(1000, files),
-          p_dups_added: Math.min(1000, dups), p_skips_added: Math.min(1000, skips) });
+          // a file the owner deleted before is counted with the step's duplicates (the archive already had it): a later run of
+          // this mail knows its files were not "no file" (bulk_duplicates beyond the mail's duplicate_file_ids)
+          p_dups_added: Math.min(1000, dups + keeper.deleted - deletedBefore), p_skips_added: Math.min(1000, skips) });
         if (pr.error) { log(`bulk progress failed ${String(pr.error.code ?? '')}`); failedReason ??= 'storage'; return; }
         const row = firstRow(pr.data);
         bulk.done = Math.max(k + 1, Number(row?.bulk_done) || 0); bulk.files = Number(row?.bulk_files ?? bulk.files + files);
@@ -742,7 +745,16 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     // link but an invoice in its words — "no file" / 'body_invoice' (the screen: "חשבונית בגוף המייל — דרושה בדיקה ידנית")
     const linked = linkWaiting + linkReview > 0;
     // 2.164.0 (9900): files the owner deleted before — the mail is not "no file" and never failed: 'received' / 'deleted' (quiet)
-    const gone = keeper.deleted > 0;
+    let gone = keeper.deleted > 0;
+    // a bulk forward over several runs: what an earlier run found already there (a duplicate, or a file the owner deleted —
+    // both counted in bulk_duplicates) is this mail's too — never "no file": 'received' / 'duplicate' (its row has duplicate
+    // ids) or 'deleted' (none — only deleted files)
+    if (!gone && resuming && !stored && !dup && !linked) {
+      const { data: row } = await db.from('mail_invoice_messages').select('bulk_duplicates, duplicate_file_ids').eq('business_id', business).eq('id', msg.id).maybeSingle();
+      if (Number((row as any)?.bulk_duplicates) > 0) {
+        if (Array.isArray((row as any)?.duplicate_file_ids) && (row as any).duplicate_file_ids.length) dup = 1; else gone = true;
+      }
+    }
     // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
     const bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
     if (await finish(stored || dup || linked || gone ? 'received' : 'no_file',

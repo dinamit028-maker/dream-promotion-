@@ -96,8 +96,8 @@ export function MailInvoices() {
       {month && isMonth(month)
         ? <MonthView month={month} summary={ov.summaries.find((s) => s.month === month)} canEdit={ov.canEdit} canDelete={ov.canDelete} onBack={() => open(null)} onChanged={() => void load()} />
         : <Months summaries={ov.summaries} onOpen={open} hasInbox={Boolean(ov.inbox)} />}
-      {/* 2.164.0 — low on the screen, for owner / write: the files read before the update (no number, no type) read again */}
-      {!(month && isMonth(month)) && ov.canEdit && ov.summaries.length > 0 && <RereadAll onDone={() => void load()} />}
+      {/* 2.164.0 — low on the screen, the OWNER only (once in 24 hours): the files read before the update (no number, no type) read again */}
+      {!(month && isMonth(month)) && ov.canDelete && ov.summaries.length > 0 && <RereadAll onDone={() => void load()} />}
     </div>
   );
   return (
@@ -112,7 +112,7 @@ export function MailInvoices() {
     </FlashCtx.Provider>
   );
 }
-// ---- 2.164.0: "קריאה מחדש של כל החשבוניות" (owner / write) -----------------------------------------------------------------------
+// ---- 2.164.0: "קריאה מחדש של חשבוניות ישנות" (the owner) --------------------------------------------------------------------------
 function RereadAll({ onDone }: { onDone: () => void }) {
   const { fail, say } = useFlash();
   const [asking, setAsking] = useState(false);
@@ -128,11 +128,11 @@ function RereadAll({ onDone }: { onDone: () => void }) {
   };
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-muted" data-testid="mail-reread-all">
-      <span>חשבוניות שנקראו לפני העדכון בלי מספר חשבונית? אפשר לשלוח את כולן לקריאה אוטומטית שוב.</span>
-      <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>קריאה מחדש של כל החשבוניות</Button>
+      <span>חשבוניות שנקראו לפני העדכון בלי מספר חשבונית? אפשר לשלוח אותן לקריאה אוטומטית שוב (פעם ב-24 שעות).</span>
+      <Button size="sm" variant="ghost" onClick={() => setAsking(true)}>קריאה מחדש של חשבוניות ישנות</Button>
       <Modal open={asking} onClose={() => setAsking(false)} labelledBy={titleId}>
-        <h2 id={titleId} className="text-lg font-bold">קריאה מחדש של כל החשבוניות?</h2>
-        <p className="mt-2 text-sm">הקריאה האוטומטית תקרא שוב את כל החשבוניות (לוקח כמה דקות). ערכים שמילאת ביד לא ישתנו.</p>
+        <h2 id={titleId} className="text-lg font-bold">קריאה מחדש של חשבוניות ישנות?</h2>
+        <p className="mt-2 text-sm">הקריאה האוטומטית תקרא שוב חשבוניות שנקראו לפני העדכון, כדי למלא מספר חשבונית וסוג מסמך ולזהות כפילויות. זה לוקח זמן — כ-4 חשבוניות כל 2 דקות. ערכים שמילאת ביד לא ישתנו.</p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button variant="primary" disabled={busy} onClick={() => void run()}>קריאה מחדש</Button>
           <Button variant="ghost" onClick={() => setAsking(false)}>ביטול</Button>
@@ -162,7 +162,14 @@ function DeleteDialog({ file, onClose, onDeleted }: { file: MailFile; onClose: (
     <Modal open onClose={onClose} labelledBy={titleId}>
       <h2 id={titleId} className="text-lg font-bold">למחוק את החשבונית לצמיתות?</h2>
       <p className="mt-2 text-sm">הקובץ יימחק מהארכיון ומהסיכומים. אם אותו קובץ יגיע שוב במייל — הוא לא ייקלט.</p>
-      <p className="mt-2 min-w-0 truncate text-xs text-muted"><bdi>{file.supplier ?? (file.filename || 'קובץ')}</bdi>{amountOf(file) ? <> · <bdi dir="ltr">{amountOf(file)}</bdi></> : null}</p>
+      {/* which one — two lookalikes differ by the date, the number or the file's name */}
+      <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs" data-testid="mail-delete-which">
+        <dt className="text-muted">ספק</dt><dd className="min-w-0 truncate"><bdi>{file.supplier ?? '—'}</bdi></dd>
+        {amountOf(file) && <><dt className="text-muted">סכום</dt><dd><bdi dir="ltr">{amountOf(file)}</bdi></dd></>}
+        {file.docDate && <><dt className="text-muted">תאריך</dt><dd>{fileDateText(file.docDate, ddmmyyyy)}</dd></>}
+        {file.invoiceNumber && <><dt className="text-muted">מספר חשבונית</dt><dd className="min-w-0 truncate"><bdi dir="ltr">{file.invoiceNumber}</bdi></dd></>}
+        <dt className="text-muted">קובץ</dt><dd className="min-w-0 truncate"><bdi dir="ltr">{file.filename || '—'}</bdi></dd>
+      </dl>
       <div className="mt-4 flex flex-wrap gap-2">
         <Button variant="ghost" className="text-(--danger)" disabled={busy} onClick={() => void run()}>מחיקה</Button>
         <Button variant="ghost" onClick={onClose}>ביטול</Button>
@@ -566,6 +573,10 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
             <section data-testid="mail-reading" aria-label="בקריאה"><Card className="stack-y-2 p-4">
               <h3 className="font-bold">בקריאה… ({reading.length})</h3>
               <p className="text-xs text-muted">הקריאה האוטומטית לוקחת כמה דקות. אחרי שהתאריך שבחשבונית נקרא, הקובץ עובר לחודש של החשבונית ולתיקייה שלו.</p>
+              {/* 2.164.0: "קריאה מחדש של חשבוניות ישנות" — files read before are here again (out of their folders and sums) until read */}
+              {reading.some((f) => f.aiAt) && (
+                <p className="text-xs text-muted" data-testid="mail-reading-again">חלק מהחשבוניות כאן נקראות שוב (קריאה מחדש). עד שהקריאה תסתיים הן לא בתיקיות ולא בסכומים — ואז יחזרו אליהם.</p>
+              )}
               {polls >= READING_POLLS && (
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
                   <span>הדף הפסיק להתעדכן לבד.</span>

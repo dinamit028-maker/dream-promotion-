@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import { FakeSupabase } from './e2e/fake-supabase';
 import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
 import { PDF, message, type Part } from './mail-eml-fixture';
-import { receive, runAi, retryLinks } from '../src/lib/server/mail-invoices';
+import { receive, retryMessages, runAi, retryLinks } from '../src/lib/server/mail-invoices';
 import {
-  DOC_STATUS_LABEL, FILE_REVIEW_HE, MAIL_MIGRATION_9900, MESSAGE_REASON, fileReviewNote, fileStatus, foldersOf, isPossibleDuplicate, linkCanRetry, linkNote, linkStatus,
+  DOC_STATUS_LABEL, FILE_REVIEW_HE, MAIL_MIGRATION_9900, MESSAGE_REASON, editedValues, fileReviewNote, isEstimate, fileStatus, foldersOf, isPossibleDuplicate, linkCanRetry, linkNote, linkStatus,
   possibleDuplicateOf, toMailFile, type MailFile,
 } from '../src/features/mail-invoices/mail-invoices';
 
@@ -230,35 +230,55 @@ test('a link whose file is deleted: the link "נמחק" (not retried, not to che
   assert.equal(files().length, 0);
   assert.equal(bucket.size, 0);
   const l2 = tables.mail_invoice_links.find((x) => x.message_id === msgOf('em_l2').id)!;
-  // link_finish does not take 'deleted' (only delete_as sets it) — closed 'blocked' / 'deleted', in words
-  assert.deepEqual([l2.status, l2.reason, l2.file_id], ['blocked', 'deleted', null]);
+  // 9900's link_finish: 'deleted' with no file (reason 'deleted' — it brought a file deleted before), in words
+  assert.deepEqual([l2.status, l2.reason, l2.file_id], ['deleted', 'deleted', null]);
+  assert.equal(DOC_STATUS_LABEL[linkStatus(l2)], 'נמחק');
   assert.equal(linkNote(l2), 'החשבונית נמחקה בעבר — לא נקלטה');
   assert.equal(linkCanRetry(l2), false);
   assert.notEqual(msgOf('em_l2').status, 'failed');
 });
 
 // ---- files.rereadAll -------------------------------------------------------------------------------------------------------
-test('files.rereadAll: owner / write; every readable visible file back to the AI; a person\'s values stay; a viewer 403; none — 409', async () => {
+test('files.rereadAll: the owner only, once in 24 hours; only files read before the update (or not read); a person\'s values stay', async () => {
   const code = await open();
-  await arrive(code, 'em_1', [pdf('taxi-invoice.pdf', FILE_A), pdf('other.pdf', FILE_C), { filename: 'photo.heic', content_type: 'image/heic', bytes: new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 1, 2]) }]);
-  assert.equal((await post(OWNER, { action: 'files.rereadAll' })).status, 409, 'all still pending — nothing to send');
+  await arrive(code, 'em_1', [pdf('taxi-invoice.pdf', FILE_A), pdf('other.pdf', FILE_C), pdf('new.pdf', FILE_B),
+    { filename: 'photo.heic', content_type: 'image/heic', bytes: new Uint8Array([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, 1, 2]) }]);
+  // read "before the update": no number, no type — except new.pdf (read after: a number and a type)
   aiSays({ 'demo taxi invoice A': { supplierName: 'מוניות דמו', docDate: '2026-12-08', total: 42.5, mailCategory: 'business' },
-    'demo other invoice C': { supplierName: 'ספק אחר דמו', docDate: '2026-12-09', total: 100, mailCategory: 'other' } });
+    'demo other invoice C': { supplierName: 'ספק אחר דמו', docDate: '2026-12-09', total: 100, mailCategory: 'other' },
+    'demo taxi receipt B': { supplierName: 'ספק חדש דמו', docDate: '2026-12-10', total: 7, supplierDocNumber: '88', supplierDocType: 'receipt', mailCategory: 'other' } });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
-  const [a, c] = files();
+  const [a, c, n] = files();
   // a person set the supplier of one; another file is hidden
   assert.equal((await post(EDITOR, { action: 'file.edit', id: a.id, category: 'business', supplier: 'מוניות דמו בע"מ', docDate: '2026-12-08', total: '42.50', currency: 'ILS', fields: ['supplier'] })).status, 200);
   assert.equal((await post(EDITOR, { action: 'file.hide', id: c.id, hidden: true })).status, 200);
+  // the owner only: an editor and a viewer — 403, nothing sent, the 24 hours not started
+  const ed = await post(EDITOR, { action: 'files.rereadAll' });
+  assert.deepEqual([ed.status, ed.body.code], [403, 'not_owner']);
+  assert.match(ed.body.message, /רק בעלי העסק/);
   assert.equal((await post(VIEWER, { action: 'files.rereadAll' })).status, 403);
-  const r = await post(EDITOR, { action: 'files.rereadAll' });
-  // the HEIC — the AI never reads it (failed / type); the hidden one — not sent
+  assert.equal((tables.mail_invoice_reread_runs ?? []).length, 0);
+  const r = await post(OWNER, { action: 'files.rereadAll' });
+  // the HEIC — the AI never reads it; the hidden one — not sent; new.pdf — read after the update
   assert.deepEqual([r.status, r.body.count], [200, 1]);
-  assert.equal(files().find((x) => x.id === a.id)!.ai_status, 'pending');
-  assert.equal(files().find((x) => x.id === c.id)!.ai_status, 'done');
+  assert.deepEqual([a, c, n].map((x) => files().find((y) => y.id === x.id)!.ai_status), ['pending', 'done', 'done']);
+  // again within 24 hours: 429, when in Israel time
+  const again = await post(OWNER, { action: 'files.rereadAll' });
+  assert.deepEqual([again.status, again.body.code], [429, 'recent']);
+  assert.match(again.body.message, /^אפשר להפעיל קריאה מחדש פעם ב-24 שעות\. אפשר שוב ב-\d{1,2}\.\d{1,2} בשעה \d{2}:\d{2}\.$/);
   aiSays({ 'demo taxi invoice A': { supplierName: 'שם אחר', docDate: '2026-12-08', total: 42.5, supplierDocNumber: '7781', supplierDocType: 'receipt', mailCategory: 'business' } });
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
   const a2 = files().find((x) => x.id === a.id)!;
   assert.deepEqual([a2.ai_status, a2.supplier, a2.invoice_number, a2.doc_type], ['done', 'מוניות דמו בע"מ', '7781', 'receipt'], 'the number and type read now; the person\'s supplier stays');
+  // a day later: nothing left to read — 409, a clear message
+  tables.mail_invoice_reread_runs[0].last_at = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  const none = await post(OWNER, { action: 'files.rereadAll' });
+  assert.deepEqual([none.status, none.body.code], [409, 'nothing']);
+  assert.match(none.body.message, /אין חשבוניות ישנות/);
+  // a file a person confirmed (all ten values) is never sent
+  tables.mail_invoice_reread_runs[0].last_at = new Date(Date.now() - 25 * 3_600_000).toISOString();
+  Object.assign(files().find((x) => x.id === a.id)!, { invoice_number: null, doc_type: null, edited_fields: ['amount_before_vat_agorot', 'category', 'currency', 'doc_date', 'doc_type', 'invoice_number', 'supplier', 'supplier_tax_id', 'total_agorot', 'vat_agorot'] });
+  assert.equal((await post(OWNER, { action: 'files.rereadAll' })).status, 409);
   noPrivateInLogs();
 });
 
@@ -299,10 +319,14 @@ test('a possible duplicate (an invoice and a receipt of the same ride): the newe
   const r = await post(EDITOR, { action: 'file.notDuplicate', id: b.id });
   assert.equal(r.status, 200);
   assert.equal(files()[1].review_reason, null);
-  assert.ok(files()[1].edited_fields.includes('duplicate_of'));
-  assert.equal((await post(OWNER, { action: 'files.rereadAll' })).body.count, 2);
+  assert.ok(files()[1].edited_fields.includes('not_possible_duplicate'), 'the marker — never flagged again');
+  // a marker, not a value: not in what a person set, never a "נבדק"
+  assert.deepEqual(editedValues(toMailFile(files()[1])), ['duplicate_of']);
+  assert.equal(isEstimate(toMailFile(files()[1])), true);
+  // both read again (as a re-read would): b not flagged again, and a never paired with it
+  for (const x of files()) x.ai_status = 'pending';
   await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
-  assert.equal(files()[1].review_reason, null, 'never flagged again');
+  assert.deepEqual(files().map((x) => x.review_reason), [null, null], 'never flagged again');
   noPrivateInLogs();
 });
 
@@ -318,6 +342,99 @@ test('deleting the original of a duplicate: the duplicate becomes the original �
   assert.equal((await post(OWNER, { action: 'file.delete', id: o.id })).status, 200);
   assert.deepEqual(files().map((x) => [x.id, x.duplicate_of]), [[d.id, null]]);
   assert.equal(foldersOf(files().map(toMailFile))[0].totalAgorot, 1000);
+});
+
+const RIDE = { 'demo taxi invoice A': { supplierName: 'מוניות דמו', docDate: '2026-12-08', total: 42.5, supplierDocType: 'tax_invoice', supplierDocNumber: '501', mailCategory: 'business' },
+  'demo taxi receipt B': { supplierName: 'מוניות דמו', docDate: '2026-12-09', total: 42.5, supplierDocType: 'receipt', supplierDocNumber: 'R-77', mailCategory: 'business' } };
+const ride = async () => {
+  const code = await open();
+  await arrive(code, 'em_1', [pdf('taxi-invoice.pdf', FILE_A)]);
+  await arrive(code, 'em_2', [pdf('taxi-receipt.pdf', FILE_B)]);
+  aiSays(RIDE);
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
+  const [a, b] = files();
+  assert.equal(b.review_reason, 'possible_duplicate');
+  return { code, a, b };
+};
+
+test('"נבדק" on a possible duplicate remembers "not one" (the marker); on an own document — the tax id is the person\'s', async () => {
+  const { b } = await ride();
+  assert.equal((await post(EDITOR, { action: 'file.reviewed', id: b.id })).status, 200);
+  assert.equal(b.review_reason, null);
+  assert.deepEqual(b.edited_fields, ['not_possible_duplicate']);
+  b.review_reason = 'own_document';
+  assert.equal((await post(EDITOR, { action: 'file.reviewed', id: b.id })).status, 200);
+  assert.deepEqual(b.edited_fields, ['not_possible_duplicate', 'supplier_tax_id']);
+});
+
+test('a possible duplicate needs the same currency', async () => {
+  const code = await open();
+  await arrive(code, 'em_1', [pdf('taxi-invoice.pdf', FILE_A)]);
+  await arrive(code, 'em_2', [pdf('taxi-receipt.pdf', FILE_B)]);
+  aiSays({ 'demo taxi invoice A': { ...RIDE['demo taxi invoice A'], currency: 'USD' }, 'demo taxi receipt B': RIDE['demo taxi receipt B'] });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
+  assert.deepEqual(files().map((x) => [x.currency, x.review_reason]), [['USD', null], ['ILS', null]]);
+});
+
+test('the only partner deleted: the possible duplicate is not flagged any more', async () => {
+  const { a, b } = await ride();
+  assert.equal((await post(OWNER, { action: 'file.delete', id: a.id })).status, 200);
+  assert.equal(b.review_reason, null, 'deleted — no partner left');
+});
+test('the only partner hidden ("לא חשבונית"): the possible duplicate is not flagged any more', async () => {
+  const { a, b } = await ride();
+  assert.equal((await post(EDITOR, { action: 'file.hide', id: a.id, hidden: true })).status, 200);
+  assert.equal(b.review_reason, null, 'hidden — no partner left');
+});
+
+test('the memory keeps no name or amount; deleting a duplicate re-points what points to it to its original', async () => {
+  const code = await open();
+  await arrive(code, 'em_1', [pdf('taxi-invoice.pdf', FILE_A)]);
+  await post(OWNER, { action: 'file.delete', id: files()[0].id });
+  assert.deepEqual(Object.keys(tables.mail_invoice_deleted[0]).sort(), ['business_id', 'deleted_at', 'deleted_by', 'file_id', 'id', 'sha256']);
+  // o ← d1, and a d2 that (by a person's edit) still points to d1: d1 deleted — d2 points to o, never promoted
+  await arrive(code, 'em_2', [pdf('o.pdf', PDF('copy o'))]);
+  await arrive(code, 'em_3', [pdf('d1.pdf', PDF('copy d1'))]);
+  await arrive(code, 'em_4', [pdf('d2.pdf', PDF('copy d2'))]);
+  const [o, d1, d2] = files();
+  Object.assign(d1, { duplicate_of: o.id }); Object.assign(d2, { duplicate_of: d1.id });
+  assert.equal((await post(OWNER, { action: 'file.delete', id: d1.id })).status, 200);
+  assert.deepEqual([o.duplicate_of, d2.duplicate_of], [null, o.id]);
+});
+
+test('a file that becomes a duplicate takes its own duplicates to the original (never a chain)', async () => {
+  const code = await open();
+  await arrive(code, 'em_1', [pdf('a.pdf', PDF('first of 900'))]);
+  await arrive(code, 'em_2', [pdf('b.pdf', PDF('second of 900'))]);
+  const [o, f] = files();
+  const x = { ...f, id: 'c0000000-0000-4000-8000-0000000000c3', sha256: 'z'.repeat(64), duplicate_of: f.id, ai_status: 'done', created_at: new Date(Date.now() + 1000).toISOString() };
+  files().push(x);
+  const doc = { supplierName: 'ספק דמו', supplierDealer: '000000018', supplierDocType: 'tax_invoice', supplierDocNumber: '900', docDate: '2026-12-03', total: 10, mailCategory: 'business' };
+  aiSays({ 'first of 900': doc, 'second of 900': doc });
+  await runAi(db, { key: 'sk-test-not-real', until: Date.now() + 60_000 });
+  assert.deepEqual([o.duplicate_of, f.duplicate_of, x.duplicate_of], [null, o.id, o.id]);
+  void code;
+});
+
+test('a bulk forward over two runs whose only files were deleted before: "received" / deleted — never "no file"', async () => {
+  const code = await open();
+  const blobs = ['X', 'Y'].map((n) => PDF(`deleted bulk ${n}`));
+  await arrive(code, 'em_0', blobs.map((b, i) => pdf(`k${i}.pdf`, b)));
+  for (const f of [...files()]) assert.equal((await post(OWNER, { action: 'file.delete', id: f.id })).status, 200);
+  const part = (name: string, bytes: Uint8Array): Part => ({ type: 'application/pdf', disposition: `attachment; filename="${name}"`, bytes });
+  // the second forwarded mail has no file: the second run finds nothing deleted itself — only the first run did
+  const atts: Att[] = [{ filename: 'm0.eml', content_type: 'message/rfc822', bytes: Buffer.from(message('inv 0', [part('k0.pdf', blobs[0])])) },
+    ...[1, 2, 3].map((i) => ({ filename: `m${i}.eml`, content_type: 'message/rfc822', bytes: Buffer.from(message(`note ${i}`, [{ type: 'text/plain', text: 'תודה' }])) }))];
+  const r = resend({ em_t: { atts } });
+  let t = Date.now();
+  const download = async (u: string) => { t += 15_000; return r.download(u); };
+  await receive(event('em_t', `${code}@${DOMAIN}`, 'owner@example.test'), { db, env: ENV, get: r.get, download, now: () => t, until: t + 50_000 });
+  const m = msgOf('em_t');
+  assert.deepEqual([m.status, m.bulk_done], ['failed', 3], 'out of time before the last');
+  const done = await retryMessages(db, { env: ENV, get: r.get, download, now: () => t, until: t + 200_000 });
+  assert.deepEqual(done, { done: 1, stopped: 0 });
+  assert.deepEqual([m.status, m.reason, m.bulk_done, files().length, bucket.size], ['received', 'deleted', 4, 0, 0]);
+  noPrivateInLogs();
 });
 
 // ---- the pure pairing ------------------------------------------------------------------------------------------------------
@@ -348,4 +465,9 @@ test('possibleDuplicateOf: the same supplier (case, spaces, signs ignored), the 
   assert.equal(possibleDuplicateOf(f, [mf('q', { docDate: '2026-12-10', createdAt: '2026-12-05T00:00:00Z' }), mf('p', { docDate: '2026-12-08', createdAt: '2026-12-04T00:00:00Z' })])?.id, 'p');
   assert.equal(isPossibleDuplicate(f), true);
   assert.equal(isPossibleDuplicate(sameDay), false);
+  // 9900: the same currency; a file a person kept apart (a marker in edited_fields) is never the other one
+  assert.equal(possibleDuplicateOf(f, [mf('u', { docDate: '2026-12-09', currency: 'USD' })]), null);
+  assert.equal(possibleDuplicateOf(f, [mf('k', { docDate: '2026-12-09', editedFields: ['not_possible_duplicate'] })]), null);
+  assert.equal(possibleDuplicateOf(f, [mf('k', { docDate: '2026-12-09', editedFields: ['duplicate_of'] })]), null);
+  assert.equal(possibleDuplicateOf(f, [mf('k', { docDate: '2026-12-09', editedFields: ['supplier'] })])?.id, 'k');
 });
