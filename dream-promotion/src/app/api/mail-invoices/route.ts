@@ -2,9 +2,10 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { failed } from '@/lib/server/fail';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
+import { ADAPTERS, adapterOfHost } from '@/lib/server/mail-links';
 import { BUCKET, FN, aiCanRead, deleteFile, inboxJson, mailCaller, mailEnv, notReady, readInbox, readLinks, readMonth, readSummaries, rereadAll } from '@/lib/server/mail-invoices';
 import { isUuid } from '@/features/client-file/photos';
-import { MAIL_MIGRATION, MAIL_MIGRATION_9900, editPatch, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
+import { MAIL_MIGRATION, MAIL_MIGRATION_9900, editPatch, linkCanApprove, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
 import { israelParts } from '@/lib/il-time';
 
 export const runtime = 'nodejs';
@@ -22,6 +23,8 @@ export const dynamic = 'force-dynamic';
  *        function) · file.edit { id, category, supplier, docDate, total, currency[, fields] } (owner / write — all five + confirm; with fields — only those) · file.hide { id, hidden } ·
  *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file) ·
  *        link.retry { id } (2.163.0 — owner / write; a link failed / expired back to the queue, the same row) ·
+ *        link.approve { id } (2.165.0, migration 10000 — the OWNER: a link held for 'sender' on a vendor's CONFIRMED host, back to
+ *        the queue as that vendor's — the timer downloads it with every check; the address never leaves the server) ·
  *        file.notDuplicate { id } (owner / write — "לא כפילות": duplicate_of null, never marked again) ·
  *        file.reviewed { id } (owner / write — "נבדק": review_reason cleared; an own document then counts in the sums) ·
  *        file.delete { id } (2.164.0, migration 9900 — the OWNER only: the row gone for good, its sha remembered (never kept again),
@@ -33,6 +36,8 @@ const NOT_READY = { code: 'not_ready', message: MAIL_MIGRATION };
 const NOT_OWNER = { code: 'not_owner', message: 'רק בעלי העסק קובעים את כתובת המייל.' };
 const NOT_WRITER = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות.' };
 const NOT_OWNER_DELETE = { code: 'not_owner', message: 'רק בעלי העסק יכולים למחוק חשבונית.' };
+const NOT_OWNER_APPROVE = { code: 'not_owner', message: 'רק בעלי העסק יכולים לאשר הורדה של חשבונית מקישור.' };
+const NOT_READY_10000 = { code: 'not_ready', message: 'צריך להריץ את מיגרציה 20261228010000 כדי לאשר הורדה מקישור.' };
 const NOT_READY_9900 = { code: 'not_ready', message: MAIL_MIGRATION_9900 };
 const NOT_OWNER_REREAD = { code: 'not_owner', message: 'רק בעלי העסק יכולים להפעיל קריאה מחדש של חשבוניות ישנות.' };
 /** "אפשר שוב ב-…" — the time the database gave (ISO, UTC) in Israel time; without a readable time — the rule alone */
@@ -174,6 +179,23 @@ export async function POST(req: Request) {
     if (error) return dbRefusal(error);
     const row = Array.isArray(data) ? data[0] : data;
     if (row?.changed !== true) return json(409, { code: 'not_now', message: 'את הקישור הזה אי אפשר לנסות שוב עכשיו.' });
+    return json(200, { link: { id: row.id, status: row.status, reason: row.reason ?? null, attempts: Number(row.attempts ?? 0) } });
+  }
+
+  if (action === 'link.approve') {
+    if (role !== 'owner') return json(403, NOT_OWNER_APPROVE);
+    // the link of THIS business (the server's); its host — a vendor's CONFIRMED host (the same list the timer checks again)
+    const { data: l, error: readErr } = await db.from('mail_invoice_links').select('host, status, reason').eq('business_id', c.businessId).eq('id', file).maybeSingle();
+    if (readErr) return dbRefusal(readErr);
+    if (!l) return json(404, { code: 'not_found', message: 'הקישור לא נמצא.' });
+    const vendor = adapterOfHost(String((l as any).host ?? ''), ADAPTERS);
+    if (!linkCanApprove({ status: String((l as any).status ?? ''), reason: (l as any).reason ?? null }) || !vendor?.verified) {
+      return json(409, { code: 'not_now', message: 'את הקישור הזה אי אפשר לאשר — הוא לא של ספק מאומת, או שכבר טופל.' });
+    }
+    const { data, error } = await db.rpc(FN.linkApprove, { ...base, p_link: file, p_vendor: vendor.adapter.id });
+    if (error) return notReady(error) ? json(404, NOT_READY_10000) : dbRefusal(error);
+    const row = Array.isArray(data) ? data[0] : data;
+    if (row?.changed !== true) return json(409, { code: 'not_now', message: 'את הקישור הזה אי אפשר לאשר — הוא כבר טופל.' });
     return json(200, { link: { id: row.id, status: row.status, reason: row.reason ?? null, attempts: Number(row.attempts ?? 0) } });
   }
 

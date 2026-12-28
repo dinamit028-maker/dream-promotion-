@@ -312,7 +312,9 @@ export function shortHost(host: string, max = 30): string {
 /** a mail a person needs in "מיילים בלי קובץ חדש" — not one whose invoice is a link (it is in "חשבוניות בקישור"), unless it says more */
 export const messageToList = (m: Pick<MailMessage, 'reason'> & { bulk?: unknown; skipped?: number }) => m.reason !== 'link' || Boolean(m.bulk) || (m.skipped ?? 0) > 0;
 /** a link of a mail, as the server shows it — the host only, NEVER the address (it may carry a token) */
-export interface MailLink { id: string; messageId: string; host: string; vendor: string; status: string; reason: string | null; attempts: number; fileId: string | null; createdAt: string }
+export interface MailLink { id: string; messageId: string; host: string; vendor: string; status: string; reason: string | null; attempts: number; fileId: string | null; createdAt: string;
+  /** 2.165.0 — its host is a vendor's CONFIRMED one (the server's ADAPTERS; read by readLinks) */
+  confirmedHost?: boolean }
 export const toMailLink = (r: any): MailLink => ({ id: String(r.id), messageId: String(r.message_id ?? ''), host: String(r.host ?? ''), vendor: String(r.vendor ?? 'generic'),
   status: String(r.status ?? 'pending'), reason: r.reason ?? null, attempts: Number(r.attempts ?? 0) || 0, fileId: r.file_id ?? null, createdAt: String(r.created_at ?? '') });
 export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
@@ -329,9 +331,13 @@ export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
 export const linksToShow = (links: MailLink[]) => links.filter((l) => l.status !== 'downloaded' && l.status !== 'duplicate');
 /** "נסה שוב" (owner / write): a link that failed or expired — the same row again (mail_invoice_link_retry_as), never a new one */
 export const linkCanRetry = (l: Pick<MailLink, 'status' | 'reason'>) => l.status === 'failed' || l.status === 'expired';
+/** 2.165.0 — "הורדת החשבונית" (the OWNER): a link held only because its mail's sender is not its vendor (a Gmail "Forward" by
+ *  hand). The server also checks the host is a vendor's CONFIRMED one; the timer checks everything again before downloading */
+export const linkCanApprove = (l: Pick<MailLink, 'status' | 'reason'> & { confirmedHost?: boolean }) =>
+  l.status === 'needs_review' && l.reason === 'sender' && l.confirmedHost !== false;
 /** why — in words (with the host beside it; never the address) */
 export const LINK_REASON_HE: Record<string, string> = {
-  host: 'קישור לאתר שלא ברשימת הספקים המאומתים', unverified: 'קישור של ספק שעוד לא אומת — לא הורד', sender: 'הקישור של ספק אחר מזה ששלח את המייל',
+  host: 'קישור לאתר שלא ברשימת הספקים המאומתים', unverified: 'קישור של ספק שעוד לא אומת — לא הורד', sender: 'הקישור של ספק אחר מזה ששלח את המייל (למשל מייל שהועבר ב-Forward)',
   not_https: 'קישור לא מאובטח (לא https)', text_mismatch: 'הטקסט של הקישור מראה אתר אחר מהיעד שלו — נחסם', credentials: 'קישור עם סיסמה — נחסם',
   private: 'הקישור מוביל לכתובת פנימית — נחסם', login: 'העמוד מבקש התחברות או סיסמה', consent: 'העמוד מבקש הסכמה לתנאים',
   no_document: 'בעמוד לא נמצא קישור למסמך', not_document: 'הקישור לא מוביל למסמך', too_large: 'הקובץ גדול מ-15MB', redirect: 'הקישור מפנה לאתר אחר',

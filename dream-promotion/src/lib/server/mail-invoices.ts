@@ -59,6 +59,7 @@ export const FN = {
   linkFinish: 'mail_invoice_link_finish',
   linksRead: 'mail_invoice_links_as',
   linkRetry: 'mail_invoice_link_retry_as',
+  linkApprove: 'mail_invoice_link_approve_as',
   // 9900 (2.164.0) — the owner's full delete (the sha remembered: never kept again), and "קריאה מחדש" of every readable file
   fileDelete: 'mail_invoice_file_delete_as',
   filesRereadAll: 'mail_invoice_files_reread_all_as',
@@ -804,6 +805,11 @@ export const LINK_START_MS = 6_000;
  * before any fetch — its host still a confirmed one of its vendor, and its mail's sender that vendor's (a link a person sent back
  * with "נסה שוב" never skips the rules) — then linkDownload, one after another while there is time (a claim is a try).
  */
+/** 2.165.0 — the owner approved this link (approved_at, migration 10000); before 10000 / an error — never */
+async function linkApproved(db: SupabaseClient, business: string, link: string): Promise<boolean> {
+  const { data, error } = await db.from('mail_invoice_links').select('approved_at').eq('business_id', business).eq('id', link).maybeSingle();
+  return !error && Boolean((data as any)?.approved_at);
+}
 export async function retryLinks(db: SupabaseClient, o: { until: number; now?: () => number; limit?: number; linkDeps?: PublicFetchDeps }):
   Promise<{ skipped?: string; done: number; waiting: number }> {
   const now = o.now ?? Date.now;
@@ -833,7 +839,11 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
     // the sender: the mail's own — or, in a forward of mails (.eml, bulk_done), the forwarded mail's, checked when the link was
     // written (its vendor is written only then); the forwarded mail itself is not read again here
     const outerOk = adapterOfSender((m as any).from_addr)?.id === host.adapter.id;
-    if (!outerOk && !(Number((m as any).bulk_done) > 0)) { await end('needs_review', 'sender'); continue; }
+    // 2.165.0 (migration 10000): or the OWNER approved it ("הורדת החשבונית" — mail_invoice_link_approve_as, which set its vendor
+    // to the one of its confirmed host; the host was checked again just above)
+    if (!outerOk && !(Number((m as any).bulk_done) > 0) && !(await linkApproved(db, String(c.business_id), String(c.id)))) {
+      await end('needs_review', 'sender'); continue;
+    }
     const receivedAt = String((m as any).received_at ?? new Date(now()).toISOString());
     const keeper = makeKeep(db, String(c.business_id), String(c.message_id), monthOf(null, receivedAt));
     const r = await linkDownload(db, keeper, { id: String(c.id), url: String(c.url), adapter: host.adapter, attempt: Number(c.attempt) || 1 },
@@ -1060,7 +1070,8 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
 export async function readLinks(db: SupabaseClient, user: string, business: string, month: string): Promise<{ links: MailLink[]; error: any }> {
   const { data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month });
   if (error) return notReady(error) ? { links: [], error: null } : { links: [], error };
-  return { links: (Array.isArray(data) ? data : []).map(toMailLink), error: null };
+  // 2.165.0: whether its host is a vendor's CONFIRMED one (the screen offers "הורדת החשבונית" only then — the route checks again)
+  return { links: (Array.isArray(data) ? data : []).map((r: any) => ({ ...toMailLink(r), confirmedHost: adapterOfHost(String(r.host ?? ''), ADAPTERS)?.verified === true })), error: null };
 }
 
 // ---- 2.164.0: the owner's delete, and "קריאה מחדש" of everything (migration 9900) ---------------------------------------------

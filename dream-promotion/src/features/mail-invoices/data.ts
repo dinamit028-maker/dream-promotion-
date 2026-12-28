@@ -60,6 +60,7 @@ export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({
 export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: MailMessage[]; links: MailLink[] }>({ method: 'GET', query: `?month=${encodeURIComponent(month)}` },
   (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage), links: (Array.isArray(j.links) ? j.links : []) as MailLink[] }));
 /** 2.163.0 — "נסה שוב" of a link (the same row back to the queue — never a new one) */
+export const approveLink = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'link.approve', id } }, (j) => ({ status: String(j.link?.status ?? '') }));
 export const retryLink = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'link.retry', id } }, (j) => ({ status: String(j.link?.status ?? '') }));
 /** "לא כפילות" — a person decides it is another document (never marked again) */
 /** "נבדק" — the reason to check cleared (an own document: "זו כן הוצאה" — then in the sums) */

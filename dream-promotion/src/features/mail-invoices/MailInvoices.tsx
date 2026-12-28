@@ -8,11 +8,11 @@ import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
-  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkNote, linkStatus,
+  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkCanApprove, linkNote, linkStatus,
   linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
-  deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, setupInbox, type InboxView, type Overview,
+  deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, approveLink, setupInbox, type InboxView, type Overview,
 } from './data';
 
 /**
@@ -523,6 +523,12 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
     say('נשלח להורדה שוב — זה לוקח כמה דקות');
     void refresh();
   };
+  const approve = async (l: MailLink) => {
+    const r = await approveLink(l.id);
+    if (!r.ok) { fail(r.error); return; }
+    say('אושר — החשבונית תורד ותיקרא בדקות הקרובות');
+    void refresh();
+  };
   const keepApart = async (f: MailFile) => {
     const r = await notDuplicate(f.id);
     if (!r.ok) { fail(r.error); return; }
@@ -604,6 +610,12 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
                     {m && <span className="block truncate text-xs text-muted"><bdi>{m.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
                     {linkNote(l) && <span className="block text-xs">{linkNote(l)}</span>}
                     {canEdit && linkCanRetry(l) && <div className="mt-1"><Button size="sm" variant="ghost" onClick={() => void retry(l)}>נסה שוב</Button></div>}
+                    {canDelete && linkCanApprove(l) && l.confirmedHost && (
+                      <div className="mt-1 stack-y-1" data-testid="mail-link-approve">
+                        <p className="text-xs text-muted">אם בדקתם במייל המקורי שהחשבונית באמת מהספק הזה — אפשר לאשר, והמערכת תוריד אותה מהאתר של הספק ותבדוק אותה כמו כל חשבונית.</p>
+                        <Button size="sm" variant="primary" onClick={() => void approve(l)}>הורדת החשבונית</Button>
+                      </div>
+                    )}
                   </li>
                 );
               })}</ul>
