@@ -528,10 +528,11 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
     if (approving) return;
     setApproving(l.id);
     const r = await approveLink(l.id);
-    setApproving(null);
-    if (!r.ok) { fail(r.error); return; }
+    if (!r.ok) { setApproving(null); fail(r.error); return; }
     say('אושר — החשבונית תורד ותיקרא בדקות הקרובות');
-    void refresh();
+    // the button stays locked until the list shows the link pending (a second tap never answers "כבר טופל")
+    await refresh();
+    setApproving(null);
   };
   const keepApart = async (f: MailFile) => {
     const r = await notDuplicate(f.id);
