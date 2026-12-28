@@ -2,9 +2,9 @@ import { NextResponse } from 'next/server';
 import { adminDb } from '@/lib/server/admin';
 import { failed } from '@/lib/server/fail';
 import { MINUTE, rateLimited } from '@/lib/server/rate-limit';
-import { BUCKET, FN, aiCanRead, inboxJson, mailCaller, mailEnv, notReady, readInbox, readLinks, readMonth, readSummaries } from '@/lib/server/mail-invoices';
+import { BUCKET, FN, aiCanRead, deleteFile, inboxJson, mailCaller, mailEnv, notReady, readInbox, readLinks, readMonth, readSummaries, rereadAll } from '@/lib/server/mail-invoices';
 import { isUuid } from '@/features/client-file/photos';
-import { MAIL_MIGRATION, editPatch, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
+import { MAIL_MIGRATION, MAIL_MIGRATION_9900, editPatch, isMonth, readEdit, readFields, toMailFile } from '@/features/mail-invoices/mail-invoices';
 import { israelParts } from '@/lib/il-time';
 
 export const runtime = 'nodejs';
@@ -23,13 +23,17 @@ export const dynamic = 'force-dynamic';
  *        file.reread { id } (a money writer; a file not read and not edited) · file.open { id } (a 60-second link to the file) ·
  *        link.retry { id } (2.163.0 — owner / write; a link failed / expired back to the queue, the same row) ·
  *        file.notDuplicate { id } (owner / write — "לא כפילות": duplicate_of null, never marked again) ·
- *        file.reviewed { id } (owner / write — "נבדק": review_reason cleared; an own document then counts in the sums)
+ *        file.reviewed { id } (owner / write — "נבדק": review_reason cleared; an own document then counts in the sums) ·
+ *        file.delete { id } (2.164.0, migration 9900 — the OWNER only: the row gone for good, its sha remembered (never kept again),
+ *        then its object in the bucket) · files.rereadAll (owner / write — every readable file back to the AI; → { count })
  */
 const W = 'mail-invoices';
 const json = (status: number, body: unknown) => NextResponse.json(body, { status, headers: { 'Cache-Control': 'no-store' } });
 const NOT_READY = { code: 'not_ready', message: MAIL_MIGRATION };
 const NOT_OWNER = { code: 'not_owner', message: 'רק בעלי העסק קובעים את כתובת המייל.' };
 const NOT_WRITER = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות.' };
+const NOT_OWNER_DELETE = { code: 'not_owner', message: 'רק בעלי העסק יכולים למחוק חשבונית.' };
+const NOT_READY_9900 = { code: 'not_ready', message: MAIL_MIGRATION_9900 };
 
 const dbRefusal = (e: { code?: string; message?: string } | null | undefined) => {
   if (notReady(e)) return json(404, NOT_READY);
@@ -61,7 +65,7 @@ export async function GET(req: Request) {
   const s = await readSummaries(db, c.userId, c.businessId);
   if (s.error) return dbRefusal(s.error);
   return json(200, { ready: true, configured: Boolean(env), inbox: inboxJson(inbox.data, env), canSetup: role === 'owner', canEdit: role === 'owner' || role === 'write',
-    summaries: s.summaries });
+    canDelete: role === 'owner', summaries: s.summaries });
 }
 
 export async function POST(req: Request) {
@@ -88,6 +92,14 @@ export async function POST(req: Request) {
     return json(200, { inbox: inboxJson(inbox.data, env) });
   }
 
+  if (action === 'files.rereadAll') {
+    if (role !== 'owner' && role !== 'write') return json(403, NOT_WRITER);
+    const r = await rereadAll(db, c.userId, c.businessId);
+    if (r.error) return notReady(r.error) ? json(404, NOT_READY_9900) : dbRefusal(r.error);
+    if (!r.count) return json(409, { code: 'nothing', message: 'אין כרגע חשבוניות שאפשר לשלוח לקריאה מחדש.' });
+    return json(200, { count: r.count });
+  }
+
   if (!isUuid(b?.id)) return json(400, { code: 'bad_request', message: 'קובץ לא תקין.' });
   const file = b.id as string;
 
@@ -99,6 +111,21 @@ export async function POST(req: Request) {
     const s = await db.storage.from(BUCKET).createSignedUrl(path, 60);
     if (s.error || !s.data?.signedUrl) return failed(W, s.error);
     return json(200, { url: s.data.signedUrl });
+  }
+
+  if (action === 'file.delete') {
+    // the owner only (the database's mail_invoice_file_delete_as decides again); the business — the server's, never the request's
+    if (role !== 'owner') return json(403, NOT_OWNER_DELETE);
+    // a file of this business first (delete_as answers 'not allowed' for one that is not there — here "not found")
+    const { data: had, error: readErr } = await db.from('mail_invoice_files').select('id').eq('business_id', c.businessId).eq('id', file).maybeSingle();
+    if (readErr) return dbRefusal(readErr);
+    if (!had) return json(404, { code: 'not_found', message: 'הקובץ לא נמצא.' });
+    const r = await deleteFile(db, c.userId, c.businessId, file);
+    if (r.ok) return json(200, { deleted: true, id: r.id });
+    // the caller is the owner (above): a refusal of the database here is a file not of this business — "not found", never more
+    if (r.problem === 'not_found' || r.problem === 'not_allowed') return json(404, { code: 'not_found', message: 'הקובץ לא נמצא.' });
+    if (r.problem === 'not_ready') return json(404, NOT_READY_9900);
+    return failed(W, r.error);
   }
 
   if (role !== 'owner' && role !== 'write') return json(403, NOT_WRITER);

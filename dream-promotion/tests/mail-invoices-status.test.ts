@@ -11,7 +11,7 @@ import {
 import { ADAPTERS, LOGIN_SITES } from '../src/lib/server/mail-links';
 
 test('the eight statuses, in Aviv\'s words; a file and a link each have one', () => {
-  assert.deepEqual(Object.values(DOC_STATUS_LABEL), ['התקבל', 'ממתין להורדה', 'הורד בהצלחה', 'בקריאה', 'נקלט', 'כפילות', 'קישור פג תוקף', 'דרושה בדיקה ידנית']);
+  assert.deepEqual(Object.values(DOC_STATUS_LABEL), ['התקבל', 'ממתין להורדה', 'הורד בהצלחה', 'בקריאה', 'נקלט', 'כפילות', 'קישור פג תוקף', 'דרושה בדיקה ידנית', 'נמחק']);
   assert.equal(fileStatus({ aiStatus: 'pending' }), 'reading');
   assert.equal(fileStatus({ aiStatus: 'done' }), 'kept');
   assert.equal(fileStatus({ aiStatus: 'failed' }), 'received');
@@ -88,8 +88,10 @@ test('each of the 8 statuses can appear: a file from a link is "הורד בהצ�
     fs({ aiStatus: 'failed' }), fs({ aiStatus: 'pending' }), fs({ aiStatus: 'pending', source: 'link' }), fs({ aiStatus: 'done' }),
     fs({ aiStatus: 'done', duplicateOf: 'x' }), fs({ aiStatus: 'done', reviewReason: 'own_document' }),
     linkStatus({ status: 'pending' }), linkStatus({ status: 'expired' }), linkStatus({ status: 'needs_review' }),
+    // 2.164.0 (9900): a link whose file the owner deleted
+    linkStatus({ status: 'deleted' }),
   ]);
-  assert.deepEqual([...seen].sort(), Object.keys(DOC_STATUS_LABEL).sort(), 'all 8');
+  assert.deepEqual([...seen].sort(), Object.keys(DOC_STATUS_LABEL).sort(), 'all 9');
 });
 
 test('a long host on a phone shows its END (the real site); a link-only mail is listed once', async () => {

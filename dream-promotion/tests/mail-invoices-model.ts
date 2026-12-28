@@ -15,8 +15,10 @@ export type Answer = { data: any; error: { code: string; message: string } | nul
 
 const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
 /** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
-/** v9700 / v9800 — the migrations modelled (9800: links, the document's identity, one invoice once) */
-export const mailModel = { v9700: true, v9800: true };
+/** v9700 / v9800 / v9900 — the migrations modelled (9800: links, the document's identity, one invoice once; 9900: the owner's
+ *  delete with its memory (mail_invoice_deleted), a link 'deleted', "קריאה מחדש" of everything, the same file made again and a
+ *  possible duplicate) */
+export const mailModel = { v9700: true, v9800: true, v9900: true };
 const DOC_TYPES = ['tax_invoice', 'tax_invoice_receipt', 'receipt', 'invoice', 'credit_note', 'proforma', 'other'];
 /** expense_norm_supplier / expense_norm_number (4400) */
 const normSup = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, '');
@@ -32,7 +34,7 @@ const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u00
 let seq = 0;
 const code10 = () => { let c = ''; while (c.length < 10) c += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]; return c; };
 
-export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress|link_register|links_claim|link_finish|links_as|link_retry_as)$/;
+export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress|link_register|links_claim|link_finish|links_as|link_retry_as|file_delete_as|files_reread_all_as)$/;
 
 export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now()): Answer {
   const iso = () => new Date(now()).toISOString();
@@ -297,6 +299,8 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!mailModel.v9800 && 'p_source' in a) return no('PGRST202', 'Could not find the function public.mail_invoice_file_register');
       const re = new RegExp(`^${m.business_id}/[0-9]{4}-(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(pdf|jpg|jpeg|png|webp|heic)$`);
       if (!re.test(String(a.p_storage_path ?? ''))) return no('22023', 'mail_file: the path');
+      // 9900: a file the owner deleted (its sha) — never stored again: nothing kept, nothing counted
+      if (mailModel.v9900 && t(tb, 'mail_invoice_deleted').some((x) => x.business_id === m.business_id && x.sha256 === sha)) return ok({ id: null, status: 'deleted', created: false });
       const att = String(a.p_provider_attachment_id ?? '').trim() || null;
       const fa = att ? files().find((x) => x.message_id === m.id && x.provider_attachment_id === att) : null;
       if (fa) return ok({ id: fa.id, status: 'stored', created: false });
@@ -369,15 +373,27 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
         && t(tb, 'register_settings').some((r) => r.business_id === f.business_id && [r.dealer_number, r.company_number].filter(Boolean).includes(f.supplier_tax_id))) f.review_reason = 'own_document';
       if (mailModel.v9800 && !f.hidden && !f.duplicate_of && !f.edited_fields.includes('duplicate_of') && f.review_reason !== 'own_document') {
         // mail_invoice_same_document: the oldest visible original of the business with the same document
-        const same = (o: Row) => o.business_id === f.business_id && o.id !== f.id && !o.hidden && !o.duplicate_of && !o.edited_fields.includes('duplicate_of') && o.review_reason !== 'own_document'
-          && f.invoice_number && o.invoice_number && normNum(o.invoice_number) === normNum(f.invoice_number) && normNum(f.invoice_number) !== ''
-          && ((f.supplier_tax_id && o.supplier_tax_id && o.supplier_tax_id === f.supplier_tax_id && f.doc_type && o.doc_type === f.doc_type)
-            || ((!f.supplier_tax_id || !o.supplier_tax_id) && f.supplier && o.supplier && normSup(f.supplier) !== '' && normSup(o.supplier) === normSup(f.supplier)
-              && f.doc_date && o.doc_date === f.doc_date && f.total_agorot != null && o.total_agorot === f.total_agorot));
+        const sameSup = (o: Row) => f.supplier && o.supplier && normSup(f.supplier) !== '' && normSup(o.supplier) === normSup(f.supplier);
+        const visible = (o: Row) => o.business_id === f.business_id && o.id !== f.id && !o.hidden && !o.duplicate_of && !o.edited_fields.includes('duplicate_of') && o.review_reason !== 'own_document';
+        const same = (o: Row) => visible(o) && ((f.invoice_number && o.invoice_number && normNum(o.invoice_number) === normNum(f.invoice_number) && normNum(f.invoice_number) !== ''
+          && ((f.supplier_tax_id && o.supplier_tax_id && o.supplier_tax_id === f.supplier_tax_id && f.doc_type && o.doc_type === f.doc_type
+              && ((f.total_agorot != null && o.total_agorot === f.total_agorot) || (f.doc_date && o.doc_date === f.doc_date)))
+            || ((!f.supplier_tax_id || !o.supplier_tax_id) && sameSup(o)
+              && f.doc_date && o.doc_date === f.doc_date && f.total_agorot != null && o.total_agorot === f.total_agorot)))
+          // 9900: the same file made again (other bytes): the same name (trimmed, any case) and size, supplier, date and total
+          || (mailModel.v9900 && String(f.filename ?? '').trim() !== '' && String(o.filename ?? '').trim().toLowerCase() === String(f.filename).trim().toLowerCase()
+            && o.size === f.size && sameSup(o) && f.doc_date && o.doc_date === f.doc_date && f.total_agorot != null && o.total_agorot === f.total_agorot));
         const o = files().filter(same).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+        const older = (x: Row, y: Row) => x.created_at < y.created_at || (x.created_at === y.created_at && x.id < y.id);
         if (o) {
-          if (o.created_at < f.created_at || (o.created_at === f.created_at && o.id < f.id)) f.duplicate_of = o.id;
+          if (older(o, f)) f.duplicate_of = o.id;
           else { o.duplicate_of = f.id; for (const x of files()) if (x.duplicate_of === o.id && x.business_id === f.business_id) x.duplicate_of = f.id; }
+        } else if (mailModel.v9900) {
+          // 9900: a POSSIBLE duplicate — the same supplier, the same total (not 0), dates a day apart at most: the newer to review
+          const day = (d: string) => Math.round(Date.parse(`${d}T12:00:00Z`) / 864e5);
+          const pd = files().filter((x) => visible(x) && sameSup(x) && f.total_agorot != null && f.total_agorot !== 0 && x.total_agorot === f.total_agorot
+            && f.doc_date && x.doc_date && Math.abs(day(x.doc_date) - day(f.doc_date)) <= 1).sort((x, y) => x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+          if (pd) { if (older(pd, f)) { if (!f.review_reason) f.review_reason = 'possible_duplicate'; } else if (!pd.review_reason) pd.review_reason = 'possible_duplicate'; }
         }
       }
       return out();
@@ -412,7 +428,12 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
             if (files().some((x) => x.duplicate_of === f.id)) return no('22023', 'mail_edit: other files are duplicates of this one');
           }
           next.duplicate_of = v; e.add(k);
-        } else if (mailModel.v9800 && k === 'reviewed') { if (v !== true) return no('22023', 'mail_edit: reviewed'); next.review_reason = null; }
+          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') next.review_reason = null;   // 9900: the person decided
+        } else if (mailModel.v9800 && k === 'reviewed') {
+          if (v !== true) return no('22023', 'mail_edit: reviewed');
+          if (mailModel.v9900 && next.review_reason === 'possible_duplicate') e.add('duplicate_of');        // 9900: never flagged again
+          next.review_reason = null;
+        }
         else return no('22023', `mail_edit: unknown field ${k}`);
       }
       Object.assign(f, next, { edited_fields: [...e].sort(), edited_by: a.p_user, edited_at: iso() });
@@ -425,6 +446,39 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!f) return refuse;
       if (f.ai_status === 'failed' || f.ai_status === 'skipped_quota') Object.assign(f, { ai_status: 'pending', ai_attempts: 0, ai_lease_until: null, ai_error: null });
       return ok({ ...f });
+    }
+    // ---- 9900: the owner's delete (its sha remembered) and "קריאה מחדש" of every readable file ------------------------------
+    case 'mail_invoice_file_delete_as': {
+      if (!mailModel.v9900) return no('PGRST202', 'Could not find the function public.mail_invoice_file_delete_as');
+      if (role(a.p_user, a.p_business) !== 'owner') return refuse;
+      const f = files().find((x) => x.id === a.p_file && x.business_id === a.p_business);
+      if (!f) return refuse;
+      const del = t(tb, 'mail_invoice_deleted');
+      if (!del.some((x) => x.business_id === f.business_id && x.sha256 === f.sha256)) {
+        del.push({ id: randomUUID(), business_id: f.business_id, sha256: f.sha256, file_id: f.id, filename: f.filename, supplier: f.supplier, invoice_number: f.invoice_number ?? null,
+          doc_date: f.doc_date, total_agorot: f.total_agorot, deleted_by: a.p_user, deleted_at: iso() });
+      }
+      // its duplicates count again: the oldest (a visible one first) the original, the others point to it
+      const d0 = files().filter((x) => x.duplicate_of === f.id).sort((x, y) => Number(x.hidden) - Number(y.hidden) || x.created_at.localeCompare(y.created_at) || x.id.localeCompare(y.id))[0];
+      if (d0) { d0.duplicate_of = null; for (const x of files()) if (x.duplicate_of === f.id) x.duplicate_of = d0.id; }
+      for (const l of t(tb, 'mail_invoice_links')) if (l.file_id === f.id && l.business_id === f.business_id) Object.assign(l, { status: 'deleted', file_id: null, processing_until: null });
+      const touched = msgs().filter((m) => m.business_id === f.business_id && (m.id === f.message_id || m.duplicate_file_ids.includes(f.id)));
+      for (const m of touched) m.duplicate_file_ids = m.duplicate_file_ids.filter((x: string) => x !== f.id);
+      files().splice(files().indexOf(f), 1);
+      for (const m of touched) count(m);
+      return ok({ id: f.id, storage_path: f.storage_path, deleted: true });
+    }
+    case 'mail_invoice_files_reread_all_as': {
+      if (!mailModel.v9900) return no('PGRST202', 'Could not find the function public.mail_invoice_files_reread_all_as');
+      const r = role(a.p_user, a.p_business);
+      if (!r || r === 'read') return refuse;
+      let n = 0;
+      for (const f of files()) {
+        if (f.business_id !== a.p_business || f.hidden || !['done', 'failed', 'skipped_quota'].includes(f.ai_status)) continue;
+        if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(f.content_type) || f.size > 8 * 1024 * 1024) continue;
+        Object.assign(f, { ai_status: 'pending', ai_attempts: 0, ai_lease_until: null, ai_error: null }); n++;
+      }
+      return ok(n);
     }
   }
   return no('PGRST202', `Could not find the function public.${fn}`);

@@ -277,9 +277,11 @@ export const GMAIL_OLD_SEARCH = `${GMAIL_FILTER} newer_than:4m`;
 
 // ---- 2.163.0: the status of each document, and the links (migration 9800) --------------------------------------------------
 /** the one status a document shows (Aviv's list) */
-export type DocStatus = 'received' | 'waiting' | 'downloaded' | 'reading' | 'kept' | 'duplicate' | 'expired' | 'review';
+/** 2.164.0 (migration 9900): 'deleted' — a link whose file the owner deleted ("נמחק": not tried again, not for a person) */
+export type DocStatus = 'received' | 'waiting' | 'downloaded' | 'reading' | 'kept' | 'duplicate' | 'expired' | 'review' | 'deleted';
 export const DOC_STATUS_LABEL: Record<DocStatus, string> = {
   received: 'התקבל', waiting: 'ממתין להורדה', downloaded: 'הורד בהצלחה', reading: 'בקריאה', kept: 'נקלט', duplicate: 'כפילות', expired: 'קישור פג תוקף', review: 'דרושה בדיקה ידנית',
+  deleted: 'נמחק',
 };
 /** a file: a duplicate → "כפילות"; a reason to check → "דרושה בדיקה ידנית"; read → "נקלט"; reading → "בקריאה"; not read → "התקבל" */
 /**
@@ -319,6 +321,7 @@ export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
     case 'downloaded': return 'downloaded';
     case 'duplicate': return 'duplicate';
     case 'expired': return 'expired';
+    case 'deleted': return 'deleted';
     default: return 'review';
   }
 }
@@ -334,8 +337,11 @@ export const LINK_REASON_HE: Record<string, string> = {
   no_document: 'בעמוד לא נמצא קישור למסמך', not_document: 'הקישור לא מוביל למסמך', too_large: 'הקובץ גדול מ-15MB', redirect: 'הקישור מפנה לאתר אחר',
   forbidden: 'האתר לא מאפשר להוריד בלי התחברות', expired: 'הקישור פג תוקף — אפשר לבקש מהספק לשלוח שוב', not_ready: 'הספק עוד לא הכין את המסמך — נסו שוב מאוחר יותר',
   download: 'ההורדה נכשלה', attempts: 'ההורדה נכשלה אחרי 3 ניסיונות', storage: 'השמירה נכשלה', limit: 'מעל המגבלה של החודש', no_mail: 'המייל לא נמצא',
+  // 2.164.0 (9900): a link closed because its file was deleted by the owner before ('blocked' / 'deleted')
+  deleted: 'החשבונית נמחקה בעבר — לא נקלטה',
 };
 export function linkNote(l: Pick<MailLink, 'status' | 'reason'>): string {
+  if (l.status === 'deleted') return 'החשבונית נמחקה';
   if (l.reason && LINK_REASON_HE[l.reason]) return LINK_REASON_HE[l.reason];
   if (l.status === 'blocked') return 'קישור חשוד — נחסם, לא הורד';
   if (l.status === 'needs_review') return 'קישור שלא הורד אוטומטית — בדקו אותו במייל המקורי';
@@ -345,10 +351,34 @@ export function linkNote(l: Pick<MailLink, 'status' | 'reason'>): string {
 /** why a FILE should be checked (review_reason) */
 export const FILE_REVIEW_HE: Record<string, string> = {
   doc_date_out_of_range: 'התאריך שנקרא לא סביר — בדקו את תאריך המסמך', own_document: 'מסמך שהעסק הוציא — לבדיקה (לא נספר בסכומים)',
+  // 2.164.0 (9900): the same supplier and total, a day apart at most — for a person (still in the sums until decided)
+  possible_duplicate: 'ייתכן שזו כפילות — אותו ספק ואותו סכום, בהפרש של יום לכל היותר',
 };
 /** a copy of a document the business itself issued (the database: the tax id read = the business's own) */
 export const isOwnDocument = (f: { reviewReason?: string | null }) => f.reviewReason === 'own_document';
 export const fileReviewNote = (r: string | null | undefined) => (r ? FILE_REVIEW_HE[r] ?? 'דרושה בדיקה ידנית' : '');
+// ---- 2.164.0: deleting a file, and the possible duplicates (migration 20261228009900) ----------------------------------------
+export const MAIL_MIGRATION_9900 = 'צריך להריץ את מיגרציה 20261228009900 (מחיקה וכפילויות בחשבוניות מהמייל) ב-Supabase לפני שהפעולה הזו עובדת.';
+/** a file the database marked "maybe the same invoice" (same supplier, same total, dates a day apart at most) */
+export const isPossibleDuplicate = (f: { reviewReason?: string | null }) => f.reviewReason === 'possible_duplicate';
+const supKey = (s: string | null | undefined) => String(s ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, '');
+const dayNo = (d: string) => Math.round(Date.parse(`${d}T12:00:00Z`) / 864e5);
+/**
+ * The other file of a possible duplicate, found among the files loaded (the database — 9900's ai_finish — marks only the newer):
+ * another visible original (not hidden, not a duplicate, not an own document) of the same supplier (letters and digits, case
+ * ignored), the same total (not 0) and a document date a day apart at most — the nearest date first, then the oldest. null when
+ * none is loaded (e.g. it is in the month before).
+ */
+export function possibleDuplicateOf<T extends Pick<MailFile, 'id' | 'supplier' | 'totalAgorot' | 'docDate' | 'hidden' | 'createdAt'> & { duplicateOf?: string | null; reviewReason?: string | null }>(
+  f: T, files: readonly T[]): T | null {
+  const sup = supKey(f.supplier);
+  if (!sup || !f.totalAgorot || !f.docDate) return null;
+  const day = dayNo(f.docDate);
+  const near = files.filter((o) => o.id !== f.id && !o.hidden && !o.duplicateOf && !isOwnDocument(o) && o.totalAgorot === f.totalAgorot && o.docDate
+    && supKey(o.supplier) === sup && Math.abs(dayNo(o.docDate) - day) <= 1);
+  near.sort((a, b) => Math.abs(dayNo(a.docDate!) - day) - Math.abs(dayNo(b.docDate!) - day) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+  return near[0] ?? null;
+}
 /** the five values a person checks (the database's edited_fields list) */
 export const CHECKED_FIELDS = ['category', 'supplier', 'doc_date', 'total_agorot', 'currency'] as const;
 /** "הערכה": the AI read the file and no person set or confirmed anything of it (as the database's summary — edited_fields empty) */
@@ -403,6 +433,8 @@ export const MESSAGE_REASON: Record<string, string> = {
   // 2.163.0
   link: 'החשבונית בקישור במייל', body_invoice: 'חשבונית בגוף המייל — דרושה בדיקה ידנית',
   body_unread: 'לא הצלחנו לקרוא את גוף המייל — דרושה בדיקה ידנית',
+  // 2.164.0 (9900): every file of the mail was deleted by the owner before — not kept again
+  deleted: 'הקובץ נמחק בעבר מהארכיון — לא נשמר שוב',
 };
 /** the reasons the timer tries again (mail_invoice_messages_claim — up to 3 times) */
 export const PASSING_REASONS = ['timeout', 'download', 'provider', 'storage'];
