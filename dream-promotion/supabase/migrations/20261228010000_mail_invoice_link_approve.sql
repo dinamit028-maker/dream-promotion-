@@ -24,8 +24,8 @@ begin
   if old.approved_by is not null and (new.approved_by, new.approved_at) is distinct from (old.approved_by, old.approved_at) then
     raise exception 'mail_link_approved: an approval is kept as it is' using errcode = '42501';
   end if;
-  if new.approved_by is not null and old.approved_by is null and new.approved_at is null then
-    raise exception 'mail_link_approved: an approval has its time' using errcode = '22023';
+  if (new.approved_by is null) is distinct from (new.approved_at is null) then
+    raise exception 'mail_link_approved: an approval has who and when, together' using errcode = '22023';
   end if;
   return new;
 end $$;

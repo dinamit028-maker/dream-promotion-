@@ -807,8 +807,8 @@ export const LINK_START_MS = 6_000;
  */
 /** 2.165.0 — the owner approved this link (approved_at, migration 10000); before 10000 / an error — never */
 async function linkApproved(db: SupabaseClient, business: string, link: string): Promise<boolean> {
-  const { data, error } = await db.from('mail_invoice_links').select('approved_at').eq('business_id', business).eq('id', link).maybeSingle();
-  return !error && Boolean((data as any)?.approved_at);
+  const { data, error } = await db.from('mail_invoice_links').select('approved_by, approved_at').eq('business_id', business).eq('id', link).maybeSingle();
+  return !error && Boolean((data as any)?.approved_by) && Boolean((data as any)?.approved_at);
 }
 export async function retryLinks(db: SupabaseClient, o: { until: number; now?: () => number; limit?: number; linkDeps?: PublicFetchDeps }):
   Promise<{ skipped?: string; done: number; waiting: number }> {
