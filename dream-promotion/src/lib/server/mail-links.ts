@@ -42,8 +42,8 @@ export interface LinkAdapter {
 
 const UNCONFIRMED = 'not confirmed — the research of 27.12.2026 could not reach the web; a host goes to `hosts` only from a real sample';
 export const ADAPTERS: LinkAdapter[] = [
-  { id: 'ezcount', label: 'EZcount (Hyp)', senders: ['ezcount.co.il'], hosts: ['files.ezcount.co.il'], lateMs: 30 * 60_000,
-    source: 'a real tax invoice-receipt to a pilot business, 25.12.2026: From noreply@ezcount.co.il, the button "להורדת המסמך" → https://files.ezcount.co.il/… (Aviv, 27.12.2026); the PDF may be made ~5 minutes after the mail' },
+  { id: 'ezcount', label: 'EZcount (Hyp)', senders: ['ezcount.co.il'], hosts: ['files.ezcount.co.il', 'ezcount-pdf-production.s3.eu-central-1.amazonaws.com'], lateMs: 30 * 60_000,
+    source: 'a real tax invoice-receipt to a pilot business, 25.12.2026: From noreply@ezcount.co.il, the button "להורדת המסמך" → https://files.ezcount.co.il/… (Aviv, 27.12.2026); the PDF may be made ~5 minutes after the mail. 29.12.2026 (2.165.1): that link answers 302 to EZcount\'s own file store — exactly https://ezcount-pdf-production.s3.eu-central-1.amazonaws.com/… (a signed address), which answered 200 application/pdf (%PDF) — checked by hand on the real link; only that one bucket, never *.amazonaws.com' },
   // Stripe: researched, not confirmed from a real sample (review, 27.12.2026) — its links go to a person until one is seen; then
   // its two hosts move to `hosts` (a viewer page with a "Download invoice" / "Download receipt" PDF link; an expired link: 400)
   { id: 'stripe', label: 'Stripe', senders: ['stripe.com'], hosts: [], unverified: ['invoice.stripe.com', 'pay.stripe.com'], expired: [400],
