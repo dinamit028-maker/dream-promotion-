@@ -348,7 +348,9 @@ export function AppointmentsScreen() {
         {waLink(phoneOf(a)) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
         {/* no phone anywhere: say so, and open the client card to add one (then the reminder appears) */}
         {!waLink(phoneOf(a)) && (a.status === 'booked' || a.status === 'confirmed') && a.leadId && <button type="button" onClick={() => setContactId(a.leadId!)} className="rounded-full border border-dashed border-line px-3 py-1 text-sm text-muted">💬 אין טלפון לתזכורת — הוספה</button>}
-        {reviewButton(a, reviewUrl, !!waLink(phoneOf(a))) && <Button size="sm" variant="primary" onClick={() => askReview(a)} data-testid="review-request">⭐ בקשת ביקורת</Button>}
+        {reviewButton(a, reviewUrl, !!waLink(phoneOf(a))) && (reviewSentAt(activities, a)
+          ? <Button size="sm" variant="ghost" onClick={() => askReview(a)} data-testid="review-request">⭐ שליחה שוב</Button>
+          : <Button size="sm" variant="primary" onClick={() => askReview(a)} data-testid="review-request">⭐ בקשת ביקורת</Button>)}
         {phoneOf(a) && <a href={telLink(phoneOf(a))} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
         {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && depReady(a) && (() => {
           const price = services.find((x) => x.id === a.serviceId)?.price;
