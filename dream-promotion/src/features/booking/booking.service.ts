@@ -8,6 +8,8 @@ import { SEARCH_LEADS, SEARCH_PAGE, apptOr, leadOr, type ApptSearch } from './ap
 export interface BookingSettings {
   slug: string | null; enabled: boolean; title: string; address: string; phone: string; message: string;
   slotMinutes: number; minNoticeMinutes: number; maxDaysAhead: number; hours: Hours; closedDates: string[];
+  /** 2.166.0 (migration 20261230010100): "⭐ בקשת ביקורת" — undefined before it (nothing shown) */
+  reviewUrl?: string; reviewMessage?: string;
 }
 export interface BookingServiceRow { id: string; name: string;
   /** the default length; null = "ללא משך" — chosen when the appointment is booked (2.160.0, migration 20261227009500) */
@@ -52,6 +54,10 @@ export const bookingError = (e: any): string => {
   if (/booked_by_name/.test(m)) return 'כתבו מי קבע/ה את התור (עד 40 תווים).';
   // 2.160.0: only the owner deletes a service (the RLS of 9500 deletes nothing for anyone else — deleteService says so)
   if (/service_gone/.test(m)) return 'השירות כבר לא קיים — רעננו את הדף.';
+  // 2.166.0 (migration 20261230010100): the review request — the owner only; an https link; before the migration
+  if (/review_owner_only/.test(m)) return 'רק בעלי העסק יכולים לשנות את בקשת הביקורת.';
+  if (/booking_settings_review_check/.test(m)) return 'הקישור לביקורת צריך להתחיל ב-https:// (עד 500 תווים), וההודעה — עד 1000 תווים.';
+  if (/review_(url|message)/.test(m) && /column|schema cache/i.test(m)) return 'צריך להריץ את מיגרציה 20261230010100 (בקשת ביקורת) ב-Supabase לפני ששומרים קישור לביקורת.';
   if (/service_not_deleted/.test(m)) return 'השירות לא נמחק — רק בעלי העסק יכולים למחוק שירות. אפשר להסתיר אותו.';
   // a service without a length before migration 9500 (minutes is still required there)
   if (/minutes/.test(m) && (e?.code === '23502' || /not-null|null value/i.test(m))) return 'צריך להריץ את מיגרציה 20261227009500 (שירות ללא משך) ב-Supabase לפני ששומרים שירות בלי משך. בינתיים — קבעו לו משך.';
@@ -73,6 +79,7 @@ export const BookingAPI = {
       slug: data.slug, enabled: data.enabled, title: data.title, address: data.address, phone: data.phone, message: data.message,
       slotMinutes: data.slot_minutes, minNoticeMinutes: data.min_notice_minutes, maxDaysAhead: data.max_days_ahead,
       hours: data.hours ?? {}, closedDates: (data.closed_dates ?? []).map(String),
+      ...('review_url' in data ? { reviewUrl: String(data.review_url ?? ''), reviewMessage: String(data.review_message ?? '') } : {}),
     };
   },
   async saveSettings(userId: string, s: BookingSettings) {
@@ -80,6 +87,12 @@ export const BookingAPI = {
       user_id: userId, slug: s.slug || null, enabled: s.enabled, title: s.title, address: s.address, phone: s.phone, message: s.message,
       slot_minutes: s.slotMinutes, min_notice_minutes: s.minNoticeMinutes, max_days_ahead: s.maxDaysAhead, hours: s.hours, closed_dates: s.closedDates,
     }, { onConflict: 'business_id' }); // one row per business (business_id is filled by the database)
+    if (error) throw error;
+  },
+  /** 2.166.0: the review request — only these two columns (the owner only: the database refuses anyone else) */
+  async saveReview(userId: string, reviewUrl: string, reviewMessage: string) {
+    const { error } = await supabase().from('booking_settings').upsert({ user_id: userId, review_url: reviewUrl.trim(), review_message: reviewMessage },
+      { onConflict: 'business_id' });
     if (error) throw error;
   },
   async services(userId: string): Promise<BookingServiceRow[]> {

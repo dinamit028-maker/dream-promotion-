@@ -8,6 +8,8 @@ import { Button, Card, Chip, Field, Input, PageHead, Select, Textarea } from '@/
 import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
+import { ReviewSettings } from './ReviewSettings';
+import { REVIEW_SENT, reviewButton, reviewSentAt, reviewText } from './review';
 import { CalendarPlus } from '@/components/ui/Icon';
 import { telLink, waLink } from '@/features/crm/crm';
 import { ContactSheet } from '@/features/crm/ContactSheet';
@@ -63,7 +65,7 @@ const hm = (iso: string) => israelParts(new Date(iso)).time;
  * saved with the hours; the calendar books them as before).
  */
 export function AppointmentsScreen() {
-  const { userId, brand, leads, addLeadNow, addActivity, updateLead } = useApp();
+  const { userId, brand, leads, activities, addLeadNow, addActivity, updateLead } = useApp();
   // 2.109: a calendar member ("יומן ולידים") — the calendar only: no team, services, hours or booking page, no money, no client file
   const calendarOnly = useApp((x) => calendarAccess(x.access));
   const agendaOnly = useApp((x) => x.access === 'agenda');
@@ -309,6 +311,12 @@ export function AppointmentsScreen() {
     const url = waLink(phoneOf(a), text);
     if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', 'נשלחה תזכורת לתור'); }
   }
+  /** 2.166.0: "⭐ בקשת ביקורת" — the business's text and Google link, from this device's WhatsApp (opened in the tap itself) */
+  const reviewUrl = savedSettings?.reviewUrl ?? '';
+  function askReview(a: Appointment) {
+    const url = waLink(phoneOf(a), reviewText(savedSettings?.reviewMessage ?? '', reviewUrl));
+    if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', `${REVIEW_SENT}: ${a.serviceName || 'טיפול'} · ${formatIL(a.start)}`); }
+  }
 
   /** what an appointment offers — the same on the list's card and in the calendar's sheet */
   const extras = (a: Appointment) => (
@@ -340,6 +348,7 @@ export function AppointmentsScreen() {
         {waLink(phoneOf(a)) && a.status !== 'done' && <Button size="sm" variant="ghost" onClick={() => remind(a)}>💬 תזכורת</Button>}
         {/* no phone anywhere: say so, and open the client card to add one (then the reminder appears) */}
         {!waLink(phoneOf(a)) && (a.status === 'booked' || a.status === 'confirmed') && a.leadId && <button type="button" onClick={() => setContactId(a.leadId!)} className="rounded-full border border-dashed border-line px-3 py-1 text-sm text-muted">💬 אין טלפון לתזכורת — הוספה</button>}
+        {reviewButton(a, reviewUrl, !!waLink(phoneOf(a))) && <Button size="sm" variant="primary" onClick={() => askReview(a)} data-testid="review-request">⭐ בקשת ביקורת</Button>}
         {phoneOf(a) && <a href={telLink(phoneOf(a))} className="rounded-full border border-line px-3 py-1 text-sm">📞</a>}
         {!calendarOnly && a.status !== 'cancelled' && a.status !== 'no_show' && depReady(a) && (() => {
           const price = services.find((x) => x.id === a.serviceId)?.price;
@@ -355,6 +364,7 @@ export function AppointmentsScreen() {
           <Button size="sm" variant="ghost" onClick={() => { if (window.confirm('לבטל את התור? השעה תתפנה.')) void setStatus(a, 'cancelled'); }}>ביטול</Button>
         </>}
       </div>
+      {a.status === 'done' && (() => { const at = reviewSentAt(activities, a); return at ? <p className="mt-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300" data-testid="review-sent">✓ {REVIEW_SENT} · {formatIL(at, { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</p> : null; })()}
     </>
   );
 
@@ -511,6 +521,11 @@ export function AppointmentsScreen() {
           {pageUrl && <p className="mt-3 break-all text-xs text-muted" dir="ltr">{pageUrl}</p>}
           <p className="mt-3 text-xs text-muted">שמים את הקישור בביו של האינסטגרם, בוואטסאפ העסקי ובאתר.</p>
         </Card>
+      )}
+      {!first && tab === 'page' && isOwner && !calendarOnly && savedSettings?.reviewUrl !== undefined && userId && (
+        <ReviewSettings userId={userId} url={savedSettings.reviewUrl ?? ''} message={savedSettings.reviewMessage ?? ''}
+          onSaved={(u, m) => { setSavedSettings((x) => (x ? { ...x, reviewUrl: u, reviewMessage: m } : x)); setSettings((x) => ({ ...x, reviewUrl: u, reviewMessage: m })); flash('נשמר'); }}
+          onError={(e) => setError(bookingError(e))} />
       )}
 
       <NewAppointment open={adding} onClose={() => { setAdding(false); setPrefill(null); }} services={services.filter((s) => s.active)} allServices={services} settings={settings} busy={active}
