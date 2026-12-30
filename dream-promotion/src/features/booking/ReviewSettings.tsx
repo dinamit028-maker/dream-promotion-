@@ -17,7 +17,7 @@ export function ReviewSettings({ userId, url, message, onSaved, onError }: {
   const [busy, setBusy] = useState(false);
   useEffect(() => { setU(url); setM(message || DEFAULT_REVIEW_MESSAGE); }, [url, message]);
   const problem = reviewUrlProblem(u) ?? reviewMessageProblem(m);
-  const changed = u.trim() !== url || m !== message;
+  const changed = u.trim() !== url || m !== (message || DEFAULT_REVIEW_MESSAGE);
 
   async function save() {
     if (problem || busy) return;

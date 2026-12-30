@@ -74,7 +74,11 @@ export const BookingAPI = {
   async settings(userId: string): Promise<BookingSettings> {
     const { data, error } = await supabase().from('booking_settings').select('*').maybeSingle();
     if (error) throw error;
-    if (!data) return DEFAULT_SETTINGS;
+    if (!data) {
+      // 2.166.0: a business with no row yet — the review request still shows once migration 20261230010100 is there
+      const probe = await supabase().from('booking_settings').select('review_url').limit(1);
+      return probe.error ? DEFAULT_SETTINGS : { ...DEFAULT_SETTINGS, reviewUrl: '', reviewMessage: '' };
+    }
     return {
       slug: data.slug, enabled: data.enabled, title: data.title, address: data.address, phone: data.phone, message: data.message,
       slotMinutes: data.slot_minutes, minNoticeMinutes: data.min_notice_minutes, maxDaysAhead: data.max_days_ahead,

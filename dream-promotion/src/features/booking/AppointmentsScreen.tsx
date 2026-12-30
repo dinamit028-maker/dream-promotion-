@@ -9,7 +9,7 @@ import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
 import { cx } from '@/lib/utils';
 import { formatIL, israelParts, israelToIso } from '@/lib/il-time';
 import { ReviewSettings } from './ReviewSettings';
-import { REVIEW_SENT, reviewButton, reviewSentAt, reviewText } from './review';
+import { REVIEW_SENT, reviewActivityBody, reviewButton, reviewSentAt, reviewText } from './review';
 import { CalendarPlus } from '@/components/ui/Icon';
 import { telLink, waLink } from '@/features/crm/crm';
 import { ContactSheet } from '@/features/crm/ContactSheet';
@@ -315,7 +315,7 @@ export function AppointmentsScreen() {
   const reviewUrl = savedSettings?.reviewUrl ?? '';
   function askReview(a: Appointment) {
     const url = waLink(phoneOf(a), reviewText(savedSettings?.reviewMessage ?? '', reviewUrl));
-    if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', `${REVIEW_SENT}: ${a.serviceName || 'טיפול'} · ${formatIL(a.start)}`); }
+    if (url) { window.open(url, '_blank', 'noopener'); if (a.leadId) addActivity(a.leadId, 'whatsapp', reviewActivityBody(a)); }
   }
 
   /** what an appointment offers — the same on the list's card and in the calendar's sheet */

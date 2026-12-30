@@ -3,6 +3,7 @@
  * client with the business's text and its Google review link — from the WhatsApp of the person who presses it (never Dream's
  * number). The link and the text — the business's, in its booking settings, set by the owner only (the database checks it too).
  */
+import { formatIL } from '@/lib/il-time';
 
 /** where the link goes in the text */
 export const REVIEW_LINK_TOKEN = '{קישור}';
@@ -47,14 +48,19 @@ export function reviewButton(a: { status: string }, url: string | null | undefin
   return a.status === 'done' && !!url && !reviewUrlProblem(url) && phoneOk;
 }
 
-/** when the request for this appointment was sent (a "נשלחה בקשת ביקורת" activity of the client since the appointment began) */
-export function reviewSentAt(acts: readonly { leadId: string; body: string; at: string }[], a: { leadId: string | null; start: string }): string | null {
+/** the activity of one appointment's request: its service and its start (Israel time) — so another appointment's never counts */
+export function reviewActivityBody(a: { serviceName: string; start: string }): string {
+  return `${REVIEW_SENT}: ${a.serviceName || 'טיפול'} · ${formatIL(a.start)}`;
+}
+
+/** when the request for this appointment was sent: the latest activity of the client with this appointment's own line
+ *  (also when the client came early — the time does not matter, only which appointment) */
+export function reviewSentAt(acts: readonly { leadId: string; body: string; at: string }[], a: { leadId: string | null; serviceName: string; start: string }): string | null {
   if (!a.leadId) return null;
-  const from = Date.parse(a.start);
+  const body = reviewActivityBody(a);
   let best: string | null = null;
   for (const x of acts) {
-    const t = Date.parse(x.at);
-    if (x.leadId === a.leadId && x.body.startsWith(REVIEW_SENT) && t >= from && (best === null || t > Date.parse(best))) best = x.at;
+    if (x.leadId === a.leadId && x.body === body && (best === null || Date.parse(x.at) > Date.parse(best))) best = x.at;
   }
   return best;
 }

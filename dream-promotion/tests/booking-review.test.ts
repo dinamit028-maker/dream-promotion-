@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { DEFAULT_REVIEW_MESSAGE, REVIEW_LINK_TOKEN, REVIEW_SENT, reviewButton, reviewMessageProblem, reviewSentAt, reviewText, reviewUrlProblem } from '../src/features/booking/review';
+import { DEFAULT_REVIEW_MESSAGE, REVIEW_LINK_TOKEN, REVIEW_SENT, reviewActivityBody, reviewButton, reviewMessageProblem, reviewSentAt, reviewText, reviewUrlProblem } from '../src/features/booking/review';
 
 const URL = 'https://g.page/r/DemoReview123/review';
 
@@ -40,16 +40,21 @@ test('the button: only "הגיע/ה", a valid link, and a phone', () => {
   assert.equal(reviewButton({ status: 'done' }, URL, false), false);
 });
 
-test('sent: the latest request of this client since the appointment began — another client / an older one / another activity — no', () => {
-  const a = { leadId: 'L1', start: '2026-12-30T12:00:00+00:00' };
+test('sent: the latest request of this client for THIS appointment (its service and start) — early, before it began, too; another appointment / client / activity — no', () => {
+  const a = { leadId: 'L1', serviceName: 'טיפול פנים', start: '2026-12-30T12:00:00+00:00' };
+  const mine = reviewActivityBody(a);
+  assert.ok(mine.startsWith(`${REVIEW_SENT}: טיפול פנים · `));
+  const other = reviewActivityBody({ ...a, start: '2027-01-15T12:00:00+00:00' });
   const acts = [
-    { leadId: 'L1', body: `${REVIEW_SENT}: טיפול · 30.12`, at: '2026-12-30T13:02:00.000Z' },
-    { leadId: 'L1', body: `${REVIEW_SENT}: טיפול · 30.12`, at: '2026-12-30T13:10:00.000Z' },
-    { leadId: 'L1', body: `${REVIEW_SENT}: טיפול · 1.12`, at: '2026-12-01T10:00:00.000Z' },
-    { leadId: 'L2', body: `${REVIEW_SENT}: טיפול`, at: '2026-12-30T14:00:00.000Z' },
+    { leadId: 'L1', body: mine, at: '2026-12-30T11:40:00.000Z' },            // the client came early: sent before the start
+    { leadId: 'L1', body: mine, at: '2026-12-30T13:10:00.000Z' },
+    { leadId: 'L1', body: other, at: '2027-01-15T13:00:00.000Z' },           // a later appointment of hers
+    { leadId: 'L2', body: mine, at: '2026-12-30T14:00:00.000Z' },
     { leadId: 'L1', body: 'נשלחה תזכורת לתור', at: '2026-12-30T15:00:00.000Z' },
   ];
   assert.equal(reviewSentAt(acts, a), '2026-12-30T13:10:00.000Z');
-  assert.equal(reviewSentAt(acts.slice(2), a), null);
-  assert.equal(reviewSentAt(acts, { leadId: null, start: a.start }), null);
+  assert.equal(reviewSentAt(acts.slice(0, 1), a), '2026-12-30T11:40:00.000Z', 'came early — still sent');
+  assert.equal(reviewSentAt(acts.slice(2), a), null, 'another appointment never counts');
+  assert.equal(reviewSentAt(acts, { ...a, leadId: null }), null);
+  assert.equal(reviewActivityBody({ serviceName: '', start: a.start }).startsWith(`${REVIEW_SENT}: טיפול · `), true);
 });
