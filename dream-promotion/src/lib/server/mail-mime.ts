@@ -124,6 +124,8 @@ export const MIME_MAX_BODIES = 8;
 export const MIME_BODY_MAX = 200_000;
 interface State { parts: number; files: MimeFile[]; messages: number; truncated: boolean;
   bodies?: MimeBody[]; froms?: Record<number, string>;
+  /** 2.167.0 — each message's subject (0 — the input's own), as `froms` */
+  subjects?: Record<number, string>;
   /** forwardedParts: the top's message/rfc822 parts are collected (their bytes), nothing else */
   collect?: Uint8Array[] }
 /** at most this many forwarded mails are taken from one raw message (as MAX_EML_PER_MAIL of the attachments) */
@@ -163,6 +165,7 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
   if (++st.parts > MIME_MAX_PARTS) { st.truncated = true; return; }
   const { h, body } = readHeaders(lines, start, end);
   if (nest === 0 && st.froms && !(0 in st.froms)) st.froms[0] = decodeWords(h.get('from') ?? '').slice(0, 400);
+  if (nest === 0 && st.subjects && !(0 in st.subjects)) st.subjects[0] = decodeWords(h.get('subject') ?? '').slice(0, 400);
   const ct = headerParams(h.get('content-type') ?? 'text/plain');
   const cte = (h.get('content-transfer-encoding') ?? '').trim().toLowerCase();
   if (ct.value.startsWith('multipart/')) {
@@ -193,7 +196,14 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     if (rfcLeft <= 0) return;
     const k = msg || ++st.messages;
     // the forwarded mail's own sender (its links are matched against it — mail-links.ts)
-    const from = (inner: string[], s0: number, e0: number) => { if (st.froms && !(k in st.froms)) st.froms[k] = decodeWords(readHeaders(inner, s0, e0).h.get('from') ?? '').slice(0, 400); };
+    // (2.167.0: and its subject — shown with its links)
+    const from = (inner: string[], s0: number, e0: number) => {
+      if ((st.froms && !(k in st.froms)) || (st.subjects && !(k in st.subjects))) {
+        const ih = readHeaders(inner, s0, e0).h;
+        if (st.froms && !(k in st.froms)) st.froms[k] = decodeWords(ih.get('from') ?? '').slice(0, 400);
+        if (st.subjects && !(k in st.subjects)) st.subjects[k] = decodeWords(ih.get('subject') ?? '').slice(0, 400);
+      }
+    };
     if (cte === 'base64' || cte === 'quoted-printable') {
       const inner = Buffer.from(leafBytes(lines, body, end, cte)).toString('latin1').split('\n');
       from(inner, 0, inner.length);
@@ -229,11 +239,11 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
  */
 export function mimeFiles(bytes: Uint8Array, o: { rfc822Depth?: number } = {}): { files: MimeFile[]; messages: number; truncated: boolean;
   /** 2.163.0 — the text / HTML bodies (their links) and each message's sender (0 — the input's own) */
-  bodies: MimeBody[]; froms: Record<number, string> } {
+  bodies: MimeBody[]; froms: Record<number, string>; subjects: Record<number, string> } {
   const lines = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').split('\n');
-  const st: State = { parts: 0, files: [], messages: 0, truncated: false, bodies: [], froms: {} };
+  const st: State = { parts: 0, files: [], messages: 0, truncated: false, bodies: [], froms: {}, subjects: {} };
   entity(lines, 0, lines.length, 0, o.rfc822Depth ?? 1, 0, st);
-  return { files: st.files, messages: st.messages, truncated: st.truncated, bodies: st.bodies!, froms: st.froms! };
+  return { files: st.files, messages: st.messages, truncated: st.truncated, bodies: st.bodies!, froms: st.froms!, subjects: st.subjects! };
 }
 /**
  * The forwarded mails of a raw message (Gmail's "העבר כקובץ מצורף" when the provider lists no attachment): the bytes of each

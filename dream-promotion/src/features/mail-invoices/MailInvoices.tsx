@@ -8,7 +8,7 @@ import { formatIL, israelParts } from '@/lib/il-time';
 import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
-  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkCanApprove, linkNote, linkStatus,
+  type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkCanApprove, linkNote, linkOrigin, linkStatus,
   linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
@@ -606,13 +606,15 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
               <p className="text-xs text-muted">מיילים שהחשבונית בהם היא קישור ולא קובץ. מוצג רק שם האתר — לא הקישור עצמו. מה שלא ירד אוטומטית — פותחים את המייל המקורי ב-Gmail.</p>
               <ul className="grid grid-cols-1 gap-2 text-sm">{links.map((l) => {
                 const m = data.messages.find((x) => x.id === l.messageId);
+                const o = linkOrigin(l, m?.subject);
                 return (
                   <li key={l.id} className="min-w-0 overflow-hidden rounded-xl bg-surface-2 p-2" data-testid="mail-link">
                     <div className="flex min-w-0 items-center justify-between gap-2">
                       <bdi dir="ltr" className="min-w-0 break-all font-mono text-xs font-semibold" data-testid="mail-link-host" title={l.host}>{shortHost(l.host)}</bdi>
                       <StatusPill s={linkStatus(l)} />
                     </div>
-                    {m && <span className="block truncate text-xs text-muted"><bdi>{m.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
+                    {o.sender && <span className="block truncate text-xs font-semibold" data-testid="mail-link-sender">מאת: <bdi>{o.sender}</bdi></span>}
+                    {m && <span className="block truncate text-xs text-muted"><bdi data-testid="mail-link-subject">{o.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
                     {linkNote(l) && <span className="block text-xs">{linkNote(l)}</span>}
                     {canEdit && linkCanRetry(l) && <div className="mt-1"><Button size="sm" variant="ghost" onClick={() => void retry(l)}>נסה שוב</Button></div>}
                     {canDelete && linkCanApprove(l) && l.confirmedHost && (
