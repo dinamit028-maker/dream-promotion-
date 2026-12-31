@@ -314,9 +314,12 @@ export const messageToList = (m: Pick<MailMessage, 'reason'> & { bulk?: unknown;
 /** a link of a mail, as the server shows it — the host only, NEVER the address (it may carry a token) */
 export interface MailLink { id: string; messageId: string; host: string; vendor: string; status: string; reason: string | null; attempts: number; fileId: string | null; createdAt: string;
   /** 2.165.0 — its host is a vendor's CONFIRMED one (the server's ADAPTERS; read by readLinks) */
-  confirmedHost?: boolean }
+  confirmedHost?: boolean;
+  /** 2.167.0 — the forwarded mail it came from (".eml"): its sender and subject as written; '' — the mail's own (migration 10200) */
+  originFrom?: string; originSubject?: string }
 export const toMailLink = (r: any): MailLink => ({ id: String(r.id), messageId: String(r.message_id ?? ''), host: String(r.host ?? ''), vendor: String(r.vendor ?? 'generic'),
-  status: String(r.status ?? 'pending'), reason: r.reason ?? null, attempts: Number(r.attempts ?? 0) || 0, fileId: r.file_id ?? null, createdAt: String(r.created_at ?? '') });
+  status: String(r.status ?? 'pending'), reason: r.reason ?? null, attempts: Number(r.attempts ?? 0) || 0, fileId: r.file_id ?? null, createdAt: String(r.created_at ?? ''),
+  originFrom: typeof r.origin_from === 'string' ? r.origin_from : '', originSubject: typeof r.origin_subject === 'string' ? r.origin_subject : '' });
 export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
   switch (l.status) {
     case 'pending': case 'downloading': return 'waiting';
@@ -326,6 +329,35 @@ export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
     case 'deleted': return 'deleted';
     default: return 'review';
   }
+}
+/** 2.167.0 — a sender as people read it: the name of "Name <a@b>" (quotes off), else the address; '' — none */
+export function senderLabel(from: string | null | undefined): string {
+  const f = cleanHeaderText(from);
+  if (!f) return '';
+  const lt = f.lastIndexOf('<');
+  const name = (lt > 0 ? f.slice(0, lt) : '').trim().replace(/^["'\s]+|["'\s]+$/g, '').replace(/\\(["\\])/g, '$1').trim();
+  if (name) return name.slice(0, 120);
+  return (lt >= 0 ? f.slice(lt + 1).replace(/>.*$/, '') : f).trim().slice(0, 120);
+}
+/** a sender's / subject's text for the screen: control and direction characters out (the sender wrote them), spaces squeezed */
+export const cleanHeaderText = (v: string | null | undefined) =>
+  String(v ?? '').replace(/[\u0000-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** 2.167.0 — the domain of a sender's address ("Name <a@shop.example>" → shop.example); '' — none. Shown beside the name:
+ *  a display name is the sender's own word ("בזק" <x@evil.example>) */
+export function senderDomain(from: string | null | undefined): string {
+  const f = cleanHeaderText(from);
+  const lt = f.lastIndexOf('<');
+  const addr = (lt >= 0 ? f.slice(lt + 1).replace(/>.*$/, '') : f).trim();
+  const at = addr.lastIndexOf('@');
+  const d = at > 0 ? addr.slice(at + 1).toLowerCase() : '';
+  return /^[a-z0-9.-]{1,253}$/.test(d) && d.includes('.') ? d : '';
+}
+/** 2.167.0 — what a link row says it came from: the forwarded mail's sender and subject when known, else the mail's subject */
+export function linkOrigin(l: Pick<MailLink, 'originFrom' | 'originSubject'>, mailSubject: string | null | undefined): { sender: string; subject: string } {
+  const name = senderLabel(l.originFrom), domain = senderDomain(l.originFrom);
+  const sender = name && domain && name.toLowerCase() !== domain && !name.toLowerCase().endsWith(`@${domain}`) ? `${name} · ${domain}` : name;
+  const subject = cleanHeaderText(l.originSubject) || (sender ? '' : cleanHeaderText(mailSubject));
+  return { sender, subject };
 }
 /** the links a person sees in the list (a link with its file is the file — shown once) */
 export const linksToShow = (links: MailLink[]) => links.filter((l) => l.status !== 'downloaded' && l.status !== 'duplicate');

@@ -58,8 +58,11 @@ export const FN = {
   linksClaim: 'mail_invoice_links_claim',
   linkFinish: 'mail_invoice_link_finish',
   linksRead: 'mail_invoice_links_as',
+  /** 2.167.0 (migration 20261231010200): the same list + each link's origin_from / origin_subject */
+  linksReadOrigin: 'mail_invoice_links_with_origin_as',
   linkRetry: 'mail_invoice_link_retry_as',
   linkApprove: 'mail_invoice_link_approve_as',
+  linkOrigin: 'mail_invoice_link_origin',
   // 9900 (2.164.0) — the owner's full delete (the sha remembered: never kept again), and "קריאה מחדש" of every readable file
   fileDelete: 'mail_invoice_file_delete_as',
   filesRereadAll: 'mail_invoice_files_reread_all_as',
@@ -398,12 +401,19 @@ function makeKeep(db: SupabaseClient, business: string, message: string, month: 
 /** 2.163.0 — at most this many links of one source (a mail / a forwarded mail) are downloaded, and this many registered for a person */
 export const MAX_LINKS_FETCHED = 5;
 export const MAX_LINKS_REVIEWED = 5;
-/** the links of a forwarded mail's bodies — each message's with its own sender (mimeFiles: `message`, `froms`) */
-export function linksOfBodies(bodies: { message: number; html: boolean; text: string }[], froms: Record<number, string>): LinkVerdict[] {
+/** 2.167.0 — the forwarded mail a link came from (its sender and subject, as written in it) — shown with the link, never logged */
+export type LinkOrigin = { from: string; subject: string };
+/** the links of a forwarded mail's bodies — each message's with its own sender (mimeFiles: `message`, `froms`); 2.167.0: each with
+ *  its forwarded mail's sender and subject (`origin`, for the screen) */
+export function linksOfBodies(bodies: { message: number; html: boolean; text: string }[], froms: Record<number, string>,
+  subjects: Record<number, string> = {}): (LinkVerdict & { origin?: LinkOrigin })[] {
   const by = new Map<number, { html: string; text: string }>();
   for (const b of bodies) { const x = by.get(b.message) ?? { html: '', text: '' }; if (b.html) x.html += `${b.text}\n`; else x.text += `${b.text}\n`; by.set(b.message, x); }
-  const seen = new Set<string>(), out: LinkVerdict[] = [];
-  for (const [m, x] of by) for (const v of linksOfMail(x.html, x.text, froms[m] ?? froms[0] ?? '')) if (!seen.has(v.url)) { seen.add(v.url); out.push(v); }
+  const seen = new Set<string>(), out: (LinkVerdict & { origin?: LinkOrigin })[] = [];
+  for (const [m, x] of by) {
+    const from = froms[m] ?? froms[0] ?? '', subject = subjects[m] ?? subjects[0] ?? '';
+    for (const v of linksOfMail(x.html, x.text, from)) if (!seen.has(v.url)) { seen.add(v.url); out.push(from || subject ? { ...v, origin: { from, subject } } : v); }
+  }
   const rank = (x: LinkVerdict) => (x.status === 'fetch' ? 0 : x.status === 'review' ? 1 : 2);
   return out.sort((a, b) => rank(a) - rank(b));
 }
@@ -568,17 +578,17 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       }
       return bodyGot;
     };
-    let linksOff = false, linkWaiting = 0, linkReview = 0, linkFiles = 0, bodyInvoices = 0, linkRejected = 0;
+    let linksOff = false, originOff = false, linkWaiting = 0, linkReview = 0, linkFiles = 0, bodyInvoices = 0, linkRejected = 0;
     /**
      * The links of one source (the mail, or one forwarded mail): each one to fetch registered (mail_invoice_link_register —
      * the same url of the same mail again is its row: never two) and downloaded now while there is time, else left 'pending' for
      * the timer (retryLinks). The ones a person checks (a host not confirmed, a sender not the vendor's, a phishing text) —
      * registered only when the source kept no file (a newsletter's links are not noise on a mail with its invoice attached).
      */
-    const linkStep = async (verdicts: LinkVerdict[], keptHere: boolean): Promise<{ files: number; dups: number; links: number } | 'limit'> => {
+    const linkStep = async (verdicts: (LinkVerdict & { origin?: LinkOrigin })[], keptHere: boolean): Promise<{ files: number; dups: number; links: number } | 'limit'> => {
       const res = { files: 0, dups: 0, links: 0 };
       if (linksOff || !verdicts.length) return res;
-      const register = async (v: LinkVerdict, status: 'pending' | 'needs_review' | 'blocked'): Promise<any> => {
+      const register = async (v: LinkVerdict & { origin?: LinkOrigin }, status: 'pending' | 'needs_review' | 'blocked'): Promise<any> => {
         // the vendor is written only for a link whose SENDER was that vendor's (a link to fetch, or one a person checks for its host
         // only) — a link from another sender is 'generic', so "נסה שוב" on it never makes it the vendor's (retryLinks)
         const vendor = v.status === 'blocked' || (v.status === 'review' && v.reason === 'sender') ? 'generic' : v.adapter?.id ?? 'generic';
@@ -598,6 +608,12 @@ async function processMessage(msg: { id: string; business: string; inbox: string
           return null;
         }
         const row = firstRow(r.data);
+        // 2.167.0 (migration 20261231010200): the forwarded mail's sender and subject, for the screen — only when still empty there;
+        // before the migration / a failure: the link as before (logged by its code only, never the values)
+        if (row?.id && v.origin && !originOff) {
+          const o = await db.rpc(FN.linkOrigin, { p_link: String(row.id), p_from: Array.from(v.origin.from).slice(0, 320).join(''), p_subject: Array.from(v.origin.subject).slice(0, 300).join('') });
+          if (o.error) { if (notReady(o.error)) originOff = true; else log(`link origin failed ${String(o.error.code ?? '')}`); }
+        }
         return row?.id ? row : row?.status === 'limit' ? 'limit' : null;
       };
       for (const v of verdicts.filter((x) => x.status === 'fetch').slice(0, MAX_LINKS_FETCHED)) {
@@ -643,7 +659,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     }
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
-    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms'> | null | 'timeout' | 'download';
+    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects'> | null | 'timeout' | 'download';
     /**
      * The forwarded mails, one step each, from the cursor on: its files kept (a file of an earlier try found by its id), then the
      * cursor moved with the step's counts in ONE call (mail_invoice_bulk_progress — forward only, so a step is never counted
@@ -674,7 +690,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
           }
           // 2.163.0: its links (the forwarded mail's own sender for each); an invoice only in its body — a person checks
           if (bulk.files + files < MAX_BULK_FILES) {
-            const lr = await linkStep(linksOfBodies(got.bodies, got.froms), files + dups + keeper.deleted - deletedBefore > 0);
+            const lr = await linkStep(linksOfBodies(got.bodies, got.froms, got.subjects), files + dups + keeper.deleted - deletedBefore > 0);
             if (lr === 'limit') { limited++; return; }
             files += lr.files; dups += lr.dups; stored += lr.files; dup += lr.dups;
             if (!files && !dups && !lr.links && keeper.deleted === deletedBefore && looksLikeBodyInvoice(textOfBodies(got.bodies))) bodyInvoices++;
@@ -1074,7 +1090,9 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
 /** 2.163.0 — the links of a month's mails, for the screen (mail_invoice_links_as — any reader of the business; never the url);
  *  before 9800 — none */
 export async function readLinks(db: SupabaseClient, user: string, business: string, month: string): Promise<{ links: MailLink[]; error: any }> {
-  const { data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month });
+  // 2.167.0: with each link's origin (10200); before it — the same list without it
+  let { data, error } = await db.rpc(FN.linksReadOrigin, { p_user: user, p_business: business, p_month: month });
+  if (error && notReady(error)) ({ data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month }));
   if (error) return notReady(error) ? { links: [], error: null } : { links: [], error };
   // 2.165.0: whether its host is a vendor's CONFIRMED one (the screen offers "הורדת החשבונית" only then — the route checks again)
   return { links: (Array.isArray(data) ? data : []).map((r: any) => ({ ...toMailLink(r), confirmedHost: adapterOfHost(String(r.host ?? ''), ADAPTERS)?.verified === true })), error: null };
