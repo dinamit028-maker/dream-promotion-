@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mimeFiles } from '../src/lib/server/mail-mime';
 import { linksOfBodies } from '../src/lib/server/mail-invoices';
-import { linkOrigin, senderLabel, toMailLink } from '../src/features/mail-invoices/mail-invoices';
+import { cleanHeaderText, linkOrigin, senderDomain, senderLabel, toMailLink } from '../src/features/mail-invoices/mail-invoices';
 
 // 2.167.0 — the link rows say which forwarded mail they came from (sender + subject), synthetic data only
 const inner = [
@@ -53,7 +53,11 @@ test('senderLabel: the name of "Name <a@b>", else the address; control character
 
 test('linkOrigin: the forwarded mail\'s subject and sender when known; else the mail\'s own subject (as before)', () => {
   const l = toMailLink({ id: '1', origin_from: 'Vendor <a@b.example>', origin_subject: 'חשבונית 5' });
-  assert.deepEqual(linkOrigin(l, ''), { sender: 'Vendor', subject: 'חשבונית 5' });
+  assert.deepEqual(linkOrigin(l, ''), { sender: 'Vendor · b.example', subject: 'חשבונית 5' });
+  // a display name is the sender's word — its address's domain beside it
+  assert.equal(linkOrigin(toMailLink({ id: '9', origin_from: '"בזק" <x@evil.example>' }), '').sender, 'בזק · evil.example');
+  assert.equal(senderDomain('no address'), '');
+  assert.equal(cleanHeaderText('a\u200bb\ufeffc'), 'a b c');
   const old = toMailLink({ id: '2' });
   assert.equal(old.originFrom, ''); assert.equal(old.originSubject, '');
   assert.deepEqual(linkOrigin(old, 'נושא המייל'), { sender: '', subject: 'נושא המייל' });

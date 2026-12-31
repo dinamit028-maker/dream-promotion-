@@ -341,10 +341,21 @@ export function senderLabel(from: string | null | undefined): string {
 }
 /** a sender's / subject's text for the screen: control and direction characters out (the sender wrote them), spaces squeezed */
 export const cleanHeaderText = (v: string | null | undefined) =>
-  String(v ?? '').replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
+  String(v ?? '').replace(/[\u0000-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim();
+/** 2.167.0 — the domain of a sender's address ("Name <a@shop.example>" → shop.example); '' — none. Shown beside the name:
+ *  a display name is the sender's own word ("בזק" <x@evil.example>) */
+export function senderDomain(from: string | null | undefined): string {
+  const f = cleanHeaderText(from);
+  const lt = f.lastIndexOf('<');
+  const addr = (lt >= 0 ? f.slice(lt + 1).replace(/>.*$/, '') : f).trim();
+  const at = addr.lastIndexOf('@');
+  const d = at > 0 ? addr.slice(at + 1).toLowerCase() : '';
+  return /^[a-z0-9.-]{1,253}$/.test(d) && d.includes('.') ? d : '';
+}
 /** 2.167.0 — what a link row says it came from: the forwarded mail's sender and subject when known, else the mail's subject */
 export function linkOrigin(l: Pick<MailLink, 'originFrom' | 'originSubject'>, mailSubject: string | null | undefined): { sender: string; subject: string } {
-  const sender = senderLabel(l.originFrom);
+  const name = senderLabel(l.originFrom), domain = senderDomain(l.originFrom);
+  const sender = name && domain && name.toLowerCase() !== domain && !name.toLowerCase().endsWith(`@${domain}`) ? `${name} · ${domain}` : name;
   const subject = cleanHeaderText(l.originSubject) || (sender ? '' : cleanHeaderText(mailSubject));
   return { sender, subject };
 }

@@ -611,7 +611,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         // 2.167.0 (migration 20261231010200): the forwarded mail's sender and subject, for the screen — only when still empty there;
         // before the migration / a failure: the link as before (logged by its code only, never the values)
         if (row?.id && v.origin && !originOff) {
-          const o = await db.rpc(FN.linkOrigin, { p_link: String(row.id), p_from: v.origin.from.slice(0, 320), p_subject: v.origin.subject.slice(0, 300) });
+          const o = await db.rpc(FN.linkOrigin, { p_link: String(row.id), p_from: Array.from(v.origin.from).slice(0, 320).join(''), p_subject: Array.from(v.origin.subject).slice(0, 300).join('') });
           if (o.error) { if (notReady(o.error)) originOff = true; else log(`link origin failed ${String(o.error.code ?? '')}`); }
         }
         return row?.id ? row : row?.status === 'limit' ? 'limit' : null;

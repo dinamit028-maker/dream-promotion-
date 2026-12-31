@@ -614,7 +614,7 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
                       <StatusPill s={linkStatus(l)} />
                     </div>
                     {o.sender && <span className="block truncate text-xs font-semibold" data-testid="mail-link-sender">מאת: <bdi>{o.sender}</bdi></span>}
-                    {m && <span className="block truncate text-xs text-muted"><bdi data-testid="mail-link-subject">{o.subject || '(בלי נושא)'}</bdi> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></span>}
+                    {(m || o.subject) && <span className="block truncate text-xs text-muted"><bdi data-testid="mail-link-subject">{o.subject || '(בלי נושא)'}</bdi>{m && <> · <span className="tabular-nums">{formatIL(m.receivedAt, { dateStyle: 'short' })}</span></>}</span>}
                     {linkNote(l) && <span className="block text-xs">{linkNote(l)}</span>}
                     {canEdit && linkCanRetry(l) && <div className="mt-1"><Button size="sm" variant="ghost" onClick={() => void retry(l)}>נסה שוב</Button></div>}
                     {canDelete && linkCanApprove(l) && l.confirmedHost && (
