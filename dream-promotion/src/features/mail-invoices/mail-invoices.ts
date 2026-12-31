@@ -332,17 +332,20 @@ export function linkStatus(l: Pick<MailLink, 'status'>): DocStatus {
 }
 /** 2.167.0 — a sender as people read it: the name of "Name <a@b>" (quotes off), else the address; '' — none */
 export function senderLabel(from: string | null | undefined): string {
-  const f = String(from ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim();
+  const f = cleanHeaderText(from);
   if (!f) return '';
   const lt = f.lastIndexOf('<');
-  const name = (lt > 0 ? f.slice(0, lt) : '').trim().replace(/^["'\s]+|["'\s]+$/g, '').trim();
+  const name = (lt > 0 ? f.slice(0, lt) : '').trim().replace(/^["'\s]+|["'\s]+$/g, '').replace(/\\(["\\])/g, '$1').trim();
   if (name) return name.slice(0, 120);
   return (lt >= 0 ? f.slice(lt + 1).replace(/>.*$/, '') : f).trim().slice(0, 120);
 }
+/** a sender's / subject's text for the screen: control and direction characters out (the sender wrote them), spaces squeezed */
+export const cleanHeaderText = (v: string | null | undefined) =>
+  String(v ?? '').replace(/[\u0000-\u001f\u007f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]+/g, ' ').replace(/\s+/g, ' ').trim();
 /** 2.167.0 — what a link row says it came from: the forwarded mail's sender and subject when known, else the mail's subject */
 export function linkOrigin(l: Pick<MailLink, 'originFrom' | 'originSubject'>, mailSubject: string | null | undefined): { sender: string; subject: string } {
   const sender = senderLabel(l.originFrom);
-  const subject = (l.originSubject || '').trim() || (sender ? '' : String(mailSubject ?? '').trim());
+  const subject = cleanHeaderText(l.originSubject) || (sender ? '' : cleanHeaderText(mailSubject));
   return { sender, subject };
 }
 /** the links a person sees in the list (a link with its file is the file — shown once) */

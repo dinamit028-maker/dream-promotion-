@@ -160,12 +160,16 @@ function leafBytes(lines: string[], s: number, e: number, cte: string): Uint8Arr
   if (cte === 'quoted-printable') return qpBytes(body.join('\n'));
   return latin1(body.join('\r\n'));
 }
+/** 2.167.0 — a header's text (From / Subject): RFC 2047 words; else UTF-8 sent raw (read as latin1 here) read as UTF-8 */
+function headerText(v: string): string {
+  return /=\?/.test(v) ? decodeWords(v) : /[\u0080-\u00ff]/.test(v) ? decodeCharset(latin1(v), 'utf-8') : v;
+}
 function entity(lines: string[], start: number, end: number, nest: number, rfcLeft: number, msg: number, st: State, related = false) {
   if (st.truncated) return;
   if (++st.parts > MIME_MAX_PARTS) { st.truncated = true; return; }
   const { h, body } = readHeaders(lines, start, end);
-  if (nest === 0 && st.froms && !(0 in st.froms)) st.froms[0] = decodeWords(h.get('from') ?? '').slice(0, 400);
-  if (nest === 0 && st.subjects && !(0 in st.subjects)) st.subjects[0] = decodeWords(h.get('subject') ?? '').slice(0, 400);
+  if (nest === 0 && st.froms && !(0 in st.froms)) st.froms[0] = headerText(h.get('from') ?? '').slice(0, 400);
+  if (nest === 0 && st.subjects && !(0 in st.subjects)) st.subjects[0] = headerText(h.get('subject') ?? '').slice(0, 400);
   const ct = headerParams(h.get('content-type') ?? 'text/plain');
   const cte = (h.get('content-transfer-encoding') ?? '').trim().toLowerCase();
   if (ct.value.startsWith('multipart/')) {
@@ -200,8 +204,8 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     const from = (inner: string[], s0: number, e0: number) => {
       if ((st.froms && !(k in st.froms)) || (st.subjects && !(k in st.subjects))) {
         const ih = readHeaders(inner, s0, e0).h;
-        if (st.froms && !(k in st.froms)) st.froms[k] = decodeWords(ih.get('from') ?? '').slice(0, 400);
-        if (st.subjects && !(k in st.subjects)) st.subjects[k] = decodeWords(ih.get('subject') ?? '').slice(0, 400);
+        if (st.froms && !(k in st.froms)) st.froms[k] = headerText(ih.get('from') ?? '').slice(0, 400);
+        if (st.subjects && !(k in st.subjects)) st.subjects[k] = headerText(ih.get('subject') ?? '').slice(0, 400);
       }
     };
     if (cte === 'base64' || cte === 'quoted-printable') {

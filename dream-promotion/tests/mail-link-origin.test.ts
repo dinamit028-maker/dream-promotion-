@@ -40,7 +40,8 @@ test('linksOfBodies: a link carries its forwarded mail\'s sender and subject; no
 });
 
 test('senderLabel: the name of "Name <a@b>", else the address; control characters out; cut', () => {
-  assert.equal(senderLabel('"אף סי סחר בע\\"מ" <noreply@vendor.example>'), 'אף סי סחר בע\\"מ'.replace(/^"|"$/g, ''));
+  assert.equal(senderLabel('"אף סי סחר בע\\"מ" <noreply@vendor.example>'), 'אף סי סחר בע"מ');
+  assert.equal(senderLabel('\u202eEvil\u200f Ltd <a@b.example>'), 'Evil Ltd');
   assert.equal(senderLabel('Vendor Ltd <a@b.example>'), 'Vendor Ltd');
   assert.equal(senderLabel('<a@b.example>'), 'a@b.example');
   assert.equal(senderLabel('a@b.example'), 'a@b.example');
@@ -59,4 +60,14 @@ test('linkOrigin: the forwarded mail\'s subject and sender when known; else the 
   assert.deepEqual(linkOrigin(old, ''), { sender: '', subject: '' });
   // a sender without a subject: never the outer mail's subject under another sender's name
   assert.deepEqual(linkOrigin(toMailLink({ id: '3', origin_from: 'a@b.example', origin_subject: '' }), 'Fwd'), { sender: 'a@b.example', subject: '' });
+});
+
+test('raw UTF-8 headers (not RFC 2047) of a forwarded mail are read as UTF-8 — never as latin1 gibberish', () => {
+  const raw = Buffer.concat([Buffer.from('From: owner@gmail.example\r\nSubject: \r\nContent-Type: multipart/mixed; boundary="B2"\r\n\r\n--B2\r\nContent-Type: message/rfc822\r\n\r\n'),
+    Buffer.from('From: "ספקית דמו" <a@b.example>\r\nSubject: קבלה 000456\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nhi\r\n', 'utf8'),
+    Buffer.from('--B2--\r\n')]);
+  const r = mimeFiles(new Uint8Array(raw));
+  assert.equal(r.subjects[1], 'קבלה 000456');
+  assert.match(r.froms[1], /ספקית דמו/);
+  assert.equal(senderLabel(r.froms[1]), 'ספקית דמו');
 });
