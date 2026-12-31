@@ -58,6 +58,8 @@ export const FN = {
   linksClaim: 'mail_invoice_links_claim',
   linkFinish: 'mail_invoice_link_finish',
   linksRead: 'mail_invoice_links_as',
+  /** 2.167.0 (migration 20261231010200): the same list + each link's origin_from / origin_subject */
+  linksReadOrigin: 'mail_invoice_links_with_origin_as',
   linkRetry: 'mail_invoice_link_retry_as',
   linkApprove: 'mail_invoice_link_approve_as',
   linkOrigin: 'mail_invoice_link_origin',
@@ -1088,7 +1090,9 @@ export async function readMonth(db: SupabaseClient, business: string, month: str
 /** 2.163.0 — the links of a month's mails, for the screen (mail_invoice_links_as — any reader of the business; never the url);
  *  before 9800 — none */
 export async function readLinks(db: SupabaseClient, user: string, business: string, month: string): Promise<{ links: MailLink[]; error: any }> {
-  const { data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month });
+  // 2.167.0: with each link's origin (10200); before it — the same list without it
+  let { data, error } = await db.rpc(FN.linksReadOrigin, { p_user: user, p_business: business, p_month: month });
+  if (error && notReady(error)) ({ data, error } = await db.rpc(FN.linksRead, { p_user: user, p_business: business, p_month: month }));
   if (error) return notReady(error) ? { links: [], error: null } : { links: [], error };
   // 2.165.0: whether its host is a vendor's CONFIRMED one (the screen offers "הורדת החשבונית" only then — the route checks again)
   return { links: (Array.isArray(data) ? data : []).map((r: any) => ({ ...toMailLink(r), confirmedHost: adapterOfHost(String(r.host ?? ''), ADAPTERS)?.verified === true })), error: null };
