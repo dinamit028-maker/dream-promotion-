@@ -38,8 +38,28 @@ export interface LinkAdapter {
   lateMs?: number;
   /** statuses that mean "expired" besides 404 / 410 (Stripe: 400) */
   expired?: number[];
+  /** the vendor's viewer page is a script app (PayPlus): its own direct file address for a viewer link — on a confirmed host;
+   *  null — the link as it is */
+  direct?: (u: URL) => string | null;
+  /** only these paths of its confirmed hosts are fetched (host → the path's pattern) — a vendor whose sample proved one address
+   *  shape (PayPlus); any other path on that host goes to a person. None — any path of a confirmed host */
+  paths?: Record<string, RegExp>;
+}
+/** a confirmed host's path is one the vendor's sample proved (its `paths`; none — any) */
+export function pathConfirmed(a: LinkAdapter, url: string): boolean {
+  if (!a.paths) return true;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  const rule = a.paths[cleanHost(u.hostname)];
+  return Boolean(rule && rule.test(u.pathname));
 }
 
+/** PayPlus: https://inv.payplus.co.il/view/<uid> → its own direct PDF (the "ORIGINAL" copy) — the uid only, never anything else */
+function payplusDirect(u: URL): string | null {
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || cleanHost(u.hostname) !== 'inv.payplus.co.il') return null;
+  const m = /^\/view\/([A-Za-z0-9]{16,200})\/?$/.exec(u.pathname);
+  return m ? `https://restapi.payplus.co.il/api/inv/downloadDoc/${m[1]}/ORIGINAL?direct=true` : null;
+}
 const UNCONFIRMED = 'not confirmed — the research of 27.12.2026 could not reach the web; a host goes to `hosts` only from a real sample';
 export const ADAPTERS: LinkAdapter[] = [
   { id: 'ezcount', label: 'EZcount (Hyp)', senders: ['ezcount.co.il'], hosts: ['files.ezcount.co.il', 'ezcount-pdf-production.s3.eu-central-1.amazonaws.com'], lateMs: 30 * 60_000,
@@ -55,7 +75,11 @@ export const ADAPTERS: LinkAdapter[] = [
   { id: 'invoice4u', label: 'Invoice4u', senders: ['invoice4u.co.il'], hosts: [], unverified: ['*.invoice4u.co.il'], source: UNCONFIRMED },
   { id: 'rivhit', label: 'רווחית', senders: ['rivhit.co.il'], hosts: [], unverified: ['*.rivhit.co.il'], source: UNCONFIRMED },
   { id: 'cardcom', label: 'Cardcom', senders: ['cardcom.co.il', 'cardcom.solutions'], hosts: [], unverified: ['*.cardcom.co.il', '*.cardcom.solutions'], source: UNCONFIRMED },
-  { id: 'payplus', label: 'PayPlus', senders: ['payplus.co.il'], hosts: [], unverified: ['*.payplus.co.il'], source: UNCONFIRMED },
+  // 2.168.0 — confirmed from a real sample
+  { id: 'payplus', label: 'PayPlus', senders: ['payplus.co.il'], hosts: ['inv.payplus.co.il', 'restapi.payplus.co.il'], unverified: ['*.payplus.co.il'],
+    direct: payplusDirect, lateMs: 30 * 60_000,
+    paths: { 'inv.payplus.co.il': /^\/view\/[A-Za-z0-9]{16,200}\/?$/, 'restapi.payplus.co.il': /^\/api\/inv\/downloadDoc\/[A-Za-z0-9]{16,200}\/ORIGINAL$/ },
+    source: 'a real tax invoice-receipt to a pilot business (Aviv, 01.01.2027): the mail\'s button → an AWS SES click-tracking link (awstrack.me) wrapping https://inv.payplus.co.il/view/<uid>. That page is a script app with no document link; the app itself downloads https://restapi.payplus.co.il/api/inv/downloadDoc/<uid>/ORIGINAL?direct=true — checked by hand on the real link: 200 application/pdf (%PDF), no login. A document that asks a verification code (PayPlus error 631) answers JSON, not a PDF — a person checks it' },
   { id: 'grow', label: 'Grow (משולם)', senders: ['meshulam.co.il', 'grow.business'], hosts: [], unverified: ['*.meshulam.co.il', '*.grow.business'], source: UNCONFIRMED },
   { id: 'tranzila', label: 'Tranzila', senders: ['tranzila.com'], hosts: [], unverified: ['*.tranzila.com'], source: UNCONFIRMED },
   { id: 'sumit', label: 'SUMIT', senders: ['sumit.co.il', 'officeguy.co.il'], hosts: [], unverified: ['*.sumit.co.il', '*.officeguy.co.il'], source: UNCONFIRMED },
@@ -104,8 +128,25 @@ export function siteOf(host: string): string {
 }
 export const isLoginSite = (host: string) => LOGIN_SITES.includes(siteOf(host));
 
+// ---- click-tracking wrappers ------------------------------------------------------------------------------------------------
+/**
+ * 2.168.0 — a mail service's click-tracking link that carries the real address inside it (Amazon SES: https://<id>.r.<region>.
+ * awstrack.me/L0/<the address, encoded>/…): the real address is read from the link itself — the tracker is never opened, and the
+ * real address is judged as any link (its host, its vendor, the visible text). Only this exact shape; an https address inside.
+ */
+export function unwrapTracking(url: string): string | null {
+  let u: URL;
+  try { u = new URL(url); } catch { return null; }
+  if (u.protocol !== 'https:' || !/^[a-z0-9]{1,40}\.r\.[a-z]{2}-[a-z]+-\d\.awstrack\.me$/.test(u.hostname)) return null;
+  const m = /^\/L0\/([^/]{1,2000})\//.exec(u.pathname);
+  if (!m) return null;
+  let inner: string;
+  try { inner = decodeURIComponent(m[1]); } catch { return null; }
+  try { const i = new URL(inner); return i.protocol === 'https:' && !i.username && !i.password ? i.href : null; } catch { return null; }
+}
+
 // ---- finding the links -------------------------------------------------------------------------------------------------------
-export interface LinkCandidate { url: string; host: string; text: string; via: 'anchor' | 'text' }
+export interface LinkCandidate { url: string; host: string; text: string; via: 'anchor' | 'text'; /** the click-tracker's host the address was read out of */ tracker?: string }
 /** at most this many links of one mail are looked at (a newsletter of 300 links is not walked) */
 export const MAX_LINKS = 40;
 /** at most this many anchors of one mail are read (a hostile body of tens of thousands of "<a"s stops here) */
@@ -141,11 +182,14 @@ export function findLinks(html: string, text: string, keep?: (c: LinkCandidate) 
     // normalized as the database keeps it (lower-case scheme and host, punycode) — the same link written twice is one
     let url: string;
     try { url = new URL(given).href; } catch { return; }
+    const inner = unwrapTracking(url);
+    const tracker = inner ? hostOf(url) || undefined : undefined;
+    if (inner) url = inner;
     if (url.length > 2000 || seen.has(url)) return;
     const host = hostOf(url);
     if (!host) return;
     seen.add(url);
-    const c: LinkCandidate = { url, host, text: t, via };
+    const c: LinkCandidate = { url, host, text: t, via, ...(tracker ? { tracker } : {}) };
     // `keep` (linksOfMail: a link worth judging) — 50 menu / tracking links before the button do not use up MAX_LINKS
     if (keep && !keep(c)) return;
     out.push(c);
@@ -207,7 +251,8 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
   const vendor = adapterOfHost(c.host, list);
   // the visible text shows a site: it must be the href's — always for a vendor's site in the text (phishing in a vendor's name)
   const shown = shownSite(c.text);
-  const mismatch = Boolean(shown && siteOf(shown) !== siteOf(c.host));
+  // the text showing the click-tracker's own address (a plain-text mail made HTML) is not another site
+  const mismatch = Boolean(shown && siteOf(shown) !== siteOf(c.host) && !(c.tracker && siteOf(shown) === siteOf(c.tracker)));
   const shownVendor = Boolean(shown && (adapterOfHost(shown, list) || list.some((x) => x.senders.some((d) => siteOf(shown) === siteOf(d)))));
   const looks = vendor || shownVendor || DOWNLOAD_WORDS.test(c.text) || /\.pdf(?:[?#]|$)/i.test(c.url);
   if (!looks) return null;
@@ -216,10 +261,11 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
   if (u.username || u.password) return { status: 'blocked', url: c.url, host: c.host, reason: 'credentials' };
   if (mismatch) return { status: 'blocked', url: c.url, host: c.host, reason: 'text_mismatch' };
   const a = vendor?.adapter ?? null;
-  if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return { status: 'review', url: c.url, host: c.host, reason: 'not_https', adapter: a };
+  // not https: never a vendor's (no retry / approve path can ever fetch it as one)
+  if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return { status: 'review', url: c.url, host: c.host, reason: 'not_https', adapter: null };
   if (!vendor) return { status: 'review', url: c.url, host: c.host, reason: 'host', adapter: null };
   if (adapterOfSender(from, list)?.id !== vendor.adapter.id) return { status: 'review', url: c.url, host: c.host, reason: 'sender', adapter: a };
-  if (!vendor.verified) return { status: 'review', url: c.url, host: c.host, reason: 'unverified', adapter: a };
+  if (!vendor.verified || !pathConfirmed(vendor.adapter, c.url)) return { status: 'review', url: c.url, host: c.host, reason: 'unverified', adapter: a };
   return { status: 'fetch', url: c.url, host: c.host, adapter: vendor.adapter };
 }
 /** the links of one mail worth anything (fetch / review / blocked), the fetchable first */
@@ -304,6 +350,8 @@ export async function resolveLink(v: { url: string; adapter: LinkAdapter }, o: {
     }
   };
   const answer = async (url: string, depth: number): Promise<LinkResult> => {
+    // a vendor with proved paths: nothing else on its hosts is opened
+    if (!pathConfirmed(v.adapter, url)) return { kind: 'review', reason: 'not_document' };
     const r = await get(url);
     if ('kind' in r) return r;
     if ((r.status === 404 || r.status === 429) && young) throw new NotReadyError(r.status);
@@ -326,7 +374,9 @@ export async function resolveLink(v: { url: string; adapter: LinkAdapter }, o: {
     if (!next) return { kind: 'review', reason: 'no_document' };
     return answer(next.url, depth + 1);
   };
-  return answer(v.url, 0);
+  let first = v.url;
+  if (v.adapter.direct) { try { first = v.adapter.direct(new URL(v.url)) ?? v.url; } catch { /* the link as it is */ } }
+  return answer(first, 0);
 }
 
 /** the words of a link that is not fetched, for the screen (with the host only — never the address) — the screen's module */
