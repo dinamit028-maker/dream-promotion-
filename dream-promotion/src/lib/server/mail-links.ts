@@ -45,7 +45,7 @@ export interface LinkAdapter {
 
 /** PayPlus: https://inv.payplus.co.il/view/<uid> → its own direct PDF (the "ORIGINAL" copy) — the uid only, never anything else */
 function payplusDirect(u: URL): string | null {
-  if (u.hostname !== 'inv.payplus.co.il') return null;
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || u.hostname !== 'inv.payplus.co.il') return null;
   const m = /^\/view\/([A-Za-z0-9]{16,200})\/?$/.exec(u.pathname);
   return m ? `https://restapi.payplus.co.il/api/inv/downloadDoc/${m[1]}/ORIGINAL?direct=true` : null;
 }
@@ -134,7 +134,7 @@ export function unwrapTracking(url: string): string | null {
 }
 
 // ---- finding the links -------------------------------------------------------------------------------------------------------
-export interface LinkCandidate { url: string; host: string; text: string; via: 'anchor' | 'text' }
+export interface LinkCandidate { url: string; host: string; text: string; via: 'anchor' | 'text'; /** the click-tracker's host the address was read out of */ tracker?: string }
 /** at most this many links of one mail are looked at (a newsletter of 300 links is not walked) */
 export const MAX_LINKS = 40;
 /** at most this many anchors of one mail are read (a hostile body of tens of thousands of "<a"s stops here) */
@@ -170,12 +170,14 @@ export function findLinks(html: string, text: string, keep?: (c: LinkCandidate) 
     // normalized as the database keeps it (lower-case scheme and host, punycode) — the same link written twice is one
     let url: string;
     try { url = new URL(given).href; } catch { return; }
-    url = unwrapTracking(url) ?? url;
+    const inner = unwrapTracking(url);
+    const tracker = inner ? hostOf(url) ?? undefined : undefined;
+    if (inner) url = inner;
     if (url.length > 2000 || seen.has(url)) return;
     const host = hostOf(url);
     if (!host) return;
     seen.add(url);
-    const c: LinkCandidate = { url, host, text: t, via };
+    const c: LinkCandidate = { url, host, text: t, via, ...(tracker ? { tracker } : {}) };
     // `keep` (linksOfMail: a link worth judging) — 50 menu / tracking links before the button do not use up MAX_LINKS
     if (keep && !keep(c)) return;
     out.push(c);
@@ -237,7 +239,8 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
   const vendor = adapterOfHost(c.host, list);
   // the visible text shows a site: it must be the href's — always for a vendor's site in the text (phishing in a vendor's name)
   const shown = shownSite(c.text);
-  const mismatch = Boolean(shown && siteOf(shown) !== siteOf(c.host));
+  // the text showing the click-tracker's own address (a plain-text mail made HTML) is not another site
+  const mismatch = Boolean(shown && siteOf(shown) !== siteOf(c.host) && !(c.tracker && siteOf(shown) === siteOf(c.tracker)));
   const shownVendor = Boolean(shown && (adapterOfHost(shown, list) || list.some((x) => x.senders.some((d) => siteOf(shown) === siteOf(d)))));
   const looks = vendor || shownVendor || DOWNLOAD_WORDS.test(c.text) || /\.pdf(?:[?#]|$)/i.test(c.url);
   if (!looks) return null;

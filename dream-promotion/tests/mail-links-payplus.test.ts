@@ -87,3 +87,15 @@ test('a PayPlus link that is not a viewer link is fetched as it is; an odd uid i
   assert.equal(PP.direct!(new URL('https://inv.payplus.co.il/view/../../api/x')), null);
   assert.equal(PP.direct!(new URL('https://inv.payplus.co.il/view/short')), null);
 });
+
+test('QA: a PayPlus address on another port / not https is never rewritten to the direct file', () => {
+  assert.equal(PP.direct!(new URL(`https://inv.payplus.co.il:444/view/${UID}`)), null);
+  assert.equal(PP.direct!(new URL(`http://inv.payplus.co.il/view/${UID}`)), null);
+});
+
+test('QA: a tracker link whose visible text is the tracker itself is not phishing', () => {
+  const v = linksOfMail(`<a href="${TRACK}">${TRACK}</a>`, '', 'noreply@payplus.co.il');
+  assert.equal(v[0].status, 'fetch');
+  const d = linksOfMail(`<a href="${TRACK}">demo1234.r.eu-central-1.awstrack.me</a>`, '', 'noreply@payplus.co.il');
+  assert.equal(d[0].status, 'fetch');
+});
