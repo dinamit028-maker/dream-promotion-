@@ -61,7 +61,7 @@ test('the registry: confirmed hosts are fetched, a known vendor\'s unconfirmed h
   assert.equal(adapterOfHost('greeninvoice.co.il'), null, '"*." is a host under it, not the domain itself');
   assert.equal(adapterOfSender('Billing <noreply@mail.ezcount.co.il>')?.id, 'ezcount');
   assert.equal(adapterOfSender('x@ezcount.co.il.evil.example'), null);
-  assert.deepEqual(ADAPTERS.filter((a) => a.hosts.length).map((a) => a.id), ['ezcount'], 'only EZcount (a real sample) fetches');
+  assert.deepEqual(ADAPTERS.filter((a) => a.hosts.length).map((a) => a.id), ['ezcount', 'payplus'], 'only vendors confirmed from a real sample fetch (EZcount; PayPlus — 2.168.0)');
   assert.equal(adapterOfHost('invoice.stripe.com')?.verified, false, 'Stripe: unverified until a real sample');
   const stripe = linksOfMail('<a href="https://invoice.stripe.com/i/acct_demo/x">View invoice</a>', '', 'Demo <invoice+statements@stripe.com>');
   assert.deepEqual(stripe.map((l) => [l.status, l.status === 'review' && l.reason]), [['review', 'unverified']], 'a Stripe link goes to a person');
