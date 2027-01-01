@@ -150,9 +150,9 @@ test('PayPlus direct address: only /view/<uid> — traversal, encoded slashes, e
   }
   assert.equal(d(`https://inv.payplus.co.il.evil.example/view/${UID}`), null);
   assert.equal(d(`https://restapi.payplus.co.il/view/${UID}`), null);
-  // a viewer link that is not rewritten is fetched as it is: PayPlus's script page — a person checks it
+  // a PayPlus address off the proved paths (2.168.0 review) is never opened — a person checks it
   const other = `https://inv.payplus.co.il/view/${UID}/extra`;
   const n = net({ [other]: { status: 200, body: new TextEncoder().encode('<html><div id="root"></div></html>'), type: 'text/html' } });
-  assert.deepEqual(await resolveLink({ url: other, adapter: PP }, { deps: n.deps }), { kind: 'review', reason: 'no_document' });
-  assert.deepEqual(n.asked, [other]);
+  assert.deepEqual(await resolveLink({ url: other, adapter: PP }, { deps: n.deps }), { kind: 'review', reason: 'not_document' });
+  assert.deepEqual(n.asked, []);
 });

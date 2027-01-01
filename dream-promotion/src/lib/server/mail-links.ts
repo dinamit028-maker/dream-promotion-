@@ -41,11 +41,22 @@ export interface LinkAdapter {
   /** the vendor's viewer page is a script app (PayPlus): its own direct file address for a viewer link — on a confirmed host;
    *  null — the link as it is */
   direct?: (u: URL) => string | null;
+  /** only these paths of its confirmed hosts are fetched (host → the path's pattern) — a vendor whose sample proved one address
+   *  shape (PayPlus); any other path on that host goes to a person. None — any path of a confirmed host */
+  paths?: Record<string, RegExp>;
+}
+/** a confirmed host's path is one the vendor's sample proved (its `paths`; none — any) */
+export function pathConfirmed(a: LinkAdapter, url: string): boolean {
+  if (!a.paths) return true;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  const rule = a.paths[cleanHost(u.hostname)];
+  return Boolean(rule && rule.test(u.pathname));
 }
 
 /** PayPlus: https://inv.payplus.co.il/view/<uid> → its own direct PDF (the "ORIGINAL" copy) — the uid only, never anything else */
 function payplusDirect(u: URL): string | null {
-  if (u.protocol !== 'https:' || u.port || u.username || u.password || u.hostname !== 'inv.payplus.co.il') return null;
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || cleanHost(u.hostname) !== 'inv.payplus.co.il') return null;
   const m = /^\/view\/([A-Za-z0-9]{16,200})\/?$/.exec(u.pathname);
   return m ? `https://restapi.payplus.co.il/api/inv/downloadDoc/${m[1]}/ORIGINAL?direct=true` : null;
 }
@@ -66,7 +77,8 @@ export const ADAPTERS: LinkAdapter[] = [
   { id: 'cardcom', label: 'Cardcom', senders: ['cardcom.co.il', 'cardcom.solutions'], hosts: [], unverified: ['*.cardcom.co.il', '*.cardcom.solutions'], source: UNCONFIRMED },
   // 2.168.0 — confirmed from a real sample
   { id: 'payplus', label: 'PayPlus', senders: ['payplus.co.il'], hosts: ['inv.payplus.co.il', 'restapi.payplus.co.il'], unverified: ['*.payplus.co.il'],
-    direct: payplusDirect,
+    direct: payplusDirect, lateMs: 30 * 60_000,
+    paths: { 'inv.payplus.co.il': /^\/view\/[A-Za-z0-9]{16,200}\/?$/, 'restapi.payplus.co.il': /^\/api\/inv\/downloadDoc\/[A-Za-z0-9]{16,200}\/ORIGINAL$/ },
     source: 'a real tax invoice-receipt to a pilot business (Aviv, 01.01.2027): the mail\'s button → an AWS SES click-tracking link (awstrack.me) wrapping https://inv.payplus.co.il/view/<uid>. That page is a script app with no document link; the app itself downloads https://restapi.payplus.co.il/api/inv/downloadDoc/<uid>/ORIGINAL?direct=true — checked by hand on the real link: 200 application/pdf (%PDF), no login. A document that asks a verification code (PayPlus error 631) answers JSON, not a PDF — a person checks it' },
   { id: 'grow', label: 'Grow (משולם)', senders: ['meshulam.co.il', 'grow.business'], hosts: [], unverified: ['*.meshulam.co.il', '*.grow.business'], source: UNCONFIRMED },
   { id: 'tranzila', label: 'Tranzila', senders: ['tranzila.com'], hosts: [], unverified: ['*.tranzila.com'], source: UNCONFIRMED },
@@ -171,7 +183,7 @@ export function findLinks(html: string, text: string, keep?: (c: LinkCandidate) 
     let url: string;
     try { url = new URL(given).href; } catch { return; }
     const inner = unwrapTracking(url);
-    const tracker = inner ? hostOf(url) ?? undefined : undefined;
+    const tracker = inner ? hostOf(url) || undefined : undefined;
     if (inner) url = inner;
     if (url.length > 2000 || seen.has(url)) return;
     const host = hostOf(url);
@@ -249,10 +261,11 @@ export function judgeLink(c: LinkCandidate, from: unknown, list: LinkAdapter[] =
   if (u.username || u.password) return { status: 'blocked', url: c.url, host: c.host, reason: 'credentials' };
   if (mismatch) return { status: 'blocked', url: c.url, host: c.host, reason: 'text_mismatch' };
   const a = vendor?.adapter ?? null;
-  if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return { status: 'review', url: c.url, host: c.host, reason: 'not_https', adapter: a };
+  // not https: never a vendor's (no retry / approve path can ever fetch it as one)
+  if (u.protocol !== 'https:' || (u.port && u.port !== '443')) return { status: 'review', url: c.url, host: c.host, reason: 'not_https', adapter: null };
   if (!vendor) return { status: 'review', url: c.url, host: c.host, reason: 'host', adapter: null };
   if (adapterOfSender(from, list)?.id !== vendor.adapter.id) return { status: 'review', url: c.url, host: c.host, reason: 'sender', adapter: a };
-  if (!vendor.verified) return { status: 'review', url: c.url, host: c.host, reason: 'unverified', adapter: a };
+  if (!vendor.verified || !pathConfirmed(vendor.adapter, c.url)) return { status: 'review', url: c.url, host: c.host, reason: 'unverified', adapter: a };
   return { status: 'fetch', url: c.url, host: c.host, adapter: vendor.adapter };
 }
 /** the links of one mail worth anything (fetch / review / blocked), the fetchable first */
@@ -337,6 +350,8 @@ export async function resolveLink(v: { url: string; adapter: LinkAdapter }, o: {
     }
   };
   const answer = async (url: string, depth: number): Promise<LinkResult> => {
+    // a vendor with proved paths: nothing else on its hosts is opened
+    if (!pathConfirmed(v.adapter, url)) return { kind: 'review', reason: 'not_document' };
     const r = await get(url);
     if ('kind' in r) return r;
     if ((r.status === 404 || r.status === 429) && young) throw new NotReadyError(r.status);

@@ -99,3 +99,20 @@ test('QA: a tracker link whose visible text is the tracker itself is not phishin
   const d = linksOfMail(`<a href="${TRACK}">demo1234.r.eu-central-1.awstrack.me</a>`, '', 'noreply@payplus.co.il');
   assert.equal(d[0].status, 'fetch');
 });
+
+test('review: only the proved PayPlus paths are fetched — any other link on its hosts goes to a person', () => {
+  const v = linksOfMail(`<a href="https://restapi.payplus.co.il/api/unsubscribe?token=demo">הסרה</a><a href="https://inv.payplus.co.il/settings">לצפייה במסמך</a>`, '', 'noreply@payplus.co.il');
+  assert.deepEqual(v.map((x) => [x.status, (x as any).reason]), [['review', 'unverified'], ['review', 'unverified']]);
+  assert.equal(PP.direct!(new URL(`https://inv.payplus.co.il./view/${UID}`)), DIRECT);
+});
+
+test('review: a not-https PayPlus link is never kept as PayPlus\'s (no retry can fetch it as a vendor link)', () => {
+  const v = linksOfMail(`<a href="https://inv.payplus.co.il:444/view/${UID}">לצפייה במסמך</a>`, '', 'noreply@payplus.co.il');
+  assert.equal((v[0] as any).reason, 'not_https');
+  assert.equal((v[0] as any).adapter, null);
+});
+
+test('review: a PayPlus 404 right after the mail is "not yet", not expired', async () => {
+  const n = deps({ [DIRECT]: { status: 404 } });
+  await assert.rejects(resolveLink({ url: VIEW, adapter: PP }, { deps: n.d, receivedAt: new Date(1_000_000).toISOString(), now: () => 1_000_000 + 60_000 }), /not made yet/);
+});
