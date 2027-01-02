@@ -469,8 +469,13 @@ async function main() {
       await d.getByRole('tab', { name: 'כתובת חדשה' }).click();
       assert.equal((await d.getByTestId('mail-replace-old').innerText()).trim(), address, 'the address that stops working is written in the tab');
       // a danger look (the colour of "מחיקה"), not the primary one
-      const look = await d.getByRole('button', { name: 'כן, כתובת חדשה' }).evaluate((e: any) => [e.className.includes('bg-primary'), e.className.includes('--danger')]);
-      assert.deepEqual(look, [false, true], 'the replace button looks dangerous');
+      const look = await d.getByRole('button', { name: 'כן, כתובת חדשה' }).evaluate((e: any) => {
+        const cs = getComputedStyle(e); const danger = getComputedStyle(document.documentElement).getPropertyValue('--danger').trim();
+        const probe = document.createElement('i'); probe.style.color = danger; document.body.append(probe);
+        const want = getComputedStyle(probe).color; probe.remove();
+        return [e.className.includes('bg-primary'), cs.borderTopColor === want, cs.color === want];
+      });
+      assert.deepEqual(look, [false, true, true], 'the replace button: a danger border and text (computed, not the class name)');
       // a double click — one new address
       const before = (tables.mail_invoice_inboxes as Record<string, any>[]).length;
       await d.getByRole('button', { name: 'כן, כתובת חדשה' }).dblclick();

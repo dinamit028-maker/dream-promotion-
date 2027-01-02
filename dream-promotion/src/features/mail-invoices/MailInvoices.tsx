@@ -344,7 +344,11 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
             <p className="text-sm">הכתובת הנוכחית תפסיק לקבל מיילים מיד:</p>
             <p><bdi dir="ltr" className="break-all rounded-lg bg-surface-2 px-2 py-1 font-mono text-sm" data-testid="mail-replace-old">{inbox.address}</bdi></p>
             <p className="text-sm">אחרי זה צריך לעדכן ב-Gmail את ההעברה לכתובת החדשה (ולאשר שוב עם קוד), ולבחור אותה במסננים.</p>
-            <div><Button variant="ghost" className="border-(--danger) text-(--danger)" disabled={busy} onClick={() => void run(true)} data-testid="mail-replace">כן, כתובת חדשה</Button></div>
+            <div>
+              {/* its own button, not Button's ghost — the ghost's border-line wins over a border colour from outside (CLAUDE.md) */}
+              <button type="button" disabled={busy} onClick={() => void run(true)} data-testid="mail-replace"
+                className="inline-flex min-h-9 items-center justify-center rounded-full border border-(--danger) bg-surface px-4 text-sm font-semibold text-(--danger) transition-[background-color,opacity] hover:bg-surface-2 active:opacity-80 disabled:pointer-events-none disabled:opacity-50">כן, כתובת חדשה</button>
+            </div>
           </>}
         </div>
         <div className="flex justify-end"><Button variant="ghost" onClick={() => setHelp(null)}>סגירה</Button></div>

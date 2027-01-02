@@ -1099,8 +1099,10 @@ export async function readInbox(db: SupabaseClient, user: string, business: stri
   // חדשה" Gmail's filters still forward to the old one, and the screen goes back to the steps. Not Gmail's confirmation time —
   // a business can be connected without one (it confirmed before the confirmation was kept)
   const m = await db.from('mail_invoice_messages').select('id').eq('business_id', business).eq('inbox_id', String(r.id))
-    .or('reason.is.null,reason.neq.gmail').limit(1);
-  if (m.error) return { data: null, error: m.error };
+    .in('status', ['received', 'no_file']).or('reason.is.null,reason.neq.gmail').limit(1);
+  // only a mail that was taken in (not one still in process or failed — e.g. Gmail's confirmation the provider failed on); an error
+  // → no field, the screen falls back to its summaries (never the whole screen refused for this one question)
+  if (m.error) return { data: r, error: null };
   return { data: { ...r, mailed: (m.data ?? []).length > 0 }, error: null };
 }
 export const inboxJson = (r: any, env: MailEnv | null) => {
