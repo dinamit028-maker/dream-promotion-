@@ -176,3 +176,31 @@ test('the route: no session — refused; a mail that is not there — 404; asked
   await timer();
   assert.equal(files().length, 1);
 });
+
+test('"שמירה כ-PDF" on a forwarded .eml kept before 10300 (with an inline logo) — the forwarded body is kept', async () => {
+  const logo = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(200, 1)]);
+  const eml = message('demo forwarded receipt', [{ type: 'text/plain; charset=utf-8', enc: 'base64', bytes: Buffer.from(RECEIPT, 'utf8') },
+    { type: 'image/png', bytes: logo, disposition: 'inline; filename="logo.png"', cid: 'logo1' }], 'b-qa-2');
+  const atts = [{ filename: 'forwarded.eml', content_type: 'message/rfc822', bytes: Buffer.from(eml) }];
+  const code = await open();
+  mailModel.v10300 = false;
+  try { await arrive(code, 'em_eml', net({}), { atts }); } finally { mailModel.v10300 = true; }
+  assert.deepEqual([msg().status, msg().reason, files().length], ['no_file', 'body_invoice', 0]);
+  assert.equal((await bodyAgain(OWNER, msg().id)).status, 200);
+  await retryMessages(db, { env: ENV, ...resend({ em_eml: { atts } }), until: Date.now() + 40_000, linkDeps: net({}).deps });
+  assert.deepEqual([msg().status, files().map((f) => f.source).join()], ['received', 'body']);
+  noPrivate();
+});
+
+test('long unbroken words do not make the PDF slow, and it carries no date', async () => {
+  const started = Date.now();
+  const make = (receivedAt: string) => buildBodyPdf({ from: '', subject: '', receivedAt, lines: Array(75).fill('W'.repeat(400)) });
+  const a = await make('2026-12-01T08:00:00Z'), b = await make('2027-01-01T08:00:00Z');
+  assert.ok(Date.now() - started < 15_000, `${Date.now() - started}ms`);
+  assert.equal(Buffer.compare(Buffer.from(a), Buffer.from(b)), 0);
+});
+
+test('a DOCTYPE, a very long tag, ">" in an attribute and an unclosed style are not printed', () => {
+  const html = `<!DOCTYPE html PUBLIC "DOCWORD"><img src="data:image/png;base64,${'QUJD'.repeat(2000)}" alt="x > ALTWORD"><p>Receipt 50 ILS</p><style>.STYLEWORD{}`;
+  assert.deepEqual(bodyLines(html, ''), ['Receipt 50 ILS']);
+});
