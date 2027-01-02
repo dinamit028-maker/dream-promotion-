@@ -22,6 +22,8 @@ export const MAIL_CATEGORIES = [
   { id: 'renovation', label: 'שיפוץ' },
   // 2.162.0 (Aviv): electricity, water, gas, phone, internet, arnona — no longer "other"
   { id: 'utilities', label: 'חשבונות שוטפים' },
+  // 2.170.0 (Aviv, 2.1.2027): paid advertising — Meta (Facebook / Instagram), Google Ads, TikTok … (migration 10400)
+  { id: 'advertising', label: 'פרסום' },
   { id: 'private', label: 'קניות פרטיות' },
   { id: 'other', label: 'אחר' },
 ] as const;
@@ -225,6 +227,27 @@ export function monthRange(month: string): { from: string; to: string } {
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
   return { from: israelToIso(`${month}-01`, '00:00'), to: israelToIso(`${next}-01`, '00:00') };
 }
+/**
+ * 2.170.0 — a year of one category (or all, `null`; 'none' — no category): the 12 months January–December, each with its files
+ * and its ILS total (duplicates and "לא חשבונית" are out, as in the summary), and the year's total. A month with no file of it:
+ * count 0, has false ("—", never ₪0). Private purchases are in only when chosen (as a category), never in "all".
+ */
+export interface YearRow { month: string; count: number; totalAgorot: number; estimate: boolean; has: boolean }
+export function yearTable(summaries: MonthSummary[], year: number, category: string | null): { rows: YearRow[]; count: number; totalAgorot: number; estimate: boolean } {
+  const by = new Map(summaries.map((s) => [s.month, s]));
+  const rows = Array.from({ length: 12 }, (_, i) => {
+    const month = `${year}-${String(i + 1).padStart(2, '0')}`;
+    const s = by.get(month);
+    const cats = !s ? [] : category ? [s.byCategory[category]].filter(Boolean) : Object.entries(s.byCategory).filter(([k]) => k !== PRIVATE_CATEGORY).map(([, v]) => v);
+    const count = cats.reduce((t, c) => t + (c?.count ?? 0), 0);
+    const totalAgorot = cats.reduce((t, c) => t + (c?.totalAgorot ?? 0), 0);
+    return { month, count, totalAgorot, estimate: cats.some((c) => (c?.estimates ?? 0) > 0), has: count > 0 };
+  });
+  return { rows, count: rows.reduce((t, r) => t + r.count, 0), totalAgorot: rows.reduce((t, r) => t + r.totalAgorot, 0), estimate: rows.some((r) => r.estimate) };
+}
+/** the years that have a month in the summary, newest first (this year always) */
+export const summaryYears = (summaries: MonthSummary[], thisYear: number) =>
+  [...new Set([thisYear, ...summaries.map((s) => Number(s.month.slice(0, 4)))])].filter((y) => y >= 2000 && y <= thisYear).sort((a, b) => b - a);
 /** the 12 months that end with `last` (oldest first) */
 export function last12(last: string): string[] {
   const [y, m] = last.split('-').map(Number);

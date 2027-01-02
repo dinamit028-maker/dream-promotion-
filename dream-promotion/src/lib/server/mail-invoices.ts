@@ -941,7 +941,7 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
 export const MAIL_EXTRA_KEYS: ExtraKey[] = [
   { key: 'currency', shape: 'string | null', note: 'the ISO 4217 code of the total\'s currency (₪ / ש"ח / NIS = "ILS")' },
   { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')}`,
-    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; a utility bill — electricity, water, gas, phone, internet, arnona (municipal tax) — is "utilities"; "other" when none fits` },
+    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; a utility bill — electricity, water, gas, phone, internet, arnona (municipal tax) — is "utilities"; paid advertising — Meta / Facebook / Instagram ads, Google Ads, TikTok ads, any ads platform — is "advertising"; "other" when none fits` },
 ];
 export const AI_PER_RUN = 4;
 /** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */

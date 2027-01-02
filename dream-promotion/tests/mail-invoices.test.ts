@@ -26,7 +26,7 @@ const BIZ = 'b0000000-0000-4000-8000-0000000000a1';
 
 test('the categories: the same ids, in the same order, as the migration (check and mail_invoice_categories)', () => {
   assert.deepEqual(MAIL_CATEGORIES.map((c) => [c.id, c.label]), [['business', 'קניות לעסק'], ['cleaning', 'ניקיון'], ['equipment', 'ציוד'], ['renovation', 'שיפוץ'],
-    ['utilities', 'חשבונות שוטפים'], ['private', 'קניות פרטיות'], ['other', 'אחר']]);
+    ['utilities', 'חשבונות שוטפים'], ['advertising', 'פרסום'], ['private', 'קניות פרטיות'], ['other', 'אחר']]);
   assert.ok(existsSync(path.join(ROOT, 'supabase/migrations/20261228009600_mail_invoices.sql')), 'migration 9600 is in the repository');
   // the newest migration that sets mail_invoice_categories() (2.162.0: the one that adds 'utilities') — its list and its check
   const dir = path.join(ROOT, 'supabase/migrations');
@@ -367,9 +367,9 @@ test('the shared reader: the expense scan\'s prompt is the same text; the mail a
   assert.match(p, /"description": string \| null,\s+\/\/ a few Hebrew words/);
   assert.match(p, /"currency": string \| null, {3}\/\/ the ISO 4217 code/);
   // always one of ours (no null); 2.162.0 — a utility bill is "utilities" (no longer "other"), "other" for what fits none
-  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "utilities" \| "private" \| "other" {3}\/\/ always one of: business = קניות לעסק/);
+  assert.match(p, /"mailCategory": "business" \| "cleaning" \| "equipment" \| "renovation" \| "utilities" \| "advertising" \| "private" \| "other" {3}\/\/ always one of: business = קניות לעסק/);
   assert.match(p, /utilities = חשבונות שוטפים/);
-  assert.match(p, /a utility bill — electricity, water, gas, phone, internet, arnona \(municipal tax\) — is "utilities"; "other" when none fits/);
+  assert.match(p, /a utility bill — electricity, water, gas, phone, internet, arnona \(municipal tax\) — is "utilities"; paid advertising — Meta \/ Facebook \/ Instagram ads, Google Ads, TikTok ads, any ads platform — is "advertising"; "other" when none fits/);
   assert.doesNotMatch(p, /is "other"/);
   // valid JSON shape once the comments are removed
   const shape = p.slice(p.indexOf('{'), p.lastIndexOf('}') + 1).replace(/\/\/[^\n]*/g, '').replace(/: [^,\n]+/g, ': null');
@@ -502,4 +502,21 @@ test('month vs month: private purchases are their own line, never in the total; 
   assert.deepEqual([po.rows, po.total.cur, po.private?.cur, po.has.cur], [[], 0, 7700, true]);
   const pf = lastMonths(summariesFromDb([row('2027-03', 'private', 1, 7700)]), '2027-03', 4);
   assert.deepEqual([pf.rows, pf.totals, pf.privateValues], [[], [0, 0, 0, 0], [0, 0, 0, 7700]]);
+});
+
+test('yearTable (2.170.0): one category January–December, the year total; "all" without private purchases; a month with none — has false', async () => {
+  const { yearTable, summaryYears, summariesFromDb } = await import('../src/features/mail-invoices/mail-invoices');
+  const row = (month: string, category: string, files: number, total: number, estimates = 0) => ({ month, category, files, total_agorot: total, estimates });
+  const s = summariesFromDb([row('2026-08', 'advertising', 9, 32183, 9), row('2026-12', 'advertising', 2, 609700), row('2026-12', 'utilities', 1, 312430),
+    row('2026-12', 'private', 1, 5000), row('2025-11', 'advertising', 1, 57850), row('2027-01', 'advertising', 3, 100)]);
+  const ad = yearTable(s, 2026, 'advertising');
+  assert.equal(ad.rows.length, 12);
+  assert.deepEqual(ad.rows.filter((r) => r.has).map((r) => [r.month, r.count, r.totalAgorot, r.estimate]), [['2026-08', 9, 32183, true], ['2026-12', 2, 609700, false]]);
+  assert.deepEqual([ad.count, ad.totalAgorot, ad.estimate], [11, 641883, true]);
+  assert.equal(ad.rows.find((r) => r.month === '2026-05')!.totalAgorot, 0);
+  const all = yearTable(s, 2026, null);
+  assert.deepEqual([all.count, all.totalAgorot], [12, 641883 + 312430], 'all — no private purchases');
+  assert.deepEqual([yearTable(s, 2026, 'private').totalAgorot], [5000]);
+  assert.deepEqual(summaryYears(s, 2027), [2027, 2026, 2025]);
+  assert.deepEqual(summaryYears([], 2027), [2027]);
 });
