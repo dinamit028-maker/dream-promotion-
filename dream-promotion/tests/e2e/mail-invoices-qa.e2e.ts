@@ -212,8 +212,10 @@ async function main() {
       await screen(p);
       await p.getByRole('button', { name: 'יצירת כתובת' }).click();
       address = (await p.getByTestId('mail-address').innerText()).trim();
-      await p.getByRole('button', { name: 'כתובת חדשה' }).click();
-      await p.getByRole('dialog').last().getByText('כתובת חדשה?').waitFor();
+      // 2.171.0 — "כתובת חדשה" is a tab of "עזרה והגדרות" (out of the screen's way)
+      await p.getByTestId('mail-help').click();
+      await p.getByRole('tab', { name: 'כתובת חדשה' }).click();
+      await p.getByRole('dialog').last().getByRole('button', { name: 'כן, כתובת חדשה' }).waitFor();
       await fits(p, 'replace window');
       await shot(p, 'replace-phone');
     });

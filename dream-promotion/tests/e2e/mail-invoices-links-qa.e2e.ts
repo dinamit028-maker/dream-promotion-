@@ -255,9 +255,12 @@ async function main() {
         const p = await open('owner', vp);
         p.on('response', async (r: any) => { if (/\/api\/|sb\.test/.test(r.url())) seen.push(await r.text().catch(() => '')); });
         await screen(p);
-        await p.getByText('איך מעבירים מ-Gmail').click().catch(() => null);
-        await p.getByText('איך מכניסים חשבוניות ישנות').click();
+        // 2.171.0 — the help: a window of "עזרה והגדרות" (Gmail, then the old invoices)
+        await p.getByTestId('mail-help').click();
+        await fits(p, `help (${name})`); await axe(p, `help (${name})`);
+        await p.getByRole('tab', { name: 'חשבוניות ישנות' }).click();
         await fits(p, `help (${name})`); await axe(p, `help (${name})`); await shot(p, `qa-help-${name}`);
+        await p.getByRole('button', { name: 'סגירה' }).click();
         await screen(p, `/invoices?month=${MONTH}`);
         await p.getByTestId('mail-links').waitFor();
         await p.getByText(/^כפילויות \(1\)/).click();

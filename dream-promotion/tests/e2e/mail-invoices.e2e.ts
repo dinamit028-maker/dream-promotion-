@@ -232,7 +232,13 @@ async function main() {
       await a.waitFor();
       address = (await a.innerText()).trim();
       assert.match(address, new RegExp(`^[a-z0-9]{10}@${DOMAIN.replace(/\./g, '\\.')}$`));
-      await p.getByText('איך מעבירים מ-Gmail').waitFor();
+      // 2.171.0 — the first connection's steps: the address ✓, Gmail now (its steps open), the filters later
+      // 2.171.0 fix round — Gmail's steps (the list): the help under it ('הקוד לא הגיע?') names the same button
+      await p.getByTestId('mail-step-2').locator('ol > li').getByText('הוספת כתובת להעברה', { exact: false }).waitFor();
+      await p.getByTestId('mail-code-help').waitFor();
+      assert.equal(await p.getByTestId('mail-step-1').getAttribute('data-state'), 'done');
+      assert.equal(await p.getByTestId('mail-step-2').getAttribute('data-state'), 'now');
+      assert.equal(await p.getByTestId('mail-step-3').getAttribute('data-state'), 'later');
       await fits(p, 'the address on a phone');
       await axe(p, 'address (phone)');
       await shot(p, 'owner-address-phone');
@@ -399,9 +405,14 @@ async function main() {
         const p = await open('owner', vp);
         await screen(p);
         // the help for old invoices (the owner's card): Gmail's steps
-        await p.getByText('איך מכניסים חשבוניות ישנות').click();
+        // 2.171.0 — connected: the address in one line, the help in a window ("עזרה והגדרות" → "חשבוניות ישנות")
+        assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'connected');
+        await p.getByTestId('mail-help').click();
+        await p.getByRole('tab', { name: 'חשבוניות ישנות' }).click();
         assert.match(await p.getByTestId('mail-old-help').innerText(), /העבר כקובץ מצורף[\s\S]*הכתובת של העסק/);
+        await p.getByRole('button', { name: 'סגירה' }).click();
         // month vs month: "חשבונות שוטפים" — this month against the one before, ▲ (more spent)
+        await p.getByRole('tab', { name: 'חודש מול חודש' }).click();
         const cmp = p.getByTestId('mail-compare');
         await cmp.waitFor();
         await cmp.scrollIntoViewIfNeeded();
@@ -414,7 +425,7 @@ async function main() {
         assert.match(four, /סה״כ\*\s+—\s*אין נתונים/);
         assert.ok(await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).locator('[aria-hidden="true"]', { hasText: '—' }).first().isVisible());
         assert.match(await cmp.getByTestId('mail-compare-total').innerText(), /סה״כ\*/);
-        assert.match(await cmp.innerText(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/);
+        assert.match(await cmp.textContent(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/, "in \"מה נספר?\" (2.171.0)");
         await fits(p, `month vs month (${name})`);
         await axe(p, `month vs month (${name})`);
         await cmp.screenshot({ path: path.join(SHOTS, `mail-compare-${name}.png`) });

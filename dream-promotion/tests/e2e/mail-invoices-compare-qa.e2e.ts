@@ -205,6 +205,7 @@ async function main() {
       await step(`compare: no data, private, currency (${name})`, async () => {
         const p = await open('owner', vp);
         await screen(p);
+        await p.getByRole('tab', { name: 'חודש מול חודש' }).click();
         const cmp = p.getByTestId('mail-compare');
         await cmp.waitFor();
         await cmp.getByText('4 חודשים').click();

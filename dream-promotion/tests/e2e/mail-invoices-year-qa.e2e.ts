@@ -225,15 +225,26 @@ async function main() {
     const screen = async (p: any, to = '/invoices') => { await goto(p, to); await p.getByTestId('mail-archive-line').waitFor({ timeout: 120_000 }); };
 
     const card = (p: any) => p.getByTestId('mail-year');
-    const table = async (p: any): Promise<string[][]> => card(p).locator('tbody tr').evaluateAll((rows: any[]) => rows.map((r) => Array.from(r.children as any[]).map((c: any) => {
-      const x = c.cloneNode(true); x.querySelectorAll('.sr-only').forEach((e: any) => e.remove()); return String(x.textContent).trim(); })));
+    // 2.171.0 — a row of a month: [the month, the count (data-count), the count AS SHOWN, the sum] (the bar in between; the count
+    // is a muted word after the sum — its visible text compared to the wording, exactly)
+    const table = async (p: any): Promise<string[][]> => card(p).getByTestId('mail-year-row').evaluateAll((rows: any[]) => rows.map((r) => {
+      const [month, , sum] = Array.from(r.children as any[]);
+      const x = (sum as any).cloneNode(true); x.querySelectorAll('.sr-only, [data-testid="mail-year-count"]').forEach((e: any) => e.remove());
+      const shownCount = (sum as any).querySelector('[data-testid="mail-year-count"]');
+      return [String((month as any).textContent).trim(), r.dataset.count || '—', shownCount ? String(shownCount.innerText).trim() : '—', String(x.textContent).trim()]; }));
     type Sums = Record<number, [number, number, boolean?]>;
     const expectTable = async (p: any, year: number, months: Sums, total: [number, number, boolean?], what: string) => {
       const money = (a: number, e?: boolean) => `${ilsAgorot(a)}${e ? '*' : ''}`;
+      const words = (n: number) => (n === 1 ? 'חשבונית אחת' : `${n} חשבוניות`);
       const rows = Array.from({ length: 12 }, (_, i) => { const m = months[i + 1];
-        return [monthLabel(`${year}-${m2(i + 1)}`), m ? String(m[0]) : '—', m ? money(m[1], m[2]) : '—']; });
-      rows.push([`סה״כ ${year}`, String(total[0]), money(total[1], total[2])]);
+        return [monthLabel(`${year}-${m2(i + 1)}`).split(' ')[0], m ? String(m[0]) : '—', m ? words(m[0]) : '—', m ? money(m[1], m[2]) : '—']; });
       assert.deepEqual(await table(p), rows, what);
+      // the year's total — on top: the year in its label, the sum and the count line — each exactly ("7 חשבוניות" ≠ "17 חשבוניות")
+      const text = (id: string) => card(p).getByTestId(id).evaluate((e: any) => { const x = e.cloneNode(true); x.querySelectorAll('.sr-only').forEach((s: any) => s.remove()); return String(x.textContent).trim(); });
+      const tot = await text('mail-year-total');
+      assert.ok(tot.includes(`${year}`), `${what}: the year in the total (${tot})`);
+      assert.equal(await text('mail-year-total-sum'), money(total[1], total[2]), `${what}: the total's sum`);
+      assert.equal(await text('mail-year-total-count'), words(total[0]), `${what}: the total's count line`);
     };
     const AD: Sums = { 3: [2, 125050], 5: [3, 50000], 12: [2, 600000, true] };
     const category = (p: any) => p.getByTestId('mail-year-category');
@@ -244,23 +255,25 @@ async function main() {
       await step(`${size}: the card opens on "פרסום" and the newest year that has it; the 12 rows and the total`, async () => {
         p = await open('owner', viewport);
         await screen(p);
+        // 2.171.0 — the year is a tab of the summaries card
+        await p.getByRole('tab', { name: 'שנתי' }).click();
         await card(p).waitFor();
         assert.equal(await category(p).inputValue(), 'advertising');
         assert.equal(await year(p).inputValue(), String(Y));
         assert.deepEqual(await year(p).locator('option').allTextContents(), [String(THIS), String(Y), String(OLD)]);
         await expectTable(p, Y, AD, [7, 775050, true], 'advertising, last year: no duplicate (July), no hidden file (August), no private purchase');
-        assert.equal(await card(p).locator('tbody tr').count(), 13);
-        assert.match(await card(p).getByTestId('mail-year-total').innerText(), new RegExp(`סה״כ ${Y}`));
+        assert.equal(await card(p).getByTestId('mail-year-row').count(), 12);
+        assert.match(await card(p).getByTestId('mail-year-total').innerText(), new RegExp(`סה״כ פרסום ${Y}`));
       });
       await step(`${size}: the note of what is not in the sum, and the estimate mark (seen as "*", read as "כולל הערכה")`, async () => {
-        assert.equal((await card(p).getByTestId('mail-year-left-out').innerText()).trim(), `לא בסכום (בכל החודש): ${monthLabel(`${Y}-05`)} — 1 בקריאה, 1 במטבע אחר`);
-        const dec = card(p).locator('tbody tr').nth(11);
+        assert.equal((await card(p).getByTestId('mail-year-left-out').innerText()).trim(), `לא בסכום (בכל החודש): ${monthLabel(`${Y}-05`).split(' ')[0]} — 1 בקריאה, 1 במטבע אחר`);
+        const dec = card(p).getByTestId('mail-year-row').nth(11);
         assert.equal(await dec.locator('[aria-hidden="true"][title="כולל הערכה"]').textContent(), '*');
         assert.equal(await dec.locator('.sr-only').textContent(), 'כולל הערכה');
-        assert.match(await card(p).innerText(), /\* — כולל ערכים שנקראו אוטומטית/);
+        assert.match(await card(p).textContent(), /\* — כולל ערכים שנקראו אוטומטית/, 'in "מה נספר?"');
       });
       await step(`${size}: right to left — the month on the right, then the count, then the sum; no sideways scroll; screenshot`, async () => {
-        const x: number[] = await card(p).locator('tbody tr').nth(2).evaluate((r: any) => Array.from(r.children as any[]).map((c: any) => c.getBoundingClientRect().x));
+        const x: number[] = await card(p).getByTestId('mail-year-row').nth(2).evaluate((r: any) => Array.from(r.children as any[]).map((c: any) => c.getBoundingClientRect().x));
         assert.ok(x[0] > x[1] && x[1] > x[2], `columns right to left: ${x}`);
         const inside: boolean = await card(p).evaluate((el: any) => Array.from(el.querySelectorAll('*:not(.sr-only)')).every((e: any) => {
           const b = e.getBoundingClientRect(), c = el.getBoundingClientRect(); return !b.width || (b.left >= c.left - 1 && b.right <= c.right + 1); }));
@@ -283,7 +296,7 @@ async function main() {
         await year(p).selectOption(String(Y));
         await category(p).selectOption('');
         await expectTable(p, Y, { ...AD, 3: [3, 135050] }, [8, 785050, true], 'all: with utilities, without the private purchase');
-        assert.match(await card(p).innerText(), /קניות פרטיות — לא ב"כל הקטגוריות"/);
+        assert.match(await card(p).textContent(), /קניות פרטיות — לא ב"כל הקטגוריות"/);
         await category(p).selectOption('private');
         await expectTable(p, Y, { 9: [1, 70000] }, [1, 70000], 'private purchases, when chosen');
         await category(p).selectOption('utilities');
@@ -319,6 +332,7 @@ async function main() {
       const saved = (tables as any).mail_invoice_files.find((f: any) => f.supplier === 'סוכנות מודעות (בדוי)');
       assert.equal(saved.category, 'advertising');
       await screen(p);
+      await p.getByRole('tab', { name: 'שנתי' }).click();
       await expectTable(p, Y, { ...AD, 3: [3, 135050] }, [8, 785050, true], 'after the edit');
     });
 
