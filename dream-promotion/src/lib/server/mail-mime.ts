@@ -126,6 +126,8 @@ interface State { parts: number; files: MimeFile[]; messages: number; truncated:
   bodies?: MimeBody[]; froms?: Record<number, string>;
   /** 2.167.0 — each message's subject (0 — the input's own), as `froms` */
   subjects?: Record<number, string>;
+  /** 2.169.1 — each message's own Date: header (ISO; '' when missing or not a date), as `froms` */
+  dates?: Record<number, string>;
   /** forwardedParts: the top's message/rfc822 parts are collected (their bytes), nothing else */
   collect?: Uint8Array[] }
 /** at most this many forwarded mails are taken from one raw message (as MAX_EML_PER_MAIL of the attachments) */
@@ -166,12 +168,35 @@ const cutChars = (v: string, n: number) => Array.from(v).slice(0, n).join('');
 function headerText(v: string): string {
   return /=\?/.test(v) ? decodeWords(v) : /[\u0080-\u00ff]/.test(v) ? decodeCharset(latin1(v), 'utf-8') : v;
 }
+/** a Date: header → ISO, only an RFC 5322 date ("[Tue,] 12 Aug 2026 09:30[:00] +0300", comments dropped; a two-digit year = 19xx
+ *  / 20xx as the RFC says; zone +hhmm / UT / GMT / Z, none = UTC), a real day (no 31 Feb) from 2000 to tomorrow; otherwise ''
+ *  (never a guessed day — not Date.parse, which reads "5" or "Room 12" as a date) */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+export function mailDate(v: string | undefined): string {
+  let t = String(v ?? '').slice(0, 200);
+  for (let i = 0; i < 4 && /\([^()]*\)/.test(t); i++) t = t.replace(/\([^()]*\)/g, ' ');   // comments, nested up to 4
+  t = t.replace(/\s+/g, ' ').trim();
+  const m = /^(?:[a-z]{3}, ?)?(\d{1,2}) ([a-z]{3}) (\d{2}|\d{4}) (\d{1,2}):(\d{2})(?::(\d{2}))?(?: ?([+-]\d{4}|ut|gmt|z))?$/i.exec(t);
+  if (!m) return '';
+  const mon = MONTHS.indexOf(m[2].toLowerCase());
+  let y = Number(m[3]);
+  if (m[3].length === 2) y += y < 50 ? 2000 : 1900;
+  const d = Number(m[1]), hh = Number(m[4]), mi = Number(m[5]), ss = Number(m[6] ?? 0);
+  if (mon < 0 || d < 1 || hh > 23 || mi > 59 || ss > 60) return '';
+  const zone = m[7] && /^[+-]/.test(m[7]) ? (m[7][0] === '-' ? -1 : 1) * (Number(m[7].slice(1, 3)) * 60 + Number(m[7].slice(3))) : 0;
+  const day = new Date(Date.UTC(y, mon, d));
+  if (day.getUTCMonth() !== mon || day.getUTCDate() !== d) return '';
+  const at = Date.UTC(y, mon, d, hh, mi, Math.min(ss, 59)) - zone * 60_000;
+  if (at < Date.UTC(2000, 0, 1) || at > Date.now() + 86_400_000) return '';
+  return new Date(at).toISOString();
+}
 function entity(lines: string[], start: number, end: number, nest: number, rfcLeft: number, msg: number, st: State, related = false) {
   if (st.truncated) return;
   if (++st.parts > MIME_MAX_PARTS) { st.truncated = true; return; }
   const { h, body } = readHeaders(lines, start, end);
   if (nest === 0 && st.froms && !(0 in st.froms)) st.froms[0] = headerText(h.get('from') ?? '').slice(0, 400);
   if (nest === 0 && st.subjects && !(0 in st.subjects)) st.subjects[0] = cutChars(headerText(h.get('subject') ?? ''), 400);
+  if (nest === 0 && st.dates && !(0 in st.dates)) st.dates[0] = mailDate(h.get('date'));
   const ct = headerParams(h.get('content-type') ?? 'text/plain');
   const cte = (h.get('content-transfer-encoding') ?? '').trim().toLowerCase();
   if (ct.value.startsWith('multipart/')) {
@@ -204,8 +229,9 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
     // the forwarded mail's own sender (its links are matched against it — mail-links.ts)
     // (2.167.0: and its subject — shown with its links)
     const from = (inner: string[], s0: number, e0: number) => {
-      if ((st.froms && !(k in st.froms)) || (st.subjects && !(k in st.subjects))) {
+      if ((st.froms && !(k in st.froms)) || (st.subjects && !(k in st.subjects)) || (st.dates && !(k in st.dates))) {
         const ih = readHeaders(inner, s0, e0).h;
+        if (st.dates && !(k in st.dates)) st.dates[k] = mailDate(ih.get('date'));
         if (st.froms && !(k in st.froms)) st.froms[k] = cutChars(headerText(ih.get('from') ?? ''), 400);
         if (st.subjects && !(k in st.subjects)) st.subjects[k] = cutChars(headerText(ih.get('subject') ?? ''), 400);
       }
@@ -245,11 +271,11 @@ function entity(lines: string[], start: number, end: number, nest: number, rfcLe
  */
 export function mimeFiles(bytes: Uint8Array, o: { rfc822Depth?: number } = {}): { files: MimeFile[]; messages: number; truncated: boolean;
   /** 2.163.0 — the text / HTML bodies (their links) and each message's sender (0 — the input's own) */
-  bodies: MimeBody[]; froms: Record<number, string>; subjects: Record<number, string> } {
+  bodies: MimeBody[]; froms: Record<number, string>; subjects: Record<number, string>; dates: Record<number, string> } {
   const lines = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('latin1').split('\n');
-  const st: State = { parts: 0, files: [], messages: 0, truncated: false, bodies: [], froms: {}, subjects: {} };
+  const st: State = { parts: 0, files: [], messages: 0, truncated: false, bodies: [], froms: {}, subjects: {}, dates: {} };
   entity(lines, 0, lines.length, 0, o.rfc822Depth ?? 1, 0, st);
-  return { files: st.files, messages: st.messages, truncated: st.truncated, bodies: st.bodies!, froms: st.froms!, subjects: st.subjects! };
+  return { files: st.files, messages: st.messages, truncated: st.truncated, bodies: st.bodies!, froms: st.froms!, subjects: st.subjects!, dates: st.dates! };
 }
 /**
  * The forwarded mails of a raw message (Gmail's "העבר כקובץ מצורף" when the provider lists no attachment): the bytes of each

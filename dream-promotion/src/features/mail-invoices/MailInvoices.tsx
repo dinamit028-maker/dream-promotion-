@@ -9,7 +9,7 @@ import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkCanApprove, linkNote, linkOrigin, linkStatus,
-  linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink,
+  linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink, yearTable, summaryYears, latestYearOf,
 } from './mail-invoices';
 import {
   deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, approveLink, bodyAgain, setupInbox, type InboxView, type Overview,
@@ -323,6 +323,7 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
         <p className="text-xs text-muted">הסכומים בשקלים, לפי מה שנקרא מהחשבוניות (הערכה עד שנבדק). חשבונית זיכוי — במינוס. חשבוניות במטבע אחר — לא בסכום.</p>
       </Card>
       <Compare summaries={summaries} />
+      <YearSummary summaries={summaries} />
       <ul className="grid gap-2 sm:grid-cols-2" aria-label="חודשים">
         {summaries.map((s) => (
           <li key={s.month}>
@@ -335,6 +336,63 @@ function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; on
         ))}
       </ul>
     </>
+  );
+}
+
+// ---- a year of one category (2.170.0) ---------------------------------------------------------------------------------------
+const ADVERTISING = 'advertising';
+function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
+  const thisYear = Number(todayIL().slice(0, 4));
+  const years = useMemo(() => summaryYears(summaries, thisYear), [summaries, thisYear]);
+  // "פרסום" first when any month has it (the owner's request), otherwise all; the year — the newest with a file of it (in January
+  // this year is still empty)
+  const [cat, setCat] = useState<string>(() => (summaries.some((s) => s.byCategory[ADVERTISING]?.count) ? ADVERTISING : ''));
+  const [year, setYear] = useState(() => latestYearOf(summaries, cat || null, thisYear));
+  const t = useMemo(() => yearTable(summaries, year, cat || null), [summaries, year, cat]);
+  const star = (e: boolean) => (e ? <><span aria-hidden="true" title="כולל הערכה">*</span><span className="sr-only">כולל הערכה</span></> : null);
+  const notIn = t.rows.filter((r) => r.pending || r.foreign);
+  const name = cat ? mailCategoryLabel(cat === 'none' ? null : cat) : 'כל הקטגוריות';
+  return (
+    <section data-testid="mail-year" aria-label="סיכום שנתי"><Card className="stack-y-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold">סיכום שנתי</h2>
+        <div className="flex flex-wrap gap-2">
+          <Select aria-label="קטגוריה בסיכום השנתי" value={cat} onChange={(e) => setCat(e.target.value)} className="w-auto py-2 text-sm" data-testid="mail-year-category">
+            <option value="">כל הקטגוריות</option>
+            {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+            <option value="none">{NO_CATEGORY_LABEL}</option>
+          </Select>
+          <Select aria-label="השנה" value={String(year)} onChange={(e) => setYear(Number(e.target.value))} className="w-auto py-2 text-sm" data-testid="mail-year-year">
+            {years.map((y) => <option key={y} value={y}>{y}</option>)}
+          </Select>
+        </div>
+      </div>
+      <table className="w-full text-sm" aria-label={`${name} ${year} לפי חודשים`}>
+        <thead><tr className="text-xs text-muted">
+          <th scope="col" className="py-1 text-start font-normal">חודש</th>
+          <th scope="col" className="ps-2 py-1 text-end font-normal">חשבוניות</th>
+          <th scope="col" className="ps-2 py-1 text-end font-normal">סכום</th>
+        </tr></thead>
+        <tbody>
+          {t.rows.map((r) => (
+            <tr key={r.month} className="border-t border-line">
+              <th scope="row" className="py-1.5 text-start font-normal">{monthLabel(r.month)}</th>
+              <td className="ps-2 py-1.5 text-end tabular-nums">{r.has ? r.count : <span className="text-muted">—</span>}</td>
+              <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{r.has && (r.totalAgorot !== 0 || (!r.pending && !r.foreign)) ? <>{ilsAgorot(r.totalAgorot)}{star(r.estimate)}</> : <span className="text-muted">—</span>}</td>
+            </tr>
+          ))}
+          <tr className="border-t-2 border-line font-bold" data-testid="mail-year-total">
+            <th scope="row" className="py-1.5 text-start">סה״כ {year}</th>
+            <td className="ps-2 py-1.5 text-end tabular-nums">{t.count}</td>
+            <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{ilsAgorot(t.totalAgorot)}{star(t.estimate)}</td>
+          </tr>
+        </tbody>
+      </table>
+      {notIn.length > 0 && (
+        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום (בכל החודש): {notIn.map((r) => `${monthLabel(r.month)} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
+      )}
+      <p className="text-xs text-muted">{name}: בשקלים, לפי החודש של כל חשבונית. כפילויות ומה שסומן "לא חשבונית" — לא בסכום; חשבוניות במטבע אחר — לא בסכום.{cat ? '' : ' קניות פרטיות — לא ב"כל הקטגוריות".'}{t.estimate ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+    </Card></section>
   );
 }
 

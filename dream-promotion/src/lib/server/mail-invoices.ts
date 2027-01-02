@@ -667,8 +667,8 @@ async function processMessage(msg: { id: string; business: string; inbox: string
      * 2.169.0 — a receipt written only in a mail's body (no file, no link): the body as a PDF (mail-body-pdf.ts), kept as the mail's
      * file (source 'body') and read as any invoice. Only what was written: the words — no picture, no link followed.
      */
-    /** `sentAt` — only the mail's own (the day it arrived is its date when the receipt has none; a forwarded mail's is not known,
-     *  so the same receipt forwarded twice is the same file) */
+    /** `sentAt` — the mail's own day: the day it arrived, or (2.169.1) a forwarded mail's own Date: header — stable across
+     *  re-forwards, so the same receipt forwarded twice is still the same file */
     const keepBody = async (html: string, plain: string, from: string, subject: string, attId: string, sentAt?: string): Promise<Kept> => {
       const lines = bodyLines(html, plain);
       if (!lines.length) return 'skip';
@@ -678,7 +678,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     };
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
-    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects'> | null | 'timeout' | 'download';
+    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects' | 'dates'> | null | 'timeout' | 'download';
     /**
      * The forwarded mails, one step each, from the cursor on: its files kept (a file of an earlier try found by its id), then the
      * cursor moved with the step's counts in ONE call (mail_invoice_bulk_progress — forward only, so a step is never counted
@@ -718,7 +718,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
               // out of time here: stop before the cursor moves past this mail — the next run redoes it (its '#body' id: once)
               if (!done.ids.has(id) && !keeper.bodyOff && timeUp()) { failedReason = 'timeout'; return; }
               const r = done.ids.has(id) ? 'stored' : keeper.bodyOff ? 'skip' : await keepBody(got.bodies.filter((b) => b.html).map((b) => b.text).join('\n'),
-                got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id);
+                got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id, got.dates[0] || undefined);
               if (r === 'fail') { failedReason ??= 'storage'; return; }
               if (r === 'limit') { limited++; return; }
               if (r === 'stored') { stored++; files++; } else if (r === 'dup') { dup++; dups++; } else if (r !== 'deleted') bodyInvoices++;
@@ -817,7 +817,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))
           || linksOfBodies(got.bodies, got.froms, got.subjects).length) continue;
         const r = await keepBody(got.bodies.filter((x) => x.html).map((x) => x.text).join('\n'), got.bodies.filter((x) => !x.html).map((x) => x.text).join('\n'),
-          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`);
+          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`, got.dates[0] || undefined);
         if (r === 'fail') return stop('storage');
         if (r === 'limit') return 'done';
         if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true; else bodyInvoices++;
@@ -941,7 +941,7 @@ export async function retryLinks(db: SupabaseClient, o: { until: number; now?: (
 export const MAIL_EXTRA_KEYS: ExtraKey[] = [
   { key: 'currency', shape: 'string | null', note: 'the ISO 4217 code of the total\'s currency (₪ / ש"ח / NIS = "ILS")' },
   { key: 'mailCategory', shape: `${MAIL_CATEGORIES.map((c) => `"${c.id}"`).join(' | ')}`,
-    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; a utility bill — electricity, water, gas, phone, internet, arnona (municipal tax) — is "utilities"; "other" when none fits` },
+    note: `always one of: ${MAIL_CATEGORIES.map((c) => `${c.id} = ${c.label}`).join(', ')}; a utility bill — electricity, water, gas, phone, internet, arnona (municipal tax) — is "utilities"; paid advertising — Meta / Facebook / Instagram ads, Google Ads, TikTok ads, any ads platform — is "advertising"; "other" when none fits` },
 ];
 export const AI_PER_RUN = 4;
 /** the AI call of one file is started only with this much time left; its timeout = the time left, and no retry */

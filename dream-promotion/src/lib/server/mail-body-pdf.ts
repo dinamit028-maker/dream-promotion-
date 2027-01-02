@@ -91,8 +91,9 @@ export function bodyLines(html: string, plain: string): string[] {
   return out;
 }
 
-/** receivedAt — drawn as the day it arrived (Israel), only when given: a forwarded mail's is not known — without it the same
- *  receipt forwarded twice is the same bytes (a duplicate) */
+/** receivedAt — drawn as the day (Israel), only when given: the mail's own arrival, or (2.169.1) a forwarded mail's own Date:
+ *  header — stable across re-forwards, so the same receipt forwarded twice is still the same bytes (a duplicate), while monthly
+ *  receipts with the same words differ, and the AI has a date when the receipt's words carry none */
 export interface BodyPdfInput { from: string; subject: string; receivedAt?: string; lines: string[] }
 
 /** the PDF (A4, Hebrew, right to left): a header that says what it is, the mail's sender / subject / time, then its words */

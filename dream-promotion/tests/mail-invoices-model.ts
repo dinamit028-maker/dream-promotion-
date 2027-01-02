@@ -13,13 +13,14 @@ type Row = Record<string, any>;
 export type MailTables = Record<string, Row[]>;
 export type Answer = { data: any; error: { code: string; message: string; details?: string | null; hint?: string | null } | null };
 
-const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'];
+/** the category ids of mail_invoice_categories() — 'advertising' ("פרסום") from 10400 (v10400) */
+const catsNow = () => ['business', 'cleaning', 'equipment', 'renovation', 'utilities', ...(mailModel.v10400 ? ['advertising'] : []), 'private', 'other'];
 /** 9700 (2.162.0) on the database: the summary's 10th column (pending_files), no Gmail confirmation counted, estimates = not all five checked */
 /** v9700 / v9800 / v9900 — the migrations modelled (9800: links, the document's identity, one invoice once; 9900: the owner's
  *  delete with its memory (mail_invoice_deleted), a link 'deleted', "קריאה מחדש" of everything, the same file made again and a
  *  possible duplicate) */
-/** v10300 (2.169.0): the source 'body' — a PDF made from a mail's body */
-export const mailModel = { v9700: true, v9800: true, v9900: true, v10300: true };
+/** v10300 (2.169.0): the source 'body' — a PDF made from a mail's body; v10400: the category 'advertising' ("פרסום") */
+export const mailModel = { v9700: true, v9800: true, v9900: true, v10300: true, v10400: true };
 const DOC_TYPES = ['tax_invoice', 'tax_invoice_receipt', 'receipt', 'invoice', 'credit_note', 'proforma', 'other'];
 /** expense_norm_supplier / expense_norm_number (4400) */
 const normSup = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, '');
@@ -395,7 +396,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!e.includes('doc_date') && d) { f.doc_date = d; f.month = d.slice(0, 7); }
       if (!e.includes('total_agorot') && a.p_total_agorot != null && Math.abs(a.p_total_agorot) <= 1e10) f.total_agorot = a.p_total_agorot;
       if (!e.includes('currency')) f.currency = cur ?? f.currency;
-      if (!e.includes('category') && CATS.includes(a.p_category)) f.category = a.p_category;
+      if (!e.includes('category') && catsNow().includes(a.p_category)) f.category = a.p_category;
       Object.assign(f, { ai_status: 'done', ai_at: iso(), ai_lease_until: null, ai_error: null });
       // 9800: the business's own document (its tax id — register_settings.dealer_number / company_number)
       if (mailModel.v9800 && f.supplier_tax_id && !f.edited_fields.includes('supplier_tax_id')
@@ -437,7 +438,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!f) return refuse;
       const next = { ...f }, e = new Set<string>(f.edited_fields);
       for (const [k, v] of Object.entries(p)) {
-        if (k === 'category') { if (v !== null && !CATS.includes(v as string)) return no('22023', 'mail_edit: category'); next.category = v; e.add(k); }
+        if (k === 'category') { if (v !== null && !catsNow().includes(v as string)) return no('22023', 'mail_edit: category'); next.category = v; e.add(k); }
         else if (k === 'supplier') { if (v !== null && typeof v !== 'string') return no('22023', 'mail_edit: supplier'); next.supplier = clean(v, 120) || null; e.add(k); }
         else if (k === 'doc_date') {
           if (v !== null && !(typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && v >= '2000-01-01')) return no('22023', 'mail_edit: doc_date');

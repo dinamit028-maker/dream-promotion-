@@ -74,6 +74,10 @@ alter table public.mail_invoice_files drop constraint mail_invoice_files_edited_
 alter table public.mail_invoice_links drop constraint mail_invoice_links_status_9900_check;
 alter table public.mail_invoice_links add constraint mail_invoice_links_status_check
   check (status in ('pending', 'downloading', 'downloaded', 'duplicate', 'expired', 'needs_review', 'blocked', 'failed'));
+-- 10400 took 9700's category check's place (9800's guard asks for 9700's by name): 9700's back, as before 10400
+alter table public.mail_invoice_files drop constraint if exists mail_invoice_files_category_10400_check;
+alter table public.mail_invoice_files add constraint mail_invoice_files_category_9700_check
+  check (category is null or category in ('business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other'));
 \i supabase/migrations/20261228009800_mail_invoice_links.sql
 select pg_temp.check(pg_temp.md5_of('public.mail_invoice_file_register(uuid, text, text, text, bigint, text, text, text)') = '844baa0b074c3959330b92acdae42098'
   and pg_temp.md5_of('public.mail_invoice_file_ai_finish(uuid, text, text, date, bigint, text, text, text, text, text, text, bigint, bigint)') = '580b568c7a62c58050c8a2185d043f07'
