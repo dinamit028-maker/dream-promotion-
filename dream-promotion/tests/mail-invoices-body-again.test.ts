@@ -152,3 +152,24 @@ test('a forwarded mail (.eml) kept before 10300: "שמירה כ-PDF" opens it ag
   assert.deepEqual([msg().status, msg().reason], ['received', null]);
   assert.deepEqual(tables.mail_invoice_files.map((f: any) => [f.source, f.provider_attachment_id]), [['body', 'att_0#body']]);
 });
+
+test('a bulk of forwarded receipts: a "שמירה כ-PDF" run out of time keeps what it did, and the next run keeps the rest — every receipt once', async () => {
+  const code = await open();
+  const atts = [1, 2, 3].map((k) => ({ filename: `r${k}.eml`, content_type: 'message/rfc822',
+    bytes: Buffer.from(message(`קבלה ${k}`, [{ type: 'text/plain; charset=utf-8', text: `קבלה על תשלום מספר ${k}\r\nסה"כ שולם ${k}0.00 ₪` }])) }));
+  mailModel.v10300 = false;
+  try { await arrive(code, 'em_b', net({}), { atts }); } finally { mailModel.v10300 = true; }
+  assert.deepEqual([msg().status, msg().reason, msg().bulk_done], ['no_file', 'body_invoice', 3]);
+  assert.equal((await bodyAgain(OWNER, msg().id)).status, 200);
+  const r = resend({ em_b: { atts } });
+  // a clock that jumps after the first forwarded mail is downloaded: the run stops there ('timeout') — the timer goes on later
+  let t = Date.now(), n = 0;
+  const until = t + 40_000;
+  await retryMessages(db, { env: ENV, ...r, download: async (u: string) => { if (++n === 1) t += 30_000; return r.download(u); }, now: () => t, until, limit: 1, linkDeps: net({}).deps });
+  const kept1 = tables.mail_invoice_files.length;
+  assert.ok(kept1 >= 1 && kept1 < 3, `kept ${kept1} before the time ran out`);
+  assert.deepEqual([msg().status, msg().reason], ['failed', 'timeout']);
+  await retryMessages(db, { env: ENV, ...r, until: Date.now() + 40_000, linkDeps: net({}).deps });
+  assert.deepEqual([msg().status, msg().reason], ['received', null]);
+  assert.deepEqual(tables.mail_invoice_files.map((f: any) => f.provider_attachment_id).sort(), ['att_0#body', 'att_1#body', 'att_2#body']);
+});

@@ -715,7 +715,9 @@ async function processMessage(msg: { id: string; business: string; inbox: string
             if (!files && !dups && !lr.links && keeper.deleted === deletedBefore && looksLikeBodyInvoice(textOfBodies(got.bodies))) {
               // 2.169.0: the forwarded mail's body as a PDF (its own sender and subject); a database before 10300 — as before
               const id = `${idOf(k).slice(0, 180)}#body`;
-              const r = done.ids.has(id) ? 'stored' : keeper.bodyOff || timeUp() ? 'skip' : await keepBody(got.bodies.filter((b) => b.html).map((b) => b.text).join('\n'),
+              // out of time here: stop before the cursor moves past this mail — the next run redoes it (its '#body' id: once)
+              if (!done.ids.has(id) && !keeper.bodyOff && timeUp()) { failedReason = 'timeout'; return; }
+              const r = done.ids.has(id) ? 'stored' : keeper.bodyOff ? 'skip' : await keepBody(got.bodies.filter((b) => b.html).map((b) => b.text).join('\n'),
                 got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id);
               if (r === 'fail') { failedReason ??= 'storage'; return; }
               if (r === 'limit') { limited++; return; }
@@ -801,10 +803,13 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     }
     // 2.169.0: a bulk mail whose forwarded mails were read on an earlier run and kept nothing (its cursor at the end) — the owner's
     // "שמירה כ-PDF" (or the timer) runs it again: each forwarded mail opened once more, only for a receipt in its body
-    if (resuming && emls.length && bulk.done >= emls.length && !stored && !dup && !linked && !gone && !done.ids.size && !failedReason && !keeper.bodyOff) {
+    // (files other than its own '#body' ones — the mail kept something else: not this pass; '#body' ones — an earlier run of this pass)
+    const otherFiles = [...done.ids].some((x) => !x.endsWith('#body'));
+    if (resuming && emls.length && bulk.done >= emls.length && !stored && !dup && !linked && !gone && !otherFiles && !failedReason && !keeper.bodyOff) {
       const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
       for (let k = 0; k < emls.length && !keeper.bodyOff; k++) {
         // out of time, or a passing download failure: the timer tries the mail again (never "no file" with its receipt unread)
+        if (done.ids.has(`${ids[k].slice(0, 180)}#body`)) { stored++; continue; }   // kept by an earlier run of this pass
         if (timeUp()) return stop('timeout');
         let got: ReturnType<typeof mimeFiles> | null = null;
         try { got = mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch (e) { if (downloadPassing(e)) return stop('download'); got = null; }
@@ -821,7 +826,8 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
     let bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
     // 2.169.0: the mail's own body reads as a receipt (and no link was refused — that one a person checks): kept as a PDF of the body
-    if (bodyInvoice && !bodyInvoices && !linkRejected && !keeper.bodyOff && !timeUp() && looksLikeBodyInvoice(mainText)) {
+    if (bodyInvoice && !bodyInvoices && !linkRejected && !keeper.bodyOff && looksLikeBodyInvoice(mainText)) {
+      if (!done.ids.has('body') && timeUp()) return stop('timeout');   // the timer tries again (never "for a person" for want of time)
       const r = done.ids.has('body') ? 'stored' : await keepBody(mainHtml, mainPlain, text(msg.from, 320) ?? '', decodeWords(text(msg.subject, 300) ?? ''), 'body', msg.receivedAt);
       if (r === 'fail') return stop('storage');
       if (r === 'limit') return 'done';

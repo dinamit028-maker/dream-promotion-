@@ -71,3 +71,14 @@ test('bodyLines: the receipt is never lost — self-closing / unclosed skipped t
   for (const x of ['<svg></svg>', '<style></style>', '<svg>', '<title>']) bodyLines(x.repeat(400_000 / x.length), '');
   assert.ok(Date.now() - t < 2_000, `${Date.now() - t}ms`);
 });
+
+test('bodyLines: a long run of other spaces with one line break stays linear (review B1)', () => {
+  const t = Date.now();
+  for (const sp of ['\u3000', '\r', '\u2028', '\u00a0']) bodyLines('', `receipt ₪1${sp.repeat(200_000)}\n`);
+  for (const sp of ['\u3000', '&#x3000;']) bodyLines(`<p>receipt ₪1${sp.repeat(50_000)}\n</p>`, '');
+  assert.ok(Date.now() - t < 2_000, `${Date.now() - t}ms`);
+});
+
+test('buildBodyPdf: words the font cannot draw (another script only) — no document', async () => {
+  await assert.rejects(buildBodyPdf({ from: '', subject: '', lines: ['领取收据', '总计'] }), /no_drawable_text/);
+});

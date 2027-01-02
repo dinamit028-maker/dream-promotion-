@@ -74,10 +74,11 @@ export function bodyLines(html: string, plain: string): string[] {
   const ht = html.trim() ? htmlText(html) : '';
   const fromHtml = /\S/.test(ht.replace(NOT_WORDS, ''));
   // spaces and empty lines squeezed first (an indented template is mostly spaces), then bounded
-  const t = (fromHtml ? ht : plain).replace(/[ \t\f\v\u00a0]+/g, ' ').replace(/\s*\n\s*\n\s*/g, fromHtml ? '\n' : '\n\n');
+  // (linear: every space but a line break → one space, then runs of empty lines; cut before — never a regex over a long run)
+  const t = (fromHtml ? ht : plain).slice(0, BODY_PDF_LIMITS.chars * 20).replace(/[^\S\n]+/g, ' ').replace(/\n(?: ?\n)+/g, fromHtml ? '\n' : '\n\n');
   const out: string[] = [];
   let chars = 0;
-  for (const raw of t.slice(0, BODY_PDF_LIMITS.chars * 2).split(/\r?\n/)) {
+  for (const raw of t.slice(0, BODY_PDF_LIMITS.chars * 2).split('\n')) {
     const line = raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
       .replace(NOT_WORDS, '').replace(/[\t ]+/g, ' ').trim().slice(0, BODY_PDF_LIMITS.lineChars);
     // an empty line: a paragraph break of a plain mail; in HTML every row / cell ends a line, so its gaps are not kept
@@ -154,6 +155,8 @@ export async function buildBodyPdf(b: BodyPdfInput, o: { software?: string } = {
     }
     return true;
   };
+  // the words in a script the font does not have (Arabic, CJK …): nothing to show — not a document (the mail stays for a person)
+  if (!b.lines.some((l) => clean(l) !== '')) throw new Error('no_drawable_text');
   para('מסמך שנוצר מגוף המייל', bold, 14, ink, 20);
   para('Dream שמר את תוכן המייל כפי שהגיע, כדי שיהיה תיעוד של ההוצאה. זה לא קובץ שהספק שלח.', font, 9, muted, 13);
   y -= 4;

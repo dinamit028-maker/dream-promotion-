@@ -21,7 +21,7 @@ const OWNER = 'a0000000-0000-4000-8000-000000000001', OWNER2 = 'a0000000-0000-40
 const EDITOR = 'a0000000-0000-4000-8000-000000000002', VIEWER = 'a0000000-0000-4000-8000-000000000003';
 const DOMAIN = 'invoices.example.test';
 const ENV = { domain: DOMAIN, secret: `whsec_${Buffer.from('made-up-webhook-key-for-tests').toString('base64')}`, apiKey: 're_test_not_real', authservId: 'mx.example.test' };
-const GMAIL = 'בעלת העסק <owner.demo@gmail.com>';
+const GMAIL = 'בעלת העסק <owner.demo@mail.example.test>';
 const EZ_URL = 'https://files.ezcount.co.il/demo/doc?k=ApproveDemo1&t=1';
 const ezHtml = (url = EZ_URL) => `<p>---------- Forwarded message ---------</p><p>מצורפת חשבונית מס קבלה מאת קבוצת דמו בע"מ</p><p><a href="${url.replace(/&/g, '&amp;')}">להורדת המסמך</a></p>`;
 const INVOICE = PDF('demo approve receipt');
