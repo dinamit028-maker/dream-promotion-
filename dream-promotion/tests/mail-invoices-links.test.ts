@@ -187,8 +187,25 @@ test('a mail without an invoice (a newsletter with links): "no file", no link ke
   // the invoice written in the mail itself (no file, no link)
   await receive(event('em_2', `${code}@${DOMAIN}`, 'מכולת דמו <shop@shop.example.test>'),
     deps(resend({ em_2: { text: 'חשבונית מס 55\nלחם 12.00\nסה"כ לתשלום 112.00 ₪' } }), n));
-  assert.deepEqual([msgOf('em_2').status, msgOf('em_2').reason], ['no_file', 'body_invoice']);
-  assert.equal((tables.mail_invoice_files ?? []).length, 0, 'nothing invented — no file, no amount');
+  // 2.169.0 (10300): the body kept as a PDF — the mail's file, "מתוך גוף המייל"; nothing invented (its amount — the AI's reading)
+  assert.deepEqual([msgOf('em_2').status, msgOf('em_2').reason], ['received', null]);
+  const f = tables.mail_invoice_files.find((x: any) => x.message_id === msgOf('em_2').id);
+  assert.deepEqual([f.source, f.content_type, f.total_agorot ?? null], ['body', 'application/pdf', null]);
+  assert.equal(Buffer.from(bucket.get(f.storage_path)!.bytes.slice(0, 5)).toString(), '%PDF-');
+  assert.deepEqual(n.asked, [], 'no link followed');
+  // the same mail again (the timer's retry): the same file, never a second
+  await receive(event('em_2', `${code}@${DOMAIN}`, 'מכולת דמו <shop@shop.example.test>'),
+    deps(resend({ em_2: { text: 'חשבונית מס 55\nלחם 12.00\nסה"כ לתשלום 112.00 ₪' } }), n));
+  assert.equal(tables.mail_invoice_files.filter((x: any) => x.message_id === msgOf('em_2').id).length, 1);
+  // a database before 10300: as before — "a person checks", no file
+  mailModel.v10300 = false;
+  try {
+    await receive(event('em_3', `${code}@${DOMAIN}`, 'מכולת דמו <shop@shop.example.test>'),
+      deps(resend({ em_3: { text: 'חשבונית מס 56\nחלב 7.00\nסה"כ לתשלום 107.00 ₪' } }), n));
+  } finally { mailModel.v10300 = true; }
+  assert.deepEqual([msgOf('em_3').status, msgOf('em_3').reason], ['no_file', 'body_invoice']);
+  assert.equal(tables.mail_invoice_files.filter((x: any) => x.message_id === msgOf('em_3').id).length, 0);
+  assert.equal(bucket.size, 1, 'the refused upload removed');
 });
 
 test('links not trusted: another host, another sender, a phishing text, a redirect to a private address — never downloaded (or stopped), a person checks', async () => {
@@ -250,6 +267,20 @@ test('a bulk of forwarded mails (.eml): a link-only EZcount invoice and an attac
   assert.deepEqual(tables.mail_invoice_files.map((f) => f.source).sort(), ['eml', 'link']);
   assert.deepEqual(linksOf(m).map((l) => [l.status, l.vendor]), [['downloaded', 'ezcount']], 'the forwarded mail\'s own sender decides — not the one who forwarded');
   assert.equal(m.bulk_files, 2);
+});
+
+test('2.169.0: a forwarded mail (.eml) whose receipt is only in its body — kept as a PDF of that body, once', async () => {
+  const code = await open();
+  const n = net({});
+  const rc = message('הקבלה שלך', [{ type: 'text/plain; charset=utf-8', text: 'קבלה על תשלום\r\nסה"כ שולם 3,058.00 ₪\r\nמזהה: DEMO123' }]);
+  const mk = () => resend({ em_fw: { text: '', atts: [{ filename: 'r.eml', content_type: 'message/rfc822', bytes: Buffer.from(rc) }] } });
+  await receive(event('em_fw', `${code}@${DOMAIN}`, 'Owner <owner@example.test>'), deps(mk(), n));
+  const m = msgOf('em_fw');
+  assert.deepEqual([m.status, m.reason], ['received', null]);
+  const files = tables.mail_invoice_files.filter((f: any) => f.message_id === m.id);
+  assert.deepEqual(files.map((f: any) => [f.source, f.content_type]), [['body', 'application/pdf']]);
+  assert.deepEqual(n.asked, []);
+  noPrivateInLogs();
 });
 
 test('the AI: the document\'s identity and the invoice\'s month (an old invoice goes to its month); the same invoice read twice — counted once', async () => {

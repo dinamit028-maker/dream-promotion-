@@ -18,7 +18,8 @@ const CATS = ['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'p
 /** v9700 / v9800 / v9900 — the migrations modelled (9800: links, the document's identity, one invoice once; 9900: the owner's
  *  delete with its memory (mail_invoice_deleted), a link 'deleted', "קריאה מחדש" of everything, the same file made again and a
  *  possible duplicate) */
-export const mailModel = { v9700: true, v9800: true, v9900: true };
+/** v10300 (2.169.0): the source 'body' — a PDF made from a mail's body */
+export const mailModel = { v9700: true, v9800: true, v9900: true, v10300: true };
 const DOC_TYPES = ['tax_invoice', 'tax_invoice_receipt', 'receipt', 'invoice', 'credit_note', 'proforma', 'other'];
 /** expense_norm_supplier / expense_norm_number (4400) */
 const normSup = (x: unknown) => String(x ?? '').toLowerCase().replace(/[^0-9a-zא-ת]+/g, '');
@@ -34,7 +35,7 @@ const clean = (s: unknown, max: number) => String(s ?? '').replace(/[\u0000-\u00
 let seq = 0;
 const code10 = () => { let c = ''; while (c.length < 10) c += 'abcdefghijklmnopqrstuvwxyz0123456789'[Math.floor(Math.random() * 36)]; return c; };
 
-export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress|link_register|links_claim|link_finish|links_as|link_retry_as|file_delete_as|files_reread_all_as)$/;
+export const MAIL_FUNCTIONS = /^mail_invoice_(role|inbox_lookup|inbox_open_as|inbox_replace_as|inbox_as|gmail_confirm_save|message_register|message_finish|file_by_sha|file_register|files_claim|file_release|file_ai_finish|file_edit_as|file_reread_as|messages_claim|summary_as|bulk_progress|link_register|links_claim|link_finish|links_as|link_retry_as|file_delete_as|files_reread_all_as|message_body_again_as)$/;
 
 export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now()): Answer {
   const iso = () => new Date(now()).toISOString();
@@ -251,6 +252,16 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       m.status = a.p_status; m.reason = r; m.processing_until = null; m.updated_at = iso(); count(m);
       return ok(msgJson(m, false));
     }
+    case 'mail_invoice_message_body_again_as': {
+      if (!mailModel.v10300) return no('PGRST202', 'Could not find the function public.mail_invoice_message_body_again_as');
+      if (role(a.p_user, a.p_business) !== 'owner') return refuse;
+      const m = msgs().find((x) => x.id === a.p_message && x.business_id === a.p_business);
+      if (!m) return no('P0002', 'mail_message: no such mail');
+      if (m.status === 'processing') return ok({ id: m.id, status: m.status });
+      if (m.status !== 'no_file' || m.reason !== 'body_invoice') return no('22023', 'mail_body_again: only body_invoice');
+      Object.assign(m, { status: 'processing', reason: null, processing_until: iso(), retry_attempts: 0 });
+      return ok({ id: m.id, status: m.status });
+    }
     case 'mail_invoice_messages_claim': {
       const lim = Number(a.p_limit ?? 3);
       if (!(lim >= 1 && lim <= 20)) return no('22023', 'mail_claim: limit');
@@ -313,7 +324,7 @@ export function mailRpc(tb: MailTables, fn: string, a: Row, now = () => Date.now
       if (!TYPES.includes(ct)) return no('22023', 'mail_file: type');
       if (!(a.p_size >= 1 && a.p_size <= 15728640)) return no('22023', 'mail_file: size');
       const src = a.p_source ?? 'attachment';
-      if (mailModel.v9800 && !['attachment', 'eml', 'link', 'raw'].includes(src)) return no('22023', 'mail_file: source');
+      if (mailModel.v9800 && !['attachment', 'eml', 'link', 'raw', ...(mailModel.v10300 ? ['body'] : [])].includes(src)) return no('22023', 'mail_file: source');
       if (!mailModel.v9800 && 'p_source' in a) return no('PGRST202', 'Could not find the function public.mail_invoice_file_register');
       const re = new RegExp(`^${m.business_id}/[0-9]{4}-(0[1-9]|1[0-2])/[0-9a-f-]{36}\\.(pdf|jpg|jpeg|png|webp|heic)$`);
       if (!re.test(String(a.p_storage_path ?? ''))) return no('22023', 'mail_file: the path');
