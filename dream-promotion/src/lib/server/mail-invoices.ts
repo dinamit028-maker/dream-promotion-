@@ -1093,7 +1093,15 @@ export async function roleOf(db: SupabaseClient, user: string, business: string)
 /** the active address and its Gmail confirmation — the owner's only (mail_invoice_inbox_as refuses anyone else) */
 export async function readInbox(db: SupabaseClient, user: string, business: string) {
   const { data, error } = await db.rpc(FN.inboxRead, { p_user: user, p_business: business });
-  return { data: firstRow(data), error };
+  const r = firstRow(data) as any;
+  if (error || !r || !r.id) return { data: r, error };
+  // 2.171.0 — has a mail (not Gmail's confirmation) reached THIS address? Only then is the business "connected": after "כתובת
+  // חדשה" Gmail's filters still forward to the old one, and the screen goes back to the steps. Not Gmail's confirmation time —
+  // a business can be connected without one (it confirmed before the confirmation was kept)
+  const m = await db.from('mail_invoice_messages').select('id').eq('business_id', business).eq('inbox_id', String(r.id))
+    .or('reason.is.null,reason.neq.gmail').limit(1);
+  if (m.error) return { data: null, error: m.error };
+  return { data: { ...r, mailed: (m.data ?? []).length > 0 }, error: null };
 }
 export const inboxJson = (r: any, env: MailEnv | null) => {
   if (!r || !r.code) return null;
@@ -1101,6 +1109,8 @@ export const inboxJson = (r: any, env: MailEnv | null) => {
   const verified = r.gmail_confirm_verified === true;
   return {
     address: env && CODE_RE.test(String(r.code)) ? inboxAddress(String(r.code), env.domain) : null, createdAt: r.created_at,
+    // 2.171.0 — a mail (not Gmail's confirmation) reached the active address (readInbox)
+    mailed: r.mailed === true,
     gmail: r.gmail_confirm_at ? { code: r.gmail_confirm_code ?? null, url: verified ? (r.gmail_confirm_url ?? null) : null, at: r.gmail_confirm_at, verified } : null,
   };
 };

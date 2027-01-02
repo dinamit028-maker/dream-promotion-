@@ -414,6 +414,38 @@ test('the screen\'s route: the owner opens the address; an editor edits but neve
   assert.equal((await POST(asUser(EDITOR, { action: 'file.open', id: 'c0000000-0000-4000-8000-000000000099' }))).status, 404);
 });
 
+test('2.171.0 — inbox.mailed: only a mail (not Gmail\'s confirmation) to the ACTIVE address; false again after "כתובת חדשה"', async () => {
+  const { GET, POST } = await import('../src/app/api/mail-invoices/route');
+  await asIn(OWNER);
+  const mailed = async () => ((await (await GET(asUser(OWNER))).json()) as any).inbox.mailed;
+  const opened = await (await POST(asUser(OWNER, { action: 'inbox.open' }))).json() as any;
+  assert.equal(opened.inbox.mailed, false, 'a new address — nothing arrived');
+  const code = opened.inbox.address.split('@')[0];
+  // Gmail's confirmation is not "connected"
+  const g = resend({ em_g: { text: 'Confirmation code: 482910375', headers: {} } });
+  await receive(event('em_g', [`${code}@${DOMAIN}`], { from: 'forwarding-noreply@google.com' }), { db, env: ENV, ...g, until: Date.now() + 30_000 });
+  assert.equal(tables.mail_invoice_messages[0].reason, 'gmail');
+  assert.equal(await mailed(), false, 'Gmail\'s confirmation alone');
+  // a mail of another business (same fake tables) does not count
+  tables.mail_invoice_messages.push({ ...tables.mail_invoice_messages[0], id: 'c0000000-0000-4000-8000-0000000000f1', business_id: OTHER, reason: null, status: 'received' });
+  assert.equal(await mailed(), false, 'another business\'s mail');
+  // a mail with no file (reason null) — the forwarding works: connected, even without a Gmail confirmation on the inbox
+  tables.mail_invoice_inboxes.forEach((i) => Object.assign(i, { gmail_confirm_code: null, gmail_confirm_url: null, gmail_confirm_verified: null, gmail_confirm_at: null }));
+  const r = resend({ em_n: {} });
+  await receive(event('em_n', [`${code}@${DOMAIN}`]), { db, env: ENV, ...r, until: Date.now() + 30_000 });
+  const j = ((await (await GET(asUser(OWNER))).json()) as any).inbox;
+  assert.deepEqual([j.mailed, j.gmail], [true, null], 'connected without Gmail\'s confirmation');
+  // a new address: the old mails are of the old address — not connected until a mail reaches the new one
+  const replaced = await (await POST(asUser(OWNER, { action: 'inbox.replace' }))).json() as any;
+  assert.notEqual(replaced.inbox.address, opened.inbox.address);
+  assert.equal(replaced.inbox.mailed, false, 'the POST answer after a replace');
+  assert.equal(await mailed(), false, 'GET after a replace');
+  const code2 = replaced.inbox.address.split('@')[0];
+  const r2 = resend({ em_2: { atts: [{ filename: 'a.pdf', content_type: 'application/pdf', bytes: PDF_A }] } });
+  await receive(event('em_2', [`${code2}@${DOMAIN}`]), { db, env: ENV, ...r2, until: Date.now() + 30_000 });
+  assert.equal(await mailed(), true, 'a mail to the new address');
+});
+
 test('the ZIP route: the month\'s folders in Hebrew + סיכום.csv; one folder; an empty month 404', async () => {
   const { GET: ZIP } = await import('../src/app/api/mail-invoices/zip/route');
   await asIn(OWNER);

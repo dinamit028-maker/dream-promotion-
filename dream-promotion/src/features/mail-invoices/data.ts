@@ -50,7 +50,8 @@ async function call<T>(init: { method: 'GET' | 'POST'; query?: string; body?: un
   } catch { return { ok: false, error: FAIL }; }
 }
 /** Gmail's confirmation: `verified` — the mail was signed by google.com (DKIM); only then is there a link */
-export interface InboxView { address: string | null; createdAt: string; gmail: { code: string | null; url: string | null; at: string; verified: boolean } | null }
+/** `mailed` (2.171.0) — a mail (not Gmail's confirmation) reached the active address; missing from an older server */
+export interface InboxView { address: string | null; createdAt: string; mailed?: boolean; gmail: { code: string | null; url: string | null; at: string; verified: boolean } | null }
 /** `canDelete` (2.164.0) — the owner only: "מחיקה" of a file for good */
 export interface Overview { configured: boolean; inbox: InboxView | null; canSetup: boolean; canEdit: boolean; canDelete: boolean; summaries: MonthSummary[] }
 export const loadOverview = () => call<Overview>({ method: 'GET' }, (j) => ({

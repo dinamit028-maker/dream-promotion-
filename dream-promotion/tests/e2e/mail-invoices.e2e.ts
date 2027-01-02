@@ -233,7 +233,9 @@ async function main() {
       address = (await a.innerText()).trim();
       assert.match(address, new RegExp(`^[a-z0-9]{10}@${DOMAIN.replace(/\./g, '\\.')}$`));
       // 2.171.0 — the first connection's steps: the address ✓, Gmail now (its steps open), the filters later
-      await p.getByTestId('mail-step-2').getByText('הוספת כתובת להעברה', { exact: false }).waitFor();
+      // 2.171.0 fix round — Gmail's steps (the list): the help under it ('הקוד לא הגיע?') names the same button
+      await p.getByTestId('mail-step-2').locator('ol > li').getByText('הוספת כתובת להעברה', { exact: false }).waitFor();
+      await p.getByTestId('mail-code-help').waitFor();
       assert.equal(await p.getByTestId('mail-step-1').getAttribute('data-state'), 'done');
       assert.equal(await p.getByTestId('mail-step-2').getAttribute('data-state'), 'now');
       assert.equal(await p.getByTestId('mail-step-3').getAttribute('data-state'), 'later');

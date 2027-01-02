@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Button, Card, Field, Input, PageHead, Select } from '@/components/ui/primitives';
 import { EmptyState, Modal, Spinner } from '@/components/ui/feedback';
@@ -181,33 +181,34 @@ function DeleteDialog({ file, onClose, onDeleted }: { file: MailFile; onClose: (
 }
 
 // ---- the address and Gmail's steps (the owner) --------------------------------------------------------------------------------
-function CopyButton({ value, label }: { value: string; label: string }) {
+/** `compact` (2.171.0) — the icon alone (the connected line on a phone); "הועתק" is still said (title and a live region) */
+function CopyButton({ value, label, compact = false }: { value: string; label: string; compact?: boolean }) {
   const [done, setDone] = useState(false);
   return (
-    <Button size="sm" variant="ghost" aria-label={label} onClick={async () => {
+    <Button size="sm" variant="ghost" aria-label={label} title={compact ? (done ? 'הועתק' : 'העתקה') : undefined} className={compact ? 'shrink-0 px-3' : undefined} onClick={async () => {
       try { await navigator.clipboard.writeText(value); setDone(true); setTimeout(() => setDone(false), 2000); } catch { setDone(false); }
-    }}><Copy aria-hidden />{done ? 'הועתק' : 'העתקה'}</Button>
+    }}><Copy aria-hidden />{compact ? <span className="sr-only" aria-live="polite">{done ? 'הועתק' : ''}</span> : done ? 'הועתק' : 'העתקה'}</Button>
   );
 }
 
 /** 2.171.0 — a step of the first connection: done ✓ / now (its explanation open) / later */
-function Step({ n, state, title, children }: { n: number; state: 'done' | 'now' | 'later'; title: string; children?: ReactNode }) {
+function Step({ n, state, title, doneSay = 'בוצע', children }: { n: number; state: 'done' | 'now' | 'later'; title: string; doneSay?: string; children?: ReactNode }) {
   return (
     <li className="flex gap-3" data-testid={`mail-step-${n}`} data-state={state}>
       <span aria-hidden="true" className={cx('grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold',
         state === 'done' ? 'bg-primary text-white' : state === 'now' ? 'border-2 border-primary text-primary-text' : 'bg-surface-2 text-muted')}>{state === 'done' ? '✓' : n}</span>
       <div className="min-w-0 flex-1 stack-y-2 pt-0.5">
-        <p className={cx('font-semibold', state === 'later' && 'text-muted')}>{title}<span className="sr-only">{state === 'done' ? ' — בוצע' : state === 'now' ? ' — השלב הבא' : ''}</span></p>
+        <p className={cx('font-semibold', state === 'later' && 'text-muted')}>{title}<span className="sr-only">{state === 'done' ? ` — ${doneSay}` : state === 'now' ? ' — השלב הבא' : ''}</span></p>
         {children}
       </div>
     </li>
   );
 }
-function AddressLine({ address }: { address: string }) {
+function AddressLine({ address, compact = false }: { address: string; compact?: boolean }) {
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className={cx('flex items-center gap-2', compact ? 'min-w-0' : 'flex-wrap')}>
       <bdi dir="ltr" className="min-w-0 break-all rounded-xl bg-surface-2 px-3 py-2 font-mono text-sm" data-testid="mail-address">{address}</bdi>
-      <CopyButton value={address} label="העתקת הכתובת" />
+      <CopyButton value={address} label="העתקת הכתובת" compact={compact} />
     </div>
   );
 }
@@ -215,7 +216,7 @@ function AddressLine({ address }: { address: string }) {
 function GmailConfirm({ gmail }: { gmail: NonNullable<InboxView['gmail']> }) {
   return (
     <div className="rounded-2xl border border-primary/40 bg-primary-soft p-3 text-sm" role="status">
-      <p className="font-bold">הגיע אישור מ-Gmail ({formatIL(gmail.at, { dateStyle: 'short', timeStyle: 'short' })})</p>
+      <p className="font-bold">הגיע אישור מ-<bdi>Gmail</bdi> ({formatIL(gmail.at, { dateStyle: 'short', timeStyle: 'short' })})</p>
       {gmail.code && <p className="mt-1">קוד האישור: <bdi dir="ltr" className="font-mono text-base font-bold" data-testid="gmail-code">{gmail.code}</bdi></p>}
       {gmail.verified && gmail.url
         ? <p className="mt-1">או: <a href={gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>
@@ -269,11 +270,28 @@ function OldInvoicesHelp() {
 type HelpTab = 'gmail' | 'old' | 'new';
 const HELP_TABS: { key: HelpTab; label: string }[] = [{ key: 'gmail', label: 'חיבור Gmail' }, { key: 'old', label: 'חשבוניות ישנות' }, { key: 'new', label: 'כתובת חדשה' }];
 /** a row of three tabs (one look for the summaries and the help) */
-function TabRow<K extends string>({ tabs, value, onChange, label, idBase }: { tabs: { key: K; label: string }[]; value: K; onChange: (k: K) => void; label: string; idBase: string }) {
+/**
+ * a row of three tabs (one look for the summaries and the help) — the ARIA tabs pattern: one Tab stop (the chosen tab, tabIndex 0;
+ * the others -1), the arrows move and choose (right to left: ArrowLeft = the next, ArrowRight = the one before; Home / End)
+ */
+function TabRow<K extends string>({ tabs, value, onChange, label, idBase, focusFirst = false }: { tabs: { key: K; label: string }[]; value: K; onChange: (k: K) => void; label: string; idBase: string; focusFirst?: boolean }) {
+  const list = useRef<HTMLDivElement>(null);
+  // the help window: the focus into it when it opens (its first tab) — this screen's own, the shared Modal does not move focus
+  useEffect(() => { if (focusFirst) list.current?.querySelector<HTMLElement>('[role="tab"]')?.focus(); }, [focusFirst]);
+  const keys = (e: KeyboardEvent) => {
+    const i = tabs.findIndex((t) => t.key === value), last = tabs.length - 1;
+    const rtl = (list.current ? getComputedStyle(list.current).direction : 'rtl') === 'rtl';
+    const to = e.key === 'Home' ? 0 : e.key === 'End' ? last
+      : e.key === (rtl ? 'ArrowLeft' : 'ArrowRight') ? (i + 1) % tabs.length : e.key === (rtl ? 'ArrowRight' : 'ArrowLeft') ? (i - 1 + tabs.length) % tabs.length : -1;
+    if (to < 0) return;
+    e.preventDefault();
+    onChange(tabs[to].key);
+    list.current?.querySelectorAll<HTMLElement>('[role="tab"]')[to]?.focus();
+  };
   return (
-    <div className="grid grid-cols-3 rounded-xl bg-bg-2 p-1" role="tablist" aria-label={label}>
+    <div ref={list} className="grid grid-cols-3 rounded-xl bg-bg-2 p-1" role="tablist" aria-label={label} onKeyDown={keys}>
       {tabs.map((t) => (
-        <button key={t.key} type="button" role="tab" id={`${idBase}-tab-${t.key}`} aria-controls={`${idBase}-panel`} aria-selected={value === t.key} onClick={() => onChange(t.key)}
+        <button key={t.key} type="button" role="tab" id={`${idBase}-tab-${t.key}`} aria-controls={`${idBase}-panel`} aria-selected={value === t.key} tabIndex={value === t.key ? 0 : -1} onClick={() => onChange(t.key)}
           className={cx('min-h-10 rounded-lg px-2 text-sm font-semibold', value === t.key ? 'bg-surface text-ink shadow-sm' : 'text-ink-2')}>{t.label}</button>
       ))}
     </div>
@@ -281,32 +299,41 @@ function TabRow<K extends string>({ tabs, value, onChange, label, idBase }: { ta
 }
 const RECENT_GMAIL_MS = 48 * 3600_000;
 /**
- * 2.171.0 — the business's address. Not yet connected (no address, or nothing has arrived yet): three steps with ✓ — the
- * address, Gmail's confirmation (✓ when its mail arrived), the filters (✓ when the first mail arrived). Connected: one line —
- * the address, "העתקה" and "עזרה והגדרות" (Gmail, old invoices, a new address — in a window, out of the screen's way).
+ * 2.171.0 — the business's address. Not yet connected (no address, or no mail has reached THIS address yet): three steps with
+ * ✓ — the address, Gmail's confirmation (its code arrived — or a mail already did), the filters (✓ when a mail reached the
+ * address). Connected: the label, then the address + a copy icon, and "עזרה והגדרות" (Gmail, old invoices, a new address — in a
+ * window, out of the screen's way). "Connected" = `inbox.mailed` (the server: a mail, not Gmail's confirmation, to the ACTIVE
+ * address) — so after "כתובת חדשה" the steps come back (step 2 now: Gmail's forwarding still goes to the old address). Never
+ * Gmail's confirmation time (a business can be connected without one). An older server without the field: any summary.
  */
 function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; hasMail: boolean; onChanged: (i: InboxView | null) => void }) {
   const { fail, say } = useFlash();
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   const [help, setHelp] = useState<HelpTab | null>(null);
   const titleId = useId();
   const tabsId = useId();
   const run = async (replace: boolean) => {
-    setBusy(true);
+    // a double click: the second is stopped before the first's await (the state alone is a render late)
+    if (busyRef.current) return;
+    busyRef.current = true; setBusy(true);
     const r = await setupInbox(replace);
-    setBusy(false);
+    busyRef.current = false; setBusy(false);
     if (!r.ok) { fail(r.error); return; }
     setHelp(null);
     onChanged(r.data);
-    say(replace ? 'נוצרה כתובת חדשה — הקודמת כבר לא מקבלת מיילים' : 'הכתובת מוכנה');
+    say(replace ? 'נוצרה כתובת חדשה — הקודמת כבר לא מקבלת מיילים. עכשיו מוסיפים ב-Gmail את הכתובת החדשה.' : 'הכתובת מוכנה');
   };
-  const helpButton = <Button size="sm" variant="ghost" onClick={() => setHelp('gmail')} data-testid="mail-help">עזרה והגדרות</Button>;
+  const mailed = inbox ? (inbox.mailed ?? hasMail) : false;
+  const helpButton = (compact: boolean) => (
+    <Button size="sm" variant="ghost" onClick={() => setHelp('gmail')} data-testid="mail-help" className={compact ? 'shrink-0 px-3' : undefined}>עזרה והגדרות</Button>
+  );
   const helpWindow = inbox?.address && (
     <Modal open={help !== null} onClose={() => setHelp(null)} labelledBy={titleId} wide>
       <h2 id={titleId} className="text-lg font-bold">עזרה והגדרות — המייל של העסק</h2>
       <div className="mt-3 stack-y-3">
-        <TabRow tabs={HELP_TABS} value={help ?? 'gmail'} onChange={setHelp} label="עזרה" idBase={tabsId} />
-        <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${help ?? 'gmail'}`} className="stack-y-3">
+        <TabRow tabs={HELP_TABS} value={help ?? 'gmail'} onChange={setHelp} label="עזרה" idBase={tabsId} focusFirst />
+        <div id={`${tabsId}-panel`} role="tabpanel" tabIndex={0} aria-labelledby={`${tabsId}-tab-${help ?? 'gmail'}`} className="stack-y-3 rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
           {help === 'gmail' && <>
             {inbox.gmail && <GmailConfirm gmail={inbox.gmail} />}
             <ol className="list-decimal stack-y-2 ps-5 text-sm">{GMAIL_ADD_STEPS}</ol>
@@ -314,22 +341,28 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
           </>}
           {help === 'old' && <OldInvoicesHelp />}
           {help === 'new' && <>
-            <p className="text-sm">הכתובת הנוכחית תפסיק לקבל מיילים מיד. אחרי זה צריך לעדכן ב-Gmail את ההעברה לכתובת החדשה (ולאשר שוב עם קוד).</p>
-            <div><Button variant="primary" disabled={busy} onClick={() => void run(true)}>כן, כתובת חדשה</Button></div>
+            <p className="text-sm">הכתובת הנוכחית תפסיק לקבל מיילים מיד:</p>
+            <p><bdi dir="ltr" className="break-all rounded-lg bg-surface-2 px-2 py-1 font-mono text-sm" data-testid="mail-replace-old">{inbox.address}</bdi></p>
+            <p className="text-sm">אחרי זה צריך לעדכן ב-Gmail את ההעברה לכתובת החדשה (ולאשר שוב עם קוד), ולבחור אותה במסננים.</p>
+            <div><Button variant="ghost" className="border-(--danger) text-(--danger)" disabled={busy} onClick={() => void run(true)} data-testid="mail-replace">כן, כתובת חדשה</Button></div>
           </>}
         </div>
         <div className="flex justify-end"><Button variant="ghost" onClick={() => setHelp(null)}>סגירה</Button></div>
       </div>
     </Modal>
   );
-  // connected: one line (and Gmail's code, when it came in the last two days — a new confirmation)
-  if (inbox?.address && hasMail) {
+  // connected: the label, then the address + copy and "עזרה והגדרות" (two rows on a phone, one on a desktop); Gmail's code when
+  // it came in the last two days (a new confirmation)
+  if (inbox?.address && mailed) {
     const fresh = inbox.gmail && Date.now() - Date.parse(inbox.gmail.at) < RECENT_GMAIL_MS;
     return (
       <div data-testid="mail-setup" data-state="connected"><Card className="stack-y-3 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="text-sm font-semibold">הכתובת של העסק</span><AddressLine address={inbox.address} /></div>
-          {helpButton}
+        {/* a phone: the label and "עזרה והגדרות" on the first row, the address + copy on the second; a desktop: one row (the
+            order in the page — label, address, help — stays the reading and Tab order) */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="order-1 text-sm font-semibold">הכתובת של העסק</span>
+          <div className="order-3 min-w-0 basis-full sm:order-2 sm:basis-auto"><AddressLine address={inbox.address} compact /></div>
+          <div className="order-2 ms-auto sm:order-3">{helpButton(true)}</div>
         </div>
         {fresh && inbox.gmail && <GmailConfirm gmail={inbox.gmail} />}
         {helpWindow}
@@ -337,26 +370,30 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
     );
   }
   const gmailIn = Boolean(inbox?.gmail);
+  // step 2 is done when Gmail's code arrived, or a mail already reached the address (the forwarding works)
+  const done = (n: 1 | 2 | 3) => (n === 1 ? Boolean(inbox?.address) : n === 2 ? gmailIn || mailed : mailed);
   const st = (n: 1 | 2 | 3): 'done' | 'now' | 'later' => {
-    const done = n === 1 ? Boolean(inbox?.address) : n === 2 ? gmailIn : hasMail;
-    if (done) return 'done';
-    const first = !inbox?.address ? 1 : !gmailIn ? 2 : 3;
+    if (done(n)) return 'done';
+    const first = !done(1) ? 1 : !done(2) ? 2 : 3;
     return first === n ? 'now' : 'later';
   };
   return (
     <div data-testid="mail-setup" data-state="steps"><Card className="stack-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">חיבור המייל של העסק</h2>
-        {inbox?.address && helpButton}
+        {inbox?.address && helpButton(false)}
       </div>
       <p className="text-sm text-muted">לעסק כתובת מייל משלו. מעבירים אליה מ-Gmail את החשבוניות של הספקים, והן נשמרות כאן. שלושה שלבים, פעם אחת.</p>
       <ol className="stack-y-4">
         <Step n={1} state={st(1)} title={inbox?.address ? 'הכתובת של העסק' : 'יצירת כתובת'}>
           {inbox?.address ? <AddressLine address={inbox.address} /> : <div><Button variant="primary" disabled={busy} onClick={() => void run(false)}>יצירת כתובת</Button></div>}
         </Step>
-        <Step n={2} state={st(2)} title={gmailIn ? 'הקוד מ-Gmail הגיע — מקלידים אותו ב-Gmail' : 'הוספת הכתובת ב-Gmail'}>
-          {inbox?.gmail && <GmailConfirm gmail={inbox.gmail} />}
-          {st(2) === 'now' && <ol className="list-decimal stack-y-2 ps-5 text-sm">{GMAIL_ADD_STEPS}</ol>}
+        <Step n={2} state={st(2)} title={gmailIn && !mailed ? 'הקוד מ-Gmail הגיע — מקלידים אותו ב-Gmail' : 'הוספת הכתובת ב-Gmail'} doneSay={mailed ? 'בוצע' : 'הקוד הגיע'}>
+          {inbox?.gmail && !mailed && <GmailConfirm gmail={inbox.gmail} />}
+          {st(2) === 'now' && <>
+            <ol className="list-decimal stack-y-2 ps-5 text-sm">{GMAIL_ADD_STEPS}</ol>
+            <p className="text-xs text-muted" data-testid="mail-code-help">הקוד לא הגיע? בודקים שהכתובת הודבקה ב-Gmail בדיוק (בלי רווח), מחכים 2 דקות, ומנסים שוב "הוספת כתובת להעברה".</p>
+          </>}
         </Step>
         <Step n={3} state={st(3)} title="מסננים ב-Gmail — רק חשבוניות">
           {st(3) === 'now' && <><FilterSteps start={1} /><p className="text-xs text-muted">השלב יסומן ✓ כשתגיע החשבונית הראשונה.</p></>}
@@ -368,15 +405,21 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
 }
 
 // ---- bars (Hebrew, right to left; amounts in agorot) -----------------------------------------------------------------------
-function Bars({ bars, label }: { bars: Bar[]; label: string }) {
+/**
+ * 2.171.0 — one grid for all the rows (each row a subgrid): the amount's column is as wide as the widest amount in every row, so
+ * a bar's 100% is the same length in all of them. `empty` — rows with no file: "—" (a screen reader: "אין"), never ₪0
+ */
+function Bars({ bars, label, empty }: { bars: Bar[]; label: string; empty?: ReadonlySet<string> }) {
   if (!bars.some((b) => b.totalAgorot !== 0)) return <p className="text-sm text-muted">אין עדיין סכומים להצגה.</p>;
   return (
-    <ul className="grid gap-1.5" aria-label={label}>
+    <ul className="grid grid-cols-[5.5rem_1fr_auto] gap-x-2 gap-y-1.5" aria-label={label}>
       {bars.map((b) => (
-        <li key={b.key} className="grid grid-cols-[5.5rem_1fr_auto] items-center gap-2 text-sm">
+        <li key={b.key} className="col-span-3 grid grid-cols-subgrid items-center text-sm" data-testid="mail-bar">
           <span className="min-w-0 truncate">{b.label}</span>
           <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden><span className={cx('block h-full rounded-full', b.totalAgorot < 0 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${Math.max(b.totalAgorot ? 2 : 0, b.pct)}%` }} /></span>
-          <strong className="tabular-nums">{ilsAgorot(b.totalAgorot)}</strong>
+          {empty?.has(b.key) && b.totalAgorot === 0
+            ? <span className="text-end"><span aria-hidden="true" className="text-muted">—</span><span className="sr-only">אין</span></span>
+            : <strong className="text-end tabular-nums whitespace-nowrap">{ilsAgorot(b.totalAgorot)}</strong>}
         </li>
       ))}
     </ul>
@@ -404,7 +447,7 @@ function Insights({ summaries, view, onView }: { summaries: MonthSummary[]; view
   return (
     <div data-testid="mail-insights"><Card className="stack-y-3 p-4">
       <TabRow tabs={INSIGHT_TABS} value={view} onChange={onView} label="סיכומים" idBase={id} />
-      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${view}`}>
+      <div id={`${id}-panel`} role="tabpanel" tabIndex={0} aria-labelledby={`${id}-tab-${view}`} className="rounded-lg focus-visible:outline-2 focus-visible:outline-primary">
         {view === 'months' && <LastMonths summaries={summaries} />}
         {view === 'compare' && <Compare summaries={summaries} />}
         {view === 'year' && <YearSummary summaries={summaries} />}
@@ -416,6 +459,11 @@ function LastMonths({ summaries }: { summaries: MonthSummary[] }) {
   const last = summaries[0]?.month ?? todayIL().slice(0, 7);
   const [cat, setCat] = useState<string>('');
   const year = useMemo(() => yearBars(summaries, todayIL().slice(0, 7) > last ? todayIL().slice(0, 7) : last, cat || null), [summaries, last, cat]);
+  // the months of the bars with no file (of the category) — "—", never ₪0 (yearBars' numbers themselves unchanged)
+  const empty = useMemo(() => {
+    const by = new Map(summaries.map((s) => [s.month, s]));
+    return new Set(year.filter((b) => { const s = by.get(b.key); return !s || !(cat ? s.byCategory[cat]?.count : s.count); }).map((b) => b.key));
+  }, [summaries, year, cat]);
   return (
     <section className="stack-y-3" aria-label="12 החודשים האחרונים">
       <h2 className="sr-only">12 החודשים האחרונים</h2>
@@ -424,7 +472,7 @@ function LastMonths({ summaries }: { summaries: MonthSummary[] }) {
         {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
         <option value="none">{NO_CATEGORY_LABEL}</option>
       </Select>
-      <Bars bars={year} label="סכום לפי חודש" />
+      <Bars bars={year} label="סכום לפי חודש" empty={empty} />
       <p className="text-xs text-muted">בשקלים, לפי מה שנקרא מהחשבוניות. זיכוי — במינוס; מטבע אחר — לא בסכום.</p>
     </section>
   );
@@ -481,19 +529,20 @@ function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
       </div>
       <div className="rounded-2xl bg-surface-2 p-3" data-testid="mail-year-total">
         <p className="text-sm text-muted">סה״כ {name} {year}</p>
-        <p className="font-display text-2xl font-bold tabular-nums">{ilsAgorot(t.totalAgorot)}{star(t.estimate)}</p>
-        <p className="text-xs text-muted">{t.count === 1 ? 'חשבונית אחת' : `${t.count} חשבוניות`}</p>
+        <p className="font-display text-2xl font-bold tabular-nums" data-testid="mail-year-total-sum">{ilsAgorot(t.totalAgorot)}{star(t.estimate)}</p>
+        <p className="text-xs text-muted" data-testid="mail-year-total-count">{t.count === 1 ? 'חשבונית אחת' : `${t.count} חשבוניות`}</p>
       </div>
-      <ul className="grid gap-1.5" aria-label={`${name} ${year} לפי חודשים`} data-testid="mail-year-months">
+      {/* one grid, a subgrid per row: the sum's column as wide as the widest — every bar's 100% the same length */}
+      <ul className="grid grid-cols-[4.25rem_1fr_auto] gap-x-2 gap-y-1.5" aria-label={`${name} ${year} לפי חודשים`} data-testid="mail-year-months">
         {t.rows.map((r) => (
-          <li key={r.month} className="grid grid-cols-[4.25rem_1fr_auto] items-center gap-2 text-sm" data-testid="mail-year-row" data-count={shown(r) ? r.count : undefined}>
+          <li key={r.month} className="col-span-3 grid grid-cols-subgrid items-center text-sm" data-testid="mail-year-row" data-count={shown(r) ? r.count : undefined}>
             <span className="min-w-0 truncate">{monthLabel(r.month).split(' ')[0]}</span>
             <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
               {shown(r) && max > 0 && <span className={cx('block h-full rounded-full', r.totalAgorot < 0 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${Math.max(r.totalAgorot ? 2 : 0, Math.round((Math.abs(r.totalAgorot) / max) * 100))}%` }} />}
             </span>
             <span className="whitespace-nowrap text-end tabular-nums">
               {shown(r)
-                ? <><strong>{ilsAgorot(r.totalAgorot)}</strong>{star(r.estimate)}<span className="ms-1.5 text-xs text-muted" data-testid="mail-year-count">{r.count === 1 ? 'חשבונית' : `${r.count} חשבוניות`}</span></>
+                ? <><strong>{ilsAgorot(r.totalAgorot)}</strong>{star(r.estimate)}<span className="ms-1.5 text-xs text-muted" data-testid="mail-year-count">{r.count === 1 ? 'חשבונית אחת' : `${r.count} חשבוניות`}</span></>
                 : <><span aria-hidden="true" className="text-muted">—</span><span className="sr-only">אין</span></>}
             </span>
           </li>

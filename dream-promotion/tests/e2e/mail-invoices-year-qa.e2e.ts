@@ -225,21 +225,26 @@ async function main() {
     const screen = async (p: any, to = '/invoices') => { await goto(p, to); await p.getByTestId('mail-archive-line').waitFor({ timeout: 120_000 }); };
 
     const card = (p: any) => p.getByTestId('mail-year');
-    // 2.171.0 — a row of a month: [the month, the count, the sum] (the bar in between; the count is a muted word after the sum)
+    // 2.171.0 — a row of a month: [the month, the count (data-count), the count AS SHOWN, the sum] (the bar in between; the count
+    // is a muted word after the sum — its visible text compared to the wording, exactly)
     const table = async (p: any): Promise<string[][]> => card(p).getByTestId('mail-year-row').evaluateAll((rows: any[]) => rows.map((r) => {
       const [month, , sum] = Array.from(r.children as any[]);
       const x = (sum as any).cloneNode(true); x.querySelectorAll('.sr-only, [data-testid="mail-year-count"]').forEach((e: any) => e.remove());
-      return [String((month as any).textContent).trim(), r.dataset.count || '—', String(x.textContent).trim()]; }));
+      const shownCount = (sum as any).querySelector('[data-testid="mail-year-count"]');
+      return [String((month as any).textContent).trim(), r.dataset.count || '—', shownCount ? String(shownCount.innerText).trim() : '—', String(x.textContent).trim()]; }));
     type Sums = Record<number, [number, number, boolean?]>;
     const expectTable = async (p: any, year: number, months: Sums, total: [number, number, boolean?], what: string) => {
       const money = (a: number, e?: boolean) => `${ilsAgorot(a)}${e ? '*' : ''}`;
+      const words = (n: number) => (n === 1 ? 'חשבונית אחת' : `${n} חשבוניות`);
       const rows = Array.from({ length: 12 }, (_, i) => { const m = months[i + 1];
-        return [monthLabel(`${year}-${m2(i + 1)}`).split(' ')[0], m ? String(m[0]) : '—', m ? money(m[1], m[2]) : '—']; });
+        return [monthLabel(`${year}-${m2(i + 1)}`).split(' ')[0], m ? String(m[0]) : '—', m ? words(m[0]) : '—', m ? money(m[1], m[2]) : '—']; });
       assert.deepEqual(await table(p), rows, what);
-      // the year's total — on top: the sum, and how many
-      const tot = await card(p).getByTestId('mail-year-total').evaluate((e: any) => { const x = e.cloneNode(true); x.querySelectorAll('.sr-only').forEach((s: any) => s.remove()); return String(x.textContent); });
-      assert.ok(tot.includes(`${year}`) && tot.includes(money(total[1], total[2])), `${what}: the total (${tot})`);
-      assert.ok(tot.includes(total[0] === 1 ? 'חשבונית אחת' : `${total[0]} חשבוניות`), `${what}: the count (${tot})`);
+      // the year's total — on top: the year in its label, the sum and the count line — each exactly ("7 חשבוניות" ≠ "17 חשבוניות")
+      const text = (id: string) => card(p).getByTestId(id).evaluate((e: any) => { const x = e.cloneNode(true); x.querySelectorAll('.sr-only').forEach((s: any) => s.remove()); return String(x.textContent).trim(); });
+      const tot = await text('mail-year-total');
+      assert.ok(tot.includes(`${year}`), `${what}: the year in the total (${tot})`);
+      assert.equal(await text('mail-year-total-sum'), money(total[1], total[2]), `${what}: the total's sum`);
+      assert.equal(await text('mail-year-total-count'), words(total[0]), `${what}: the total's count line`);
     };
     const AD: Sums = { 3: [2, 125050], 5: [3, 50000], 12: [2, 600000, true] };
     const category = (p: any) => p.getByTestId('mail-year-category');

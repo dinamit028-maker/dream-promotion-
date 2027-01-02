@@ -263,6 +263,8 @@ async function main() {
         await p.getByTestId('mail-step-2').waitFor();
         assert.deepEqual(await states(p), ['done', 'now', 'later']);
         assert.equal(await p.getByTestId('mail-step-2').locator('ol > li').count(), 3, 'Gmail\'s three steps');
+        // 2.171.0 fix round — what to do when the code does not arrive (it arrives HERE, not in Gmail)
+        assert.match(await p.getByTestId('mail-code-help').innerText(), /הקוד לא הגיע\?[\s\S]*בדיוק[\s\S]*2 דקות[\s\S]*הוספת כתובת להעברה/);
         assert.equal(await p.getByTestId('mail-step-3').locator('li').count(), 0, 'the filters are not open yet');
         assert.equal(await p.getByTestId('mail-help').count(), 1);
         await fits(p, `step 2 (${size})`);
@@ -279,6 +281,9 @@ async function main() {
         await screen(p);
         await p.getByTestId('gmail-code').waitFor();
         assert.deepEqual(await states(p), ['done', 'done', 'now']);
+        // 2.171.0 fix round — a screen reader hears "הקוד הגיע" (the code arrived), not "בוצע": it still has to be typed in Gmail
+        assert.match(await p.getByTestId('mail-step-2').locator('.sr-only').first().innerText(), /הקוד הגיע/);
+        assert.equal(await p.getByTestId('mail-code-help').count(), 0, 'the help for a code that did not arrive — only while step 2 is now');
         assert.equal((await p.getByTestId('mail-step-2').getByTestId('gmail-code').innerText()).trim(), '000000018');
         const three = await p.getByTestId('mail-step-3').innerText();
         assert.match(three, /המסנן הראשון|הראשון[\s\S]*המסנן השני/);
@@ -338,7 +343,7 @@ async function main() {
     }
 
     for (const [vp, size] of [[PHONE, 'phone'], [DESK, 'desktop']] as const) {
-      await step(`${size}: the help window — by keyboard: Enter opens, Tab reaches the three tabs, Enter chooses, Escape closes`, async () => {
+      await step(`${size}: the help window — by keyboard: Enter opens, the focus on the first tab, the arrows choose (RTL), Home / End, Escape closes`, async () => {
         const p = await open('owner', vp);
         await screen(p);
         await p.getByTestId('mail-help').focus();
@@ -347,21 +352,30 @@ async function main() {
         await d.waitFor();
         assert.deepEqual(await d.getByRole('tab').allInnerTexts(), ['חיבור Gmail', 'חשבוניות ישנות', 'כתובת חדשה']);
         assert.equal(await tabOn(p, 'עזרה'), 'חיבור Gmail');
-        console.log(`  focus after opening is inside the window: ${await d.evaluate((e: any) => e.contains(document.activeElement))}`);
-        const tabTo = async (name: string) => {
-          for (let i = 1; i <= 150; i++) {
-            await p.keyboard.press('Tab');
-            if (await p.evaluate((n: string) => document.activeElement?.getAttribute('role') === 'tab' && document.activeElement.textContent === n, name)) return i;
-          }
-          throw new Error(`Tab never reached "${name}"`);
-        };
-        console.log(`  Tab presses from "עזרה והגדרות" to the first tab of the window: ${await tabTo('חיבור Gmail')}`);
-        await tabTo('חשבוניות ישנות');
-        await p.keyboard.press('Enter');
-        assert.equal(await tabOn(p, 'עזרה'), 'חשבוניות ישנות');
+        // 2.171.0 fix round — the ARIA tabs pattern: the focus moves into the window (its first tab), one Tab stop for the tabs
+        // (roving tabIndex), the arrows choose (right to left: ArrowLeft = the next), Home / End; the panel is a Tab stop
+        await p.waitForFunction(() => document.activeElement?.getAttribute('role') === 'tab');
+        assert.equal(await p.evaluate(() => document.activeElement?.textContent), 'חיבור Gmail', 'the focus on the first tab when the window opens');
+        assert.deepEqual(await d.getByRole('tab').evaluateAll((t: any[]) => t.map((e) => e.tabIndex)), [0, -1, -1], 'roving tabIndex');
+        assert.equal(await d.getByRole('tabpanel').getAttribute('tabindex'), '0');
+        const focused = () => p.evaluate(() => document.activeElement?.textContent);
+        await p.keyboard.press('ArrowLeft');
+        assert.equal(await focused(), 'חשבוניות ישנות');
+        assert.equal(await tabOn(p, 'עזרה'), 'חשבוניות ישנות', 'ArrowLeft chooses the next tab');
         await d.getByTestId('mail-old-help').waitFor();
-        await tabTo('כתובת חדשה');
-        await p.keyboard.press('Enter');
+        assert.deepEqual(await d.getByRole('tab').evaluateAll((t: any[]) => t.map((e) => e.tabIndex)), [-1, 0, -1]);
+        await p.keyboard.press('ArrowRight');
+        assert.equal(await tabOn(p, 'עזרה'), 'חיבור Gmail', 'ArrowRight — the one before');
+        await p.keyboard.press('ArrowRight');
+        assert.equal(await tabOn(p, 'עזרה'), 'כתובת חדשה', 'ArrowRight from the first — wraps to the last');
+        await p.keyboard.press('Home');
+        assert.equal(await tabOn(p, 'עזרה'), 'חיבור Gmail', 'Home');
+        await p.keyboard.press('End');
+        assert.equal(await tabOn(p, 'עזרה'), 'כתובת חדשה', 'End');
+        assert.equal(await focused(), 'כתובת חדשה');
+        // Tab from the chosen tab — to the panel, not to another tab
+        await p.keyboard.press('Tab');
+        assert.equal(await p.evaluate(() => document.activeElement?.getAttribute('role')), 'tabpanel', 'Tab from the tabs — the panel');
         await d.getByRole('button', { name: 'כן, כתובת חדשה' }).waitFor();
         await p.keyboard.press('Escape');
         await d.waitFor({ state: 'detached' });
@@ -424,6 +438,14 @@ async function main() {
           await card.waitFor();
           assert.equal(await tabOn(p, 'סיכומים'), tab, 'the tab after the browser\'s back');
         }
+        // 2.171.0 fix round — the bars comparable: every row's track the same width (the amount's column shared), in the year
+        // and in "12 חודשים"
+        const tracks = async (sel: string) => p.locator(sel).evaluateAll((rows: any[]) => [...new Set(rows.map((r) => Math.round(r.children[1].getBoundingClientRect().width)))]);
+        assert.equal((await tracks('[data-testid="mail-year-row"]')).length, 1, `the year's tracks: ${await tracks('[data-testid="mail-year-row"]')}`);
+        await card.getByRole('tab', { name: '12 חודשים' }).click();
+        assert.equal(await p.getByTestId('mail-bar').count(), 12);
+        assert.equal((await tracks('[data-testid="mail-bar"]')).length, 1, `the 12 months' tracks: ${await tracks('[data-testid="mail-bar"]')}`);
+        await card.getByRole('tab', { name: 'שנתי' }).click();
         // the year: the total on top, and 12 rows
         const total = (await p.getByTestId('mail-year-total').boundingBox())!, row = (await p.getByTestId('mail-year-row').first().boundingBox())!;
         assert.ok(total.y < row.y, 'the total is above the months');
@@ -437,22 +459,43 @@ async function main() {
       });
     }
 
-    await step('phone: "כתובת חדשה" → "כן, כתובת חדשה" replaces the address; still the connected line', async () => {
+    // 2.171.0 fix round — an INTENDED change: after "כתובת חדשה" the screen is no longer "connected" (Gmail still forwards to the
+    // old address): the steps again — step 1 ✓ (the new address), step 2 now (add it in Gmail), until a mail reaches the new one
+    await step('phone: "כתובת חדשה" → "כן, כתובת חדשה" replaces the address; the steps again — step 2 now; a mail to it — connected', async () => {
       const p = await open('owner', PHONE);
       await screen(p);
       await p.getByTestId('mail-help').click();
       const d = p.getByRole('dialog');
       await d.getByRole('tab', { name: 'כתובת חדשה' }).click();
-      await d.getByRole('button', { name: 'כן, כתובת חדשה' }).click();
+      assert.equal((await d.getByTestId('mail-replace-old').innerText()).trim(), address, 'the address that stops working is written in the tab');
+      // a danger look (the colour of "מחיקה"), not the primary one
+      const look = await d.getByRole('button', { name: 'כן, כתובת חדשה' }).evaluate((e: any) => [e.className.includes('bg-primary'), e.className.includes('--danger')]);
+      assert.deepEqual(look, [false, true], 'the replace button looks dangerous');
+      // a double click — one new address
+      const before = (tables.mail_invoice_inboxes as Record<string, any>[]).length;
+      await d.getByRole('button', { name: 'כן, כתובת חדשה' }).dblclick();
       await d.waitFor({ state: 'detached' });
       await p.getByText('נוצרה כתובת חדשה', { exact: false }).waitFor();
       const next = (await p.getByTestId('mail-address').innerText()).trim();
       assert.match(next, addressRe);
       assert.notEqual(next, address);
-      assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'connected');
+      assert.equal((tables.mail_invoice_inboxes as Record<string, any>[]).length, before + 1, 'a double click made one new address');
+      assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'steps');
+      assert.deepEqual(await states(p), ['done', 'now', 'later'], 'right after the replace');
       await screen(p);
       await p.getByTestId('mail-address').waitFor();
       assert.equal((await p.getByTestId('mail-address').innerText()).trim(), next, 'after a reload');
+      assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'steps');
+      assert.deepEqual(await states(p), ['done', 'now', 'later'], 'after a reload');
+      // the summaries of the old address stay
+      await p.getByTestId('mail-insights').waitFor();
+      await shot(p, 'replaced-step2-phone', true);
+      // a mail reaches the new address — connected again
+      await arrive('em_new', next, [{ filename: 'invoice-new.pdf', content_type: 'application/pdf', bytes: enc('%PDF-1.4 new') }]);
+      await screen(p);
+      await p.getByTestId('mail-help').waitFor();
+      assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'connected');
+      assert.equal((await p.getByTestId('mail-address').innerText()).trim(), next);
     });
 
     await step('axe: no serious or critical violation (screen and window)', async () => { assert.deepEqual(axeFound, []); });
