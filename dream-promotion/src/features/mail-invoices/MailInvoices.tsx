@@ -9,7 +9,7 @@ import {
   MAIL_CATEGORIES, MAIL_MIGRATION, NO_CATEGORY_LABEL, agorotText, aiStatusNote, canReread, changedFields, categoryBars, foldersOf, ilsAgorot, isEstimate, isMonth,
   bulkNote, changeText, compareMonths, lastMonths, fileDateText, leftOutText, shekelsShort, PRIVATE_CATEGORY, type MonthLeftOut, mailCategoryLabel, messageNote, monthLabel, readEdit, skippedNote, yearBars, zipFileName, type Bar, type EditForm, type Folder, type MailFile, type MailMessage,
   type MonthSummary, DOC_STATUS_LABEL, GMAIL_FILTER, GMAIL_LINK_FILTER, GMAIL_OLD_LINK_SEARCH, GMAIL_OLD_SEARCH, fileReviewNote, fileStatus, shortHost, messageToList, linkCanRetry, linkCanApprove, linkNote, linkOrigin, linkStatus,
-  linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink, yearTable, summaryYears,
+  linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink, yearTable, summaryYears, latestYearOf,
 } from './mail-invoices';
 import {
   deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, approveLink, bodyAgain, setupInbox, type InboxView, type Overview,
@@ -344,11 +344,13 @@ const ADVERTISING = 'advertising';
 function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
   const thisYear = Number(todayIL().slice(0, 4));
   const years = useMemo(() => summaryYears(summaries, thisYear), [summaries, thisYear]);
-  const [year, setYear] = useState(thisYear);
-  // "פרסום" first when any month has it (the owner's request), otherwise all
+  // "פרסום" first when any month has it (the owner's request), otherwise all; the year — the newest with a file of it (in January
+  // this year is still empty)
   const [cat, setCat] = useState<string>(() => (summaries.some((s) => s.byCategory[ADVERTISING]?.count) ? ADVERTISING : ''));
+  const [year, setYear] = useState(() => latestYearOf(summaries, cat || null, thisYear));
   const t = useMemo(() => yearTable(summaries, year, cat || null), [summaries, year, cat]);
-  const star = (e: boolean) => (e ? <span aria-label="כולל הערכה" title="כולל הערכה">*</span> : null);
+  const star = (e: boolean) => (e ? <><span aria-hidden="true" title="כולל הערכה">*</span><span className="sr-only">כולל הערכה</span></> : null);
+  const notIn = t.rows.filter((r) => r.pending || r.foreign);
   const name = cat ? mailCategoryLabel(cat === 'none' ? null : cat) : 'כל הקטגוריות';
   return (
     <section data-testid="mail-year" aria-label="סיכום שנתי"><Card className="stack-y-3 p-4">
@@ -386,6 +388,9 @@ function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
           </tr>
         </tbody>
       </table>
+      {notIn.length > 0 && (
+        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום (בכל החודש): {notIn.map((r) => `${monthLabel(r.month)} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
+      )}
       <p className="text-xs text-muted">{name}: בשקלים, לפי החודש של כל חשבונית. כפילויות ומה שסומן "לא חשבונית" — לא בסכום; חשבוניות במטבע אחר — לא בסכום.{cat ? '' : ' קניות פרטיות — לא ב"כל הקטגוריות".'}{t.estimate ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
     </Card></section>
   );

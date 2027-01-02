@@ -519,4 +519,9 @@ test('yearTable (2.170.0): one category January–December, the year total; "all
   assert.deepEqual([yearTable(s, 2026, 'private').totalAgorot], [5000]);
   assert.deepEqual(summaryYears(s, 2027), [2027, 2026, 2025]);
   assert.deepEqual(summaryYears([], 2027), [2027]);
+  const { latestYearOf } = await import('../src/features/mail-invoices/mail-invoices');
+  assert.equal(latestYearOf(s, 'advertising', 2027), 2027);
+  assert.equal(latestYearOf(s, 'utilities', 2027), 2026, 'in January — the year that has it');
+  assert.equal(latestYearOf(s, 'cleaning', 2027), 2027, 'none — this year');
+  assert.equal(latestYearOf(summariesFromDb([row('2026-12', 'private', 1, 5)]), null, 2027), 2027, 'all — never by private purchases');
 });
