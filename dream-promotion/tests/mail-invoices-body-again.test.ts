@@ -9,7 +9,7 @@ import { FakeSupabase } from './e2e/fake-supabase';
 import { mailModel, mailServerDb, type Bucket } from './mail-invoices-model';
 import { withLinkApprove } from './mail-link-approve-model';
 import { PDF, message } from './mail-eml-fixture';
-import { receive, retryMessages } from '../src/lib/server/mail-invoices';
+import { receive, retryMessages, DownloadError } from '../src/lib/server/mail-invoices';
 import { linkCanApprove, linkCanRetry } from '../src/features/mail-invoices/mail-invoices';
 
 const BIZ = 'b0000000-0000-4000-8000-0000000000a1', OTHER = 'b0000000-0000-4000-8000-0000000000b2';
@@ -132,4 +132,23 @@ test('only a body_invoice mail: a received mail — 409', async () => {
   await arrive(code, 'em_pdf', net({}), { from: FROM, atts: [{ filename: 'r.pdf', content_type: 'application/pdf', bytes: PDF('demo receipt file') }] });
   assert.equal(msg().status, 'received');
   assert.equal((await bodyAgain(OWNER, msg().id)).status, 409);
+});
+
+test('a forwarded mail (.eml) kept before 10300: "שמירה כ-PDF" opens it again; a passing download failure — the timer tries again, never "no file"', async () => {
+  const code = await open();
+  const fw = message('הקבלה שלך', [{ type: 'text/plain; charset=utf-8', text: 'קבלה על תשלום\r\nסה"כ שולם 120.00 ₪' }]);
+  const atts = [{ filename: 'r.eml', content_type: 'message/rfc822', bytes: Buffer.from(fw) }];
+  mailModel.v10300 = false;
+  try { await arrive(code, 'em_f', net({}), { atts }); } finally { mailModel.v10300 = true; }
+  assert.deepEqual([msg().status, msg().reason, msg().bulk_done], ['no_file', 'body_invoice', 1]);
+  assert.equal((await bodyAgain(OWNER, msg().id)).status, 200);
+  const r = resend({ em_f: { atts } });
+  // the file host fails for now (503; one claim of the timer): the mail waits for its next try — not "no file"
+  await retryMessages(db, { env: ENV, ...r, download: async () => { throw new DownloadError('503', true); }, limit: 1, until: Date.now() + 40_000, linkDeps: net({}).deps });
+  assert.deepEqual([msg().status, msg().reason], ['failed', 'download']);
+  assert.equal((tables.mail_invoice_files ?? []).length, 0);
+  msg().processing_until = new Date(Date.now() - 1000).toISOString();
+  await retryMessages(db, { env: ENV, ...r, until: Date.now() + 40_000, linkDeps: net({}).deps });
+  assert.deepEqual([msg().status, msg().reason], ['received', null]);
+  assert.deepEqual(tables.mail_invoice_files.map((f: any) => [f.source, f.provider_attachment_id]), [['body', 'att_0#body']]);
 });

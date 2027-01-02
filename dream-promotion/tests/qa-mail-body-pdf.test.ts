@@ -192,12 +192,17 @@ test('"שמירה כ-PDF" on a forwarded .eml kept before 10300 (with an inline 
   noPrivate();
 });
 
-test('long unbroken words do not make the PDF slow, and it carries no date', async () => {
+// 2.169.0 (after QA round 2): the day it arrived is drawn only when given (the mail itself — two monthly receipts with the same words
+// stay two files); without it (a forwarded mail) no date at all — the same receipt forwarded twice is the same bytes
+test('long unbroken words do not make the PDF slow; no date in the bytes unless the day is given', async () => {
   const started = Date.now();
-  const make = (receivedAt: string) => buildBodyPdf({ from: '', subject: '', receivedAt, lines: Array(75).fill('W'.repeat(400)) });
-  const a = await make('2026-12-01T08:00:00Z'), b = await make('2027-01-01T08:00:00Z');
+  const make = (receivedAt?: string) => buildBodyPdf({ from: '', subject: '', receivedAt, lines: Array(75).fill('W'.repeat(400)) });
+  const a = await make(), b = await make();
   assert.ok(Date.now() - started < 15_000, `${Date.now() - started}ms`);
   assert.equal(Buffer.compare(Buffer.from(a), Buffer.from(b)), 0);
+  const dec = await make('2026-12-01T08:00:00Z'), jan = await make('2027-01-01T08:00:00Z'), jan2 = await make('2027-01-01T20:00:00Z');
+  assert.notEqual(Buffer.compare(Buffer.from(dec), Buffer.from(jan)), 0, 'another month — another file');
+  assert.equal(Buffer.compare(Buffer.from(jan), Buffer.from(jan2)), 0, 'the same day — the same bytes (no time, no creation date)');
 });
 
 test('a DOCTYPE, a very long tag, ">" in an attribute and an unclosed style are not printed', () => {

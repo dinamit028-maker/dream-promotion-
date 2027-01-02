@@ -58,3 +58,16 @@ test('buildBodyPdf: a very long body stops at the page limit', async () => {
   const doc = await PDFDocument.load(await buildBodyPdf({ from: '', subject: '', receivedAt: 'not a date', lines }));
   assert.equal(doc.getPageCount(), BODY_PDF_LIMITS.pages);
 });
+
+test('bodyLines: the receipt is never lost — self-closing / unclosed skipped tags, an open <head>, stray quotes, indented templates', () => {
+  const R = '<p>Receipt total 50 ILS</p>';
+  for (const x of ['<svg/>', '<svg width="1" />', '<xml />', '<script src="x"/>', '<head><meta charset=utf-8><body>', '<td style="a:b"">',
+    "<a title=John's href=x>", `<table>${'<tr>\n        <td>\n        </td>\n      </tr>\n'.repeat(700)}</table>`, '<svg>never closed'])
+    assert.ok(bodyLines(x + R, '').includes('Receipt total 50 ILS'), x.slice(0, 40));
+  assert.deepEqual(bodyLines(`${'İ'.repeat(3)}<style>a{}</style>${R}`, ''), ['İİİ', 'Receipt total 50 ILS']);
+  assert.deepEqual(bodyLines('<img src="cid:r">', 'Receipt total 50 ILS'), ['Receipt total 50 ILS'], 'no words in the HTML — the plain part');
+  assert.deepEqual(bodyLines('<p>a&zwnj;&zwnj;b &ndash; c&shy;d</p>', ''), ['ab – cd']);
+  const t = Date.now();
+  for (const x of ['<svg></svg>', '<style></style>', '<svg>', '<title>']) bodyLines(x.repeat(400_000 / x.length), '');
+  assert.ok(Date.now() - t < 2_000, `${Date.now() - t}ms`);
+});

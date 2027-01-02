@@ -285,7 +285,7 @@ export function linksOfMail(html: string, text: string, from: unknown, list: Lin
 export function looksLikeBodyInvoice(text: string): boolean {
   const t = text.slice(0, 200_000);
   // "קבלה" as a word (with a prefix letter: הקבלה, בקבלה) — never inside "התקבלה" / "קבלת" (an order confirmation is not a receipt)
-  if (!/חשבונית|(?:^|[^\u05d0-\u05ea])[הובלמש]?קבלה(?![\u05d0-\u05ea])|invoice|receipt/i.test(t)) return false;
+  if (!/חשבונית|(?:^|[^\u05d0-\u05ea])[הובלמש]{0,2}קבלה(?![\u05d0-\u05ea])|invoice|receipt/i.test(t)) return false;
   // linear: an amount is a digit right before the currency (never "[\d,]*" — a run of 60,000 digits made that quadratic)
   return /₪\s?\d|\d,?\s?(?:₪|ש["״']?ח|nis\b|ils\b)|(?:סה["״]?כ|סך הכל|total)[^\d\n]{0,20}\d/i.test(t);
 }

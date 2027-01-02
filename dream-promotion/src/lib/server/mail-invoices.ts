@@ -667,11 +667,13 @@ async function processMessage(msg: { id: string; business: string; inbox: string
      * 2.169.0 — a receipt written only in a mail's body (no file, no link): the body as a PDF (mail-body-pdf.ts), kept as the mail's
      * file (source 'body') and read as any invoice. Only what was written: the words — no picture, no link followed.
      */
-    const keepBody = async (html: string, plain: string, from: string, subject: string, attId: string): Promise<Kept> => {
+    /** `sentAt` — only the mail's own (the day it arrived is its date when the receipt has none; a forwarded mail's is not known,
+     *  so the same receipt forwarded twice is the same file) */
+    const keepBody = async (html: string, plain: string, from: string, subject: string, attId: string, sentAt?: string): Promise<Kept> => {
       const lines = bodyLines(html, plain);
       if (!lines.length) return 'skip';
       let bytes: Uint8Array;
-      try { bytes = await buildBodyPdf({ from, subject, receivedAt: msg.receivedAt, lines }); } catch (e: any) { log(`body pdf failed ${String(e?.name ?? 'error').slice(0, 40)}`); return 'skip'; }
+      try { bytes = await buildBodyPdf({ from, subject, receivedAt: sentAt, lines }); } catch (e: any) { log(`body pdf failed ${String(e?.name ?? 'error').slice(0, 40)}`); return 'skip'; }
       return keep(bytes, 'גוף המייל.pdf', {}, attId, false, 'body');
     };
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
@@ -801,10 +803,14 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     // "שמירה כ-PDF" (or the timer) runs it again: each forwarded mail opened once more, only for a receipt in its body
     if (resuming && emls.length && bulk.done >= emls.length && !stored && !dup && !linked && !gone && !done.ids.size && !failedReason && !keeper.bodyOff) {
       const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
-      for (let k = 0; k < emls.length && !timeUp() && !keeper.bodyOff; k++) {
+      for (let k = 0; k < emls.length && !keeper.bodyOff; k++) {
+        // out of time, or a passing download failure: the timer tries the mail again (never "no file" with its receipt unread)
+        if (timeUp()) return stop('timeout');
         let got: ReturnType<typeof mimeFiles> | null = null;
-        try { got = mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch { got = null; }
-        if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))) continue;
+        try { got = mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch (e) { if (downloadPassing(e)) return stop('download'); got = null; }
+        // as on its first read: a forwarded mail with a file or a link of its own is not a body receipt
+        if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))
+          || linksOfBodies(got.bodies, got.froms, got.subjects).length) continue;
         const r = await keepBody(got.bodies.filter((x) => x.html).map((x) => x.text).join('\n'), got.bodies.filter((x) => !x.html).map((x) => x.text).join('\n'),
           got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`);
         if (r === 'fail') return stop('storage');
@@ -816,7 +822,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     let bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
     // 2.169.0: the mail's own body reads as a receipt (and no link was refused — that one a person checks): kept as a PDF of the body
     if (bodyInvoice && !bodyInvoices && !linkRejected && !keeper.bodyOff && !timeUp() && looksLikeBodyInvoice(mainText)) {
-      const r = done.ids.has('body') ? 'stored' : await keepBody(mainHtml, mainPlain, text(msg.from, 320) ?? '', decodeWords(text(msg.subject, 300) ?? ''), 'body');
+      const r = done.ids.has('body') ? 'stored' : await keepBody(mainHtml, mainPlain, text(msg.from, 320) ?? '', decodeWords(text(msg.subject, 300) ?? ''), 'body', msg.receivedAt);
       if (r === 'fail') return stop('storage');
       if (r === 'limit') return 'done';
       if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true;

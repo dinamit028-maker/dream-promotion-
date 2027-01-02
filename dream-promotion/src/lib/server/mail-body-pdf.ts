@@ -11,15 +11,20 @@ import { decodeEntities } from './mail-links';
 export const BODY_PDF_LIMITS = { chars: 30_000, lines: 700, pages: 8, lineChars: 400 } as const;
 
 const BLOCK = /^(br|p|div|tr|li|ul|ol|table|tbody|thead|tfoot|h[1-6]|section|article|header|footer|blockquote|hr|center)$/;
-const SKIP_BODY = /^(style|script|head|title|template|noscript|svg|xml)$/;
+/** elements whose content is never words; style / script unclosed — the rest is code (dropped), the others — read on */
+const SKIP_BODY = /^(style|script|title|template|noscript|svg|xml)$/;
 const HTML_MAX = 400_000;
+/** entities that are only spacing / direction (the padding of marketing mails) or simple marks */
+const SOFT_ENTITIES: Record<string, string> = { zwnj: '', zwj: '', lrm: '', rlm: '', shy: '', ndash: '–', mdash: '—', bull: '•', hellip: '…', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“' };
 /**
- * HTML → text with line breaks, in one linear pass (the sender chose every byte). A tag ends at the first ">" outside quotes; a
- * "<" with no end — the rest is dropped, never printed. Comments, <!DOCTYPE …>, <?…?> and the content of style / script / head /
- * title — dropped (unclosed — the rest). Block tags end a line, table cells sit side by side, every other tag is a space.
+ * HTML → text with line breaks, in one linear pass (the sender chose every byte). A tag ends at the first ">" outside a quoted
+ * attribute value (a quote opens a value only right after "="); a "<" that never ends — the rest is dropped, never printed.
+ * Comments, <!DOCTYPE …>, <?…?> and the content of style / script / title / svg … — dropped (style / script unclosed: the rest;
+ * a self-closing one "<svg/>", or another one unclosed — nothing). Block tags end a line, table cells sit side by side.
  */
 export function htmlText(html: string): string {
   const h = html.slice(0, HTML_MAX), n = h.length, out: string[] = [];
+  const noClose = new Set<string>();                               // a closing tag searched to the end and not found — never again
   let i = 0;
   while (i < n) {
     const lt = h.indexOf('<', i);
@@ -29,22 +34,34 @@ export function htmlText(html: string): string {
     if (h[lt + 1] === '!' || h[lt + 1] === '?') { const e = h.indexOf('>', lt + 2); i = e < 0 ? n : e + 1; out.push(' '); continue; }
     const nm = /^<\/?([a-zA-Z][a-zA-Z0-9]{0,20})/.exec(h.slice(lt, lt + 24));
     if (!nm) { out.push('<'); i = lt + 1; continue; }            // "a < b" — text
-    // the tag's end: the first ">" outside a quoted attribute value
-    let j = lt + nm[0].length, q = '';
-    for (; j < n; j++) { const c = h[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; }
+    let j = lt + nm[0].length, q = '', prev = '';
+    for (; j < n; j++) {
+      const c = h[j];
+      if (q) { if (c === q) { q = ''; prev = c; } continue; }
+      if (c === '>') break;
+      if ((c === '"' || c === "'") && prev === '=') q = c;
+      if (c !== ' ' && c !== '\t' && c !== '\n' && c !== '\r') prev = c;
+    }
     if (j >= n) break;                                             // never closed — the rest is not text
     i = j + 1;
-    const name = nm[1].toLowerCase(), closing = h[lt + 1] === '/';
-    if (!closing && SKIP_BODY.test(name)) {
-      const close = h.toLowerCase().indexOf(`</${name}`, i);       // (lowered once per skipped element — a few in a mail)
-      if (close < 0) break;
+    const name = nm[1].toLowerCase(), closing = h[lt + 1] === '/', selfClosing = h[j - 1] === '/';
+    if (!closing && !selfClosing && SKIP_BODY.test(name)) {
+      let close = -1;
+      if (!noClose.has(name)) {
+        const re = new RegExp(`</${name}\\b`, 'gi');               // case-insensitive, from here — no lowered copy (offsets stay)
+        re.lastIndex = i;
+        const m = re.exec(h);
+        if (m) close = m.index; else noClose.add(name);
+      }
+      if (close < 0) { if (name === 'style' || name === 'script') break; out.push(' '); continue; }
       const e = h.indexOf('>', close);
       i = e < 0 ? n : e + 1;
+      out.push(' ');
       continue;
     }
     out.push(BLOCK.test(name) ? '\n' : name === 'td' || name === 'th' ? '   ' : ' ');
   }
-  return decodeEntities(out.join(''));
+  return decodeEntities(out.join('').replace(/&(zwnj|zwj|lrm|rlm|shy|ndash|mdash|bull|hellip|rsquo|lsquo|rdquo|ldquo);/gi, (_m, e: string) => SOFT_ENTITIES[e.toLowerCase()]));
 }
 /** a link address, a mail address in <…>, a long token with no space (base64 / tracking) — not the mail's words */
 const NOT_WORDS = /(?:https?:\/\/|www\.)\S+|<?mailto:[^\s>]+>?|<[^<>\s]{1,320}@[^<>\s]{1,320}>|\S{81,}/gi;
@@ -53,12 +70,15 @@ const NOT_WORDS = /(?:https?:\/\/|www\.)\S+|<?mailto:[^\s>]+>?|<[^<>\s]{1,320}@[
  * program does not show HTML"), else its plain text. Control / direction / zero-width characters out; bounded.
  */
 export function bodyLines(html: string, plain: string): string[] {
-  const fromHtml = html.trim() !== '';
-  const t = fromHtml ? htmlText(html) : plain;
+  // the HTML's words; none there (a picture-only body, a broken one) — the plain part
+  const ht = html.trim() ? htmlText(html) : '';
+  const fromHtml = /\S/.test(ht.replace(NOT_WORDS, ''));
+  // spaces and empty lines squeezed first (an indented template is mostly spaces), then bounded
+  const t = (fromHtml ? ht : plain).replace(/[ \t\f\v\u00a0]+/g, ' ').replace(/\s*\n\s*\n\s*/g, fromHtml ? '\n' : '\n\n');
   const out: string[] = [];
   let chars = 0;
   for (const raw of t.slice(0, BODY_PDF_LIMITS.chars * 2).split(/\r?\n/)) {
-    const line = raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
+    const line = raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u00ad\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
       .replace(NOT_WORDS, '').replace(/[\t ]+/g, ' ').trim().slice(0, BODY_PDF_LIMITS.lineChars);
     // an empty line: a paragraph break of a plain mail; in HTML every row / cell ends a line, so its gaps are not kept
     if (!line) { if (!fromHtml && out.length && out[out.length - 1] !== '') out.push(''); continue; }
@@ -70,7 +90,8 @@ export function bodyLines(html: string, plain: string): string[] {
   return out;
 }
 
-/** receivedAt — not drawn (the same receipt forwarded again is the same file); kept for the caller's record */
+/** receivedAt — drawn as the day it arrived (Israel), only when given: a forwarded mail's is not known — without it the same
+ *  receipt forwarded twice is the same bytes (a duplicate) */
 export interface BodyPdfInput { from: string; subject: string; receivedAt?: string; lines: string[] }
 
 /** the PDF (A4, Hebrew, right to left): a header that says what it is, the mail's sender / subject / time, then its words */
@@ -138,6 +159,9 @@ export async function buildBodyPdf(b: BodyPdfInput, o: { software?: string } = {
   y -= 4;
   if (b.from) para(`מאת: ${b.from.slice(0, 320).replace(/\s*<([^<>]{0,320})>\s*$/, (_m, a: string) => ` · ${a}`).replace(/[<>"]/g, '').trim()}`, font, 9, muted, 13);
   if (b.subject) para(`נושא: ${b.subject.slice(0, 300)}`, font, 9, muted, 13);
+  const day = b.receivedAt && !Number.isNaN(Date.parse(b.receivedAt))
+    ? new Date(b.receivedAt).toLocaleDateString('he-IL', { timeZone: 'Asia/Jerusalem', day: '2-digit', month: '2-digit', year: 'numeric' }) : '';
+  if (day) para(`התקבל: ${day}`, font, 9, muted, 13);
   y -= 6;
   page.drawLine({ start: { x: M, y: y + 8 }, end: { x: W - M, y: y + 8 }, thickness: 0.6, color: rule });
   y -= 8;
