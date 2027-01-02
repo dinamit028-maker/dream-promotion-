@@ -378,7 +378,7 @@ function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
             <tr key={r.month} className="border-t border-line">
               <th scope="row" className="py-1.5 text-start font-normal">{monthLabel(r.month)}</th>
               <td className="ps-2 py-1.5 text-end tabular-nums">{r.has ? r.count : <span className="text-muted">—</span>}</td>
-              <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{r.has ? <>{ilsAgorot(r.totalAgorot)}{star(r.estimate)}</> : <span className="text-muted">—</span>}</td>
+              <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{r.has && (r.totalAgorot !== 0 || (!r.pending && !r.foreign)) ? <>{ilsAgorot(r.totalAgorot)}{star(r.estimate)}</> : <span className="text-muted">—</span>}</td>
             </tr>
           ))}
           <tr className="border-t-2 border-line font-bold" data-testid="mail-year-total">
