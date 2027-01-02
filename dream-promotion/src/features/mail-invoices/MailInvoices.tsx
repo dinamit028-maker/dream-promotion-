@@ -66,6 +66,8 @@ export function MailInvoices() {
   const [ov, setOv] = useState<Overview | null>(null);
   const [error, setError] = useState<{ text: string; notReady: boolean } | null>(null);
   const [flash, setFlash] = useState<{ text: string; bad: boolean } | null>(null);
+  // 2.171.0 — the tab of the summaries card: here, so coming back from a month keeps it
+  const [view, setView] = useState<InsightView>('months');
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const show = useCallback((text: string, bad: boolean) => {
     setFlash({ text, bad });
@@ -92,10 +94,10 @@ export function MailInvoices() {
   else body = (
     <div className="stack-y-4">
       {!ov.configured && <Note tone="warn">קבלת חשבוניות מהמייל עוד לא מחוברת במערכת. כשהיא תחובר — תופיע כאן כתובת להעברה.</Note>}
-      {ov.canSetup && ov.configured && <SetupCard inbox={ov.inbox} onChanged={(inbox) => setOv({ ...ov, inbox })} />}
+      {ov.canSetup && ov.configured && !(month && isMonth(month)) && <SetupCard inbox={ov.inbox} hasMail={ov.summaries.length > 0} onChanged={(inbox) => setOv({ ...ov, inbox })} />}
       {month && isMonth(month)
         ? <MonthView month={month} summary={ov.summaries.find((s) => s.month === month)} canEdit={ov.canEdit} canDelete={ov.canDelete} onBack={() => open(null)} onChanged={() => void load()} />
-        : <Months summaries={ov.summaries} onOpen={open} hasInbox={Boolean(ov.inbox)} />}
+        : <Months summaries={ov.summaries} onOpen={open} hasInbox={Boolean(ov.inbox)} view={view} onView={setView} />}
       {/* 2.164.0 — low on the screen, the OWNER only (once in 24 hours): the files read before the update (no number, no type) read again */}
       {!(month && isMonth(month)) && ov.canDelete && ov.summaries.length > 0 && <RereadAll onDone={() => void load()} />}
     </div>
@@ -103,7 +105,7 @@ export function MailInvoices() {
   return (
     <FlashCtx.Provider value={flashApi}>
       <PageHead title="חשבוניות מהמייל" sub="החשבוניות שמעבירים למייל של העסק — לפי חודש וקטגוריה." />
-      <p className="mb-4 rounded-2xl bg-surface-2 p-3 text-sm font-semibold" data-testid="mail-archive-line">שמור כאן לארכיון — אפשר להוריד ולהעביר לתוכנת הנהלת החשבונות</p>
+      <p className="-mt-2 mb-4 text-sm text-muted" data-testid="mail-archive-line">שמור כאן לארכיון — אפשר להוריד ולהעביר לתוכנת הנהלת החשבונות</p>
       {body}
       {flash && (
         <p role={flash.bad ? 'alert' : 'status'} className={cx('fixed inset-x-3 bottom-20 z-50 mx-auto max-w-md rounded-2xl p-3 text-center text-sm font-semibold shadow-lg sm:bottom-6',
@@ -188,86 +190,179 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   );
 }
 
-function SetupCard({ inbox, onChanged }: { inbox: InboxView | null; onChanged: (i: InboxView | null) => void }) {
+/** 2.171.0 — a step of the first connection: done ✓ / now (its explanation open) / later */
+function Step({ n, state, title, children }: { n: number; state: 'done' | 'now' | 'later'; title: string; children?: ReactNode }) {
+  return (
+    <li className="flex gap-3" data-testid={`mail-step-${n}`} data-state={state}>
+      <span aria-hidden="true" className={cx('grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-bold',
+        state === 'done' ? 'bg-primary text-white' : state === 'now' ? 'border-2 border-primary text-primary-text' : 'bg-surface-2 text-muted')}>{state === 'done' ? '✓' : n}</span>
+      <div className="min-w-0 flex-1 stack-y-2 pt-0.5">
+        <p className={cx('font-semibold', state === 'later' && 'text-muted')}>{title}<span className="sr-only">{state === 'done' ? ' — בוצע' : state === 'now' ? ' — השלב הבא' : ''}</span></p>
+        {children}
+      </div>
+    </li>
+  );
+}
+function AddressLine({ address }: { address: string }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <bdi dir="ltr" className="min-w-0 break-all rounded-xl bg-surface-2 px-3 py-2 font-mono text-sm" data-testid="mail-address">{address}</bdi>
+      <CopyButton value={address} label="העתקת הכתובת" />
+    </div>
+  );
+}
+/** Gmail's confirmation mail (its code, and the link only when the mail is verified) */
+function GmailConfirm({ gmail }: { gmail: NonNullable<InboxView['gmail']> }) {
+  return (
+    <div className="rounded-2xl border border-primary/40 bg-primary-soft p-3 text-sm" role="status">
+      <p className="font-bold">הגיע אישור מ-Gmail ({formatIL(gmail.at, { dateStyle: 'short', timeStyle: 'short' })})</p>
+      {gmail.code && <p className="mt-1">קוד האישור: <bdi dir="ltr" className="font-mono text-base font-bold" data-testid="gmail-code">{gmail.code}</bdi></p>}
+      {gmail.verified && gmail.url
+        ? <p className="mt-1">או: <a href={gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>
+        : <p className="mt-1 text-xs" data-testid="gmail-unverified">לא הצלחנו לוודא שהמייל הזה באמת נשלח מ-Google, ולכן אין כאן קישור. בדקו את הקוד גם ב-Gmail, והקלידו אותו שם — רק אם ביקשתם להוסיף את הכתובת להעברה.</p>}
+    </div>
+  );
+}
+const GMAIL_ADD_STEPS = (
+  <>
+    <li>פותחים את Gmail במחשב ← גלגל השיניים ⚙ ← "הצגת כל ההגדרות" ← הלשונית "העברה ו-POP/IMAP".</li>
+    <li>"הוספת כתובת להעברה" ← מדביקים את הכתובת של העסק ← "הבא" ← "המשך" ← "אישור".</li>
+    <li>Gmail שולח קוד אישור לכתובת. תוך דקה או שתיים הוא מופיע כאן. מקלידים אותו ב-Gmail ← "אימות".</li>
+  </>
+);
+function FilterSteps({ start }: { start: number }) {
+  return (
+    <>
+      <ol className="list-decimal stack-y-2 ps-5 text-sm" start={start}>
+        <li>לא מעבירים את כל המייל — רק חשבוניות, בשני מסננים. הראשון — חשבוניות שמגיעות בקישור ("להורדת המסמך"). מדביקים אותו קודם בשורת החיפוש של Gmail ← Enter, ובודקים שמופיעות רק חשבוניות וקבלות:
+          <Search value={GMAIL_LINK_FILTER} label="העתקת המסנן הראשון" />
+        </li>
+        <li>אם מופיע משהו שהוא לא חשבונית (פרסומת, מסמך אישי) — לא ממשיכים, וכותבים לנו. אם הכול חשבוניות: סמל האפשרויות בשורת החיפוש ← "יצירת מסנן" ← מסמנים "העברה אל" ← בוחרים את הכתובת ← "יצירת מסנן".</li>
+        <li>המסנן השני — חשבוניות שמגיעות כקובץ מצורף. אותו דבר: מדביקים בחיפוש, בודקים, ורק אז "יצירת מסנן" ← "העברה אל":
+          <Search value={GMAIL_FILTER} label="העתקת המסנן השני" />
+        </li>
+        <li>מי שכבר יצר מסנן לפני כן: "הגדרות" ← "מסננים וכתובות חסומות" ← מוחקים את הישן, ויוצרים את שני אלה במקומו.</li>
+      </ol>
+      <p className="text-xs text-muted">חשבונית בקישור נשמרת רק מהאתר של תוכנת החשבוניות עצמה, ורק אם היא ברשימה שבדקנו. כל קישור אחר — "דרושה בדיקה ידנית", ולא נפתח.</p>
+    </>
+  );
+}
+function OldInvoicesHelp() {
+  return (
+    <div className="stack-y-2 text-sm" data-testid="mail-old-help">
+      <p className="text-muted">המסננים ב-Gmail מעבירים רק מיילים חדשים. את החשבוניות של 4 החודשים האחרונים מעבירים פעם אחת — כל חיפוש בנפרד:</p>
+      <ol className="list-decimal stack-y-2 ps-5">
+        <li>פותחים את Gmail במחשב, ומדביקים בשורת החיפוש את החיפוש הראשון (חשבוניות בקישור):
+          <Search value={GMAIL_OLD_LINK_SEARCH} label="העתקת החיפוש הראשון" />
+        </li>
+        <li>בודקים שברשימה רק חשבוניות. מסמנים את כל המיילים (תיבת הסימון שמעל הרשימה).</li>
+        <li>לוחצים על ⋮ (עוד) ← "העבר כקובץ מצורף".</li>
+        <li>בשדה "אל" מדביקים את הכתובת של העסק ← "שליחה".</li>
+        <li>חוזרים על אותו דבר עם החיפוש השני (חשבוניות בקובץ מצורף):
+          <Search value={GMAIL_OLD_SEARCH} label="העתקת החיפוש השני" />
+        </li>
+      </ol>
+      <p className="text-xs text-muted">כל חשבונית נשמרת בנפרד, ואחרי הקריאה האוטומטית עוברת לחודש שלה. אם Gmail אומר שהקבצים גדולים מדי — מעבירים בכמה פעמים (למשל חודש בכל פעם). עד 200 מיילים בכל העברה. חשבונית שכבר נשמרה לא נשמרת שוב.</p>
+    </div>
+  );
+}
+type HelpTab = 'gmail' | 'old' | 'new';
+const HELP_TABS: { key: HelpTab; label: string }[] = [{ key: 'gmail', label: 'חיבור Gmail' }, { key: 'old', label: 'חשבוניות ישנות' }, { key: 'new', label: 'כתובת חדשה' }];
+/** a row of three tabs (one look for the summaries and the help) */
+function TabRow<K extends string>({ tabs, value, onChange, label, idBase }: { tabs: { key: K; label: string }[]; value: K; onChange: (k: K) => void; label: string; idBase: string }) {
+  return (
+    <div className="grid grid-cols-3 rounded-xl bg-bg-2 p-1" role="tablist" aria-label={label}>
+      {tabs.map((t) => (
+        <button key={t.key} type="button" role="tab" id={`${idBase}-tab-${t.key}`} aria-controls={`${idBase}-panel`} aria-selected={value === t.key} onClick={() => onChange(t.key)}
+          className={cx('min-h-10 rounded-lg px-2 text-sm font-semibold', value === t.key ? 'bg-surface text-ink shadow-sm' : 'text-ink-2')}>{t.label}</button>
+      ))}
+    </div>
+  );
+}
+const RECENT_GMAIL_MS = 48 * 3600_000;
+/**
+ * 2.171.0 — the business's address. Not yet connected (no address, or nothing has arrived yet): three steps with ✓ — the
+ * address, Gmail's confirmation (✓ when its mail arrived), the filters (✓ when the first mail arrived). Connected: one line —
+ * the address, "העתקה" and "עזרה והגדרות" (Gmail, old invoices, a new address — in a window, out of the screen's way).
+ */
+function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; hasMail: boolean; onChanged: (i: InboxView | null) => void }) {
   const { fail, say } = useFlash();
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
+  const [help, setHelp] = useState<HelpTab | null>(null);
   const titleId = useId();
+  const tabsId = useId();
   const run = async (replace: boolean) => {
     setBusy(true);
     const r = await setupInbox(replace);
-    setBusy(false); setAsking(false);
+    setBusy(false);
     if (!r.ok) { fail(r.error); return; }
+    setHelp(null);
     onChanged(r.data);
     say(replace ? 'נוצרה כתובת חדשה — הקודמת כבר לא מקבלת מיילים' : 'הכתובת מוכנה');
   };
-  if (!inbox?.address) {
+  const helpButton = <Button size="sm" variant="ghost" onClick={() => setHelp('gmail')} data-testid="mail-help">עזרה והגדרות</Button>;
+  const helpWindow = inbox?.address && (
+    <Modal open={help !== null} onClose={() => setHelp(null)} labelledBy={titleId} wide>
+      <h2 id={titleId} className="text-lg font-bold">עזרה והגדרות — המייל של העסק</h2>
+      <div className="mt-3 stack-y-3">
+        <TabRow tabs={HELP_TABS} value={help ?? 'gmail'} onChange={setHelp} label="עזרה" idBase={tabsId} />
+        <div id={`${tabsId}-panel`} role="tabpanel" aria-labelledby={`${tabsId}-tab-${help ?? 'gmail'}`} className="stack-y-3">
+          {help === 'gmail' && <>
+            {inbox.gmail && <GmailConfirm gmail={inbox.gmail} />}
+            <ol className="list-decimal stack-y-2 ps-5 text-sm">{GMAIL_ADD_STEPS}</ol>
+            <FilterSteps start={4} />
+          </>}
+          {help === 'old' && <OldInvoicesHelp />}
+          {help === 'new' && <>
+            <p className="text-sm">הכתובת הנוכחית תפסיק לקבל מיילים מיד. אחרי זה צריך לעדכן ב-Gmail את ההעברה לכתובת החדשה (ולאשר שוב עם קוד).</p>
+            <div><Button variant="primary" disabled={busy} onClick={() => void run(true)}>כן, כתובת חדשה</Button></div>
+          </>}
+        </div>
+        <div className="flex justify-end"><Button variant="ghost" onClick={() => setHelp(null)}>סגירה</Button></div>
+      </div>
+    </Modal>
+  );
+  // connected: one line (and Gmail's code, when it came in the last two days — a new confirmation)
+  if (inbox?.address && hasMail) {
+    const fresh = inbox.gmail && Date.now() - Date.parse(inbox.gmail.at) < RECENT_GMAIL_MS;
     return (
-      <Card className="stack-y-3 p-4">
-        <h2 className="font-bold">כתובת להעברת חשבוניות</h2>
-        <p className="text-sm text-muted">לעסק מקבלים כתובת מייל משלו. מעבירים אליה מ-Gmail את החשבוניות של הספקים, והן נשמרות כאן.</p>
-        <Button variant="primary" disabled={busy} onClick={() => void run(false)}>יצירת כתובת</Button>
+      <Card className="stack-y-3 p-3" data-testid="mail-setup" data-state="connected">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="text-sm font-semibold">הכתובת של העסק</span><AddressLine address={inbox.address} /></div>
+          {helpButton}
+        </div>
+        {fresh && inbox.gmail && <GmailConfirm gmail={inbox.gmail} />}
+        {helpWindow}
       </Card>
     );
   }
+  const gmailIn = Boolean(inbox?.gmail);
+  const st = (n: 1 | 2 | 3): 'done' | 'now' | 'later' => {
+    const done = n === 1 ? Boolean(inbox?.address) : n === 2 ? gmailIn : hasMail;
+    if (done) return 'done';
+    const first = !inbox?.address ? 1 : !gmailIn ? 2 : 3;
+    return first === n ? 'now' : 'later';
+  };
   return (
-    <Card className="stack-y-3 p-4">
-      <h2 className="font-bold">הכתובת של העסק</h2>
-      <div className="flex flex-wrap items-center gap-2">
-        <bdi dir="ltr" className="min-w-0 break-all rounded-xl bg-surface-2 px-3 py-2 font-mono text-sm" data-testid="mail-address">{inbox.address}</bdi>
-        <CopyButton value={inbox.address} label="העתקת הכתובת" />
+    <Card className="stack-y-3 p-4" data-testid="mail-setup" data-state="steps">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold">חיבור המייל של העסק</h2>
+        {inbox?.address && helpButton}
       </div>
-      {inbox.gmail && (
-        <div className="rounded-2xl border border-primary/40 bg-primary-soft p-3 text-sm" role="status">
-          <p className="font-bold">הגיע אישור מ-Gmail ({formatIL(inbox.gmail.at, { dateStyle: 'short', timeStyle: 'short' })})</p>
-          {inbox.gmail.code && <p className="mt-1">קוד האישור: <bdi dir="ltr" className="font-mono text-base font-bold" data-testid="gmail-code">{inbox.gmail.code}</bdi></p>}
-          {inbox.gmail.verified && inbox.gmail.url
-            ? <p className="mt-1">או: <a href={inbox.gmail.url} target="_blank" rel="noopener noreferrer" className="font-semibold underline">אישור ההעברה באתר של Google</a></p>
-            : <p className="mt-1 text-xs" data-testid="gmail-unverified">לא הצלחנו לוודא שהמייל הזה באמת נשלח מ-Google, ולכן אין כאן קישור. בדקו את הקוד גם ב-Gmail, והקלידו אותו שם — רק אם ביקשתם להוסיף את הכתובת להעברה.</p>}
-        </div>
-      )}
-      <details className="rounded-2xl bg-surface-2 p-3 text-sm" open={!inbox.gmail}>
-        <summary className="min-h-11 cursor-pointer content-center font-semibold">איך מעבירים מ-Gmail — צעד אחרי צעד</summary>
-        <ol className="mt-2 list-decimal stack-y-2 ps-5">
-          <li>פותחים את Gmail במחשב ← גלגל השיניים ⚙ ← "הצגת כל ההגדרות" ← הלשונית "העברה ו-POP/IMAP".</li>
-          <li>"הוספת כתובת להעברה" ← מדביקים את הכתובת שלמעלה ← "הבא" ← "המשך" ← "אישור".</li>
-          <li>Gmail שולח קוד אישור לכתובת. תוך דקה או שתיים הוא מופיע כאן, בכרטיס הזה. מקלידים אותו ב-Gmail ← "אימות".</li>
-          <li>לא מעבירים את כל המייל — רק חשבוניות, בשני מסננים. הראשון — חשבוניות שמגיעות בקישור ("להורדת המסמך"), מתוכנות החשבוניות. מדביקים אותו קודם בשורת החיפוש של Gmail ← Enter, ובודקים שמופיעות רק חשבוניות וקבלות:
-            <Search value={GMAIL_LINK_FILTER} label="העתקת המסנן הראשון" />
-          </li>
-          <li>אם מופיע משהו שהוא לא חשבונית (פרסומת, מסמך אישי) — לא ממשיכים, וכותבים לנו. אם הכול חשבוניות: לוחצים על סמל האפשרויות בשורת החיפוש ← "יצירת מסנן" ← מסמנים "העברה אל" ← בוחרים את הכתובת ← "יצירת מסנן".</li>
-          <li>המסנן השני — חשבוניות שמגיעות כקובץ מצורף. אותו דבר: מדביקים בחיפוש, בודקים מה מופיע, ורק אז "יצירת מסנן" ← "העברה אל":
-            <Search value={GMAIL_FILTER} label="העתקת המסנן השני" />
-          </li>
-          <li>מי שכבר יצר מסנן לפני כן: ב"הגדרות" ← "מסננים וכתובות חסומות" מוחקים את המסנן הישן, ויוצרים את שני אלה במקומו.</li>
-        </ol>
-        <p className="mt-2 text-xs text-muted">חשבונית בקישור נשמרת רק מהאתר של תוכנת החשבוניות עצמה, ורק אם היא ברשימה שבדקנו. כל קישור אחר — מופיע כאן "דרושה בדיקה ידנית", ולא נפתח.</p>
-      </details>
-      <details className="rounded-2xl bg-surface-2 p-3 text-sm" data-testid="mail-old-help">
-        <summary className="min-h-11 cursor-pointer content-center font-semibold">איך מכניסים חשבוניות ישנות</summary>
-        <p className="mt-2 text-muted">המסננים ב-Gmail מעבירים רק מיילים חדשים. את החשבוניות של 4 החודשים האחרונים מעבירים פעם אחת — כל חיפוש בנפרד:</p>
-        <ol className="mt-2 list-decimal stack-y-2 ps-5">
-          <li>פותחים את Gmail במחשב, ומדביקים בשורת החיפוש את החיפוש הראשון (חשבוניות בקישור):
-            <Search value={GMAIL_OLD_LINK_SEARCH} label="העתקת החיפוש הראשון" />
-          </li>
-          <li>בודקים שברשימה רק חשבוניות. מסמנים את כל המיילים (תיבת הסימון שמעל הרשימה).</li>
-          <li>לוחצים על ⋮ (עוד) ← "העבר כקובץ מצורף".</li>
-          <li>בשדה "אל" מדביקים את הכתובת של העסק (למעלה) ← "שליחה".</li>
-          <li>חוזרים על אותו דבר עם החיפוש השני (חשבוניות בקובץ מצורף):
-            <Search value={GMAIL_OLD_SEARCH} label="העתקת החיפוש השני" />
-          </li>
-        </ol>
-        <p className="mt-2 text-xs text-muted">כל חשבונית נשמרת בנפרד, ואחרי הקריאה האוטומטית עוברת לחודש שלה. אם Gmail אומר שהקבצים גדולים מדי — מעבירים בכמה פעמים (למשל חודש בכל פעם). עד 200 מיילים בכל העברה. חשבונית שכבר נשמרה לא נשמרת שוב.</p>
-      </details>
-      <div><Button size="sm" variant="ghost" onClick={() => setAsking(true)}>כתובת חדשה</Button></div>
-      <Modal open={asking} onClose={() => setAsking(false)} labelledBy={titleId}>
-        <h2 id={titleId} className="text-lg font-bold">כתובת חדשה?</h2>
-        <p className="mt-2 text-sm">הכתובת הנוכחית תפסיק לקבל מיילים מיד. אחרי זה צריך לעדכן ב-Gmail את ההעברה לכתובת החדשה (ולאשר שוב עם קוד).</p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button variant="primary" disabled={busy} onClick={() => void run(true)}>כן, כתובת חדשה</Button>
-          <Button variant="ghost" onClick={() => setAsking(false)}>ביטול</Button>
-        </div>
-      </Modal>
+      <p className="text-sm text-muted">לעסק כתובת מייל משלו. מעבירים אליה מ-Gmail את החשבוניות של הספקים, והן נשמרות כאן. שלושה שלבים, פעם אחת.</p>
+      <ol className="stack-y-4">
+        <Step n={1} state={st(1)} title={inbox?.address ? 'הכתובת של העסק' : 'יצירת כתובת'}>
+          {inbox?.address ? <AddressLine address={inbox.address} /> : <div><Button variant="primary" disabled={busy} onClick={() => void run(false)}>יצירת כתובת</Button></div>}
+        </Step>
+        <Step n={2} state={st(2)} title={gmailIn ? 'הקוד מ-Gmail הגיע — מקלידים אותו ב-Gmail' : 'הוספת הכתובת ב-Gmail'}>
+          {inbox?.gmail && <GmailConfirm gmail={inbox.gmail} />}
+          {st(2) === 'now' && <ol className="list-decimal stack-y-2 ps-5 text-sm">{GMAIL_ADD_STEPS}</ol>}
+        </Step>
+        <Step n={3} state={st(3)} title="מסננים ב-Gmail — רק חשבוניות">
+          {st(3) === 'now' && <><FilterSteps start={1} /><p className="text-xs text-muted">השלב יסומן ✓ כשתגיע החשבונית הראשונה.</p></>}
+        </Step>
+      </ol>
+      {helpWindow}
     </Card>
   );
 }
@@ -301,29 +396,46 @@ export function monthLine(s: MonthSummary): string {
 }
 
 // ---- the months -------------------------------------------------------------------------------------------------------------
-function Months({ summaries, onOpen, hasInbox }: { summaries: MonthSummary[]; onOpen: (m: string) => void; hasInbox: boolean }) {
+type InsightView = 'months' | 'compare' | 'year';
+const INSIGHT_TABS: { key: InsightView; label: string }[] = [{ key: 'months', label: '12 חודשים' }, { key: 'compare', label: 'חודש מול חודש' }, { key: 'year', label: 'שנתי' }];
+/** 2.171.0 — the three summaries in one card, a tab each (the months themselves right under it) */
+function Insights({ summaries, view, onView }: { summaries: MonthSummary[]; view: InsightView; onView: (v: InsightView) => void }) {
+  const id = useId();
+  return (
+    <Card className="stack-y-3 p-4" data-testid="mail-insights">
+      <TabRow tabs={INSIGHT_TABS} value={view} onChange={onView} label="סיכומים" idBase={id} />
+      <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${view}`}>
+        {view === 'months' && <LastMonths summaries={summaries} />}
+        {view === 'compare' && <Compare summaries={summaries} />}
+        {view === 'year' && <YearSummary summaries={summaries} />}
+      </div>
+    </Card>
+  );
+}
+function LastMonths({ summaries }: { summaries: MonthSummary[] }) {
   const last = summaries[0]?.month ?? todayIL().slice(0, 7);
   const [cat, setCat] = useState<string>('');
   const year = useMemo(() => yearBars(summaries, todayIL().slice(0, 7) > last ? todayIL().slice(0, 7) : last, cat || null), [summaries, last, cat]);
+  return (
+    <section className="stack-y-3" aria-label="12 החודשים האחרונים">
+      <h2 className="sr-only">12 החודשים האחרונים</h2>
+      <Select aria-label="קטגוריה בגרף" value={cat} onChange={(e) => setCat(e.target.value)} className="py-2 text-sm sm:max-w-xs">
+        <option value="">כל הקטגוריות</option>
+        {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+        <option value="none">{NO_CATEGORY_LABEL}</option>
+      </Select>
+      <Bars bars={year} label="סכום לפי חודש" />
+      <p className="text-xs text-muted">בשקלים, לפי מה שנקרא מהחשבוניות. זיכוי — במינוס; מטבע אחר — לא בסכום.</p>
+    </section>
+  );
+}
+function Months({ summaries, onOpen, hasInbox, view, onView }: { summaries: MonthSummary[]; onOpen: (m: string) => void; hasInbox: boolean; view: InsightView; onView: (v: InsightView) => void }) {
   if (!summaries.length) {
     return <EmptyState icon={<EnvelopeSimple />} title="עוד לא הגיעו חשבוניות" body={hasInbox ? 'כשתגיע חשבונית לכתובת של העסק — היא תופיע כאן, בחודש שלה.' : 'בעלי העסק יוצרים כתובת, ומעבירים אליה חשבוניות מ-Gmail.'} />;
   }
   return (
     <>
-      <Card className="stack-y-3 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-bold">12 החודשים האחרונים</h2>
-          <Select aria-label="קטגוריה בגרף" value={cat} onChange={(e) => setCat(e.target.value)} className="w-auto py-2 text-sm">
-            <option value="">כל הקטגוריות</option>
-            {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            <option value="none">{NO_CATEGORY_LABEL}</option>
-          </Select>
-        </div>
-        <Bars bars={year} label="סכום לפי חודש" />
-        <p className="text-xs text-muted">הסכומים בשקלים, לפי מה שנקרא מהחשבוניות (הערכה עד שנבדק). חשבונית זיכוי — במינוס. חשבוניות במטבע אחר — לא בסכום.</p>
-      </Card>
-      <Compare summaries={summaries} />
-      <YearSummary summaries={summaries} />
+      <Insights summaries={summaries} view={view} onView={onView} />
       <ul className="grid gap-2 sm:grid-cols-2" aria-label="חודשים">
         {summaries.map((s) => (
           <li key={s.month}>
@@ -352,47 +464,49 @@ function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
   const star = (e: boolean) => (e ? <><span aria-hidden="true" title="כולל הערכה">*</span><span className="sr-only">כולל הערכה</span></> : null);
   const notIn = t.rows.filter((r) => r.pending || r.foreign);
   const name = cat ? mailCategoryLabel(cat === 'none' ? null : cat) : 'כל הקטגוריות';
+  const max = Math.max(0, ...t.rows.map((r) => Math.abs(r.totalAgorot)));
+  const shown = (r: (typeof t.rows)[number]) => r.has && (r.totalAgorot !== 0 || (!r.pending && !r.foreign));
   return (
-    <section data-testid="mail-year" aria-label="סיכום שנתי"><Card className="stack-y-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-bold">סיכום שנתי</h2>
-        <div className="flex flex-wrap gap-2">
-          <Select aria-label="קטגוריה בסיכום השנתי" value={cat} onChange={(e) => setCat(e.target.value)} className="w-auto py-2 text-sm" data-testid="mail-year-category">
-            <option value="">כל הקטגוריות</option>
-            {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-            <option value="none">{NO_CATEGORY_LABEL}</option>
-          </Select>
-          <Select aria-label="השנה" value={String(year)} onChange={(e) => setYear(Number(e.target.value))} className="w-auto py-2 text-sm" data-testid="mail-year-year">
-            {years.map((y) => <option key={y} value={y}>{y}</option>)}
-          </Select>
-        </div>
+    <section data-testid="mail-year" aria-label="סיכום שנתי" className="stack-y-3">
+      <h2 className="sr-only">סיכום שנתי</h2>
+      <div className="grid grid-cols-2 gap-2">
+        <Select aria-label="קטגוריה בסיכום השנתי" value={cat} onChange={(e) => setCat(e.target.value)} className="py-2 text-sm" data-testid="mail-year-category">
+          <option value="">כל הקטגוריות</option>
+          {MAIL_CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          <option value="none">{NO_CATEGORY_LABEL}</option>
+        </Select>
+        <Select aria-label="השנה" value={String(year)} onChange={(e) => setYear(Number(e.target.value))} className="py-2 text-sm" data-testid="mail-year-year">
+          {years.map((y) => <option key={y} value={y}>{y}</option>)}
+        </Select>
       </div>
-      <table className="w-full text-sm" aria-label={`${name} ${year} לפי חודשים`}>
-        <thead><tr className="text-xs text-muted">
-          <th scope="col" className="py-1 text-start font-normal">חודש</th>
-          <th scope="col" className="ps-2 py-1 text-end font-normal">חשבוניות</th>
-          <th scope="col" className="ps-2 py-1 text-end font-normal">סכום</th>
-        </tr></thead>
-        <tbody>
-          {t.rows.map((r) => (
-            <tr key={r.month} className="border-t border-line">
-              <th scope="row" className="py-1.5 text-start font-normal">{monthLabel(r.month)}</th>
-              <td className="ps-2 py-1.5 text-end tabular-nums">{r.has ? r.count : <span className="text-muted">—</span>}</td>
-              <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{r.has && (r.totalAgorot !== 0 || (!r.pending && !r.foreign)) ? <>{ilsAgorot(r.totalAgorot)}{star(r.estimate)}</> : <span className="text-muted">—</span>}</td>
-            </tr>
-          ))}
-          <tr className="border-t-2 border-line font-bold" data-testid="mail-year-total">
-            <th scope="row" className="py-1.5 text-start">סה״כ {year}</th>
-            <td className="ps-2 py-1.5 text-end tabular-nums">{t.count}</td>
-            <td className="whitespace-nowrap ps-2 py-1.5 text-end tabular-nums">{ilsAgorot(t.totalAgorot)}{star(t.estimate)}</td>
-          </tr>
-        </tbody>
-      </table>
+      <div className="rounded-2xl bg-surface-2 p-3" data-testid="mail-year-total">
+        <p className="text-sm text-muted">סה״כ {name} {year}</p>
+        <p className="font-display text-2xl font-bold tabular-nums">{ilsAgorot(t.totalAgorot)}{star(t.estimate)}</p>
+        <p className="text-xs text-muted">{t.count === 1 ? 'חשבונית אחת' : `${t.count} חשבוניות`}</p>
+      </div>
+      <ul className="grid gap-1.5" aria-label={`${name} ${year} לפי חודשים`} data-testid="mail-year-months">
+        {t.rows.map((r) => (
+          <li key={r.month} className="grid grid-cols-[4.25rem_1fr_auto] items-center gap-2 text-sm" data-testid="mail-year-row">
+            <span className="min-w-0 truncate">{monthLabel(r.month).split(' ')[0]}</span>
+            <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
+              {shown(r) && max > 0 && <span className={cx('block h-full rounded-full', r.totalAgorot < 0 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${Math.max(r.totalAgorot ? 2 : 0, Math.round((Math.abs(r.totalAgorot) / max) * 100))}%` }} />}
+            </span>
+            <span className="whitespace-nowrap text-end tabular-nums">
+              {shown(r)
+                ? <><strong>{ilsAgorot(r.totalAgorot)}</strong>{star(r.estimate)}<span className="ms-1.5 text-xs text-muted">{r.count === 1 ? 'חשבונית' : `${r.count} חשבוניות`}</span></>
+                : <><span aria-hidden="true" className="text-muted">—</span><span className="sr-only">אין</span></>}
+            </span>
+          </li>
+        ))}
+      </ul>
       {notIn.length > 0 && (
-        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום (בכל החודש): {notIn.map((r) => `${monthLabel(r.month)} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
+        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום: {notIn.map((r) => `${monthLabel(r.month).split(' ')[0]} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
       )}
-      <p className="text-xs text-muted">{name}: בשקלים, לפי החודש של כל חשבונית. כפילויות ומה שסומן "לא חשבונית" — לא בסכום; חשבוניות במטבע אחר — לא בסכום.{cat ? '' : ' קניות פרטיות — לא ב"כל הקטגוריות".'}{t.estimate ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
-    </Card></section>
+      <details className="text-xs text-muted">
+        <summary className="min-h-11 cursor-pointer content-center font-semibold">מה נספר?</summary>
+        <p>{name}: בשקלים, לפי החודש של כל חשבונית. כפילויות, מה שסומן "לא חשבונית" וחשבוניות במטבע אחר — לא בסכום.{cat ? '' : ' קניות פרטיות — לא ב"כל הקטגוריות".'}{t.estimate ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+      </details>
+    </section>
   );
 }
 
@@ -415,13 +529,11 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
   const change = (d: number) => (c.has.cur && c.has.prev ? changeText(d) : '—');
   const toneOf = (d: number) => (c.has.cur && c.has.prev ? tone(d) : 'text-muted');
   return (
-    <section data-testid="mail-compare" aria-label="חודש מול חודש"><Card className="stack-y-3 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-bold">חודש מול חודש</h2>
-        <Select aria-label="החודש להשוואה" value={month} onChange={(e) => setMonth(e.target.value)} className="w-auto py-2 text-sm">
-          {choices.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
-        </Select>
-      </div>
+    <section data-testid="mail-compare" aria-label="חודש מול חודש" className="stack-y-3">
+      <h2 className="sr-only">חודש מול חודש</h2>
+      <Select aria-label="החודש להשוואה" value={month} onChange={(e) => setMonth(e.target.value)} className="py-2 text-sm sm:max-w-xs">
+        {choices.map((m) => <option key={m} value={m}>{monthLabel(m)}</option>)}
+      </Select>
       {!c.rows.length && !c.private ? <p className="text-sm text-muted">אין עדיין סכומים ב{monthLabel(month)} או ב{monthLabel(c.prev)}.</p> : (
         <table className="w-full text-sm" aria-label={`${monthLabel(month)} מול ${monthLabel(c.prev)}`}>
           <thead><tr className="text-xs text-muted">
@@ -498,8 +610,11 @@ function Compare({ summaries }: { summaries: MonthSummary[] }) {
           </table>
         </details>
       )}
-      <p className="text-xs text-muted">רק חשבוניות שנקראו ויש להן סכום בשקלים, מעוגל לשקל — חשבוניות במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ; "אין נתונים" (בטבלת 4 החודשים: —) — חודש בלי חשבוניות. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
-    </Card></section>
+      <details className="text-xs text-muted">
+        <summary className="min-h-11 cursor-pointer content-center font-semibold">מה נספר?</summary>
+        <p>רק חשבוניות שנקראו ויש להן סכום בשקלים, מעוגל לשקל — חשבוניות במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ; "אין נתונים" (בטבלת 4 החודשים: —) — חודש בלי חשבוניות. ▲ — הוצאתם יותר, ▼ — פחות.{c.total.estimate || four.rows.some((r) => r.estimate) ? ' * — כולל ערכים שנקראו אוטומטית ועוד לא נבדקו (הערכה).' : ''}</p>
+      </details>
+    </section>
   );
 }
 
