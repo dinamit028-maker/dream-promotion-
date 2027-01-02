@@ -241,7 +241,7 @@ function FilterSteps({ start }: { start: number }) {
         <li>המסנן השני — חשבוניות שמגיעות כקובץ מצורף. אותו דבר: מדביקים בחיפוש, בודקים, ורק אז "יצירת מסנן" ← "העברה אל":
           <Search value={GMAIL_FILTER} label="העתקת המסנן השני" />
         </li>
-        <li>מי שכבר יצר מסנן לפני כן: "הגדרות" ← "מסננים וכתובות חסומות" ← מוחקים את הישן, ויוצרים את שני אלה במקומו.</li>
+        <li>מי שכבר יצר מסנן לפני כן: ב"הגדרות" ← "מסננים וכתובות חסומות" מוחקים את המסנן הישן, ויוצרים את שני אלה במקומו.</li>
       </ol>
       <p className="text-xs text-muted">חשבונית בקישור נשמרת רק מהאתר של תוכנת החשבוניות עצמה, ורק אם היא ברשימה שבדקנו. כל קישור אחר — "דרושה בדיקה ידנית", ולא נפתח.</p>
     </>
@@ -326,14 +326,14 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
   if (inbox?.address && hasMail) {
     const fresh = inbox.gmail && Date.now() - Date.parse(inbox.gmail.at) < RECENT_GMAIL_MS;
     return (
-      <Card className="stack-y-3 p-3" data-testid="mail-setup" data-state="connected">
+      <div data-testid="mail-setup" data-state="connected"><Card className="stack-y-3 p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-2"><span className="text-sm font-semibold">הכתובת של העסק</span><AddressLine address={inbox.address} /></div>
           {helpButton}
         </div>
         {fresh && inbox.gmail && <GmailConfirm gmail={inbox.gmail} />}
         {helpWindow}
-      </Card>
+      </Card></div>
     );
   }
   const gmailIn = Boolean(inbox?.gmail);
@@ -344,7 +344,7 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
     return first === n ? 'now' : 'later';
   };
   return (
-    <Card className="stack-y-3 p-4" data-testid="mail-setup" data-state="steps">
+    <div data-testid="mail-setup" data-state="steps"><Card className="stack-y-3 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-bold">חיבור המייל של העסק</h2>
         {inbox?.address && helpButton}
@@ -363,7 +363,7 @@ function SetupCard({ inbox, hasMail, onChanged }: { inbox: InboxView | null; has
         </Step>
       </ol>
       {helpWindow}
-    </Card>
+    </Card></div>
   );
 }
 
@@ -402,14 +402,14 @@ const INSIGHT_TABS: { key: InsightView; label: string }[] = [{ key: 'months', la
 function Insights({ summaries, view, onView }: { summaries: MonthSummary[]; view: InsightView; onView: (v: InsightView) => void }) {
   const id = useId();
   return (
-    <Card className="stack-y-3 p-4" data-testid="mail-insights">
+    <div data-testid="mail-insights"><Card className="stack-y-3 p-4">
       <TabRow tabs={INSIGHT_TABS} value={view} onChange={onView} label="סיכומים" idBase={id} />
       <div id={`${id}-panel`} role="tabpanel" aria-labelledby={`${id}-tab-${view}`}>
         {view === 'months' && <LastMonths summaries={summaries} />}
         {view === 'compare' && <Compare summaries={summaries} />}
         {view === 'year' && <YearSummary summaries={summaries} />}
       </div>
-    </Card>
+    </Card></div>
   );
 }
 function LastMonths({ summaries }: { summaries: MonthSummary[] }) {

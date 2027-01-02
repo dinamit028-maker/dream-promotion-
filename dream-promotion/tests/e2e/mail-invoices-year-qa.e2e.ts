@@ -258,7 +258,7 @@ async function main() {
         assert.deepEqual(await year(p).locator('option').allTextContents(), [String(THIS), String(Y), String(OLD)]);
         await expectTable(p, Y, AD, [7, 775050, true], 'advertising, last year: no duplicate (July), no hidden file (August), no private purchase');
         assert.equal(await card(p).getByTestId('mail-year-row').count(), 12);
-        assert.match(await card(p).getByTestId('mail-year-total').innerText(), new RegExp(`סה״כ ${Y}`));
+        assert.match(await card(p).getByTestId('mail-year-total').innerText(), new RegExp(`סה״כ פרסום ${Y}`));
       });
       await step(`${size}: the note of what is not in the sum, and the estimate mark (seen as "*", read as "כולל הערכה")`, async () => {
         assert.equal((await card(p).getByTestId('mail-year-left-out').innerText()).trim(), `לא בסכום (בכל החודש): ${monthLabel(`${Y}-05`).split(' ')[0]} — 1 בקריאה, 1 במטבע אחר`);
