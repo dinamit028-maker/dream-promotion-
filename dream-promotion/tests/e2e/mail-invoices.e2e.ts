@@ -423,7 +423,7 @@ async function main() {
         assert.match(four, /סה״כ\*\s+—\s*אין נתונים/);
         assert.ok(await cmp.getByRole('table', { name: '4 חודשים לפי קטגוריה' }).locator('[aria-hidden="true"]', { hasText: '—' }).first().isVisible());
         assert.match(await cmp.getByTestId('mail-compare-total').innerText(), /סה״כ\*/);
-        assert.match(await cmp.innerText(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/);
+        assert.match(await cmp.textContent(), /במטבע אחר לא בסכום; קניות פרטיות לא בסה״כ/, "in \"מה נספר?\" (2.171.0)");
         await fits(p, `month vs month (${name})`);
         await axe(p, `month vs month (${name})`);
         await cmp.screenshot({ path: path.join(SHOTS, `mail-compare-${name}.png`) });
