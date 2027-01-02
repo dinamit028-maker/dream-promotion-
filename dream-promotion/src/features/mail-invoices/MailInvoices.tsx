@@ -12,7 +12,7 @@ import {
   linksToShow, isOwnDocument, isPossibleDuplicate, possibleDuplicateOf, type DocStatus, type MailLink,
 } from './mail-invoices';
 import {
-  deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, approveLink, setupInbox, type InboxView, type Overview,
+  deleteFile, downloadZip, editFile, fileLink, hideFile, loadMonth, loadOverview, markReviewed, notDuplicate, rereadAllFiles, rereadFile, retryLink, approveLink, bodyAgain, setupInbox, type InboxView, type Overview,
 } from './data';
 
 /**
@@ -534,6 +534,16 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
     await refresh();
     setApproving(null);
   };
+  const [bodying, setBodying] = useState<string | null>(null);
+  const saveBody = async (m: MailMessage) => {
+    if (bodying) return;
+    setBodying(m.id);
+    const r = await bodyAgain(m.id);
+    if (!r.ok) { setBodying(null); fail(r.error); return; }
+    say('נשמר לטיפול — הקבלה תישמר כ-PDF ותיקרא בדקות הקרובות');
+    await refresh();
+    setBodying(null);
+  };
   const keepApart = async (f: MailFile) => {
     const r = await notDuplicate(f.id);
     if (!r.ok) { fail(r.error); return; }
@@ -713,6 +723,9 @@ function MonthView({ month, summary, canEdit, canDelete, onBack, onChanged }: { 
                   {m.bulk && <span className="block text-xs font-semibold" data-testid="mail-bulk">{bulkNote(m.bulk)}</span>}
                   {(m.status !== 'received' || m.reason === 'duplicate' || m.reason === 'link') && <span className="block text-xs">{m.reason === 'duplicate' && m.duplicates > 1 ? `${m.duplicates} הקבצים כבר נשמרו ממייל קודם (כפילות)` : messageNote(m)}</span>}
                   {m.skipped > 0 && <span className="block text-xs text-warn" data-testid="mail-skipped">{skippedNote(m.skipped)}</span>}
+                  {canDelete && m.status === 'no_file' && m.reason === 'body_invoice' && (
+                    <Button size="sm" variant="ghost" className="mt-1" disabled={bodying === m.id} onClick={() => void saveBody(m)} data-testid="mail-body-again">שמירה כ-PDF</Button>
+                  )}
                 </li>
               ))}</ul>
             </Card>
@@ -778,6 +791,7 @@ function FileItem({ file: f, reading, canEdit, onEdit, onHide, onReread, onRevie
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <StatusPill s={fileStatus(f)} />
               {f.source === 'link' && <span className="text-xs text-muted">הורד מקישור במייל</span>}
+              {f.source === 'body' && <span className="text-xs text-muted" data-testid="mail-file-body">מתוך גוף המייל</span>}
             </div>
             {f.reviewReason && <p className="mt-1 text-xs text-warn" data-testid="mail-file-review">{fileReviewNote(f.reviewReason)}</p>}
             {/* "בקריאה" once: the pill says it — the note only for what the pill does not (failed, over the cap, a link's file reading) */}

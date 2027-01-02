@@ -37,6 +37,7 @@ const NOT_OWNER = { code: 'not_owner', message: 'רק בעלי העסק קובע
 const NOT_WRITER = { code: 'view_only', message: 'הרשאת צפייה בלבד — אפשר לראות, לא לשנות.' };
 const NOT_OWNER_DELETE = { code: 'not_owner', message: 'רק בעלי העסק יכולים למחוק חשבונית.' };
 const NOT_OWNER_APPROVE = { code: 'not_owner', message: 'רק בעלי העסק יכולים לאשר הורדה של חשבונית מקישור.' };
+const NOT_READY_10300 = { code: 'not_ready', message: 'צריך להריץ את מיגרציה 20270102010300 כדי לשמור קבלה מגוף המייל.' };
 const NOT_READY_10000 = { code: 'not_ready', message: 'צריך להריץ את מיגרציה 20261228010000 כדי לאשר הורדה מקישור.' };
 const NOT_READY_9900 = { code: 'not_ready', message: MAIL_MIGRATION_9900 };
 const NOT_OWNER_REREAD = { code: 'not_owner', message: 'רק בעלי העסק יכולים להפעיל קריאה מחדש של חשבוניות ישנות.' };
@@ -180,6 +181,20 @@ export async function POST(req: Request) {
     const row = Array.isArray(data) ? data[0] : data;
     if (row?.changed !== true) return json(409, { code: 'not_now', message: 'את הקישור הזה אי אפשר לנסות שוב עכשיו.' });
     return json(200, { link: { id: row.id, status: row.status, reason: row.reason ?? null, attempts: Number(row.attempts ?? 0) } });
+  }
+
+  // 2.169.0 — "שמירה כ-PDF": a mail whose receipt is only in its words, back to the timer (it keeps the body as a PDF) — the owner
+  if (action === 'message.bodyAgain') {
+    if (role !== 'owner') return json(403, { code: 'not_owner', message: 'רק בעלי העסק יכולים לשמור קבלה מגוף המייל.' });
+    const { data, error } = await db.rpc(FN.bodyAgain, { ...base, p_message: file });
+    if (error) {
+      if (notReady(error)) return json(404, NOT_READY_10300);
+      if (error.code === 'P0002') return json(404, { code: 'not_found', message: 'המייל לא נמצא.' });
+      if (error.code === '22023') return json(409, { code: 'not_now', message: 'את המייל הזה אי אפשר לשמור כ-PDF — הוא כבר טופל.' });
+      return dbRefusal(error);
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return json(200, { message: { id: row?.id ?? file, status: String(row?.status ?? '') } });
   }
 
   if (action === 'link.approve') {

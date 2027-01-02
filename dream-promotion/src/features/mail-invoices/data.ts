@@ -61,6 +61,8 @@ export const loadMonth = (month: string) => call<{ files: MailFile[]; messages: 
   (j) => ({ files: (j.files ?? []).map(asFile), messages: (j.messages ?? []).map(asMessage), links: (Array.isArray(j.links) ? j.links : []) as MailLink[] }));
 /** 2.165.0 — "הורדת החשבונית" (the owner): a link held for 'sender' back to the queue as its vendor's */
 export const approveLink = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'link.approve', id } }, (j) => ({ status: String(j.link?.status ?? '') }));
+/** 2.169.0 — "שמירה כ-PDF" (the owner): a mail with a receipt only in its body back to the timer — kept as a PDF of the body */
+export const bodyAgain = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'message.bodyAgain', id } }, (j) => ({ status: String(j.message?.status ?? '') }));
 /** 2.163.0 — "נסה שוב" of a link (the same row back to the queue — never a new one) */
 export const retryLink = (id: string) => call<{ status: string }>({ method: 'POST', body: { action: 'link.retry', id } }, (j) => ({ status: String(j.link?.status ?? '') }));
 /** "לא כפילות" — a person decides it is another document (never marked again) */

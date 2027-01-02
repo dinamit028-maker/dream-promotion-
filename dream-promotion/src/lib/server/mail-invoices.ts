@@ -19,6 +19,7 @@ import { logGeneration } from './ai/ledger';
 import { SCAN_MODEL } from './ai/config';
 import { dosTime, zipWriter } from './zip-store';
 import { decodeWords, forwardedParts, isEmlAttachment, mimeFiles } from './mail-mime';
+import { bodyLines, buildBodyPdf } from './mail-body-pdf';
 
 /**
  * 2.161.0 — "חשבוניות מהמייל" on the server (migration 20261228009600). Resend receives the mail of the subdomain (MX on
@@ -62,6 +63,8 @@ export const FN = {
   linksReadOrigin: 'mail_invoice_links_with_origin_as',
   linkRetry: 'mail_invoice_link_retry_as',
   linkApprove: 'mail_invoice_link_approve_as',
+  /** 2.169.0 (10300): a 'body_invoice' mail back to the timer, to be kept as a PDF of its body — the owner */
+  bodyAgain: 'mail_invoice_message_body_again_as',
   linkOrigin: 'mail_invoice_link_origin',
   // 9900 (2.164.0) — the owner's full delete (the sha remembered: never kept again), and "קריאה מחדש" of every readable file
   fileDelete: 'mail_invoice_file_delete_as',
@@ -356,7 +359,8 @@ async function registerAndProcess(inbox: { inbox_id: string; business_id: string
  */
 /** 'deleted' (9900) — the business's owner deleted this very file before (its sha remembered): not kept, never an error */
 type Kept = 'stored' | 'dup' | 'skip' | 'quiet' | 'limit' | 'fail' | 'deleted';
-type FileSource = 'attachment' | 'eml' | 'link' | 'raw';
+/** 2.169.0: 'body' — a PDF Dream made from a mail's body (a receipt only in its words — mail-body-pdf.ts; migration 10300) */
+type FileSource = 'attachment' | 'eml' | 'link' | 'raw' | 'body';
 /**
  * One file's bytes of a mail → kept / a duplicate / left out (`quietInline` — a small inline picture of a forwarded mail is not
  * counted). The one way a file of a mail is kept — an attachment, a file of a forwarded mail, a link's download (2.163.0). After
@@ -364,7 +368,7 @@ type FileSource = 'attachment' | 'eml' | 'link' | 'raw';
  * before (9900: the database answers status 'deleted' — no row, no id; the upload removed as for any file not created).
  */
 function makeKeep(db: SupabaseClient, business: string, message: string, month: string) {
-  const out = { lastId: null as string | null, deleted: 0, keep: async (bytes: Uint8Array, filename: unknown, meta: { content_type?: unknown; content_disposition?: unknown; content_id?: unknown },
+  const out = { lastId: null as string | null, deleted: 0, bodyOff: false, keep: async (bytes: Uint8Array, filename: unknown, meta: { content_type?: unknown; content_disposition?: unknown; content_id?: unknown },
     attId: string | null, quietInline = false, source: FileSource = 'attachment'): Promise<Kept> => {
     out.lastId = null;
     // the bytes decide (the mail's content type is the sender's word); an inline picture this small — a logo
@@ -389,6 +393,8 @@ function makeKeep(db: SupabaseClient, business: string, message: string, month: 
     if (fr.error && attId && notReady(fr.error)) { delete args.p_provider_attachment_id; fr = await db.rpc(FN.fileRegister, args); }
     const f = firstRow(fr.data);
     if (uploaded && (fr.error || f?.created !== true)) await db.storage.from(BUCKET).remove([path]);
+    // a database before 10300 refuses the source 'body' (22023 / the check 23514): the mail as before ("body_invoice"), never a failure
+    if (fr.error && source === 'body' && (fr.error.code === '22023' || fr.error.code === '23514')) { out.bodyOff = true; return 'skip'; }
     if (fr.error || !f) return 'fail';
     if (f.status === 'limit' || f.status === 'refused') return 'limit';
     if (f.status === 'deleted') { out.deleted++; return 'deleted'; }
@@ -642,12 +648,12 @@ async function processMessage(msg: { id: string; business: string; inbox: string
       return res;
     };
     // the mail's own links — after its attachments (the same invoice as an attachment and as a link: the same bytes are one file)
-    let mainText = '';
+    let mainText = '', mainHtml = '', mainPlain = '';
     if (!limited && !failedReason) {
       const b = await mailBody();
       if (b.status >= 200 && b.status < 300) {
         const html = typeof b.j.html === 'string' ? b.j.html.slice(0, MAIL_TEXT_MAX) : '', plain = typeof b.j.text === 'string' ? b.j.text.slice(0, MAIL_TEXT_MAX) : '';
-        mainText = `${plain}\n${html ? stripHtml(html) : ''}`;
+        mainText = `${plain}\n${html ? stripHtml(html) : ''}`; mainHtml = html; mainPlain = plain;
         const lr = await linkStep(linksOfMail(html, plain, msg.from), stored + dup + keeper.deleted > 0);
         if (lr === 'limit') limited++; else { stored += lr.files; dup += lr.dups; }
       } else {
@@ -657,6 +663,19 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if ((msg.attempt ?? 0) >= MAIL_RETRIES) bodyUnread = true; else failedReason = 'provider';
       }
     }
+    /**
+     * 2.169.0 — a receipt written only in a mail's body (no file, no link): the body as a PDF (mail-body-pdf.ts), kept as the mail's
+     * file (source 'body') and read as any invoice. Only what was written: the words — no picture, no link followed.
+     */
+    /** `sentAt` — only the mail's own (the day it arrived is its date when the receipt has none; a forwarded mail's is not known,
+     *  so the same receipt forwarded twice is the same file) */
+    const keepBody = async (html: string, plain: string, from: string, subject: string, attId: string, sentAt?: string): Promise<Kept> => {
+      const lines = bodyLines(html, plain);
+      if (!lines.length) return 'skip';
+      let bytes: Uint8Array;
+      try { bytes = await buildBodyPdf({ from, subject, receivedAt: sentAt, lines }); } catch (e: any) { log(`body pdf failed ${String(e?.name ?? 'error').slice(0, 40)}`); return 'skip'; }
+      return keep(bytes, 'גוף המייל.pdf', {}, attId, false, 'body');
+    };
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
     type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects'> | null | 'timeout' | 'download';
@@ -693,7 +712,17 @@ async function processMessage(msg: { id: string; business: string; inbox: string
             const lr = await linkStep(linksOfBodies(got.bodies, got.froms, got.subjects), files + dups + keeper.deleted - deletedBefore > 0);
             if (lr === 'limit') { limited++; return; }
             files += lr.files; dups += lr.dups; stored += lr.files; dup += lr.dups;
-            if (!files && !dups && !lr.links && keeper.deleted === deletedBefore && looksLikeBodyInvoice(textOfBodies(got.bodies))) bodyInvoices++;
+            if (!files && !dups && !lr.links && keeper.deleted === deletedBefore && looksLikeBodyInvoice(textOfBodies(got.bodies))) {
+              // 2.169.0: the forwarded mail's body as a PDF (its own sender and subject); a database before 10300 — as before
+              const id = `${idOf(k).slice(0, 180)}#body`;
+              // out of time here: stop before the cursor moves past this mail — the next run redoes it (its '#body' id: once)
+              if (!done.ids.has(id) && !keeper.bodyOff && timeUp()) { failedReason = 'timeout'; return; }
+              const r = done.ids.has(id) ? 'stored' : keeper.bodyOff ? 'skip' : await keepBody(got.bodies.filter((b) => b.html).map((b) => b.text).join('\n'),
+                got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id);
+              if (r === 'fail') { failedReason ??= 'storage'; return; }
+              if (r === 'limit') { limited++; return; }
+              if (r === 'stored') { stored++; files++; } else if (r === 'dup') { dup++; dups++; } else if (r !== 'deleted') bodyInvoices++;
+            }
           }
         }
         // the step's files, duplicates and the files it left out — with the cursor, in one call (counted only when it moves)
@@ -772,8 +801,39 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (Array.isArray((row as any)?.duplicate_file_ids) && (row as any).duplicate_file_ids.length) dup = 1; else gone = true;
       }
     }
+    // 2.169.0: a bulk mail whose forwarded mails were read on an earlier run and kept nothing (its cursor at the end) — the owner's
+    // "שמירה כ-PDF" (or the timer) runs it again: each forwarded mail opened once more, only for a receipt in its body
+    // (files other than its own '#body' ones — the mail kept something else: not this pass; '#body' ones — an earlier run of this pass)
+    const otherFiles = [...done.ids].some((x) => !x.endsWith('#body'));
+    if (resuming && emls.length && bulk.done >= emls.length && !stored && !dup && !linked && !gone && !otherFiles && !failedReason && !keeper.bodyOff) {
+      const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
+      for (let k = 0; k < emls.length && !keeper.bodyOff; k++) {
+        // out of time, or a passing download failure: the timer tries the mail again (never "no file" with its receipt unread)
+        if (done.ids.has(`${ids[k].slice(0, 180)}#body`)) { stored++; continue; }   // kept by an earlier run of this pass
+        if (timeUp()) return stop('timeout');
+        let got: ReturnType<typeof mimeFiles> | null = null;
+        try { got = mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch (e) { if (downloadPassing(e)) return stop('download'); got = null; }
+        // as on its first read: a forwarded mail with a file or a link of its own is not a body receipt
+        if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))
+          || linksOfBodies(got.bodies, got.froms, got.subjects).length) continue;
+        const r = await keepBody(got.bodies.filter((x) => x.html).map((x) => x.text).join('\n'), got.bodies.filter((x) => !x.html).map((x) => x.text).join('\n'),
+          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`);
+        if (r === 'fail') return stop('storage');
+        if (r === 'limit') return 'done';
+        if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true; else bodyInvoices++;
+      }
+    }
     // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
-    const bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
+    let bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
+    // 2.169.0: the mail's own body reads as a receipt (and no link was refused — that one a person checks): kept as a PDF of the body
+    if (bodyInvoice && !bodyInvoices && !linkRejected && !keeper.bodyOff && looksLikeBodyInvoice(mainText)) {
+      if (!done.ids.has('body') && timeUp()) return stop('timeout');   // the timer tries again (never "for a person" for want of time)
+      const r = done.ids.has('body') ? 'stored' : await keepBody(mainHtml, mainPlain, text(msg.from, 320) ?? '', decodeWords(text(msg.subject, 300) ?? ''), 'body', msg.receivedAt);
+      if (r === 'fail') return stop('storage');
+      if (r === 'limit') return 'done';
+      if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true;
+      if (stored || dup || gone) bodyInvoice = false;
+    }
     if (await finish(stored || dup || linked || gone ? 'received' : 'no_file',
       stored ? null : dup ? 'duplicate' : linked ? 'link' : gone ? 'deleted' : bodyInvoice ? 'body_invoice' : null)) return 'done';
     return !stored && !dup && (await finish('received', null)) ? 'done' : 'busy';   // its files were kept on an earlier try
