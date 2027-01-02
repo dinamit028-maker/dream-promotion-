@@ -238,12 +238,14 @@ async function main() {
       await screen(p);
       await p.getByRole('button', { name: 'יצירת כתובת' }).click();
       address = (await p.getByTestId('mail-address').innerText()).trim();
-      const help = await p.getByText('איך מעבירים מ-Gmail').locator('xpath=..').innerText();
+      // 2.171.0 — the whole of Gmail's help: the "חיבור Gmail" tab of "עזרה והגדרות" (the steps show one step at a time)
+      await p.getByTestId('mail-help').click();
+      const help = await p.getByRole('tabpanel').innerText();
       assert.match(help, /from:\(ezcount\.co\.il OR greeninvoice\.co\.il[\s\S]*stripe\.com\)/, 'the first filter — the link vendors');
       assert.match(help, /has:attachment \(חשבונית OR קבלה OR invoice OR receipt\)/, 'the second — attachments');
       assert.match(help, /מדביקים אותו קודם בשורת החיפוש[\s\S]*ובודקים/, 'checked in the search before the filter is made');
       assert.match(help, /מוחקים את המסנן הישן/);
-      await p.getByText('איך מכניסים חשבוניות ישנות').click();
+      await p.getByRole('tab', { name: 'חשבוניות ישנות' }).click();
       const old = await p.getByTestId('mail-old-help').innerText();
       assert.match(old, /stripe\.com\)[\s\S]*newer_than:4m[\s\S]*העבר כקובץ מצורף[\s\S]*הכתובת של העסק[\s\S]*has:attachment[^\n]*newer_than:4m/);
       await fits(p, 'the help on a phone');

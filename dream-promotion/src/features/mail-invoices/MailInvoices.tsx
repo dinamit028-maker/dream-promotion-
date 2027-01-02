@@ -486,21 +486,21 @@ function YearSummary({ summaries }: { summaries: MonthSummary[] }) {
       </div>
       <ul className="grid gap-1.5" aria-label={`${name} ${year} לפי חודשים`} data-testid="mail-year-months">
         {t.rows.map((r) => (
-          <li key={r.month} className="grid grid-cols-[4.25rem_1fr_auto] items-center gap-2 text-sm" data-testid="mail-year-row">
+          <li key={r.month} className="grid grid-cols-[4.25rem_1fr_auto] items-center gap-2 text-sm" data-testid="mail-year-row" data-count={shown(r) ? r.count : undefined}>
             <span className="min-w-0 truncate">{monthLabel(r.month).split(' ')[0]}</span>
             <span className="h-3 overflow-hidden rounded-full bg-surface-2" aria-hidden="true">
               {shown(r) && max > 0 && <span className={cx('block h-full rounded-full', r.totalAgorot < 0 ? 'bg-amber-500' : 'bg-primary')} style={{ width: `${Math.max(r.totalAgorot ? 2 : 0, Math.round((Math.abs(r.totalAgorot) / max) * 100))}%` }} />}
             </span>
             <span className="whitespace-nowrap text-end tabular-nums">
               {shown(r)
-                ? <><strong>{ilsAgorot(r.totalAgorot)}</strong>{star(r.estimate)}<span className="ms-1.5 text-xs text-muted">{r.count === 1 ? 'חשבונית' : `${r.count} חשבוניות`}</span></>
+                ? <><strong>{ilsAgorot(r.totalAgorot)}</strong>{star(r.estimate)}<span className="ms-1.5 text-xs text-muted" data-testid="mail-year-count">{r.count === 1 ? 'חשבונית' : `${r.count} חשבוניות`}</span></>
                 : <><span aria-hidden="true" className="text-muted">—</span><span className="sr-only">אין</span></>}
             </span>
           </li>
         ))}
       </ul>
       {notIn.length > 0 && (
-        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום: {notIn.map((r) => `${monthLabel(r.month).split(' ')[0]} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
+        <p className="text-xs text-muted" data-testid="mail-year-left-out">לא בסכום (בכל החודש): {notIn.map((r) => `${monthLabel(r.month).split(' ')[0]} — ${[r.pending ? `${r.pending} בקריאה` : '', r.foreign ? `${r.foreign} במטבע אחר` : ''].filter(Boolean).join(', ')}`).join(' · ')}</p>
       )}
       <details className="text-xs text-muted">
         <summary className="min-h-11 cursor-pointer content-center font-semibold">מה נספר?</summary>

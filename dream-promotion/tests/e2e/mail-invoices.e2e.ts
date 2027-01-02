@@ -232,7 +232,11 @@ async function main() {
       await a.waitFor();
       address = (await a.innerText()).trim();
       assert.match(address, new RegExp(`^[a-z0-9]{10}@${DOMAIN.replace(/\./g, '\\.')}$`));
-      await p.getByText('איך מעבירים מ-Gmail').waitFor();
+      // 2.171.0 — the first connection's steps: the address ✓, Gmail now (its steps open), the filters later
+      await p.getByTestId('mail-step-2').getByText('הוספת כתובת להעברה', { exact: false }).waitFor();
+      assert.equal(await p.getByTestId('mail-step-1').getAttribute('data-state'), 'done');
+      assert.equal(await p.getByTestId('mail-step-2').getAttribute('data-state'), 'now');
+      assert.equal(await p.getByTestId('mail-step-3').getAttribute('data-state'), 'later');
       await fits(p, 'the address on a phone');
       await axe(p, 'address (phone)');
       await shot(p, 'owner-address-phone');
@@ -399,9 +403,14 @@ async function main() {
         const p = await open('owner', vp);
         await screen(p);
         // the help for old invoices (the owner's card): Gmail's steps
-        await p.getByText('איך מכניסים חשבוניות ישנות').click();
+        // 2.171.0 — connected: the address in one line, the help in a window ("עזרה והגדרות" → "חשבוניות ישנות")
+        assert.equal(await p.getByTestId('mail-setup').getAttribute('data-state'), 'connected');
+        await p.getByTestId('mail-help').click();
+        await p.getByRole('tab', { name: 'חשבוניות ישנות' }).click();
         assert.match(await p.getByTestId('mail-old-help').innerText(), /העבר כקובץ מצורף[\s\S]*הכתובת של העסק/);
+        await p.getByRole('button', { name: 'סגירה' }).click();
         // month vs month: "חשבונות שוטפים" — this month against the one before, ▲ (more spent)
+        await p.getByRole('tab', { name: 'חודש מול חודש' }).click();
         const cmp = p.getByTestId('mail-compare');
         await cmp.waitFor();
         await cmp.scrollIntoViewIfNeeded();
