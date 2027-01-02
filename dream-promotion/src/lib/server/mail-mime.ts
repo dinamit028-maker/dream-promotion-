@@ -168,11 +168,27 @@ const cutChars = (v: string, n: number) => Array.from(v).slice(0, n).join('');
 function headerText(v: string): string {
   return /=\?/.test(v) ? decodeWords(v) : /[\u0080-\u00ff]/.test(v) ? decodeCharset(latin1(v), 'utf-8') : v;
 }
-/** a Date: header → ISO, only a real day from 2000 to tomorrow; otherwise '' (never a guessed day) */
+/** a Date: header → ISO, only an RFC 5322 date ("[Tue,] 12 Aug 2026 09:30[:00] +0300", comments dropped; a two-digit year = 19xx
+ *  / 20xx as the RFC says; zone +hhmm / UT / GMT / Z, none = UTC), a real day (no 31 Feb) from 2000 to tomorrow; otherwise ''
+ *  (never a guessed day — not Date.parse, which reads "5" or "Room 12" as a date) */
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 export function mailDate(v: string | undefined): string {
-  const t = Date.parse(String(v ?? '').slice(0, 200).trim());
-  if (!Number.isFinite(t) || t < Date.UTC(2000, 0, 1) || t > Date.now() + 86_400_000) return '';
-  return new Date(t).toISOString();
+  let t = String(v ?? '').slice(0, 200);
+  for (let i = 0; i < 4 && /\([^()]*\)/.test(t); i++) t = t.replace(/\([^()]*\)/g, ' ');   // comments, nested up to 4
+  t = t.replace(/\s+/g, ' ').trim();
+  const m = /^(?:[a-z]{3}, ?)?(\d{1,2}) ([a-z]{3}) (\d{2}|\d{4}) (\d{1,2}):(\d{2})(?::(\d{2}))?(?: ?([+-]\d{4}|ut|gmt|z))?$/i.exec(t);
+  if (!m) return '';
+  const mon = MONTHS.indexOf(m[2].toLowerCase());
+  let y = Number(m[3]);
+  if (m[3].length === 2) y += y < 50 ? 2000 : 1900;
+  const d = Number(m[1]), hh = Number(m[4]), mi = Number(m[5]), ss = Number(m[6] ?? 0);
+  if (mon < 0 || d < 1 || hh > 23 || mi > 59 || ss > 60) return '';
+  const zone = m[7] && /^[+-]/.test(m[7]) ? (m[7][0] === '-' ? -1 : 1) * (Number(m[7].slice(1, 3)) * 60 + Number(m[7].slice(3))) : 0;
+  const day = new Date(Date.UTC(y, mon, d));
+  if (day.getUTCMonth() !== mon || day.getUTCDate() !== d) return '';
+  const at = Date.UTC(y, mon, d, hh, mi, Math.min(ss, 59)) - zone * 60_000;
+  if (at < Date.UTC(2000, 0, 1) || at > Date.now() + 86_400_000) return '';
+  return new Date(at).toISOString();
 }
 function entity(lines: string[], start: number, end: number, nest: number, rfcLeft: number, msg: number, st: State, related = false) {
   if (st.truncated) return;

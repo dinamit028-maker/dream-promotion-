@@ -667,8 +667,8 @@ async function processMessage(msg: { id: string; business: string; inbox: string
      * 2.169.0 — a receipt written only in a mail's body (no file, no link): the body as a PDF (mail-body-pdf.ts), kept as the mail's
      * file (source 'body') and read as any invoice. Only what was written: the words — no picture, no link followed.
      */
-    /** `sentAt` — only the mail's own (the day it arrived is its date when the receipt has none; a forwarded mail's is not known,
-     *  so the same receipt forwarded twice is the same file) */
+    /** `sentAt` — the mail's own day: the day it arrived, or (2.169.1) a forwarded mail's own Date: header — stable across
+     *  re-forwards, so the same receipt forwarded twice is still the same file */
     const keepBody = async (html: string, plain: string, from: string, subject: string, attId: string, sentAt?: string): Promise<Kept> => {
       const lines = bodyLines(html, plain);
       if (!lines.length) return 'skip';
