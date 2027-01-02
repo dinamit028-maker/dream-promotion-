@@ -291,8 +291,8 @@ async function main() {
         assert.match(text, /docs\.supplier\.example[\s\S]*דרושה בדיקה ידנית/);
         assert.ok(!text.includes('E2eGone3') && !text.includes('/inv/77'), 'never the address');
         assert.ok(!(await p.content()).includes('E2eGone3'), 'not in the page at all');
-        const messages = await p.getByText('חשבונית בגוף המייל — דרושה בדיקה ידנית').count();
-        assert.ok(messages >= 1, 'the invoice in the words — for a person');
+        // 2.169.0 (10300): the invoice in the words is kept as a PDF of the body — "מתוך גוף המייל" (before 10300 — for a person)
+        assert.ok(await p.getByTestId('mail-file-body').count() >= 1, 'the invoice in the words — kept as a PDF of the body');
         await p.getByText(/^כפילויות \(1\)/).click();
         await p.getByTestId('mail-duplicate-file').waitFor();
         assert.match(await p.getByTestId('mail-own').innerText(), /מסמכים שהעסק הוציא — לבדיקה \(1\)[\s\S]*נבדק — זו הוצאה/);

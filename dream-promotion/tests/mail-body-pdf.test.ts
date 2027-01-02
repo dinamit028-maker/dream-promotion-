@@ -15,8 +15,25 @@ test('bodyLines: HTML → the words in order; styles, scripts, comments and link
   assert.ok(!l.join(' ').includes('example.test'));
 });
 
-test('bodyLines: the plain text wins when there is one, paragraphs kept once', () => {
-  assert.deepEqual(bodyLines(HTML, 'שורה 1\n\n\n\nשורה 2\u202e\u200b\n'), ['שורה 1', '', 'שורה 2']);
+test('bodyLines: the HTML wins (the plain part is often a stub); plain only without HTML, paragraphs kept once', () => {
+  assert.deepEqual(bodyLines(HTML, 'Your email client does not support HTML.'), ['קבלה על תשלום', 'סכום ₪1,234.50', 'תודה לצפייה']);
+  assert.deepEqual(bodyLines('', 'שורה 1\n\n\n\nשורה 2\u202e\u200b\n'), ['שורה 1', '', 'שורה 2']);
+});
+
+test('bodyLines: markup never printed — doctype, a quoted ">", unclosed style / comment, data: images, www / mailto', () => {
+  const l = bodyLines('<!DOCTYPE html PUBLIC "-//W3C"><div title="x > secret">קבלה</div><img src="data:image/png;base64,' + 'A'.repeat(9000) + '"><style>.a{}', '');
+  assert.deepEqual(l, ['קבלה']);
+  assert.deepEqual(bodyLines('<p>קבלה</p><!-- never closed', ''), ['קבלה']);
+  assert.deepEqual(bodyLines('', 'קבלה www.example.test/x <mailto:a@example.test> ' + 'Q'.repeat(200) + ' סוף'), ['קבלה סוף']);
+});
+
+test('bodyLines / buildBodyPdf: hostile input stays fast', async () => {
+  let t = Date.now();
+  bodyLines('<!--'.repeat(100_000), ''); bodyLines('<style>'.repeat(60_000), ''); bodyLines('<div title="'.repeat(40_000), '');
+  assert.ok(Date.now() - t < 2_000, `bodyLines ${Date.now() - t}ms`);
+  t = Date.now();
+  await buildBodyPdf({ from: '', subject: '', lines: Array(BODY_PDF_LIMITS.lines).fill('W'.repeat(BODY_PDF_LIMITS.lineChars)) });
+  assert.ok(Date.now() - t < 8_000, `buildBodyPdf ${Date.now() - t}ms`);
 });
 
 test('bodyLines: bounded (lines, characters, line length)', () => {

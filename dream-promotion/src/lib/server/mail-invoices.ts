@@ -797,6 +797,21 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (Array.isArray((row as any)?.duplicate_file_ids) && (row as any).duplicate_file_ids.length) dup = 1; else gone = true;
       }
     }
+    // 2.169.0: a bulk mail whose forwarded mails were read on an earlier run and kept nothing (its cursor at the end) — the owner's
+    // "שמירה כ-PDF" (or the timer) runs it again: each forwarded mail opened once more, only for a receipt in its body
+    if (resuming && emls.length && bulk.done >= emls.length && !stored && !dup && !linked && !gone && !done.ids.size && !failedReason && !keeper.bodyOff) {
+      const ids = emls.map((e, k) => (typeof e.id === 'string' && e.id ? e.id : `eml${k}`));
+      for (let k = 0; k < emls.length && !timeUp() && !keeper.bodyOff; k++) {
+        let got: ReturnType<typeof mimeFiles> | null = null;
+        try { got = mimeFiles(await deps.download(emls[k].download_url, EML_MAX_BYTES)); } catch { got = null; }
+        if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))) continue;
+        const r = await keepBody(got.bodies.filter((x) => x.html).map((x) => x.text).join('\n'), got.bodies.filter((x) => !x.html).map((x) => x.text).join('\n'),
+          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`);
+        if (r === 'fail') return stop('storage');
+        if (r === 'limit') return 'done';
+        if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true; else bodyInvoices++;
+      }
+    }
     // a link the database refused (no row to show): the mail itself goes to a person — "דרושה בדיקה ידנית", never a silent "no file"
     let bodyInvoice = !stored && !dup && !linked && !gone && (bodyInvoices > 0 || linkRejected > 0 || looksLikeBodyInvoice(mainText));
     // 2.169.0: the mail's own body reads as a receipt (and no link was refused — that one a person checks): kept as a PDF of the body

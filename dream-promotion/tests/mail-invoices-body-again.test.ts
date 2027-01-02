@@ -20,7 +20,6 @@ const ENV = { domain: DOMAIN, secret: `whsec_${Buffer.from('made-up-webhook-key-
 const GMAIL = 'בעלת העסק <owner.demo@gmail.com>';
 const EZ_URL = 'https://files.ezcount.co.il/demo/doc?k=ApproveDemo1&t=1';
 const ezHtml = (url = EZ_URL) => `<p>---------- Forwarded message ---------</p><p>מצורפת חשבונית מס קבלה מאת קבוצת דמו בע"מ</p><p><a href="${url.replace(/&/g, '&amp;')}">להורדת המסמך</a></p>`;
-const INVOICE = PDF('demo approve receipt');
 
 let tables: Record<string, any[]>, fake: FakeSupabase, bucket: Bucket, db: any, m10000: ReturnType<typeof withLinkApprove>;
 const logs: string[] = [];
@@ -82,11 +81,6 @@ const asUser = (user: string, body?: unknown, url = 'http://localhost/api/mail-i
 };
 const route = () => import('../src/app/api/mail-invoices/route');
 const post = async (user: string, body: unknown) => { const res = await (await route()).POST(asUser(user, body)); return { status: res.status, body: await res.json() as any }; };
-const approve = (user: string, id: string) => post(user, { action: 'link.approve', id });
-const run = (n: ReturnType<typeof net>) => retryLinks(db, { until: Date.now() + 40_000, linkDeps: n.deps });
-const link = () => tables.mail_invoice_links[0];
-const ok200 = () => net({ [EZ_URL]: { status: 200, body: INVOICE } });
-const held = async (n = ok200()) => { const code = await open(); await arrive(code, 'em_1', n); assert.deepEqual([link().status, link().reason], ['needs_review', 'sender']); return n; };
 
 const RECEIPT = 'קבלה על תשלום לפרסום\nסה"כ שולם 3,058.00 ₪\nמזהה עסקה DEMO-REF-1\nזו לא חשבונית';
 const FROM = 'Demo Ads <receipts@ads.example.test>';

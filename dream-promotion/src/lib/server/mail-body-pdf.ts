@@ -11,31 +11,57 @@ import { decodeEntities } from './mail-links';
 export const BODY_PDF_LIMITS = { chars: 30_000, lines: 700, pages: 8, lineChars: 400 } as const;
 
 const BLOCK = /^(br|p|div|tr|li|ul|ol|table|tbody|thead|tfoot|h[1-6]|section|article|header|footer|blockquote|hr|center)$/;
+const SKIP_BODY = /^(style|script|head|title|template|noscript|svg|xml)$/;
+const HTML_MAX = 400_000;
 /**
- * The mail's words in reading order, one paragraph a line: the plain text if the mail has one, else its HTML with block tags as
- * line breaks and table cells side by side. Styles, scripts, comments and link addresses are left out.
+ * HTML → text with line breaks, in one linear pass (the sender chose every byte). A tag ends at the first ">" outside quotes; a
+ * "<" with no end — the rest is dropped, never printed. Comments, <!DOCTYPE …>, <?…?> and the content of style / script / head /
+ * title — dropped (unclosed — the rest). Block tags end a line, table cells sit side by side, every other tag is a space.
+ */
+export function htmlText(html: string): string {
+  const h = html.slice(0, HTML_MAX), n = h.length, out: string[] = [];
+  let i = 0;
+  while (i < n) {
+    const lt = h.indexOf('<', i);
+    if (lt < 0) { out.push(h.slice(i)); break; }
+    out.push(h.slice(i, lt));
+    if (h.startsWith('<!--', lt)) { const e = h.indexOf('-->', lt + 4); i = e < 0 ? n : e + 3; continue; }
+    if (h[lt + 1] === '!' || h[lt + 1] === '?') { const e = h.indexOf('>', lt + 2); i = e < 0 ? n : e + 1; out.push(' '); continue; }
+    const nm = /^<\/?([a-zA-Z][a-zA-Z0-9]{0,20})/.exec(h.slice(lt, lt + 24));
+    if (!nm) { out.push('<'); i = lt + 1; continue; }            // "a < b" — text
+    // the tag's end: the first ">" outside a quoted attribute value
+    let j = lt + nm[0].length, q = '';
+    for (; j < n; j++) { const c = h[j]; if (q) { if (c === q) q = ''; } else if (c === '"' || c === "'") q = c; else if (c === '>') break; }
+    if (j >= n) break;                                             // never closed — the rest is not text
+    i = j + 1;
+    const name = nm[1].toLowerCase(), closing = h[lt + 1] === '/';
+    if (!closing && SKIP_BODY.test(name)) {
+      const close = h.toLowerCase().indexOf(`</${name}`, i);       // (lowered once per skipped element — a few in a mail)
+      if (close < 0) break;
+      const e = h.indexOf('>', close);
+      i = e < 0 ? n : e + 1;
+      continue;
+    }
+    out.push(BLOCK.test(name) ? '\n' : name === 'td' || name === 'th' ? '   ' : ' ');
+  }
+  return decodeEntities(out.join(''));
+}
+/** a link address, a mail address in <…>, a long token with no space (base64 / tracking) — not the mail's words */
+const NOT_WORDS = /(?:https?:\/\/|www\.)\S+|<?mailto:[^\s>]+>?|<[^<>\s]{1,320}@[^<>\s]{1,320}>|\S{81,}/gi;
+/**
+ * The mail's words in reading order, one paragraph a line: its HTML when it has one (the plain part is often a stub — "your mail
+ * program does not show HTML"), else its plain text. Control / direction / zero-width characters out; bounded.
  */
 export function bodyLines(html: string, plain: string): string[] {
-  let t: string;
-  if (plain.trim()) t = plain;
-  else {
-    const h = html.slice(0, 400_000)
-      .replace(/<!--[\s\S]*?-->/g, ' ')
-      .replace(/<(style|script|head|title)\b[^>]{0,2000}>[\s\S]*?<\/\1\s*>/gi, ' ');
-    t = h.replace(/<\/?([a-zA-Z][a-zA-Z0-9]{0,20})\b[^>]{0,4000}>/g, (_m, name: string) => {
-      const n = name.toLowerCase();
-      return BLOCK.test(n) ? '\n' : n === 'td' || n === 'th' ? '   ' : ' ';
-    });
-    t = decodeEntities(t);
-  }
+  const fromHtml = html.trim() !== '';
+  const t = fromHtml ? htmlText(html) : plain;
   const out: string[] = [];
   let chars = 0;
   for (const raw of t.slice(0, BODY_PDF_LIMITS.chars * 2).split(/\r?\n/)) {
-    // control / direction / zero-width characters out (the sender wrote them), spaces squeezed; links' addresses not drawn
     const line = raw.replace(/[\u0000-\u0008\u000b-\u001f\u007f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '')
-      .replace(/https?:\/\/\S+/gi, '').replace(/[\t ]+/g, ' ').trim().slice(0, BODY_PDF_LIMITS.lineChars);
+      .replace(NOT_WORDS, '').replace(/[\t ]+/g, ' ').trim().slice(0, BODY_PDF_LIMITS.lineChars);
     // an empty line: a paragraph break of a plain mail; in HTML every row / cell ends a line, so its gaps are not kept
-    if (!line) { if (plain.trim() && out.length && out[out.length - 1] !== '') out.push(''); continue; }
+    if (!line) { if (!fromHtml && out.length && out[out.length - 1] !== '') out.push(''); continue; }
     out.push(line);
     chars += line.length;
     if (out.length >= BODY_PDF_LIMITS.lines || chars >= BODY_PDF_LIMITS.chars) break;
@@ -44,11 +70,13 @@ export function bodyLines(html: string, plain: string): string[] {
   return out;
 }
 
-export interface BodyPdfInput { from: string; subject: string; receivedAt: string; lines: string[] }
+/** receivedAt — not drawn (the same receipt forwarded again is the same file); kept for the caller's record */
+export interface BodyPdfInput { from: string; subject: string; receivedAt?: string; lines: string[] }
 
 /** the PDF (A4, Hebrew, right to left): a header that says what it is, the mail's sender / subject / time, then its words */
 export async function buildBodyPdf(b: BodyPdfInput, o: { software?: string } = {}): Promise<Uint8Array> {
-  const pdf = await PDFDocument.create();
+  // no creation / change time in the file: the same receipt forwarded again is the same bytes (a duplicate, or one the owner deleted)
+  const pdf = await PDFDocument.create({ updateMetadata: false });
   pdf.registerFontkit(fontkit);
   const fb = fontBytes();
   const font = await pdf.embedFont(fb.regular, { subset: true });
@@ -56,27 +84,34 @@ export async function buildBodyPdf(b: BodyPdfInput, o: { software?: string } = {
   forceLtr(font); forceLtr(bold);
   const sw = o.software ?? 'Dream Promotion';
   pdf.setTitle('מסמך מגוף המייל'); pdf.setCreator(sw); pdf.setProducer(sw); pdf.setLanguage('he-IL');
-  // the same mail → the same bytes (its time, not now): a second run of it is the same file
-  const at = new Date(b.receivedAt); if (!Number.isNaN(at.getTime())) { pdf.setCreationDate(at); pdf.setModificationDate(at); }
   const W = 595.28, H = 841.89, M = 44, size = 10, lead = 15;
   const ink = rgb(0.07, 0.07, 0.07), muted = rgb(0.42, 0.42, 0.42), rule = rgb(0.8, 0.8, 0.8);
   const known = new Set(font.getCharacterSet());
   // characters the font has (emoji and other scripts out — never a broken glyph), drawn in visual order
   const clean = (t: string) => Array.from(t).filter((c) => known.has(c.codePointAt(0)!) || c === ' ').join('').replace(/ {2,}/g, ' ').trim();
-  const width = (t: string, f: PDFFont, s: number) => f.widthOfTextAtSize(visual(t), s);
-  /** a paragraph → lines that fit (words kept whole; a word longer than the line — cut) */
-  const wrap = (t: string, f: PDFFont, s: number, max: number): string[] => {
-    const words = clean(t).split(' ').filter(Boolean), lines: string[] = [];
-    let cur = '';
-    for (let w of words) {
-      while (width(w, f, s) > max && w.length > 1) {
-        let k = w.length;
-        while (k > 1 && width(w.slice(0, k), f, s) > max) k--;
-        if (cur) { lines.push(cur); cur = ''; }
-        lines.push(w.slice(0, k)); w = w.slice(k);
+    const max = W - 2 * M;
+  /** a word wider than the line → pieces that fit: the widths of its characters added once (linear), never measured again and again */
+  const pieces = (w: string, f: PDFFont, s: number): string[] => {
+    const out: string[] = [];
+    let cur = '', wd = 0;
+    for (const c of Array.from(w)) {
+      const cw = f.widthOfTextAtSize(c, s);
+      if (cur && wd + cw > max) { out.push(cur); cur = ''; wd = 0; }
+      cur += c; wd += cw;
+    }
+    if (cur) out.push(cur);
+    return out;
+  };
+  /** a paragraph → lines that fit (words kept whole; a word wider than the line — in pieces) */
+  const wrap = (t: string, f: PDFFont, s: number): string[] => {
+    const lines: string[] = [], space = f.widthOfTextAtSize(' ', s);
+    let cur = '', wd = 0;
+    for (const word of clean(t).split(' ').filter(Boolean)) {
+      for (const w of f.widthOfTextAtSize(word, s) > max ? pieces(word, f, s) : [word]) {
+        const ww = f.widthOfTextAtSize(w, s);
+        if (cur && wd + space + ww <= max) { cur += ` ${w}`; wd += space + ww; }
+        else { if (cur) lines.push(cur); cur = w; wd = ww; }
       }
-      const next = cur ? `${cur} ${w}` : w;
-      if (width(next, f, s) <= max) cur = next; else { if (cur) lines.push(cur); cur = w; }
     }
     if (cur) lines.push(cur);
     return lines;
@@ -92,19 +127,17 @@ export async function buildBodyPdf(b: BodyPdfInput, o: { software?: string } = {
     page.drawText(v, { x: W - M - f.widthOfTextAtSize(v, s), y, size: s, font: f, color });
   };
   const para = (t: string, f: PDFFont, s: number, color = ink, l = lead) => {
-    for (const line of wrap(t, f, s, W - 2 * M)) {
+    for (const line of wrap(t, f, s)) {
       if (y < M + l && !newPage()) return false;
       right(line, f, s, color); y -= l;
     }
     return true;
   };
   para('מסמך שנוצר מגוף המייל', bold, 14, ink, 20);
-  para('הספק לא צירף קובץ. Dream שמר את תוכן המייל כפי שהגיע, כדי שיהיה תיעוד של ההוצאה.', font, 9, muted, 13);
+  para('Dream שמר את תוכן המייל כפי שהגיע, כדי שיהיה תיעוד של ההוצאה. זה לא קובץ שהספק שלח.', font, 9, muted, 13);
   y -= 4;
-  const when = (() => { const d = new Date(b.receivedAt); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('he-IL', { timeZone: 'Asia/Jerusalem', dateStyle: 'short', timeStyle: 'short' }); })();
   if (b.from) para(`מאת: ${b.from.slice(0, 320).replace(/\s*<([^<>]{0,320})>\s*$/, (_m, a: string) => ` · ${a}`).replace(/[<>"]/g, '').trim()}`, font, 9, muted, 13);
   if (b.subject) para(`נושא: ${b.subject.slice(0, 300)}`, font, 9, muted, 13);
-  if (when) para(`התקבל: ${when}`, font, 9, muted, 13);
   y -= 6;
   page.drawLine({ start: { x: M, y: y + 8 }, end: { x: W - M, y: y + 8 }, thickness: 0.6, color: rule });
   y -= 8;
