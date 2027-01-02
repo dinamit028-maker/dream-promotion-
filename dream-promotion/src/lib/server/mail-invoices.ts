@@ -678,7 +678,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
     };
     /** a forwarded mail read; null — it fails for good (not kept, counted, the cursor goes past it); 'timeout' / 'download' — stop
      *  here, the cursor stays (the timer tries again; with no progress the 3 tries still bound it) */
-    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects'> | null | 'timeout' | 'download';
+    type Opened = Pick<ReturnType<typeof mimeFiles>, 'files' | 'truncated' | 'bodies' | 'froms' | 'subjects' | 'dates'> | null | 'timeout' | 'download';
     /**
      * The forwarded mails, one step each, from the cursor on: its files kept (a file of an earlier try found by its id), then the
      * cursor moved with the step's counts in ONE call (mail_invoice_bulk_progress — forward only, so a step is never counted
@@ -718,7 +718,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
               // out of time here: stop before the cursor moves past this mail — the next run redoes it (its '#body' id: once)
               if (!done.ids.has(id) && !keeper.bodyOff && timeUp()) { failedReason = 'timeout'; return; }
               const r = done.ids.has(id) ? 'stored' : keeper.bodyOff ? 'skip' : await keepBody(got.bodies.filter((b) => b.html).map((b) => b.text).join('\n'),
-                got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id);
+                got.bodies.filter((b) => !b.html).map((b) => b.text).join('\n'), got.froms[0] ?? '', got.subjects[0] ?? '', id, got.dates[0] || undefined);
               if (r === 'fail') { failedReason ??= 'storage'; return; }
               if (r === 'limit') { limited++; return; }
               if (r === 'stored') { stored++; files++; } else if (r === 'dup') { dup++; dups++; } else if (r !== 'deleted') bodyInvoices++;
@@ -817,7 +817,7 @@ async function processMessage(msg: { id: string; business: string; inbox: string
         if (!got || planAttachments(got.files.map((f, i) => ({ ...f, i }))).keep.length || !looksLikeBodyInvoice(textOfBodies(got.bodies))
           || linksOfBodies(got.bodies, got.froms, got.subjects).length) continue;
         const r = await keepBody(got.bodies.filter((x) => x.html).map((x) => x.text).join('\n'), got.bodies.filter((x) => !x.html).map((x) => x.text).join('\n'),
-          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`);
+          got.froms[0] ?? '', got.subjects[0] ?? '', `${ids[k].slice(0, 180)}#body`, got.dates[0] || undefined);
         if (r === 'fail') return stop('storage');
         if (r === 'limit') return 'done';
         if (r === 'stored') stored++; else if (r === 'dup') dup++; else if (r === 'deleted') gone = true; else bodyInvoices++;

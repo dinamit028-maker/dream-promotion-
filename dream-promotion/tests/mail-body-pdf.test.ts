@@ -82,3 +82,16 @@ test('bodyLines: a long run of other spaces with one line break stays linear (re
 test('buildBodyPdf: words the font cannot draw (another script only) — no document', async () => {
   await assert.rejects(buildBodyPdf({ from: '', subject: '', lines: ['领取收据', '总计'] }), /no_drawable_text/);
 });
+
+test('a forwarded mail\'s own Date: header is read (2.169.1) — only a real day from 2000 to tomorrow', async () => {
+  const { mimeFiles, mailDate } = await import('../src/lib/server/mail-mime.ts');
+  assert.equal(mailDate('Tue, 12 Aug 2026 09:30:00 +0300'), '2026-08-12T06:30:00.000Z');
+  for (const bad of [undefined, '', 'not a date', 'Mon, 1 Jan 1990 00:00:00 +0000', 'Fri, 1 Jan 2100 00:00:00 +0000']) assert.equal(mailDate(bad), '');
+  const inner = 'From: Meta <receipts@meta.example.test>\r\nSubject: receipt\r\nDate: Tue, 12 Aug 2026 09:30:00 +0300\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nreceipt 10 ILS\r\n';
+  const top = `From: owner@mail.example.test\r\nDate: Fri, 2 Jan 2027 11:54:00 +0200\r\nContent-Type: multipart/mixed; boundary="b"\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nfwd\r\n--b\r\nContent-Type: message/rfc822\r\n\r\n${inner}\r\n--b--\r\n`;
+  const r = mimeFiles(new TextEncoder().encode(top));
+  assert.equal(r.dates[0], '2027-01-02T09:54:00.000Z');
+  assert.equal(r.dates[1], '2026-08-12T06:30:00.000Z');
+  const e = mimeFiles(new TextEncoder().encode(inner));
+  assert.equal(e.dates[0], '2026-08-12T06:30:00.000Z');
+});
