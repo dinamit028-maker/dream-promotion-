@@ -59,6 +59,8 @@ grant execute on function pg_temp.check(boolean, text), pg_temp.refused_with(tex
 -- ======================================================================================================================
 -- 0. back to 9600's state (as it is on the live database before 9700): its check of six ids, its summary, its list
 -- ======================================================================================================================
+-- (10400's check of eight ids too — it would take 9700's place in the checks below; the whole file is rolled back)
+alter table public.mail_invoice_files drop constraint if exists mail_invoice_files_category_10400_check;
 alter table public.mail_invoice_files drop constraint if exists mail_invoice_files_category_9700_check;
 alter table public.mail_invoice_files add constraint mail_invoice_files_category_check
   check (category is null or category in ('business', 'cleaning', 'equipment', 'renovation', 'private', 'other'));

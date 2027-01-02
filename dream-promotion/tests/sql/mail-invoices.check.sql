@@ -75,8 +75,8 @@ insert into public.finance_access_grants (business_id, user_id, reason, expires_
 -- ======================================================================================================================
 -- 1. what the migration made
 -- ======================================================================================================================
-select pg_temp.check(public.mail_invoice_categories() = array['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'private', 'other']::text[],
-  'the categories: the fixed list (the same as TS; ''utilities'' from 9700)');
+select pg_temp.check(public.mail_invoice_categories() = array['business', 'cleaning', 'equipment', 'renovation', 'utilities', 'advertising', 'private', 'other']::text[],
+  'the categories: the fixed list (the same as TS; ''utilities'' from 9700, ''advertising'' from 10400)');
 select pg_temp.check((select bool_and(c.relrowsecurity) and count(*) = 3 from pg_class c
    where c.oid in ('public.mail_invoice_inboxes'::regclass, 'public.mail_invoice_messages'::regclass, 'public.mail_invoice_files'::regclass)),
   'RLS on the three tables');
@@ -427,7 +427,7 @@ select pg_temp.check(not (public.mail_invoice_file_ai_finish(current_setting('mi
 select pg_temp.check((select (r ->> 'supplier') = 'ספק שהוקלד' and (r ->> 'total_agorot')::bigint = 5000
   from (select public.mail_invoice_file_edit_as(:'ED', :'A', current_setting('mi.f2')::uuid, '{"supplier": "ספק שהוקלד", "total_agorot": 5000}') r) s),
   'an editor sets supplier and total');
-select pg_temp.check((public.mail_invoice_file_ai_finish(current_setting('mi.f2')::uuid, 'done', 'ספק של AI', '2027-12-31', 9999, 'USD', 'not-a-category') ->> 'changed')::boolean, 'AI done on f2');
+select pg_temp.check((public.mail_invoice_file_ai_finish(current_setting('mi.f2')::uuid, 'done', 'ספק של AI', '2099-12-31', 9999, 'USD', 'not-a-category') ->> 'changed')::boolean, 'AI done on f2');
 select pg_temp.check((select supplier = 'ספק שהוקלד' and total_agorot = 5000 and currency = 'USD' and doc_date is null and month = '2026-11' and category is null
          and edited_fields = array['supplier', 'total_agorot'] and edited_by = :'ED' from public.mail_invoice_files where id = current_setting('mi.f2')::uuid),
   'AI: what the person set stays; a date out of range and a category not on the list are ignored');
